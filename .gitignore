@@ -29,3 +29,4 @@ docs/tracker/.tmp_*
 # Локальные пути графа на машине автора
 graphify-out/.graphify_python
 graphify-out/.graphify_root
+.scratch/
