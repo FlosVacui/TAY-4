@@ -1,176 +1,680 @@
 {
   "docs/tracker/tracker.yaml": {
-    "mtime": 1793650437.791945,
-    "seen": 1793650808.4372685,
-    "ast_hash": "5c4205fa4db5f2c3386be3443fabc6fd",
-    "semantic_hash": "5c4205fa4db5f2c3386be3443fabc6fd"
+    "mtime": 1796936942.750765,
+    "seen": 1796937885.2329862,
+    "ast_hash": "372635e7195b8a099a61cc720be062c3",
+    "semantic_hash": "372635e7195b8a099a61cc720be062c3"
   },
   "tools/check_links.py": {
-    "mtime": 1793572852.426794,
-    "seen": 1793650808.4372742,
+    "mtime": 1793652412.3641992,
+    "seen": 1796937885.2330012,
     "ast_hash": "8619bc5ad0fef1da5f44bb6a02211c05",
     "semantic_hash": "8619bc5ad0fef1da5f44bb6a02211c05"
   },
   "tools/tracker.py": {
-    "mtime": 1793573051.9644153,
-    "seen": 1793650808.4372766,
-    "ast_hash": "41a43eb556bdb6d5ffc2cb2330dcf2f2",
-    "semantic_hash": "41a43eb556bdb6d5ffc2cb2330dcf2f2"
+    "mtime": 1793718164.062487,
+    "seen": 1796937885.2330143,
+    "ast_hash": "d5b9d8b6a41a4114cb155dfbbac6eb49",
+    "semantic_hash": "d5b9d8b6a41a4114cb155dfbbac6eb49"
   },
   "CHANGELOG.md": {
-    "mtime": 1793572197.7870283,
-    "seen": 1793650808.4372783,
-    "ast_hash": "669d16b4ee8c89ff85ecc62b6929022b",
-    "semantic_hash": "669d16b4ee8c89ff85ecc62b6929022b"
+    "mtime": 1796869891.1138852,
+    "seen": 1796937885.2330194,
+    "ast_hash": "b3322f68fe71771c8635ca34dc57269b",
+    "semantic_hash": "b3322f68fe71771c8635ca34dc57269b"
   },
   "CLAUDE.md": {
-    "mtime": 1793650457.7316816,
-    "seen": 1793650808.4372795,
-    "ast_hash": "d6c51f3dd6528755e6513160f6cb43bc",
-    "semantic_hash": "d6c51f3dd6528755e6513160f6cb43bc"
+    "mtime": 1793652425.6581335,
+    "seen": 1796937885.2330232,
+    "ast_hash": "94bbf6071b9dcd73a3c0a242064c6095",
+    "semantic_hash": "94bbf6071b9dcd73a3c0a242064c6095"
   },
   "CONTRIBUTING.md": {
-    "mtime": 1793572852.3873875,
-    "seen": 1793650808.4372804,
+    "mtime": 1793652412.350996,
+    "seen": 1796937885.2330267,
     "ast_hash": "126df387ef2924dae013db22eddfb72c",
     "semantic_hash": "126df387ef2924dae013db22eddfb72c"
   },
   "README.md": {
-    "mtime": 1793572197.68176,
-    "seen": 1793650808.4372818,
-    "ast_hash": "ec18989c3d9c9d4df5e643c9745c97d3",
-    "semantic_hash": "ec18989c3d9c9d4df5e643c9745c97d3"
+    "mtime": 1793652425.6601336,
+    "seen": 1796937885.2330298,
+    "ast_hash": "888b325f07ac2c1670916031e7d44134",
+    "semantic_hash": "888b325f07ac2c1670916031e7d44134"
   },
   "docs/DECISIONS.md": {
-    "mtime": 1793572809.2089279,
-    "seen": 1793650808.4372828,
-    "ast_hash": "2d70a4331c49acf0dda8abf4a592956b",
-    "semantic_hash": "2d70a4331c49acf0dda8abf4a592956b"
+    "mtime": 1796936911.887722,
+    "seen": 1796937885.2330334,
+    "ast_hash": "e6b1211ea2648a75e0e9618dd8df692b",
+    "semantic_hash": "e6b1211ea2648a75e0e9618dd8df692b"
   },
   "docs/ISSUES.md": {
-    "mtime": 1793650457.590053,
-    "seen": 1793650808.4372838,
-    "ast_hash": "0ac4a83a17c77325d08e748d4949ee79",
-    "semantic_hash": "0ac4a83a17c77325d08e748d4949ee79"
+    "mtime": 1793730792.868161,
+    "seen": 1796937885.233037,
+    "ast_hash": "13a628aedba481a5e19744b3dff63a24",
+    "semantic_hash": "13a628aedba481a5e19744b3dff63a24"
   },
   "docs/PROCESS.md": {
-    "mtime": 1793572733.7659435,
-    "seen": 1793650808.437285,
-    "ast_hash": "b94c9bcdd2351578de5439e5fa6049ad",
-    "semantic_hash": "b94c9bcdd2351578de5439e5fa6049ad"
+    "mtime": 1796851283.109228,
+    "seen": 1796937885.2330403,
+    "ast_hash": "9c5688fc75d76eeb531280009046449f",
+    "semantic_hash": "9c5688fc75d76eeb531280009046449f"
   },
   "docs/ROADMAP.md": {
-    "mtime": 1793572971.7760017,
-    "seen": 1793650808.437286,
-    "ast_hash": "517258ea556436d11a33f6a5018c2797",
-    "semantic_hash": "517258ea556436d11a33f6a5018c2797"
+    "mtime": 1796373968.9910064,
+    "seen": 1796937885.2330437,
+    "ast_hash": "c6db2c0c312bf0cf463dfb3b44b32a7d",
+    "semantic_hash": "c6db2c0c312bf0cf463dfb3b44b32a7d"
   },
   "docs/glossary.md": {
-    "mtime": 1793572971.8190627,
-    "seen": 1793650808.437287,
-    "ast_hash": "4a54eaf9eef532f3d3abaff333ed5314",
-    "semantic_hash": "4a54eaf9eef532f3d3abaff333ed5314"
+    "mtime": 1796321505.6903007,
+    "seen": 1796937885.2330713,
+    "ast_hash": "488fa76b46779e901d9e10b55627387e",
+    "semantic_hash": "488fa76b46779e901d9e10b55627387e"
   },
   "docs/history/JOURNAL.md": {
-    "mtime": 1793650457.6686041,
-    "seen": 1793650808.4372883,
-    "ast_hash": "5e659d29b7776f50f4c3ee33b5c1dc55",
-    "semantic_hash": "5e659d29b7776f50f4c3ee33b5c1dc55"
+    "mtime": 1796869891.112922,
+    "seen": 1796937885.2330747,
+    "ast_hash": "1ad9246efb8d29a10449fb45e04c9391",
+    "semantic_hash": "1ad9246efb8d29a10449fb45e04c9391"
   },
   "docs/reviews/RV-0.2-1.md": {
-    "mtime": 1793572749.0909905,
-    "seen": 1793650808.4372892,
+    "mtime": 1793652412.356265,
+    "seen": 1796937885.233129,
     "ast_hash": "7febb3c8da37803ee15ff3bb87f3f350",
     "semantic_hash": "7febb3c8da37803ee15ff3bb87f3f350"
   },
   "docs/reviews/RV-0.2-2.md": {
-    "mtime": 1793572788.0897255,
-    "seen": 1793650808.4372902,
+    "mtime": 1793652412.356265,
+    "seen": 1796937885.233132,
     "ast_hash": "9d963d8ac5081d9cdad4856d2c798e51",
     "semantic_hash": "9d963d8ac5081d9cdad4856d2c798e51"
   },
   "docs/reviews/RV-0.4-1.md": {
-    "mtime": 1793572749.1085405,
-    "seen": 1793650808.4372911,
+    "mtime": 1793652412.3572056,
+    "seen": 1796937885.233135,
     "ast_hash": "78002d8a28269bf968a6f97e03f6b1c6",
     "semantic_hash": "78002d8a28269bf968a6f97e03f6b1c6"
   },
   "docs/reviews/RV-0.4-2.md": {
-    "mtime": 1793572943.7481234,
-    "seen": 1793650808.4372923,
+    "mtime": 1793652412.3582387,
+    "seen": 1796937885.2331378,
     "ast_hash": "ed686c8d2d5574cc5ae09c010c6dfacc",
     "semantic_hash": "ed686c8d2d5574cc5ae09c010c6dfacc"
   },
   "docs/reviews/RV-0.5-1.md": {
-    "mtime": 1793572789.3449435,
-    "seen": 1793650808.4372935,
+    "mtime": 1793652412.3582387,
+    "seen": 1796937885.2331405,
     "ast_hash": "3f0f1dc292061004ec32c57a204ab3e1",
     "semantic_hash": "3f0f1dc292061004ec32c57a204ab3e1"
   },
   "docs/reviews/RV-0.5-2.md": {
-    "mtime": 1793650379.6444468,
-    "seen": 1793650808.4372945,
+    "mtime": 1793652412.3593085,
+    "seen": 1796937885.2331433,
     "ast_hash": "26642f6a5fd5750a3495318d5a34367b",
     "semantic_hash": "26642f6a5fd5750a3495318d5a34367b"
   },
   "docs/risks.md": {
-    "mtime": 1793572971.8572223,
-    "seen": 1793650808.4372957,
-    "ast_hash": "7f06a65cbceb6e01f82a5574da98c7aa",
-    "semantic_hash": "7f06a65cbceb6e01f82a5574da98c7aa"
+    "mtime": 1793652425.6651337,
+    "seen": 1796937885.2332988,
+    "ast_hash": "d6ac53f23f29674829df84bae53479b0",
+    "semantic_hash": "d6ac53f23f29674829df84bae53479b0"
   },
   "docs/templates/adr.md": {
-    "mtime": 1793572160.107798,
-    "seen": 1793650808.4372969,
+    "mtime": 1793652412.3603554,
+    "seen": 1796937885.2333019,
     "ast_hash": "659be53886a8bb7cabc2da0d1472e95c",
     "semantic_hash": "659be53886a8bb7cabc2da0d1472e95c"
   },
   "docs/templates/brief.md": {
-    "mtime": 1793572852.2794147,
-    "seen": 1793650808.4372978,
+    "mtime": 1793652412.3603554,
+    "seen": 1796937885.233305,
     "ast_hash": "21e3a62f026eb91547e3d8af069e3ae7",
     "semantic_hash": "21e3a62f026eb91547e3d8af069e3ae7"
   },
   "docs/templates/external-request.md": {
-    "mtime": 1793572160.276257,
-    "seen": 1793650808.4372993,
+    "mtime": 1793652412.3603554,
+    "seen": 1796937885.233308,
     "ast_hash": "2c842c12496dc427ec784e9ebbfd3a69",
     "semantic_hash": "2c842c12496dc427ec784e9ebbfd3a69"
   },
   "docs/templates/journal-entry.md": {
-    "mtime": 1793572852.2423718,
-    "seen": 1793650808.4373002,
+    "mtime": 1793652412.3611996,
+    "seen": 1796937885.2333112,
     "ast_hash": "2a979f35d42ba42b31358ca4baf2ddd4",
     "semantic_hash": "2a979f35d42ba42b31358ca4baf2ddd4"
   },
   "docs/templates/requirement.md": {
-    "mtime": 1793572160.1578798,
-    "seen": 1793650808.4373014,
-    "ast_hash": "3c88e95ecfbbe09e52d7da2452eb6386",
-    "semantic_hash": "3c88e95ecfbbe09e52d7da2452eb6386"
+    "mtime": 1793653603.968167,
+    "seen": 1796937885.2333143,
+    "ast_hash": "fb34274718a7048821e0468580e0618f",
+    "semantic_hash": "fb34274718a7048821e0468580e0618f"
   },
   "docs/templates/review-report.md": {
-    "mtime": 1793572852.1814096,
-    "seen": 1793650808.4373024,
+    "mtime": 1793652412.3622284,
+    "seen": 1796937885.2333171,
     "ast_hash": "599ee3229dc90eb3d4066f2d804a0e4c",
     "semantic_hash": "599ee3229dc90eb3d4066f2d804a0e4c"
   },
   "docs/templates/test-case.md": {
-    "mtime": 1793572160.217709,
-    "seen": 1793650808.4373038,
+    "mtime": 1793652412.3622284,
+    "seen": 1796937885.23332,
     "ast_hash": "ffdce85e24ad61f1df3f39fbac73815f",
     "semantic_hash": "ffdce85e24ad61f1df3f39fbac73815f"
   },
   "docs/tracker/README.md": {
-    "mtime": 1793650082.4925635,
-    "seen": 1793650808.4373045,
-    "ast_hash": "efcd5e5a4d60807d111ad3d1fb2779fe",
-    "semantic_hash": "efcd5e5a4d60807d111ad3d1fb2779fe"
+    "mtime": 1793652425.6661336,
+    "seen": 1796937885.2333264,
+    "ast_hash": "94d2b47f98c4715edc177848e3ddab4a",
+    "semantic_hash": "94d2b47f98c4715edc177848e3ddab4a"
   },
   "tools/requirements.txt": {
-    "mtime": 1793650082.926107,
-    "seen": 1793650808.437306,
+    "mtime": 1793652412.3641992,
+    "seen": 1796937885.233329,
     "ast_hash": "ba638374f0695534f2316074c5eda0e2",
     "semantic_hash": "ba638374f0695534f2316074c5eda0e2"
+  },
+  "tools/parity_import.py": {
+    "mtime": 1793719614.6045458,
+    "seen": 1796937885.2330086,
+    "ast_hash": "323c5ea614489beb7c424e633417ed46",
+    "semantic_hash": "323c5ea614489beb7c424e633417ed46"
+  },
+  "docs/briefs/1.1.md": {
+    "mtime": 1793715154.4764855,
+    "seen": 1796937885.233047,
+    "ast_hash": "d31de8838f42cbb316eb78adf4eb3bc4",
+    "semantic_hash": "d31de8838f42cbb316eb78adf4eb3bc4"
+  },
+  "docs/briefs/1.2.md": {
+    "mtime": 1796869081.6040604,
+    "seen": 1796937885.23305,
+    "ast_hash": "46c9a66401b6e23ad4f756cd7cbebf4e",
+    "semantic_hash": "46c9a66401b6e23ad4f756cd7cbebf4e"
+  },
+  "docs/briefs/1.3.md": {
+    "mtime": 1796936890.0874946,
+    "seen": 1796937885.233053,
+    "ast_hash": "fa27089a2188d58150b02d169f402b85",
+    "semantic_hash": "fa27089a2188d58150b02d169f402b85"
+  },
+  "docs/briefs/1.5.md": {
+    "mtime": 1796936890.3304088,
+    "seen": 1796937885.2330558,
+    "ast_hash": "69039c1493d3c6e3b5d4136ada7368a7",
+    "semantic_hash": "69039c1493d3c6e3b5d4136ada7368a7"
+  },
+  "docs/briefs/1.6.md": {
+    "mtime": 1793730933.7746623,
+    "seen": 1796937885.233059,
+    "ast_hash": "424eb4882f2d80ff5492624bdd4cb7af",
+    "semantic_hash": "424eb4882f2d80ff5492624bdd4cb7af"
+  },
+  "docs/briefs/1.7.md": {
+    "mtime": 1793728927.479273,
+    "seen": 1796937885.2330618,
+    "ast_hash": "12db69f59744b827b12e821f08575fe4",
+    "semantic_hash": "12db69f59744b827b12e821f08575fe4"
+  },
+  "docs/briefs/2.1.md": {
+    "mtime": 1796936929.4857042,
+    "seen": 1796937885.233065,
+    "ast_hash": "a60c115e9eadc49931faaffd663a922d",
+    "semantic_hash": "a60c115e9eadc49931faaffd663a922d"
+  },
+  "docs/external/\u0412\u041d-01.md": {
+    "mtime": 1796869081.7496042,
+    "seen": 1796937885.2330678,
+    "ast_hash": "1d1aa686a76a0dcc8a9c3d36feb655f3",
+    "semantic_hash": "1d1aa686a76a0dcc8a9c3d36feb655f3"
+  },
+  "docs/math/b_scheme.md": {
+    "mtime": 1796869760.880773,
+    "seen": 1796937885.2330775,
+    "ast_hash": "933074c27ef701adb0b38f8de02df4bd",
+    "semantic_hash": "933074c27ef701adb0b38f8de02df4bd"
+  },
+  "docs/math/c_roots.md": {
+    "mtime": 1796869592.2172942,
+    "seen": 1796937885.2330804,
+    "ast_hash": "515d2295381f9573f4c06270e46cff6b",
+    "semantic_hash": "515d2295381f9573f4c06270e46cff6b"
+  },
+  "docs/math/d_routh.md": {
+    "mtime": 1796869608.4275725,
+    "seen": 1796937885.2330832,
+    "ast_hash": "e08190d23f28e13a244c25a67ec00f85",
+    "semantic_hash": "e08190d23f28e13a244c25a67ec00f85"
+  },
+  "docs/math/e_freq.md": {
+    "mtime": 1796869676.6870742,
+    "seen": 1796937885.233086,
+    "ast_hash": "fa52abddbcd96d4d96a59c9a67cfaf2b",
+    "semantic_hash": "fa52abddbcd96d4d96a59c9a67cfaf2b"
+  },
+  "docs/math/f_process.md": {
+    "mtime": 1796869769.379247,
+    "seen": 1796937885.233089,
+    "ast_hash": "4c083a9165cd39db652fc98252d513f9",
+    "semantic_hash": "4c083a9165cd39db652fc98252d513f9"
+  },
+  "docs/math/g_minimum.md": {
+    "mtime": 1796869722.5459473,
+    "seen": 1796937885.233094,
+    "ast_hash": "b50310ac883f039d599b58af690ea7a2",
+    "semantic_hash": "b50310ac883f039d599b58af690ea7a2"
+  },
+  "docs/math/h_graph.md": {
+    "mtime": 1796869563.8225834,
+    "seen": 1796937885.2330964,
+    "ast_hash": "0c92570990f6a1aef693912f82eeaa69",
+    "semantic_hash": "0c92570990f6a1aef693912f82eeaa69"
+  },
+  "docs/math/i_output.md": {
+    "mtime": 1796869671.555423,
+    "seen": 1796937885.233099,
+    "ast_hash": "fb01e14cf22f5b3d04da4af91317492a",
+    "semantic_hash": "fb01e14cf22f5b3d04da4af91317492a"
+  },
+  "docs/math/j_main.md": {
+    "mtime": 1796868914.7961056,
+    "seen": 1796937885.2331016,
+    "ast_hash": "6d9ced9b4684725b8c448488400cea87",
+    "semantic_hash": "6d9ced9b4684725b8c448488400cea87"
+  },
+  "docs/math/k2_analysis.md": {
+    "mtime": 1796869791.435055,
+    "seen": 1796937885.2331045,
+    "ast_hash": "6908495a1ca7b02d0d26e0e5b45b3f50",
+    "semantic_hash": "6908495a1ca7b02d0d26e0e5b45b3f50"
+  },
+  "docs/math/k_input_vrt.md": {
+    "mtime": 1796868858.0494337,
+    "seen": 1796937885.2331069,
+    "ast_hash": "2756874b25466f838f3ec8de206bea0e",
+    "semantic_hash": "2756874b25466f838f3ec8de206bea0e"
+  },
+  "docs/requirements/SRS.md": {
+    "mtime": 1796867735.4279964,
+    "seen": 1796937885.23311,
+    "ast_hash": "b9966efc2c32e0098a38d1f02edb2c9a",
+    "semantic_hash": "b9966efc2c32e0098a38d1f02edb2c9a"
+  },
+  "docs/requirements/fr/analysis.md": {
+    "mtime": 1796869803.8416579,
+    "seen": 1796937885.2331126,
+    "ast_hash": "c8979c4dddd40f66fb53252b38371a20",
+    "semantic_hash": "c8979c4dddd40f66fb53252b38371a20"
+  },
+  "docs/requirements/fr/output-shell.md": {
+    "mtime": 1796869540.0528266,
+    "seen": 1796937885.2331154,
+    "ast_hash": "61655977b5ec20e39cd01224450c0b02",
+    "semantic_hash": "61655977b5ec20e39cd01224450c0b02"
+  },
+  "docs/requirements/fr/scheme-input.md": {
+    "mtime": 1796869700.0403621,
+    "seen": 1796937885.233118,
+    "ast_hash": "e0604f03647546f87330ed1b17434a1c",
+    "semantic_hash": "e0604f03647546f87330ed1b17434a1c"
+  },
+  "docs/requirements/quirks.md": {
+    "mtime": 1796867735.4363232,
+    "seen": 1796937885.2331204,
+    "ast_hash": "1beaadeb5f97bfac582512ecdcc5893d",
+    "semantic_hash": "1beaadeb5f97bfac582512ecdcc5893d"
+  },
+  "docs/requirements/stack-criteria.md": {
+    "mtime": 1796868946.159078,
+    "seen": 1796937885.2331233,
+    "ast_hash": "2369a9d98f2f52fe51429d993eb39e43",
+    "semantic_hash": "2369a9d98f2f52fe51429d993eb39e43"
+  },
+  "docs/requirements/use-cases.md": {
+    "mtime": 1796867735.4383345,
+    "seen": 1796937885.233126,
+    "ast_hash": "8ac7eee24f93331afa2b6acc203d4b54",
+    "semantic_hash": "8ac7eee24f93331afa2b6acc203d4b54"
+  },
+  "docs/reviews/RV-0.7-1.md": {
+    "mtime": 1793652412.6288526,
+    "seen": 1796937885.2331462,
+    "ast_hash": "93d9f7b1fc88027c879d28a2d674f67b",
+    "semantic_hash": "93d9f7b1fc88027c879d28a2d674f67b"
+  },
+  "docs/reviews/RV-1.0-1.md": {
+    "mtime": 1793653845.8643699,
+    "seen": 1796937885.2331488,
+    "ast_hash": "6c17e22eeff17635a67aec8b36d73d4e",
+    "semantic_hash": "6c17e22eeff17635a67aec8b36d73d4e"
+  },
+  "docs/reviews/RV-1.1-1a.md": {
+    "mtime": 1793718206.618724,
+    "seen": 1796937885.2331514,
+    "ast_hash": "ba429a933dce155a479ca95b1f251c5f",
+    "semantic_hash": "ba429a933dce155a479ca95b1f251c5f"
+  },
+  "docs/reviews/RV-1.1-1b.md": {
+    "mtime": 1793718206.61973,
+    "seen": 1796937885.2331543,
+    "ast_hash": "2d735cc4045b897b2ee5c71dc31dbbaf",
+    "semantic_hash": "2d735cc4045b897b2ee5c71dc31dbbaf"
+  },
+  "docs/reviews/RV-1.1-2.md": {
+    "mtime": 1793719539.3836372,
+    "seen": 1796937885.2331572,
+    "ast_hash": "4c7472d189d50dbb8914f37d1a5c09fa",
+    "semantic_hash": "4c7472d189d50dbb8914f37d1a5c09fa"
+  },
+  "docs/reviews/RV-1.2-b-1.md": {
+    "mtime": 1793755807.6900003,
+    "seen": 1796937885.2331598,
+    "ast_hash": "7deb9f27166e3a68c96908508b6cc445",
+    "semantic_hash": "7deb9f27166e3a68c96908508b6cc445"
+  },
+  "docs/reviews/RV-1.2-b-2.md": {
+    "mtime": 1796365831.3275273,
+    "seen": 1796937885.2331624,
+    "ast_hash": "d77db6fcbb558a6821102010058cae66",
+    "semantic_hash": "d77db6fcbb558a6821102010058cae66"
+  },
+  "docs/reviews/RV-1.2-b-3.md": {
+    "mtime": 1796381716.7782674,
+    "seen": 1796937885.233165,
+    "ast_hash": "ac1f41bb5a972709919e9e2d0f1143b5",
+    "semantic_hash": "ac1f41bb5a972709919e9e2d0f1143b5"
+  },
+  "docs/reviews/RV-1.2-b-4.md": {
+    "mtime": 1796852529.1079128,
+    "seen": 1796937885.233168,
+    "ast_hash": "08782451497eb94f1fedf4160cd9015b",
+    "semantic_hash": "08782451497eb94f1fedf4160cd9015b"
+  },
+  "docs/reviews/RV-1.2-b-5.md": {
+    "mtime": 1796867580.463864,
+    "seen": 1796937885.2331703,
+    "ast_hash": "c19abd8b3ab451c6de193a7e1cb0eb9b",
+    "semantic_hash": "c19abd8b3ab451c6de193a7e1cb0eb9b"
+  },
+  "docs/reviews/RV-1.2-c-1.md": {
+    "mtime": 1796317009.8751278,
+    "seen": 1796937885.233173,
+    "ast_hash": "f69dcfc95f59f2ddec558a5b9a46e90a",
+    "semantic_hash": "f69dcfc95f59f2ddec558a5b9a46e90a"
+  },
+  "docs/reviews/RV-1.2-c-2.md": {
+    "mtime": 1796345954.9526012,
+    "seen": 1796937885.2331758,
+    "ast_hash": "ff12b827c1643ed4ee71f7e1ddd9324c",
+    "semantic_hash": "ff12b827c1643ed4ee71f7e1ddd9324c"
+  },
+  "docs/reviews/RV-1.2-c-3.md": {
+    "mtime": 1796852529.1090226,
+    "seen": 1796937885.2331786,
+    "ast_hash": "41be9d8e68d6e2d4a21e554246f5dd80",
+    "semantic_hash": "41be9d8e68d6e2d4a21e554246f5dd80"
+  },
+  "docs/reviews/RV-1.2-c-4.md": {
+    "mtime": 1796867580.465873,
+    "seen": 1796937885.2331812,
+    "ast_hash": "6f8612a4d14d938d6591e847d8b67dd4",
+    "semantic_hash": "6f8612a4d14d938d6591e847d8b67dd4"
+  },
+  "docs/reviews/RV-1.2-d-1.md": {
+    "mtime": 1796313017.178529,
+    "seen": 1796937885.2331839,
+    "ast_hash": "59652c48d9ab1cd41360047951c0365c",
+    "semantic_hash": "59652c48d9ab1cd41360047951c0365c"
+  },
+  "docs/reviews/RV-1.2-d-2.md": {
+    "mtime": 1796330473.9918928,
+    "seen": 1796937885.2331862,
+    "ast_hash": "3a49ab80da7de45ac6647d832e4fdf5c",
+    "semantic_hash": "3a49ab80da7de45ac6647d832e4fdf5c"
+  },
+  "docs/reviews/RV-1.2-d-3.md": {
+    "mtime": 1796852529.1109967,
+    "seen": 1796937885.233189,
+    "ast_hash": "e024dd06d23d5fc3b45db0d9ae9c6e49",
+    "semantic_hash": "e024dd06d23d5fc3b45db0d9ae9c6e49"
+  },
+  "docs/reviews/RV-1.2-d-4.md": {
+    "mtime": 1796867580.467786,
+    "seen": 1796937885.233192,
+    "ast_hash": "e1d6c3aff45f55be449aa2aa112f5fbd",
+    "semantic_hash": "e1d6c3aff45f55be449aa2aa112f5fbd"
+  },
+  "docs/reviews/RV-1.2-e-1.md": {
+    "mtime": 1796345954.9546013,
+    "seen": 1796937885.2331946,
+    "ast_hash": "accb974b0e3c46fb6a990b134a9fc2cc",
+    "semantic_hash": "accb974b0e3c46fb6a990b134a9fc2cc"
+  },
+  "docs/reviews/RV-1.2-e-2.md": {
+    "mtime": 1796351663.6675253,
+    "seen": 1796937885.233197,
+    "ast_hash": "6e2b150ecd1d0b68ef9cf8bdd642ed16",
+    "semantic_hash": "6e2b150ecd1d0b68ef9cf8bdd642ed16"
+  },
+  "docs/reviews/RV-1.2-e-3.md": {
+    "mtime": 1796852529.1120193,
+    "seen": 1796937885.2331996,
+    "ast_hash": "b6d4528c00c18cea3b523ee1fe536b91",
+    "semantic_hash": "b6d4528c00c18cea3b523ee1fe536b91"
+  },
+  "docs/reviews/RV-1.2-e-4.md": {
+    "mtime": 1796867580.4687889,
+    "seen": 1796937885.2332022,
+    "ast_hash": "f3a5c6f7739dcf280a35941316fe0e88",
+    "semantic_hash": "f3a5c6f7739dcf280a35941316fe0e88"
+  },
+  "docs/reviews/RV-1.2-f-1.md": {
+    "mtime": 1796384870.335535,
+    "seen": 1796937885.233205,
+    "ast_hash": "8b57b4ed36f09c7f4425437a0d9cf683",
+    "semantic_hash": "8b57b4ed36f09c7f4425437a0d9cf683"
+  },
+  "docs/reviews/RV-1.2-f-2.md": {
+    "mtime": 1796388168.4089918,
+    "seen": 1796937885.2332075,
+    "ast_hash": "ab88db128e7d6f6a61fe3798b8e92094",
+    "semantic_hash": "ab88db128e7d6f6a61fe3798b8e92094"
+  },
+  "docs/reviews/RV-1.2-f-3.md": {
+    "mtime": 1796852529.112994,
+    "seen": 1796937885.23321,
+    "ast_hash": "046aee8f182bb9ba293246f765afb6df",
+    "semantic_hash": "046aee8f182bb9ba293246f765afb6df"
+  },
+  "docs/reviews/RV-1.2-f-4.md": {
+    "mtime": 1796867580.4708478,
+    "seen": 1796937885.233213,
+    "ast_hash": "bccda7565f3c291010a9fd2684ca45e3",
+    "semantic_hash": "bccda7565f3c291010a9fd2684ca45e3"
+  },
+  "docs/reviews/RV-1.2-fr-1.md": {
+    "mtime": 1796373421.9254477,
+    "seen": 1796937885.2332158,
+    "ast_hash": "e531a47168059c7e2a737ae9d665f5f7",
+    "semantic_hash": "e531a47168059c7e2a737ae9d665f5f7"
+  },
+  "docs/reviews/RV-1.2-fr-2.md": {
+    "mtime": 1796852529.1220324,
+    "seen": 1796937885.2332187,
+    "ast_hash": "ed4d0b6902972008a64dbafcc579f19b",
+    "semantic_hash": "ed4d0b6902972008a64dbafcc579f19b"
+  },
+  "docs/reviews/RV-1.2-g-1.md": {
+    "mtime": 1796345954.9556015,
+    "seen": 1796937885.233221,
+    "ast_hash": "6eee024b5a5adc57414ba0cf86ea2d6c",
+    "semantic_hash": "6eee024b5a5adc57414ba0cf86ea2d6c"
+  },
+  "docs/reviews/RV-1.2-g-2.md": {
+    "mtime": 1796349395.165306,
+    "seen": 1796937885.233224,
+    "ast_hash": "1e4c6a011606b8b9a66013bd039d04ad",
+    "semantic_hash": "1e4c6a011606b8b9a66013bd039d04ad"
+  },
+  "docs/reviews/RV-1.2-g-3.md": {
+    "mtime": 1796852529.1149945,
+    "seen": 1796937885.2332292,
+    "ast_hash": "37936f7fa76839b02ea91998001ab0cf",
+    "semantic_hash": "37936f7fa76839b02ea91998001ab0cf"
+  },
+  "docs/reviews/RV-1.2-g-4.md": {
+    "mtime": 1796867580.4717886,
+    "seen": 1796937885.2332318,
+    "ast_hash": "0cb37efe5047758cc906311d1b6e1cde",
+    "semantic_hash": "0cb37efe5047758cc906311d1b6e1cde"
+  },
+  "docs/reviews/RV-1.2-h-1.md": {
+    "mtime": 1796321483.717335,
+    "seen": 1796937885.2332346,
+    "ast_hash": "9dcdb7d3d618e9fbf5f92976bd35af9d",
+    "semantic_hash": "9dcdb7d3d618e9fbf5f92976bd35af9d"
+  },
+  "docs/reviews/RV-1.2-h-2.md": {
+    "mtime": 1796330473.98989,
+    "seen": 1796937885.2332375,
+    "ast_hash": "a3546bc24a0e6736340743683eb98678",
+    "semantic_hash": "a3546bc24a0e6736340743683eb98678"
+  },
+  "docs/reviews/RV-1.2-h-3.md": {
+    "mtime": 1796852529.1159956,
+    "seen": 1796937885.2332404,
+    "ast_hash": "7e47b8550d1218245c641bff57ce3dae",
+    "semantic_hash": "7e47b8550d1218245c641bff57ce3dae"
+  },
+  "docs/reviews/RV-1.2-h-4.md": {
+    "mtime": 1796867580.4738343,
+    "seen": 1796937885.233243,
+    "ast_hash": "bb6f47c59755d8f85c96f170f17d23ab",
+    "semantic_hash": "bb6f47c59755d8f85c96f170f17d23ab"
+  },
+  "docs/reviews/RV-1.2-i-1.md": {
+    "mtime": 1796315074.064519,
+    "seen": 1796937885.2332456,
+    "ast_hash": "37d8ad38d0e35227f3197f90a90b7270",
+    "semantic_hash": "37d8ad38d0e35227f3197f90a90b7270"
+  },
+  "docs/reviews/RV-1.2-i-2.md": {
+    "mtime": 1796321505.6882975,
+    "seen": 1796937885.233248,
+    "ast_hash": "403f50b00caf9c81353fd17432b34cdd",
+    "semantic_hash": "403f50b00caf9c81353fd17432b34cdd"
+  },
+  "docs/reviews/RV-1.2-i-3.md": {
+    "mtime": 1796852529.1170185,
+    "seen": 1796937885.2332509,
+    "ast_hash": "3e8df8f520b96786ea4de92542f04b4e",
+    "semantic_hash": "3e8df8f520b96786ea4de92542f04b4e"
+  },
+  "docs/reviews/RV-1.2-i-4.md": {
+    "mtime": 1796867580.4757864,
+    "seen": 1796937885.2332535,
+    "ast_hash": "0036c6fdafade621018e85739264e470",
+    "semantic_hash": "0036c6fdafade621018e85739264e470"
+  },
+  "docs/reviews/RV-1.2-j-1.md": {
+    "mtime": 1796315074.065525,
+    "seen": 1796937885.2332559,
+    "ast_hash": "b27e7a1bee59db79025206227bdb61a4",
+    "semantic_hash": "b27e7a1bee59db79025206227bdb61a4"
+  },
+  "docs/reviews/RV-1.2-j-2.md": {
+    "mtime": 1796321483.7123349,
+    "seen": 1796937885.2332585,
+    "ast_hash": "cad7f9d61593d84ecb0cf1e3e0521b02",
+    "semantic_hash": "cad7f9d61593d84ecb0cf1e3e0521b02"
+  },
+  "docs/reviews/RV-1.2-j-3.md": {
+    "mtime": 1796852529.1179984,
+    "seen": 1796937885.2332613,
+    "ast_hash": "bc2796ed90dd7886d2f3b1ac1108efe0",
+    "semantic_hash": "bc2796ed90dd7886d2f3b1ac1108efe0"
+  },
+  "docs/reviews/RV-1.2-j-4.md": {
+    "mtime": 1796867580.477889,
+    "seen": 1796937885.233264,
+    "ast_hash": "92b4d9b2ec10c9649d1c41b508bbd66c",
+    "semantic_hash": "92b4d9b2ec10c9649d1c41b508bbd66c"
+  },
+  "docs/reviews/RV-1.2-k-1.md": {
+    "mtime": 1796316077.0944746,
+    "seen": 1796937885.2332666,
+    "ast_hash": "6b7a5785b8957b7d4f7f8cdea9f6144b",
+    "semantic_hash": "6b7a5785b8957b7d4f7f8cdea9f6144b"
+  },
+  "docs/reviews/RV-1.2-k-2.md": {
+    "mtime": 1796321483.714333,
+    "seen": 1796937885.2332692,
+    "ast_hash": "9ad8b65ca7d669cb51cd3832b8e3455f",
+    "semantic_hash": "9ad8b65ca7d669cb51cd3832b8e3455f"
+  },
+  "docs/reviews/RV-1.2-k-3.md": {
+    "mtime": 1796852529.119995,
+    "seen": 1796937885.233272,
+    "ast_hash": "ac9fe9a2706030d93b9cec67055b70b5",
+    "semantic_hash": "ac9fe9a2706030d93b9cec67055b70b5"
+  },
+  "docs/reviews/RV-1.2-k-4.md": {
+    "mtime": 1796867580.479845,
+    "seen": 1796937885.2332747,
+    "ast_hash": "4dd741fe7abbe33f59eb37126d03db52",
+    "semantic_hash": "4dd741fe7abbe33f59eb37126d03db52"
+  },
+  "docs/reviews/RV-1.2-k2-1.md": {
+    "mtime": 1796363896.5261323,
+    "seen": 1796937885.233277,
+    "ast_hash": "43a8b96a4ae4f7a08fe9dbe215f73f39",
+    "semantic_hash": "43a8b96a4ae4f7a08fe9dbe215f73f39"
+  },
+  "docs/reviews/RV-1.2-k2-2.md": {
+    "mtime": 1796391880.1620283,
+    "seen": 1796937885.23328,
+    "ast_hash": "8bf09a00b16a871bbd1d649bfe6c08a7",
+    "semantic_hash": "8bf09a00b16a871bbd1d649bfe6c08a7"
+  },
+  "docs/reviews/RV-1.2-k2-3.md": {
+    "mtime": 1796852529.1210222,
+    "seen": 1796937885.2332828,
+    "ast_hash": "4d8dcd3b4b83cb3b9fe5c67be2ed66b0",
+    "semantic_hash": "4d8dcd3b4b83cb3b9fe5c67be2ed66b0"
+  },
+  "docs/reviews/RV-1.2-k2-4.md": {
+    "mtime": 1796867175.0242765,
+    "seen": 1796937885.2332852,
+    "ast_hash": "358e3c41433424a69cc86d809f4a8a34",
+    "semantic_hash": "358e3c41433424a69cc86d809f4a8a34"
+  },
+  "docs/reviews/RV-1.6-1.md": {
+    "mtime": 1793732170.806538,
+    "seen": 1796937885.233288,
+    "ast_hash": "cc5f014579abd1fe625f54881b79705c",
+    "semantic_hash": "cc5f014579abd1fe625f54881b79705c"
+  },
+  "docs/reviews/RV-1.6-2.md": {
+    "mtime": 1793732481.1305254,
+    "seen": 1796937885.2332904,
+    "ast_hash": "badda2edb23b5257df35b76faee16599",
+    "semantic_hash": "badda2edb23b5257df35b76faee16599"
+  },
+  "docs/reviews/RV-1.7-1.md": {
+    "mtime": 1793729800.4780738,
+    "seen": 1796937885.2332933,
+    "ast_hash": "8dcabd618795ab4987566873bc455450",
+    "semantic_hash": "8dcabd618795ab4987566873bc455450"
+  },
+  "docs/reviews/RV-1.7-2.md": {
+    "mtime": 1793729892.9283383,
+    "seen": 1796937885.233296,
+    "ast_hash": "9abf6069e713ec69c081208bcb42105e",
+    "semantic_hash": "9abf6069e713ec69c081208bcb42105e"
+  },
+  "docs/testing/cases/audit-regress.md": {
+    "mtime": 1793718886.6794252,
+    "seen": 1796937885.233323,
+    "ast_hash": "a38da2ddd047219e1c38650022cb4a90",
+    "semantic_hash": "a38da2ddd047219e1c38650022cb4a90"
   }
 }
