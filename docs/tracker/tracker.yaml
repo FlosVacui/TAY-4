@@ -130,7 +130,7 @@ items:
     owner: "Opus high"
     review: "Opus high (другой агент)"
     plan: {start: 2026-11-13, end: 2026-11-20}
-    fact: {6: "В работе"}
+    fact: {6: "Выполнено"}
   - id: "1.4"
     title: "Оракул Delphi: ветка oracle, выдача hex80, golden, 300+ вариантов, Control.tab, галерея"
     owner: "Sonnet medium + Haiku low"
@@ -644,6 +644,13 @@ history:
     rounds: 4
     tokens: 10987803
     link: "docs/history/JOURNAL.md"
+  - date: 2026-12-11
+    item: "1.3"
+    what: "Политика допусков принята после двух раундов ревью"
+    who: "субагенты Opus 5.5 / high"
+    rounds: 2
+    tokens: 1367015
+    link: "docs/testing/tolerances.md"
 
 reviews:
   - id: "R-0.2-1"
