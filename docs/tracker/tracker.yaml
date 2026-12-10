@@ -130,6 +130,7 @@ items:
     owner: "Opus high"
     review: "Opus high (другой агент)"
     plan: {start: 2026-11-13, end: 2026-11-20}
+    fact: {6: "В работе"}
   - id: "1.4"
     title: "Оракул Delphi: ветка oracle, выдача hex80, golden, 300+ вариантов, Control.tab, галерея"
     owner: "Sonnet medium + Haiku low"
@@ -140,6 +141,7 @@ items:
     owner: "Sonnet high (отдельный автор)"
     review: "Opus high + ВН-02"
     plan: {start: 2026-11-12, end: 2026-11-27}
+    fact: {6: "В работе"}
   - id: "1.6"
     title: "Сценарии UC по методичкам и аналитическим частям скиллов tau-lab-*/tau-dz-*"
     owner: "Sonnet medium"
@@ -166,6 +168,7 @@ items:
     owner: "Opus high"
     review: "Sonnet high (проверка фактов по сети)"
     plan: {start: 2026-11-10, end: 2026-11-16}
+    fact: {6: "В работе"}
   - id: "2.2"
     title: "Мини-CI для набросков (Windows, Linux, macOS ночью)"
     owner: "Sonnet medium"
