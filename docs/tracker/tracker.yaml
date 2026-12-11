@@ -206,11 +206,13 @@ items:
     owner: "Sonnet medium"
     review: "Оркестратор"
     plan: {start: 2026-11-17, end: 2026-11-20}
+    fact: {6: "В работе"}
   - id: "3.2"
     title: "Информационная архитектура: карта окон, горячие клавиши, глоссарий"
     owner: "Sonnet high"
     review: "UX"
     plan: {start: 2026-11-19, end: 2026-11-27}
+    fact: {6: "В работе"}
   - id: "3.3"
     title: "Три концепции дизайна, макеты, запрос ВН-03; развилка Р-4"
     owner: "Sonnet high"
