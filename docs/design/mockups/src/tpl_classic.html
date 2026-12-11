@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТАУ-4 · Концепция «Инженерная классика» · макет 3.3</title>
+<style>
+/* Концепция А. «Инженерная классика»: плотная раскладка, максимум данных, окна-панели плиткой. */
+:root {
+  --bg: #E6E8EB; --panel: #F7F8F9; --field: #FFFFFF; --line: #858F9A; --line2: #C3C9D0;
+  --text: #15181C; --muted: #454D57; --accent: #0A4A94; --sel: #CFE0F5; --focus: #0A4A94;
+  --tabsel: #FFFFFF; --ok: #116034; --bad: #A3141B;
+  --plot-bg: #FFFFFF; --plot-grid: #E2E5E9; --plot-axis: #353B43; --plot-frame: #7D8692; --plot-text: #262B31;
+  --plot-unit: #5E6672; --plot-crit: #C0161D; --plot-cursor: #0F6B4C; --plot-accent: #A1145A;
+  --c0: #0B4FA8; --c1: #B23A12; --c2: #1D7436; --c3: #6E3596; --c4: #7A6200;
+  --plot-font: 11; --plot-family: "Segoe UI", Tahoma, system-ui, sans-serif; --plot-lw: 1.4;
+  --fs: 12px; --row: 20px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { font: var(--fs)/1.3 "Segoe UI", Tahoma, system-ui, sans-serif; color: var(--text); background: var(--bg); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.app { display: grid; grid-template-rows: 22px 30px 1fr 22px; height: 100vh; }
+.menubar { display: flex; align-items: center; gap: 2px; padding: 0 4px; background: var(--panel); border-bottom: 1px solid var(--line2); }
+.menubar .m { padding: 2px 8px; border: 0; background: none; }
+.menubar .m::first-letter { text-decoration: underline; }
+.spacer { flex: 1; }
+.langsw { display: inline-flex; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+.langsw button { border: 0; background: var(--field); padding: 0 8px; height: 18px; font-size: 11px; }
+.langsw button[aria-pressed=true] { background: var(--accent); color: #fff; }
+.toolbar { display: flex; align-items: center; gap: 2px; padding: 0 4px; border-bottom: 1px solid var(--line); background: var(--panel); white-space: nowrap; overflow: hidden; }
+.tb { height: 24px; padding: 0 7px; border: 1px solid transparent; background: none; border-radius: 2px; display: inline-flex; align-items: center; gap: 4px; }
+.tb:hover { border-color: var(--line); background: var(--field); }
+.tb .k { color: var(--muted); font-size: 11px; }
+.tb.primary { border-color: var(--accent); color: var(--accent); font-weight: 600; background: var(--field); }
+.sep { width: 1px; height: 18px; background: var(--line2); margin: 0 4px; }
+.main { display: grid; grid-template-columns: clamp(296px, 19vw, 380px) 1fr; min-height: 0; }
+.left { display: flex; flex-direction: column; gap: 3px; padding: 3px; border-right: 1px solid var(--line); min-height: 0; overflow: hidden; }
+.grp { background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.grp > h2 { margin: 0; height: 20px; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; padding: 0 6px; background: linear-gradient(#EEF1F4, #E1E5EA); border-bottom: 1px solid var(--line2); }
+.grp > h2 .r { margin-left: auto; font-weight: 400; }
+.grp > h2 button { height: 16px; padding: 0 6px; font-size: 11px; border: 1px solid var(--line); background: var(--field); border-radius: 2px; }
+#g-log { flex: 1; } .log { padding: 3px 6px; font: 11px Consolas, monospace; color: var(--muted); overflow: hidden; } .log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 16px; }
+.vt { table-layout: fixed; } .vt th { font-weight: 600; } .pg.vt th, .pg.vt td { width: auto; } .vt td, .vt th { padding: 0 3px; } .vt input:disabled { background: #EEF0F2; } .vt input { padding: 0 2px; font-size: 11.5px; }
+.schemebox { padding: 2px 4px 0; }
+.scheme { width: 100%; height: auto; display: block; }
+.scheme .ln { stroke: var(--text); stroke-width: 1.2; fill: none; }
+.scheme .ar { marker-end: url(#ah); }
+.scheme .ah { fill: var(--text); }
+.scheme .sum { fill: var(--field); stroke: var(--text); stroke-width: 1.2; }
+.scheme .pt { fill: var(--text); }
+.scheme .blk rect { fill: var(--field); stroke: var(--text); stroke-width: 1.2; }
+.scheme .blk.sel rect { fill: var(--sel); stroke: var(--accent); stroke-width: 2.2; }
+.scheme .bl { font: 700 17px "Segoe UI", sans-serif; text-anchor: middle; fill: var(--text); }
+.scheme .bs { font: 10px "Segoe UI", sans-serif; text-anchor: middle; fill: var(--muted); }
+.scheme .lab { font: italic 12px "Segoe UI", sans-serif; fill: var(--text); }
+.scheme .sg { font: 700 13px "Segoe UI", sans-serif; fill: var(--text); }
+.schemefoot { display: flex; gap: 10px; padding: 1px 6px 3px; color: var(--muted); font-size: 11px; }
+table { border-collapse: collapse; }
+.pg { width: 100%; }
+.pg td, .pg th { height: var(--row); border-bottom: 1px solid var(--line2); padding: 0 5px; text-align: left; font-weight: 400; white-space: nowrap; }
+.pg th { color: var(--muted); width: 1%; }
+.pg td.u { color: var(--muted); width: 1%; }
+.pg input { width: 100%; height: 18px; border: 1px solid var(--line); padding: 0 4px; background: var(--field); font-variant-numeric: tabular-nums; }
+.pg .ty { display: flex; justify-content: space-between; border: 1px solid var(--line); background: var(--field); padding: 0 4px; height: 18px; align-items: center; }
+.formula { padding: 3px 6px; border-bottom: 1px solid var(--line2); font: italic 12px "Cambria Math", "Times New Roman", serif; }
+.hint { color: var(--muted); font-size: 11px; }
+.work { display: grid; grid-template-rows: 24px 28px 1fr auto; min-width: 0; min-height: 0; }
+.tabs { display: flex; align-items: flex-end; gap: 0; padding: 0 4px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.tab { height: 22px; padding: 0 12px; border: 1px solid var(--line); border-bottom: 0; margin-right: -1px; background: #DCE0E5; border-radius: 3px 3px 0 0; }
+.tab[aria-selected=true] { background: var(--tabsel); height: 24px; font-weight: 600; position: relative; top: 1px; }
+.tab .k { color: var(--muted); font-size: 10px; margin-left: 4px; font-weight: 400; }
+.setbar { display: flex; align-items: center; gap: 6px; padding: 0 6px; background: var(--tabsel); border-bottom: 1px solid var(--line2); white-space: nowrap; overflow: hidden; }
+.setbar > * { flex-shrink: 0; }
+.setbar label { display: inline-flex; align-items: center; gap: 3px; }
+.setbar input[type=text] { height: 20px; border: 1px solid var(--line); padding: 0 3px; background: var(--field); font-variant-numeric: tabular-nums; }
+.setbar .grpb { display: inline-flex; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+.setbar .grpb button { padding: 0 6px; height: 20px; display: inline-flex; align-items: center; background: var(--field); border: 0; border-right: 1px solid var(--line); border-radius: 0; }
+.setbar .grpb button:last-child { border-right: 0; }
+.setbar .grpb button[aria-pressed=true] { background: var(--accent); color: #fff; font-weight: 600; }
+.setbar .more { margin-left: auto; }
+.body { display: grid; gap: 3px; padding: 3px; min-height: 0; min-width: 0; }
+.body.two { grid-template-columns: 1fr 1fr; }
+.pane { display: grid; grid-template-rows: 20px 1fr 20px; border: 1px solid var(--line); background: var(--plot-bg); min-height: 0; min-width: 0; }
+.pane .pt { display: flex; align-items: center; gap: 6px; padding: 0 4px 0 6px; background: linear-gradient(#EEF1F4, #E1E5EA); border-bottom: 1px solid var(--line2); font-weight: 600; white-space: nowrap; overflow: hidden; }
+.pane .pt .sub { font-weight: 400; color: var(--muted); }
+.pane .pt .wb { margin-left: auto; display: inline-flex; gap: 2px; }
+.pane .pt .wb button { width: 18px; height: 16px; padding: 0; border: 1px solid var(--line2); background: var(--field); font-size: 10px; line-height: 1; }
+.plot { position: relative; min-height: 0; min-width: 0; overflow: hidden; }
+.plot svg { position: absolute; inset: 0; }
+.cbar { display: flex; align-items: center; padding: 0 6px; border-top: 1px solid var(--line2); font: 11.5px Consolas, "Cascadia Mono", monospace; white-space: pre; overflow: hidden; background: #FBFBFC; }
+.dock { border-top: 1px solid var(--line); background: var(--panel); display: grid; grid-template-columns: 1fr auto; min-width: 0; }
+.dock.closed .dt, .dock.closed .side { display: none; }
+.dock h3 { grid-column: 1 / -1; margin: 0; height: 20px; display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 12px; background: linear-gradient(#EEF1F4, #E1E5EA); border-bottom: 1px solid var(--line2); }
+.dock h3 .r { margin-left: auto; font-weight: 400; display: inline-flex; gap: 4px; }
+.dock h3 button { height: 16px; padding: 0 6px; font-size: 11px; border: 1px solid var(--line); background: var(--field); border-radius: 2px; }
+.dt { width: 100%; font-variant-numeric: tabular-nums; }
+.dt th, .dt td { height: 18px; padding: 0 8px; border-bottom: 1px solid var(--line2); border-right: 1px solid var(--line2); text-align: right; white-space: nowrap; }
+.dt th { font-weight: 600; background: #EEF0F3; color: var(--text); }
+.dt td.l, .dt th.l { text-align: left; }
+.dt tr.cur td { background: var(--sel); font-weight: 600; }
+.dt .ok { color: var(--ok); } .dt .bad { color: var(--bad); }
+.side { border-left: 1px solid var(--line); padding: 2px 8px; min-width: 200px; font-variant-numeric: tabular-nums; }
+.side .h { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.side .kv { display: flex; justify-content: space-between; gap: 10px; height: 17px; align-items: center; }
+.status { display: flex; align-items: center; border-top: 1px solid var(--line); background: var(--panel); white-space: nowrap; overflow: hidden; }
+.status > span { padding: 0 8px; border-right: 1px solid var(--line2); height: 100%; display: inline-flex; align-items: center; gap: 4px; }
+.status .ok { color: var(--ok); font-weight: 600; }
+.status .chk { display: inline-block; width: 11px; height: 11px; border: 1px solid var(--line); background: var(--field); }
+.wire { display: grid; grid-template-rows: 1fr auto; border: 1px dashed var(--line); background: var(--plot-bg); margin: 0; min-height: 0; }
+.wire .cap { padding: 4px 8px; color: var(--muted); border-top: 1px dashed var(--line2); }
+.sk { width: 100%; height: 100%; }
+.sk .ska { stroke: var(--plot-axis); stroke-width: 1.2; fill: none; }
+.sk .skc { stroke: var(--c0); stroke-width: 2; fill: none; }
+.sk .skb { stroke: var(--plot-unit); stroke-dasharray: 4 3; fill: none; }
+.sk .skx { stroke: var(--c1); stroke-width: 2; }
+.sk .skf { fill: var(--sel); stroke: var(--line2); } .sk .ske { fill: none; stroke: var(--line2); } .sk .skl { fill: var(--line2); }
+.sys { padding: 8px 12px; font: 13px "Cambria Math", "Times New Roman", serif; overflow: auto; }
+.sys table td { padding: 3px 12px 3px 0; vertical-align: top; }
+.sys td:first-child { font-style: italic; white-space: nowrap; }
+.sw { vertical-align: middle; }
+</style>
+</head>
+<body>
+<div id="app" class="app"></div>
+<script>
+/*CORE*/
+// ---------- концепция А ----------
+Object.assign(T.ru, { 'c.letter': 'Буква', 'c.cur': 'Текущее', 'c.for': 'диапазон вкладки', 'c.fam': 'семейство по A',
+  'c.rangenote': 'A, B: от, до, шаг — в «Значениях»', 'c.journal': 'Журнал', 'c.held4': 'закреплено 4', 'c.ftab': 'Таблица',
+  'c.j1': '10:42:05  Кривая A = 0,702 закреплена (Ctrl+Shift+P)', 'c.j2': '10:42:11  A = 0 — пересчёт по F9: Найквист, ЛАЧХ',
+  'c.j3': '10:42:30  Рисунок записан: page07.png, page07.svg', 'c.j4': '10:43:02  Показатели скопированы в буфер (5 строк)' });
+Object.assign(T.en, { 'c.letter': 'Letter', 'c.cur': 'Current', 'c.for': 'range of tab', 'c.fam': 'sweep of A',
+  'c.rangenote': 'A, B: from, to, step — in “Values”', 'c.journal': 'Log', 'c.held4': '4 held', 'c.ftab': 'Table',
+  'c.j1': '10:42:05  Curve A = 0.702 held (Ctrl+Shift+P)', 'c.j2': '10:42:11  A = 0 — recalculated on F9: Nyquist, Bode',
+  'c.j3': '10:42:30  Picture saved: page07.png, page07.svg', 'c.j4': '10:43:02  Performance copied to clipboard (5 rows)' });
+const RANGE = { freq: [0, 0.702, 0.1755], roots: [1, 12, 1], minimum: [0, 0.35, 0.05] };
+const STATE = { tab: P.get('tab') || 'freq', dock: P.get('dock') !== '0' };
+function tabBtn(id, i) {
+  return `<button class="tab" role="tab" data-tab="${id}" aria-selected="${STATE.tab === id}" tabindex="${STATE.tab === id ? 0 : -1}" id="tab-${id}" aria-controls="tabpanel">${t('tab.' + id)}<span class="k">Ctrl+${i + 1}</span></button>`;
+}
+function setbarHTML(id) {
+  if (id === 'freq') {
+    return `<span class="grpb" role="group" aria-label="${t('set.view')}"><button aria-pressed="true">✓ ${t('view.nyquist')}</button><button aria-pressed="true">✓ ${t('view.bode')}</button><button aria-pressed="false">${t('view.mag')}</button><button aria-pressed="false" title="${t('view.ftable')}">${t('c.ftab')}</button></span>
+    <span class="sep"></span><label>${t('set.open')}:</label><span class="grpb" role="group" aria-label="${t('set.open')}"><button aria-pressed="true">✓ h</button><button aria-pressed="false">x</button></span>
+    <span class="sep"></span><label>${t('set.marks')}: ${t('set.from')} <input type="text" size="6" value="${fmt(MARKS[0])}"></label><label>${t('set.to')} <input type="text" size="6" value="${fmt(UC.wc)}"></label><label>${t('set.step')} <input type="text" size="6" value="${fmt(MARKS[0])}"></label>
+    <span class="sep"></span><label><input type="checkbox" checked> ${t('set.pm')}</label><label><input type="checkbox"> ${t('set.popov')}</label>
+    <button class="tb more" title="${t('cmd.more')}">⋯</button>`;
+  }
+  let items = tabSettings(id);
+  if (id === 'roots') items = [items[0], items[1], ['c.rangenote', '', 0, 'note'], items[5]];
+  if (id === 'routh') items = [items[0], ['c.rangenote', '', 0, 'note']];
+  if (id === 'minimum') items = [['c.rangenote', '', 0, 'note'], ...items.slice(3)];
+  return items.map(([k, v, w, kind]) => {
+    const lab = k.includes('.') ? t(k) : k;
+    if (kind && kind.startsWith('seg')) { const opts = kind.split(':')[1].split('|'); return `<label>${lab}:</label><span class="grpb">${opts.map((o, i) => `<button aria-pressed="${i === 0}">${i === 0 ? '✓ ' : ''}${o.includes('.') ? t(o) : o}</button>`).join('')}</span>`; }
+    if (kind === 'note') return `<span class="hint">${lab}</span>`;
+    if (kind === 'button') return `<button class="tb primary">${lab} <span class="k">${v}</span></button>`;
+    if (kind === 'select') return `<label>${lab}: <select><option>${v}</option></select></label>`;
+    return `<label>${lab} <input type="text" size="${w}" value="${v}"></label>`;
+  }).join('<span class="sep"></span>') + `<button class="tb more">⋯</button>`;
+}
+function bodyHTML(id) {
+  if (id === 'freq') {
+    const pane = (key, sub, plotId, curId) => `<div class="pane"><div class="pt">${t(key)} <span class="sub">${sub}</span><span class="wb"><button title="${t('cmd.detach')}" aria-label="${t('cmd.detach')}">⧉</button><button aria-label="max">□</button></span></div><div class="plot"><svg id="${plotId}" role="img" aria-label="${t(key)}"></svg></div><div class="cbar" id="${curId}"></div></div>`;
+    return `<div class="body two">${pane('view.nyquist', `· ${t('set.open')} h · A = ${fmt(0, 1)}; ${t('c.held4')}`, 'nyq', 'curN')}${pane('view.bode', `· ${t('set.open')} h`, 'bode', 'curB')}</div>`;
+  }
+  if (id === 'system') return `<div class="body"><div class="wire"><div class="sys"><table>${sysFormulas().map(([a, b]) => `<tr><td>${a} =</td><td>${b}</td></tr>`).join('')}</table></div><div class="cap">${capFor(id)}</div></div></div>`;
+  return `<div class="body"><div class="wire">${sketch(id)}<div class="cap">${capFor(id)}</div></div></div>`;
+}
+function dockHTML(id) {
+  const head = `<h3>${t('area.ind')} <span class="hint">— ${id === 'freq' ? t('ind.freqsec') : t('tab.' + id)}</span><span class="r"><button>${t('cmd.copy')}</button><button>${t('cmd.keep')}</button><button aria-label="collapse">▾</button></span></h3>`;
+  if (id !== 'freq') {
+    return `<div class="dock${STATE.dock ? '' : ' closed'}">${head}<table class="dt"><tbody>${tabIndicators(id).map(([a, b]) => `<tr><td class="l">${a}</td><td class="l">${b}</td></tr>`).join('')}</tbody></table><div class="side"></div></div>`;
+  }
+  const ru = LANG === 'ru';
+  const rows = FAM.map((f, i) => `<tr class="${f.cur ? 'cur' : ''}"><td class="l">${swatch(i)} A = ${fmtA(f.A)}</td><td class="l">${f.cur ? t('lg.cur') : t('lg.held')}</td><td>${fmt(UC.wc)}</td><td>${fmt(f.ph)}°</td><td>${fmt(f.g)}°</td><td>${fmt(f.w180)}</td><td>${fmt(f.Gm)}</td><td class="l ${f.g > 0 ? 'ok' : 'bad'}">${stabWord(f.g)}</td></tr>`).join('');
+  const wc = ru ? 'ωс' : 'ωc';
+  return `<div class="dock${STATE.dock ? '' : ' closed'}">${head}
+    <table class="dt"><thead><tr><th class="l">${t('ind.curve')}</th><th class="l"></th><th>${wc}, ${t('u.rads')}</th><th>φ(${wc})</th><th>γ</th><th>ω180, ${t('u.rads')}</th><th>Gm, ${t('u.db')}</th><th class="l"></th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="side"><div class="h">${t('ind.keep')}: ${t('ind.rootsec')} (A = ${fmt(0, 1)})</div>
+    <div class="kv"><span>η</span><b>${fmt(ROOTS.eta)}</b></div><div class="kv"><span>μ</span><b>${fmt(ROOTS.mu)}</b></div>
+    <div class="kv"><span>Φ(0)</span><b>${fmt(ROOTS.phi0)}</b></div></div></div>`;
+}
+function onCursor() { const a = document.getElementById('curN'), b = document.getElementById('curB'); if (a) a.textContent = cursorNyq(); if (b) b.textContent = cursorBode(); }
+function render() {
+  const app = document.getElementById('app');
+  const tabsIdx = TABS.map((id, i) => tabBtn(id, i)).join('');
+  app.innerHTML = `
+  <nav class="menubar" aria-label="menu">${['file', 'edit', 'scheme', 'research', 'analysis', 'calc', 'view', 'help'].map(k => `<button class="m">${t('menu.' + k)}</button>`).join('')}
+    <span class="spacer"></span><span class="hint">${t('lang')}:</span>&nbsp;<span class="langsw" role="group" aria-label="${t('lang')}"><button data-lang="ru">RU</button><button data-lang="en">EN</button></span></nav>
+  <div class="toolbar" role="toolbar">
+    <button class="tb">${t('cmd.new')}</button><button class="tb">${t('cmd.open')}</button><button class="tb">${t('cmd.save')}</button><span class="sep"></span>
+    <button class="tb" aria-label="${t('cmd.undo')}" title="${t('cmd.undo')} (Ctrl+Z)">↶</button><button class="tb" aria-label="${t('cmd.redo')}" title="${t('cmd.redo')} (Ctrl+Y)">↷</button><span class="sep"></span>
+    <button class="tb primary">⟳ ${t('cmd.recalc')} <span class="k">F9</span></button><button class="tb">■ ${t('cmd.stop')}</button><span class="sep"></span>
+    <button class="tb">${t('cmd.hold')} <span class="k">Ctrl+Shift+P</span></button><button class="tb">${t('cmd.picture')} <span class="k">F7</span></button><span class="sep"></span>
+    <span class="spacer"></span><span class="hint">${t('st.mode')}</span>
+  </div>
+  <div class="main">
+    <aside class="left">
+      <section class="grp" id="g-scheme" aria-label="${t('area.scheme')}"><h2>${t('area.scheme')} <span class="r"><button>⇄ ${t('cmd.swap')}</button></span></h2>
+        <div class="schemebox">${schemeSVG({ sel: 'W', focusable: true })}</div><div class="schemefoot"><span>${t('w.sys.order')}</span><span>NL —</span><span>NG —</span></div></section>
+      <section class="grp" id="g-props" aria-label="${t('area.props')}"><h2>${t('area.props')} <span class="r hint">${t('role.W')}</span></h2>
+        <table class="pg"><tr><th>${t('p.type')}</th><td colspan="2"><div class="ty"><span>${t('p.type5')}</span><span>▾</span></div></td></tr></table>
+        <div class="formula">W(p) = K·e<sup>−τp</sup> / ((T<sub>1</sub>p + 1)(T<sub>2</sub>p + 1))</div>
+        <table class="pg">
+          <tr><th>K</th><td><input value="${fmt(1, 1)}" aria-label="K"></td><td class="u hint">${t('p.K')}</td></tr>
+          <tr><th>τ</th><td><input value="A" aria-label="τ"></td><td class="u hint">${t('p.tau')}, ${t('u.s')}</td></tr>
+          <tr><th>T<sub>1</sub></th><td><input value="${fmt(0.73, 2)}" aria-label="T1"></td><td class="u hint">${t('p.T1')}, ${t('u.s')}</td></tr>
+          <tr><th>T<sub>2</sub></th><td><input value="${fmt(0.37, 2)}" aria-label="T2"></td><td class="u hint">${t('p.T2')}, ${t('u.s')}</td></tr>
+        </table></section>
+      <section class="grp" id="g-vals" aria-label="${t('area.values')}"><h2>${t('area.values')} <span class="r hint">${t('c.for')} ${q(t('tab.' + STATE.tab))}</span></h2>
+        <table class="pg vt"><colgroup><col style="width:38px"><col style="width:20%"><col><col><col><col style="width:28px"></colgroup><tr><th>${t('c.letter')}</th><th>${t('c.cur')}</th><th>${t('set.from')}</th><th>${t('set.to')}</th><th>${t('set.step')}</th><th></th></tr>
+        <tr><th>A</th><td><input value="${fmt(0, 1)}" aria-label="A"></td>${(RANGE[STATE.tab] || [null, null, null]).map(v => `<td><input value="${v === null ? '' : fmtA(v)}" ${v === null ? 'disabled' : ''}></td>`).join('')}<td class="u"><button class="tb" style="height:18px" aria-label="${t('v.slider')}" title="${t('v.slider')}">⇔</button></td></tr>
+        <tr><td colspan="6" class="hint">${t('v.where')}${STATE.tab === 'freq' ? ' · ' + t('set.from') + '/' + t('set.to') + '/' + t('set.step') + ' — ' + t('c.fam') : ''}</td></tr></table></section>
+      <section class="grp" id="g-log" aria-label="${t('c.journal')}"><h2>${t('c.journal')}</h2><div class="log">${['c.j1', 'c.j2', 'c.j3', 'c.j4'].map(k => `<div>${t(k)}</div>`).join('')}</div></section>
+    </aside>
+    <section class="work">
+      <div class="tabs" role="tablist" aria-label="${t('menu.research')}">${tabsIdx}</div>
+      <div class="setbar" role="toolbar" aria-label="settings">${setbarHTML(STATE.tab)}</div>
+      ${bodyHTML(STATE.tab)}
+      ${dockHTML(STATE.tab)}
+    </section>
+  </div>
+  <footer class="status" role="status">
+    <span>${t('st.file')}</span><span class="ok">${t('st.order')}</span><span>${t('st.open')}</span>
+    <span>${t('st.mode')}</span><span><i class="chk"></i> ${t('st.compat')}</span><span>${t('st.autooff')}</span><span>${t('st.done')}</span>
+  </footer>`;
+  applyI18n(app);
+  if (STATE.tab === 'freq') {
+    drawNyquist(document.getElementById('nyq'));
+    drawBode(document.getElementById('bode'));
+    onCursor();
+  }
+  const tl = app.querySelector('.tabs');
+  tl.addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) { STATE.tab = b.dataset.tab; render(); app.querySelector(`#tab-${STATE.tab}`).focus(); } });
+  onTablistKeys(tl, id => { STATE.tab = id; render(); app.querySelector(`#tab-${id}`).focus(); });
+}
+render();
+</script>
+</body>
+</html>

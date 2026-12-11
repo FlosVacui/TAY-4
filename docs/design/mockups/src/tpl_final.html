@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТАУ-4 · Итоговая концепция (Р-4) · макет 3.3</title>
+<style>
+/* Итоговая концепция по решению Р-4: раскладка и бюджет 3.2, схема всегда видна; Показатели таблицей «строка на кривую» (из А);
+   оформление, мишени ≥ 24 px, темы, автопересчёт и палитра (из Б); объяснения словами и необязательное «Задание» (из В). */
+:root {
+  --bg: #EEF0F3; --card: #FFFFFF; --card2: #F6F7F9; --line: #D5D9DF; --line2: #E6E9ED; --fline: #848C98;
+  --text: #1B1F24; --muted: #545B66; --accent: #1F5FD1; --accent-bg: #E5EDFB; --focus: #1F5FD1; --on-accent: #FFFFFF;
+  --ok: #17663A; --bad: #B0221E; --row: #EEF3FC;
+  --plot-bg: #FFFFFF; --plot-grid: #DDE1E6; --plot-axis: #3B424C; --plot-frame: #B9C0CA; --plot-text: #3B424C;
+  --plot-unit: #6A7380; --plot-crit: #C81E1E; --plot-cursor: #0F7A55; --plot-accent: #B0186A;
+  --c0: #1F5FD1; --c1: #C2410C; --c2: #15803D; --c3: #7E3AA8; --c4: #8A6A00;
+  --plot-font: 12; --plot-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; --plot-lw: 1.7;
+}
+:root[data-theme=dark] {
+  --bg: #111317; --card: #1B1E24; --card2: #22262D; --line: #343A44; --line2: #2A2F37; --fline: #6E7785;
+  --text: #E7EAEE; --muted: #A4ACB8; --accent: #7EA6F8; --accent-bg: #23314D; --focus: #9DBBFF; --on-accent: #0D1117;
+  --ok: #6CD49A; --bad: #FF8E86; --row: #222B3A;
+  --plot-bg: #16191E; --plot-grid: #2E343D; --plot-axis: #B9C0CA; --plot-frame: #4A525E; --plot-text: #B9C0CA;
+  --plot-unit: #8A93A0; --plot-crit: #FF6B6B; --plot-cursor: #4FD1A1; --plot-accent: #F472B6;
+  --c0: #7EA6F8; --c1: #FB9A6A; --c2: #5FD08A; --c3: #CDA2F5; --c4: #E3C452;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body { font: 13px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--bg); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 4px; }
+/* бюджет 3.2: меню 24, панель команд 36, строка состояния 24 */
+.app { display: grid; grid-template-rows: 24px 36px minmax(0, 1fr) 24px; height: 100vh; }
+.menubar { display: flex; align-items: stretch; padding: 0 4px; background: var(--card); border-bottom: 1px solid var(--line2); }
+.mi { border: 0; background: none; padding: 0 9px; height: 24px; border-radius: 4px; }
+.mi:hover { background: var(--card2); }
+.spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--fline); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: var(--card); padding: 0 10px; min-height: 24px; }
+.seg button + button { border-left: 1px solid var(--fline); }
+.seg button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.menubar .seg { margin: 0 2px; border-radius: 0; border-top: 0; border-bottom: 0; } .menubar .seg button { min-height: 24px; padding: 0 8px; font-size: 12px; }
+.ib { height: 30px; min-width: 30px; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; background: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ib:hover { background: var(--card2); border-color: var(--line); }
+.ib.pri { background: var(--accent); color: var(--on-accent); }
+.ib kbd, kbd { font: 11px "Segoe UI", sans-serif; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--muted); background: var(--card); }
+.ib.pri kbd { color: var(--on-accent); background: transparent; border-color: currentColor; }
+.ib svg { width: 16px; height: 16px; }
+.cmdbar { display: flex; align-items: center; gap: 2px; padding: 0 6px; background: var(--card); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.cmdbar > * { flex-shrink: 0; }
+.sep { width: 1px; height: 20px; background: var(--line); margin: 0 5px; }
+.pal { flex: 0 1 280px !important; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--fline); border-radius: 7px; background: var(--card2); color: var(--muted); margin-left: auto; min-width: 150px; }
+.pal .ph { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.main { display: grid; grid-template-columns: var(--lw) minmax(0, 1fr) var(--tw, 0px) var(--rw); min-height: 0; }
+.ind.strip { border-left: 1px solid var(--line); }
+.vstrip { border: 0; background: var(--card2); width: 100%; height: 100%; padding: 8px 0; color: var(--text); font-weight: 600; font-size: 12.5px; }
+.vstrip span { writing-mode: vertical-rl; white-space: nowrap; }
+.panel { background: var(--card); border-right: 1px solid var(--line); min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ph2 { display: flex; align-items: center; gap: 6px; height: 24px; flex-shrink: 0; padding: 0 4px 0 10px; font-weight: 600; font-size: 12.5px; background: var(--card2); border-bottom: 1px solid var(--line2); border-top: 1px solid var(--line2); white-space: nowrap; overflow: hidden; }
+.ph2 .sub { color: var(--muted); font-weight: 400; }
+.ph2 .r { margin-left: auto; display: inline-flex; gap: 2px; }
+.ph2 button { height: 24px; min-width: 24px; border: 0; background: none; padding: 0 6px; border-radius: 4px; font-size: 12px; }
+.ph2 button:hover { background: var(--line2); }
+/* схема */
+.schemebox { padding: 0; flex-shrink: 0; }
+.scheme { width: 100%; height: auto; display: block; }
+.scheme .ln { stroke: var(--text); stroke-width: 1.3; fill: none; } .scheme .ar { marker-end: url(#ah); } .scheme .ah { fill: var(--text); }
+.scheme .sum { fill: var(--card); stroke: var(--text); stroke-width: 1.3; } .scheme .pt { fill: var(--text); }
+.scheme .blk rect:not(.hit) { fill: var(--card2); stroke: var(--fline); stroke-width: 1.3; }
+.scheme .blk.sel rect:not(.hit) { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 2.6; }
+.scheme .bl { font: 700 16px "Segoe UI", sans-serif; text-anchor: middle; fill: var(--text); }
+.scheme .bs { font: 10px "Segoe UI", sans-serif; text-anchor: middle; fill: var(--muted); }
+.scheme .lab { font: italic 12px "Segoe UI", sans-serif; fill: var(--muted); } .scheme .sg { font: 700 13px "Segoe UI", sans-serif; fill: var(--text); }
+.scheme .blk:focus-visible { outline: none; } .scheme .blk:focus-visible rect.hit { stroke: var(--focus); stroke-width: 3; }
+.sfoot { display: flex; gap: 8px; padding: 0 10px 2px; color: var(--muted); font-size: 12px; align-items: center; min-height: 24px; }
+.sfoot button { border: 1px solid var(--fline); background: var(--card); border-radius: 5px; min-height: 24px; padding: 0 8px; margin-left: auto; font-size: 12px; }
+/* свойства и значения */
+.pp { padding: 4px 10px; display: grid; gap: 4px; align-content: start; overflow: auto; min-height: 0; }
+.tsel { height: 28px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; border: 1px solid var(--fline); border-radius: 6px; background: var(--card); width: 100%; text-align: left; }
+.fx { font: italic 13.5px "Cambria Math", "Times New Roman", serif; padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow { display: grid; grid-template-columns: 24px 1fr auto 24px; align-items: center; gap: 6px; }
+.prow b { font: italic 600 14px "Cambria Math", "Times New Roman", serif; }
+.prow input { height: 26px; border: 1px solid var(--fline); border-radius: 5px; padding: 0 7px; background: var(--card); width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.prow .u { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.info { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--fline); background: var(--card); color: var(--accent); font: italic 700 12px Georgia, serif; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.vals { padding: 3px 10px 5px; flex-shrink: 0; }
+/* вкладки: полоса 32, настройки 36, курсор 24, легенда 24 */
+.work { display: grid; grid-template-rows: 32px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); overflow: hidden; min-width: 0; min-height: 0; background: var(--card); border-right: 1px solid var(--line); }
+.tabs { display: flex; align-items: stretch; gap: 0; padding: 0 6px; border-bottom: 1px solid var(--line); min-width: 0; overflow: hidden; }
+.tab { border: 0; background: none; padding: 0 12px; color: var(--muted); border-bottom: 2px solid transparent; min-height: 32px; }
+.tab[aria-selected=true] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.tab.side { color: var(--text); border-bottom: 2px dashed var(--accent); }
+.tabs .r { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.tabs .r .seg button { min-height: 26px; padding: 0 6px; } .tabs .r svg { width: 16px; height: 16px; vertical-align: -3px; }
+.panes { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
+.panes.two-h { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .panes.two-v { grid-template-rows: 1fr 1fr; }
+.pane { display: grid; grid-template-rows: 36px minmax(0, 1fr) 24px auto; min-height: 0; min-width: 0; border-left: 1px solid var(--line2); border-top: 1px solid var(--line2); }
+.panes > .pane:first-child { border-left: 0; } .panes.two-v > .pane:first-child { border-top: 0; }
+.setbar { display: flex; align-items: center; gap: 6px; padding: 0 8px; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line2); }
+.setbar > * { flex-shrink: 0; }
+.setbar .lb { color: var(--muted); }
+.fld { display: inline-flex; align-items: center; gap: 4px; }
+.fld input { width: 62px; height: 26px; border: 1px solid var(--fline); border-radius: 5px; padding: 0 5px; background: var(--card); font-variant-numeric: tabular-nums; }
+.pill { min-height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--fline); border-radius: 6px; background: var(--card); }
+.pill .k { color: var(--muted); }
+.sw2 { display: inline-block; width: 26px; height: 14px; border-radius: 7px; background: var(--accent); position: relative; flex-shrink: 0; }
+.sw2::after { content: ""; position: absolute; right: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--card); }
+.sw2.off { background: var(--fline); } .sw2.off::after { left: 2px; right: auto; }
+.swb { border: 0; background: none; min-height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; color: inherit; }
+.views { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; min-height: 0; min-width: 0; }
+.views.side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .views.stack { grid-template-rows: 1fr 1fr; }
+.vp { position: relative; min-height: 0; min-width: 0; overflow: hidden; border-left: 1px solid var(--line2); }
+.views.stack .vp { border-left: 0; } .views.stack .vp + .vp { border-top: 1px solid var(--line2); } .views .vp:first-child { border-left: 0; }
+.vp .vt { position: absolute; left: 46px; top: 4px; z-index: 1; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--plot-bg) 85%, transparent); padding: 0 6px; border-radius: 4px; pointer-events: none; }
+.plot { position: absolute; inset: 0; } .plot svg { position: absolute; inset: 0; }
+.cbar { display: flex; align-items: center; gap: 12px; padding: 0 10px; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; border-top: 1px solid var(--line2); font-size: 12.5px; }
+.cbar .lab { color: var(--muted); }
+.cbar b { color: var(--plot-cursor); font-weight: 600; }
+.legend { display: flex; align-items: center; gap: 12px; padding: 0 10px; overflow: hidden; white-space: nowrap; border-top: 1px solid var(--line2); font-size: 12.5px; height: 24px; font-variant-numeric: tabular-nums; }
+.legend .cur { font-weight: 600; }
+.legend button { margin-left: auto; border: 1px solid var(--fline); background: var(--card); border-radius: 5px; min-height: 24px; padding: 0 8px; font-size: 12px; }
+/* Показатели */
+.ind { background: var(--card); min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-variant-numeric: tabular-nums; }
+.isec { padding: 6px 10px; display: grid; gap: 2px; }
+.gbig { display: flex; align-items: baseline; gap: 8px; }
+.gbig .v { font-size: 24px; font-weight: 650; }
+.st-ok { color: var(--ok); font-weight: 650; } .st-bad { color: var(--bad); font-weight: 650; }
+.expl { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.kv { display: grid; grid-template-columns: 1fr auto 24px; align-items: center; gap: 6px; min-height: 24px; }
+.kv .n { color: var(--muted); line-height: 1.25; }
+.kv .v { font-weight: 600; text-align: right; white-space: nowrap; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; white-space: nowrap; }
+.tbl th { color: var(--muted); font-weight: 600; text-align: right; padding: 2px 5px; border-bottom: 1px solid var(--line); }
+.tbl td { text-align: right; padding: 0 5px; height: 24px; border-bottom: 1px solid var(--line2); }
+.tbl th:first-child, .tbl td:first-child { text-align: left; }
+.tbl tr.cur td { background: var(--row); font-weight: 600; }
+.tbl .sw { vertical-align: middle; }
+.ibtns { display: flex; gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
+.ibtns button { border: 1px solid var(--fline); background: var(--card); border-radius: 5px; min-height: 26px; padding: 0 9px; font-size: 12.5px; }
+/* строка состояния */
+.status { display: flex; align-items: center; gap: 12px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.status b { color: var(--ok); font-weight: 600; }
+.status .sp { margin-left: auto; }
+/* «Задание» (необязательная панель) */
+.task { background: var(--card); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.task .ttl { padding: 6px 10px 2px; font-weight: 650; }
+.prog { margin: 4px 10px 4px; height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; } .prog span { display: block; height: 100%; background: var(--accent); }
+.steps { list-style: none; margin: 0; padding: 2px 6px 6px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.stp { display: grid; grid-template-columns: 24px 1fr; gap: 6px; padding: 3px 4px; border-radius: 6px; font-size: 12.5px; }
+.stp .n { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--fline); display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; color: var(--muted); }
+.stp.done { color: var(--muted); } .stp.done .n { background: var(--ok); border-color: var(--ok); color: var(--card); }
+.stp > div { min-width: 0; }
+.stp.now { background: var(--accent-bg); outline: 1px solid var(--accent); } .stp.now .n { border-color: var(--accent); color: var(--accent); } .stp.now .h { font-weight: 600; }
+.stp .acts { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.stp .acts button { min-height: 26px; border: 1px solid var(--accent); color: var(--accent); background: var(--card); border-radius: 5px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+.stp .d { margin-top: 2px; color: var(--muted); }
+/* палитра */
+.scrim { position: fixed; inset: 0; background: rgba(10, 15, 25, .3); display: flex; justify-content: center; align-items: flex-start; padding-top: 64px; z-index: 10; }
+.palette { width: min(560px, 90vw); background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); overflow: hidden; }
+.palette .in { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line2); font-size: 15px; }
+.palette .in input { flex: 1; border: 0; background: none; font-size: 15px; outline: none; }
+.palette .grp { padding: 6px 14px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.palette .it { display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 30px; }
+.palette .it.on { background: var(--accent-bg); }
+.palette .it .p { color: var(--muted); font-size: 12px; } .palette .it kbd { margin-left: auto; }
+.palette .ft { padding: 8px 14px; border-top: 1px solid var(--line2); color: var(--muted); font-size: 12px; display: flex; gap: 14px; }
+.wire { position: absolute; inset: 0; display: grid; grid-template-rows: 1fr auto; }
+.wire .cap { padding: 4px 10px; color: var(--muted); border-top: 1px dashed var(--line); }
+.sk { width: 100%; height: 100%; }
+.sk .ska { stroke: var(--plot-axis); stroke-width: 1.2; fill: none; } .sk .skc { stroke: var(--c0); stroke-width: 2.2; fill: none; }
+.sk .skb { stroke: var(--plot-unit); stroke-dasharray: 4 3; fill: none; } .sk .skx { stroke: var(--c1); stroke-width: 2; }
+.sk .skf { fill: var(--accent-bg); stroke: var(--line); } .sk .ske { fill: none; stroke: var(--line); } .sk .skl { fill: var(--line); }
+.sys { padding: 12px 16px; font: 15px "Cambria Math", "Times New Roman", serif; overflow: auto; }
+.sys td { padding: 4px 14px 4px 0; } .sys td:first-child { font-style: italic; white-space: nowrap; }
+.sw { vertical-align: middle; }
+</style>
+</head>
+<body>
+<div id="app" class="app"></div>
+<script>
+/*CORE*/
+// ---------- итоговая концепция ----------
+Object.assign(T.ru, {
+  'f.palette': 'Команда или параметр…', 'f.task': 'Задание', 'f.theme': 'Тема', 'f.light': 'Светлая', 'f.dark': 'Тёмная',
+  'f.cur': 'Текущая кривая', 'f.held': 'Все кривые', 'f.stab': 'Устойч.', 'f.side': 'Вид рядом', 'f.stack': 'Друг над другом',
+  'f.copy': 'Копировать таблицу', 'f.band': 'Полоса ±5 %', 'f.collapse': 'Свернуть', 'f.clear': 'Убрать закреплённые',
+  'f.ttl': 'ЛР-3, часть 2 (UC-04)', 'f.stepof': 'Шаг 5 из 7', 'f.close': 'Закрыть',
+  'f.s1': 'Схема: R — тип 3, W — тип 5, τ = A', 'f.s2': 'Найквист при A = 0, отметки ω', 'f.s3': 'Семейство по A, закрепить кривые',
+  'f.s4': 'Таблица частот при A = 0', 'f.s5': 'Курсор на ωс: φ, γ и τкр',
+  'f.s5d': 'Курсор на ωс — клавиша C в фокусе диаграммы. γ — в «Показателях». τкр = γ·π / (180·ωс) посчитайте сами.',
+  'f.s5a': 'Курсор на ωс', 'f.s5b': 'Показать ответ τкр', 'f.s6': 'Процессы при трёх τ, окно 50 с', 'f.s7': 'Совместимость 1.1: Паде 4 и 2',
+  'f.p.q': 'закреп', 'f.p.cmds': 'Команды', 'f.p.views': 'Вкладки и виды', 'f.p.hold': 'Закрепить кривые', 'f.p.clear': 'Убрать закреплённые',
+  'f.p.sweep': 'Семейство по списку A…', 'f.p.lock': 'Защитить от правки', 'f.p.ftab': 'Частотные → Таблица частот', 'f.p.side': 'Вид → Рядом с… → Процесс',
+  'f.p.edit': 'Правка', 'f.p.study': 'Исследование', 'f.p.scheme': 'Схема', 'f.p.view': 'Вид', 'f.p.nav': 'выбрать', 'f.p.run': 'выполнить', 'f.p.esc': 'закрыть',
+  'f.single': 'ЛАЧХ — Ctrl+PageDown', 'f.single1': 'Один вид', 'f.indstrip': 'Показатели — развернуть', 'f.proc': 'Процесс', 'f.cursor': 'Курсор', 'f.in': 'в W: τ',
+});
+Object.assign(T.en, {
+  'f.palette': 'Command or parameter…', 'f.task': 'Assignment', 'f.theme': 'Theme', 'f.light': 'Light', 'f.dark': 'Dark',
+  'f.cur': 'Current curve', 'f.held': 'All curves', 'f.stab': 'Stable', 'f.side': 'Side by side', 'f.stack': 'One above the other',
+  'f.copy': 'Copy table', 'f.band': '±5 % band', 'f.collapse': 'Collapse', 'f.clear': 'Clear held curves',
+  'f.ttl': 'Lab 3, part 2 (UC-04)', 'f.stepof': 'Step 5 of 7', 'f.close': 'Close',
+  'f.s1': 'Diagram: R — type 3, W — type 5, τ = A', 'f.s2': 'Nyquist at A = 0, ω marks', 'f.s3': 'Sweep A, hold the curves',
+  'f.s4': 'Frequency table at A = 0', 'f.s5': 'Cursor at ωc: φ, γ and τcr',
+  'f.s5d': 'Cursor to ωc: key C with the plot focused. γ is in “Performance”. Compute τcr = γ·π / (180·ωc) yourself.',
+  'f.s5a': 'Cursor to ωc', 'f.s5b': 'Show τcr answer', 'f.s6': 'Time responses at three τ, 50 s window', 'f.s7': '1.1 compatibility: Padé 4 and 2',
+  'f.p.q': 'hold', 'f.p.cmds': 'Commands', 'f.p.views': 'Tabs and views', 'f.p.hold': 'Hold curves', 'f.p.clear': 'Clear held curves',
+  'f.p.sweep': 'Sweep A by list…', 'f.p.lock': 'Lock editing', 'f.p.ftab': 'Frequency → Frequency table', 'f.p.side': 'View → Next to… → Response',
+  'f.p.edit': 'Edit', 'f.p.study': 'Study', 'f.p.scheme': 'Block diagram', 'f.p.view': 'View', 'f.p.nav': 'select', 'f.p.run': 'run', 'f.p.esc': 'close',
+  'f.single': 'Bode — Ctrl+PageDown', 'f.single1': 'One view', 'f.indstrip': 'Performance — expand', 'f.proc': 'Response', 'f.cursor': 'Cursor', 'f.in': 'in W: τ',
+});
+const STATE = { tab: P.get('tab') || 'freq', theme: P.get('theme') === 'dark' ? 'dark' : 'light', palette: P.get('palette') === '1',
+  task: P.get('task') === '1', side: P.get('side') === 'process', stack: P.get('stack') === '1' };
+const IC = {
+  recalc: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/></svg>',
+  search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" width="15" height="15" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>',
+  side: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="12" rx="1"/><rect x="9" y="2" width="5" height="12" rx="1"/></svg>',
+  stack: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="5" rx="1"/><rect x="2" y="9" width="12" height="5" rx="1"/></svg>',
+  one: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1"/></svg>',
+  more: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>',
+};
+const info = key => `<button class="info" title="${t(key)}" aria-label="${t(key)}">i</button>`;
+function menuHTML() {
+  return `<nav class="menubar" aria-label="menu">${['file', 'edit', 'scheme', 'research', 'analysis', 'calc', 'view', 'help'].map(k => `<button class="mi">${t('menu.' + k)}</button>`).join('')}
+    <span class="spacer"></span>
+    <span class="seg" role="group" aria-label="${t('f.theme')}"><button data-th="light" aria-pressed="${STATE.theme === 'light'}">${t('f.light')}</button><button data-th="dark" aria-pressed="${STATE.theme === 'dark'}">${t('f.dark')}</button></span>
+    <span class="seg" role="group" aria-label="${t('lang')}"><button data-lang="ru">RU</button><button data-lang="en">EN</button></span></nav>`;
+}
+function cmdHTML() {
+  return `<div class="cmdbar" role="toolbar">
+    <button class="ib">${t('cmd.new')}</button><button class="ib">${t('cmd.open')}</button><button class="ib">${t('cmd.save')}</button><span class="sep"></span>
+    <button class="ib" aria-label="${t('cmd.undo')}" title="${t('cmd.undo')} (Ctrl+Z)">↶</button><button class="ib" aria-label="${t('cmd.redo')}" title="${t('cmd.redo')} (Ctrl+Y)">↷</button><span class="sep"></span>
+    <button class="ib pri">${IC.recalc}${t('cmd.recalc')} <kbd>F9</kbd></button><button class="ib">■ ${t('cmd.stop')}</button><span class="sep"></span>
+    <button class="ib" title="Ctrl+Shift+P">${t('cmd.hold')}</button><button class="ib" title="F7">${t('cmd.picture')} <kbd>F7</kbd></button><span class="sep"></span>
+    <button class="ib" data-task aria-pressed="${STATE.task}">${t('f.task')}</button>
+    <button class="pal" aria-label="${t('f.palette')}">${IC.search}<span class="ph">${t('f.palette')}</span><kbd>Ctrl+K</kbd></button>
+  </div>`;
+}
+function leftHTML() {
+  return `<aside class="panel" aria-label="${t('area.scheme')}">
+    <div class="ph2" style="border-top:0">${t('area.scheme')}</div>
+    <div class="schemebox">${schemeSVG({ sel: 'W', focusable: true })}</div>
+    <div class="sfoot"><span>${t('w.sys.order')}</span><span>NL —</span><span>NG —</span><button title="${t('cmd.swap')}">⇄ ${t('cmd.swap')}</button></div>
+    <div class="ph2">${t('area.props')} <span class="sub">· ${t('role.W')}</span></div>
+    <div class="pp" style="flex:1"><button class="tsel" aria-haspopup="listbox"><span>${t('p.type5')}</span><span>▾</span></button>
+      <div class="fx">W(p) = K·e<sup>−τp</sup> / ((T<sub>1</sub>p + 1)(T<sub>2</sub>p + 1))</div>
+      ${[['K', fmt(1, 1), '', 'p.K'], ['τ', 'A', t('u.s'), 'p.tau'], ['T<sub>1</sub>', fmt(0.73, 2), t('u.s'), 'p.T1'], ['T<sub>2</sub>', fmt(0.37, 2), t('u.s'), 'p.T2']].map(([n, v, u, h]) => `<div class="prow"><b>${n}</b><input value="${v}" aria-label="${n.replace(/<[^>]+>/g, '')}"><span class="u">${u}</span>${info(h)}</div>`).join('')}</div>
+    <div class="ph2">${t('area.values')}</div>
+    <div class="vals"><div class="prow"><b>A</b><input value="${fmt(0, 1)}" aria-label="A"><span class="u">${t('f.in')}</span><button class="info" aria-label="${t('v.slider')}" title="${t('v.slider')}">⇔</button></div></div>
+  </aside>`;
+}
+function taskHTML() {
+  if (!STATE.task) return '';
+  const s = (n, cls, key, extra = '') => `<li class="stp ${cls}" ${cls === 'now' ? 'aria-current="step"' : ''}><span class="n">${cls === 'done' ? '✓' : n}</span><div><div class="h">${t(key)}</div>${extra}</div></li>`;
+  const now = `<div class="d">${t('f.s5d')}</div><div class="acts"><button>${t('f.s5a')}</button><button>${t('f.s5b')}</button></div>`;
+  return `<aside class="task" aria-label="${t('f.task')}"><div class="ph2" style="border-top:0">${t('f.task')} <span class="sub">${t('f.stepof')}</span><span class="r"><button data-task aria-label="${t('f.close')}">✕</button></span></div>
+    <div class="ttl">${t('f.ttl')}</div><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="7" aria-valuenow="4"><span style="width:57%"></span></div>
+    <ol class="steps">${s(1, 'done', 'f.s1')}${s(2, 'done', 'f.s2')}${s(3, 'done', 'f.s3')}${s(4, 'done', 'f.s4')}${s(5, 'now', 'f.s5', now)}${s(6, 'next', 'f.s6')}${s(7, 'next', 'f.s7')}</ol></aside>`;
+}
+function freqSetbar(layout) {
+  const wide = innerWidth >= 1600;    // на 1280 «АЧХ» и «Таблица частот» — в «⋯» и по Ctrl+PageDown (3.2: лишнее — в «⋯» полосы)
+  return `<span class="seg" role="group" aria-label="${t('set.view')}"><button aria-pressed="true">${t('view.nyquist')}</button><button aria-pressed="${layout !== 'single'}">${t('view.bode')}</button><button aria-pressed="false" data-opt="1">${t('view.mag')}</button></span>
+    <button class="pill" aria-haspopup="listbox" aria-label="${t('set.open')}: h" title="${t('set.open')}"><span class="k" data-opt="2">${t('set.open')}</span><b>h</b> ▾</button>
+    <span class="fld"><span class="lb" data-opt="3" data-short="ω:">${t('set.marks')}</span><input value="${fmt(MARKS[0])}" aria-label="${t('set.marks')} ${t('set.from')}">…<input value="${fmt(UC.wc)}" aria-label="${t('set.to')}"><span class="lb">${t('set.step')}</span><input value="${fmt(MARKS[0])}" aria-label="${t('set.step')}"></span>
+    <button class="swb" role="switch" aria-checked="true"><span class="sw2"></span>${t('set.pm')}</button>
+    <button class="ib more" aria-label="${t('cmd.more')}" title="${t('cmd.more')}">${IC.more}</button>`;
+}
+function cbarInner() { const c = cursorParts(); return `<span class="lab" data-opt="1">${t('f.cursor')}:</span><span>A = <b>${c.a}</b></span><span>ω = <b>${c.w}</b> ${t('u.rads')}</span><span>Re = <b>${c.re}</b></span><span>Im = <b>${c.im}</b></span><span data-opt="3">|${c.wo}| = <b>${c.mag}</b></span><span data-opt="2">L = <b>${c.L}</b> ${t('u.db')}</span><span>φ = <b>${c.ph}°</b></span>`; }
+function onCursor() { const b = document.querySelector('.cbar[aria-live]'); if (b) { b.innerHTML = cbarInner(); fitBars(b.parentElement); } }
+function legendHTML() { return `<div class="legend">${legendItems().map(l => `<span class="${l.i === 0 ? 'cur' : ''}">${swatch(l.i, 30, 12)} ${l.label}${l.i === 0 ? `<span data-opt="1"> · ${l.state}</span>` : ''}</span>`).join('')}<button data-opt="2" title="${t('f.clear')} (${t('menu.edit')})">${t('f.clear')}</button></div>`; }
+function paneFreq(layout, noLegend) {
+  const views = layout === 'single'
+    ? `<div class="views"><div class="vp"><span class="vt">${t('view.nyquist')}</span><div class="plot"><svg id="nyq" role="img" aria-label="${t('view.nyquist')}"></svg></div></div></div>`
+    : `<div class="views ${layout}"><div class="vp"><span class="vt">${t('view.nyquist')}</span><div class="plot"><svg id="nyq" role="img" aria-label="${t('view.nyquist')}"></svg></div></div><div class="vp"><span class="vt">${t('view.bode')}</span><div class="plot"><svg id="bode" role="img" aria-label="${t('view.bode')}"></svg></div></div></div>`;
+  return `<section class="pane" aria-label="${t('tab.freq')}"><div class="setbar" role="toolbar">${freqSetbar(layout)}${layout === 'single' ? `<span class="lb" data-opt="0">${t('f.single')}</span>` : ''}</div>${views}<div class="cbar" aria-live="polite">${cbarInner()}</div>${noLegend ? '' : legendHTML()}</section>`;
+}
+function paneProcess() {
+  const n = (x, s = 5) => fmt(x, s);
+  return `<section class="pane" aria-label="${t('tab.process')}"><div class="setbar" role="toolbar"><button class="pill"><span class="k">${t('set.second')}</span><b>u</b> ▾</button><span class="fld"><span class="lb">${t('set.tto')}</span><input value="${n(10, 2)}" aria-label="${t('set.tto')}"></span><span class="fld"><span class="lb">${t('set.yfrom')}</span><input value="${n(0, 1)}" aria-label="${t('set.yfrom')}"><span class="lb">${t('set.to')}</span><input value="${n(1.3, 2)}" aria-label="${t('set.to')}"></span></div>
+    <div class="views"><div class="vp"><span class="vt">${t('view.resp')}</span><div class="plot"><svg id="proc" role="img" aria-label="${t('view.resp')}"></svg></div></div></div>
+    <div class="cbar">σ = <b>${fmt(PROC.sigma)} %</b>&nbsp; ${LANG === 'en' ? 'ts' : 'tр'} = <b>${fmt(PROC.tr)} ${t('u.s')}</b>&nbsp; y∞ = <b>${fmt(PROC.yinf)}</b></div></section>`;
+}
+function workHTML(tw) {
+  const tabs = TABS.map((x, i) => `<button class="tab${STATE.side && x === 'process' ? ' side' : ''}" role="tab" id="tab-${x}" data-tab="${x}" aria-selected="${x === STATE.tab}" tabindex="${x === STATE.tab ? 0 : -1}" title="Ctrl+${i + 1}">${t('tab.' + x)}</button>`).join('');
+  let body, sideLayout = null;
+  if (STATE.tab === 'freq' && STATE.side) {
+    // С-15 по 3.2: две вкладки рядом — бок о бок, если каждой ≥ 480, иначе одна над другой (диаграмма ≥ 200), иначе — только открепить
+    sideLayout = (tw - 1) / 2 >= 480 ? 'two-h' : 'two-v';
+    body = `<div class="panes ${sideLayout}">${paneFreq('single', true)}${paneProcess()}</div>`;
+  } else if (STATE.tab === 'freq') {
+    // Два вида: бок о бок, если каждому ≥ 480 px (ширина вида — половина области минус рамка 1 px); иначе — один вид
+    // (UC-04 требует семейство АФХ со всеми отметками; 3.2: основной путь на «рядом» не опирается). «Один над другим» — по кнопке.
+    const layout = (tw - 1) / 2 >= 480 ? 'side' : STATE.stack ? 'stack' : 'single';
+    STATE.layout = layout;
+    body = `<div class="panes">${paneFreq(layout)}</div>`;
+  } else {
+    const b = STATE.tab === 'system' ? `<div class="sys"><table>${sysFormulas().map(([a, c]) => `<tr><td>${a} =</td><td>${c}</td></tr>`).join('')}</table></div>` : sketch(STATE.tab);
+    const sets = tabSettings(STATE.tab).map(([k, v, w, kind]) => {
+      const lab = k.includes('.') ? t(k) : k;
+      if (kind && kind.startsWith('seg')) { const opts = kind.split(':')[1].split('|'); return `<span class="seg" role="group">${opts.map((o, i) => `<button aria-pressed="${i === 0}">${o.includes('.') ? t(o) : o}</button>`).join('')}</span>`; }
+      if (kind === 'note') return `<span class="lb">${lab}</span>`;
+      if (kind === 'button') return `<button class="ib pri">${lab} <kbd>${v}</kbd></button>`;
+      if (kind === 'select') return `<button class="pill"><span class="k">${lab}</span><b>${v}</b> ▾</button>`;
+      return `<span class="fld"><span class="lb">${lab}</span><input value="${v}" style="width:${Math.max(4, w) * 9 + 10}px" aria-label="${lab}"></span>`;
+    }).join('');
+    body = `<div class="panes"><section class="pane"><div class="setbar" role="toolbar">${sets}</div><div class="views"><div class="vp"><div class="wire">${b}<div class="cap">${capFor(STATE.tab)}</div></div></div></div><div class="cbar"></div><div class="legend"></div></section></div>`;
+  }
+  const lay = STATE.tab === 'freq' && !STATE.side ? `<span class="seg" role="group" aria-label="${t('f.side')}"><button aria-pressed="${STATE.layout === 'single'}" title="${t('f.single1')}" aria-label="${t('f.single1')}">${IC.one}</button><button aria-pressed="${STATE.layout === 'side'}" title="${t('f.side')}" aria-label="${t('f.side')}">${IC.side}</button><button aria-pressed="${STATE.layout === 'stack'}" title="${t('f.stack')}" aria-label="${t('f.stack')}">${IC.stack}</button></span>` : '';
+  return { html: `<section class="work" aria-label="${t('menu.research')}"><div class="tabs" role="tablist">${tabs}<span class="r">${lay}</span></div>${body}</section>`, sideLayout };
+}
+function indStrip() {
+  return `<aside class="ind strip" aria-label="${t('area.ind')}"><button class="vstrip" title="${t('f.indstrip')}" aria-label="${t('f.indstrip')}"><span>${t('area.ind')} · γ = ${fmt(FAM[0].g)}° · ${stabWord(FAM[0].g)}</span></button></aside>`;
+}
+function indHTML(wide) {
+  const head = `<div class="ph2" style="border-top:0">${t('area.ind')} <span class="sub">· ${t('tab.' + STATE.tab)}${STATE.side ? ' + ' + t('tab.process') : ''}</span><span class="r"><button aria-label="${t('f.collapse')}" title="${t('f.collapse')}">⇥</button></span></div>`;
+  if (STATE.tab !== 'freq') return `<aside class="ind" aria-label="${t('area.ind')}">${head}<div class="isec">${tabIndicators(STATE.tab).map(([a, b]) => `<div class="kv"><span class="n">${a}</span><span class="v">${b}</span><span></span></div>`).join('')}</div><div class="ibtns"><button>${t('cmd.copy')}</button></div></aside>`;
+  const f = FAM[0], wc = LANG === 'en' ? 'ωc' : 'ωс', cls = g => g > 0 ? 'st-ok' : 'st-bad';
+  const kv = (n, v, h) => `<div class="kv"><span class="n">${n}</span><span class="v">${v}</span>${info(h)}</div>`;
+  const cur = `<div class="isec"><div class="expl">${t('f.cur')}: A = ${fmtA(0)}</div>
+    <div class="gbig"><span>γ</span><span class="v">${fmt(f.g)}°</span><span class="${cls(f.g)}">${stabWord(f.g)}</span>${info('ind.ex.g')}</div>
+    <div class="expl">${t('ind.ex.g')}</div>
+    ${kv(`${t('ind.wc')}, ${t('u.rads')}`, fmt(UC.wc), 'ind.ex.wc')}${kv(`φ(${wc})`, fmt(f.ph) + '°', 'ind.ex.ph')}${kv(`${wide ? t('ind.w180') : 'ω180'}, ${t('u.rads')}`, fmt(f.w180), 'ind.ex.w180')}${kv(`${t('ind.gm')}, ${t('u.db')}`, fmt(f.Gm), 'ind.ex.gm')}</div>`;
+  const rowsW = FAM.map((x, i) => `<tr class="${x.cur ? 'cur' : ''}"><td>${swatch(i, 24, 12)} ${fmtA(x.A)}</td>${wide ? `<td>${fmt(UC.wc)}</td><td>${fmt(x.ph)}</td>` : ''}<td>${fmt(x.g)}</td>${wide ? `<td>${fmt(x.w180)}</td>` : ''}<td>${fmt(x.Gm)}</td><td class="${cls(x.g)}">${wide ? stabWord(x.g) : x.g > 0 ? t('ind.yes') : t('ind.no')}</td></tr>`).join('');
+  const table = `<div class="ph2">${t('f.held')} <span class="sub">· ${t('ind.held')}: 4</span></div><div class="isec" style="padding-top:2px"><table class="tbl"><thead><tr><th>A</th>${wide ? `<th>${wc}</th><th>φ(${wc}), °</th>` : ''}<th>γ, °</th>${wide ? `<th>ω180</th>` : ''}<th>Gm, ${t('u.db')}</th><th>${wide ? '' : t('f.stab')}</th></tr></thead><tbody>${rowsW}</tbody></table></div>`;
+  const keep = `<div class="ph2">${t('ind.keep')}: ${t('ind.rootsec')} <span class="sub">· A = ${fmtA(0)}</span></div><div class="isec">${kv('η', fmt(ROOTS.eta), 'ind.eta')}${kv('μ', fmt(ROOTS.mu), 'ind.mu')}</div>`;
+  const proc = STATE.side ? `<div class="ph2">${t('tab.process')} <span class="sub">· A = ${fmtA(0)}</span></div><div class="isec">${kv('σ, %', fmt(PROC.sigma), 'ind.sigma')}${kv((LANG === 'en' ? 'ts' : 'tр') + ' (±5 %), ' + t('u.s'), fmt(PROC.tr), 'ind.tr')}</div>` : '';
+  return `<aside class="ind" aria-label="${t('area.ind')}">${head}${cur}${table}${STATE.side ? proc : keep}<div class="ibtns"><button>${t('f.copy')}</button></div></aside>`;
+}
+function paletteHTML() {
+  const it = (on, name, where, key) => `<div class="it ${on ? 'on' : ''}" role="option" aria-selected="${on}"><span>${name}</span><span class="p">${where}</span>${key ? `<kbd>${key}</kbd>` : ''}</div>`;
+  return `<div class="scrim"><div class="palette" role="dialog" aria-label="${t('f.palette')}"><div class="in">${IC.search}<input value="${t('f.p.q')}" aria-label="${t('f.palette')}"></div>
+    <div class="grp">${t('f.p.cmds')}</div>${it(true, t('f.p.hold'), t('f.p.edit'), 'Ctrl+Shift+P')}${it(false, t('f.p.clear'), t('f.p.edit'), '')}${it(false, t('f.p.sweep'), t('f.p.study'), '')}${it(false, t('f.p.lock'), t('f.p.scheme'), '')}
+    <div class="grp">${t('f.p.views')}</div>${it(false, t('f.p.ftab'), t('f.p.study'), 'Ctrl+PgDn')}${it(false, t('f.p.side'), t('f.p.view'), '')}
+    <div class="ft"><span><kbd>↑</kbd> <kbd>↓</kbd> ${t('f.p.nav')}</span><span><kbd>Enter</kbd> ${t('f.p.run')}</span><span><kbd>Esc</kbd> ${t('f.p.esc')}</span></div></div></div>`;
+}
+// Полоса настроек — одна строка; что не помещается, уходит в «⋯» (3.2 §2.1). Сначала элементы с data-opt по возрастанию,
+// потом остальные с конца. Имена скрытого — в подсказке «⋯».
+function fitBars(root) {
+  // Строка курсора и легенда тоже в одну строку: сначала уходят второстепенные части (data-opt), числа курсора остаются.
+  for (const bar of root.querySelectorAll('.cbar, .legend')) {
+    const over = () => bar.scrollWidth > bar.clientWidth + 1;
+    for (const e of [...bar.querySelectorAll('[data-opt]')].sort((a, b) => a.dataset.opt - b.dataset.opt)) { if (!over()) break; e.style.display = 'none'; }
+  }
+  for (const bar of root.querySelectorAll('.setbar')) {
+    let more = bar.querySelector('.more');
+    if (!more) { bar.insertAdjacentHTML('beforeend', `<button class="ib more" aria-label="${t('cmd.more')}" title="${t('cmd.more')}">${IC.more}</button>`); more = bar.querySelector('.more'); }
+    const hidden = [], over = () => bar.scrollWidth > bar.clientWidth + 1;
+    const opt = [...bar.querySelectorAll('[data-opt]')].sort((a, b) => a.dataset.opt - b.dataset.opt);
+    for (const e of opt) {
+      if (!over()) break;
+      if (e.dataset.short) { e.title = e.textContent; e.textContent = e.dataset.short; continue; }   // подпись поля остаётся видимой, короче
+      e.style.display = 'none'; hidden.push(e.textContent.trim());
+    }
+    const kids = [...bar.children].filter(e => e !== more && !e.dataset.opt);
+    while (over() && kids.length > 1) { const e = kids.pop(); e.style.display = 'none'; hidden.push(e.textContent.trim() || e.getAttribute('aria-label') || ''); }
+    if (hidden.length) { more.title = t('cmd.more') + ': ' + hidden.filter(Boolean).join(', '); more.setAttribute('aria-label', more.title); }
+  }
+}
+function render() {
+  document.documentElement.dataset.theme = STATE.theme;
+  const app = document.getElementById('app');
+  const big = innerWidth >= 1600;
+  // 3.2 §2.1: при окне < 1280 Показатели — полосой.
+  // «Задание» — отдельной колонкой (320) рядом с Показателями, только если вкладкам остаётся ≥ 560 px (3.2 §2.1);
+  // иначе оно занимает место Показателей (260), а Показатели сворачиваются в полосу 32 px. Порог — по ширине вкладок, не окна.
+  const lw = big ? 380 : 320;
+  let strip = innerWidth < 1280, rw = strip ? 32 : big ? 440 : 260, taskw = STATE.task ? (big ? 320 : 260) : 0;
+  if (STATE.task && innerWidth - lw - rw - taskw - 2 < 560) { strip = true; rw = 32; taskw = 260; }
+  const tw = innerWidth - lw - rw - taskw - 2;
+  const w = workHTML(tw);
+  app.innerHTML = `${menuHTML()}${cmdHTML()}
+    <div class="main" style="--lw:${lw}px;--rw:${rw}px;--tw:${taskw}px">${leftHTML()}${w.html}${STATE.task ? taskHTML() : '<span></span>'}${strip ? indStrip() : indHTML(big)}</div>
+    <footer class="status" role="status"><span>${t('st.file')}</span><b>● ${t('st.order')}</b><span>${t('st.open')}</span><span>${t('st.mode')}</span>
+      <button class="swb" role="switch" aria-checked="false"><span class="sw2 off"></span>${t('st.compat')}</button><button class="swb sp" role="switch" aria-checked="true"><span class="sw2"></span>${t('st.auto')}</button><span>${t('st.done')}</span></footer>
+    ${STATE.palette ? paletteHTML() : ''}`;
+  applyI18n(app);
+  fitBars(app);
+  if (STATE.tab === 'freq') {
+    const nyq = document.getElementById('nyq'), bode = document.getElementById('bode'), proc = document.getElementById('proc');
+    const small = nyq && nyq.parentElement.getBoundingClientRect().height < 260;
+    drawNyquist(nyq, { zoom: small });     // в низкой полосе («один над другим», «рядом») — область у (−1; j0); Home — исходный масштаб, Backspace — назад
+    if (bode) drawBode(bode);
+    if (proc) drawProcess(proc);
+  }
+  const tl = app.querySelector('.tabs');
+  tl.addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) { STATE.tab = b.dataset.tab; render(); document.getElementById('tab-' + STATE.tab).focus(); } });
+  onTablistKeys(tl, id => { STATE.tab = id; render(); document.getElementById('tab-' + id).focus(); });
+  app.querySelectorAll('[data-th]').forEach(b => b.addEventListener('click', () => { STATE.theme = b.dataset.th; render(); }));
+  app.querySelectorAll('[data-task]').forEach(b => b.addEventListener('click', () => { STATE.task = !STATE.task; render(); }));
+  app.querySelector('.pal').addEventListener('click', () => { STATE.palette = true; render(); });
+  const sc = app.querySelector('.scrim'); if (sc) sc.addEventListener('click', e => { if (e.target === sc) { STATE.palette = false; render(); } });
+}
+document.addEventListener('keydown', e => {
+  // по коду клавиши, а не по символу: на русской раскладке на этой клавише «л»
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') { e.preventDefault(); STATE.palette = true; render(); }
+  else if (e.key === 'Escape' && STATE.palette) { STATE.palette = false; render(); }
+});
+render();
+</script>
+</body>
+</html>

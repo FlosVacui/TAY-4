@@ -30,3 +30,10 @@ docs/tracker/.tmp_*
 graphify-out/.graphify_python
 graphify-out/.graphify_root
 .scratch/
+
+# 2.4: наброски оболочек — собранные копии интерфейса и схемы Tauri
+spikes/shell-electron/app/
+spikes/shell-tauri/src-tauri/gen/
+
+# Журнал headless-браузера
+debug.log

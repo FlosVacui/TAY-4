@@ -219,7 +219,7 @@ items:
     owner: "Sonnet high"
     review: "UX"
     plan: {start: 2026-11-23, end: 2026-12-04}
-    fact: {6: "В работе"}
+    fact: {6: "Выполнено"}
   - id: "3.4"
     title: "Дизайн-система: темы, ч/б графики, шрифты, значки звеньев (ВН-04), WCAG 2.2 AA"
     owner: "Sonnet high"
@@ -693,6 +693,13 @@ history:
     rounds: 3
     tokens: 4285469
     link: "fixtures/DISCREPANCIES.md"
+  - date: 2026-12-12
+    item: "3.3"
+    what: "Три концепции и итоговая (гибрид), макеты и аудит доступности; Р-4 решена"
+    who: "Opus 5.5 high (исполнитель, ревьюер UX, ВН-03)"
+    rounds: 3
+    tokens: 3423879
+    link: "docs/design/3.3-concepts.md"
 
 reviews:
   - id: "R-0.2-1"
