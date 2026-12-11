@@ -175,13 +175,13 @@ items:
     owner: "Sonnet medium"
     review: "Haiku low"
     plan: {start: 2026-11-10, end: 2026-11-13}
-    fact: {6: "В работе"}
+    fact: {6: "Выполнено"}
   - id: "2.3"
     title: "Замер ядра на финалистах против эталонов 1.4/1.5; одинаковые ли биты на трёх ОС"
     owner: "Sonnet high"
     review: "Opus high"
     plan: {start: 2026-11-16, end: 2026-11-23}
-    fact: {6: "В работе"}
+    fact: {6: "Выполнено"}
   - id: "2.4"
     title: "Наброски на двух финалистах: окно, печать, PDF/SVG, HiDPI, формулы; замеры"
     owner: "Sonnet high ×2 (worktree)"
