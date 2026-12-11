@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Предпросмотр печати</title>
+<style>
+  body { margin: 0; display: grid; grid-template-columns: 230px 1fr; height: 100vh; font: 13px system-ui, sans-serif; }
+  form { padding: 10px; background: #f6f6f6; border-right: 1px solid #ccc; display: flex; flex-direction: column; gap: 10px; }
+  label { display: flex; flex-direction: column; gap: 3px; }
+  iframe { width: 100%; height: 100%; border: 0; background: #777; }
+  .info { color: #555; font-size: 12px; }
+</style>
+</head>
+<body>
+<form id="f">
+  <label>Ориентация <select name="landscape"><option value="0">книжная</option><option value="1" selected>альбомная</option></select></label>
+  <label>Размер листа <select name="pageSize"><option>A4</option><option>A5</option><option>A3</option></select></label>
+  <label>Поля, мм <input name="margin" type="number" min="0" max="50" value="15"></label>
+  <label>Масштаб, % <input name="scale" type="number" min="10" max="200" value="100"></label>
+  <button type="button" id="print">Печать…</button>
+  <button type="button" id="save">Сохранить PDF…</button>
+  <div class="info" id="info"></div>
+</form>
+<iframe id="doc" title="Страницы"></iframe>
+<script src="preview.js"></script>
+</body>
+</html>

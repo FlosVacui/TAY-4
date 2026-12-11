@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "core-py"]
+members = ["core", "core-py", "ui/bridge", "shell-tauri/src-tauri", "shell-electron/wasm", "shell-electron/napi"]
 default-members = ["core", "core-py"]
 
 [workspace.package]

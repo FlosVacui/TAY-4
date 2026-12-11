@@ -1,0 +1,21 @@
+{
+  "name": "tay4-ui-spike",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Набросок интерфейса ТАУ-4 (2.4): один интерфейс для Tauri 2 и Electron",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "katex": "0.19.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "svelte": "5.60.2",
+    "vite": "8.4.2"
+  }
+}

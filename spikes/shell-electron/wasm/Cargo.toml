@@ -1,0 +1,13 @@
+[package]
+name = "tay4-ui-wasm"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Ядро для интерфейса в Electron и в браузере: WASM без wasm-bindgen (2.4)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tay4-ui-bridge = { path = "../../ui/bridge" }

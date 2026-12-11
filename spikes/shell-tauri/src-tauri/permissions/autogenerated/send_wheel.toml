@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-send-wheel"
+description = "Enables the send_wheel command without any pre-configured scope."
+commands.allow = ["send_wheel"]
+
+[[permission]]
+identifier = "deny-send-wheel"
+description = "Denies the send_wheel command without any pre-configured scope."
+commands.deny = ["send_wheel"]

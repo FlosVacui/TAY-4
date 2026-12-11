@@ -1,0 +1,27 @@
+[package]
+name = "tay4-shell-tauri"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Набросок оболочки Tauri 2 (2.4): ядро через команды"
+
+[[bin]]
+name = "tay4-tauri"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tay4-ui-bridge = { path = "../../ui/bridge", features = ["pdf"] }
+
+
+# with_webview: ShowPrintUI, клавиши браузера, CDP; показ окна без активации
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.62"

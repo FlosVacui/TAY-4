@@ -1,0 +1,24 @@
+[package]
+name = "tay4-ui-bridge"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Мост интерфейса 2.4 к наброску ядра: частотные точки, запасы, SVG и PDF диаграмм"
+
+[lib]
+name = "ui_bridge"
+
+[dependencies]
+tay4-core-spike = { path = "../../core" }
+libm = "0.2.16"
+# PDF из SVG (п. 3 ADR, 2.4): только с признаком `pdf`
+svg2pdf = { version = "0.13", optional = true, default-features = false }
+usvg = { version = "0.45", optional = true, default-features = false, features = ["text"] }
+
+[features]
+default = []
+pdf = ["dep:svg2pdf", "dep:usvg"]
+
+[[bin]]
+name = "diagram"

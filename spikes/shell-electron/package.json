@@ -1,0 +1,33 @@
+{
+  "name": "tay4-shell-electron",
+  "productName": "TAY4 Electron spike",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Набросок оболочки Electron (2.4): интерфейс spikes/ui, ядро через WASM и N-API",
+  "license": "Apache-2.0",
+  "main": "main.cjs",
+  "scripts": {
+    "stage": "node scripts/stage.mjs",
+    "start": "electron .",
+    "dist:win": "electron-builder --win zip portable --publish never",
+    "dist:linux": "electron-builder --linux AppImage zip --publish never",
+    "dist:mac": "electron-builder --mac dmg zip --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.2.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.tay4.spike.electron",
+    "productName": "TAY4 Electron spike",
+    "directories": { "output": "dist" },
+    "files": ["main.cjs", "preload.cjs", "preview/**", "app/**", "package.json"],
+    "asar": true,
+    "asarUnpack": ["app/native/**"],
+    "electronLanguages": ["ru", "en-US"],
+    "win": { "target": ["zip", "portable"], "signAndEditExecutable": false },
+    "portable": { "artifactName": "${productName}-${version}-portable.${ext}" },
+    "linux": { "target": ["AppImage", "zip"], "category": "Education" },
+    "mac": { "target": ["dmg", "zip"], "identity": null, "category": "public.app-category.education" }
+  }
+}

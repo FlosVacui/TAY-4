@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-print-ui"
+description = "Enables the print_ui command without any pre-configured scope."
+commands.allow = ["print_ui"]
+
+[[permission]]
+identifier = "deny-print-ui"
+description = "Denies the print_ui command without any pre-configured scope."
+commands.deny = ["print_ui"]
