@@ -51,8 +51,16 @@ class Link:
     def from_json(d, params=None):
         if d is None:
             return None
-        if isinstance(d, (int, float, str)):
+        if isinstance(d, (int, float, str)) and not isinstance(d, bool):
             return Link([to_frac(d, params)], [Fraction(1)], Fraction(0))
+        if not isinstance(d, dict):
+            raise ValueError(f"звено должно быть числом или объектом {{num, den, …}}, получено {d!r:.60}")
+        for key in ("num", "den"):
+            if key in d and not isinstance(d[key], list):
+                raise ValueError(f"звено: поле «{key}» должно быть списком коэффициентов")
+        for key in ("num_factors", "den_factors"):
+            if key in d and not (isinstance(d[key], list) and all(isinstance(f, list) for f in d[key])):
+                raise ValueError(f"звено: поле «{key}» должно быть списком списков коэффициентов")
         k = to_frac(d.get("k", 1), params)
         num = P.frac(d.get("num", [1]), params)
         den = P.frac(d.get("den", [1]), params)
@@ -64,6 +72,8 @@ class Link:
         if P.is_zero(den):
             raise ValueError("знаменатель звена равен нулю")
         tau = to_frac(d.get("tau", 0), params)
+        if tau < 0:
+            raise ValueError("запаздывание τ не может быть отрицательным")
         return Link(num, den, tau)
 
     @staticmethod
@@ -133,6 +143,11 @@ class Scheme:
 
     @staticmethod
     def from_json(d, params=None):
+        if not isinstance(d, dict) or "W" not in d:
+            raise ValueError("в схеме нет звена W (объект): {\"W\": {\"num\": […], \"den\": […]}, …}")
+        unknown = set(d) - {"W", "R", "H", "G"}
+        if unknown:
+            raise ValueError(f"в схеме неизвестные звенья: {', '.join(sorted(unknown))}; есть W, R, H, G")
         return Scheme(Link.from_json(d["W"], params),
                       Link.from_json(d.get("R"), params),
                       Link.from_json(d.get("H"), params),

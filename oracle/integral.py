@@ -29,7 +29,7 @@ from mpmath import mp, mpf, mpc
 
 from . import poly as P
 from . import roots as Rt
-from .common import frac_to_mp, twice, floor_err
+from .common import frac_to_mp, to_frac, twice, floor_err, check_deadline
 from .lti import Modal
 from .step import bracket_root
 from .expsum import ExpSum, ZeroFinder
@@ -156,7 +156,8 @@ def _integrals(num, den, centered, T, dps):
         h = min(h, mp.pi / im / 8)
     res = {"s_inf": frac_to_mp(s_inf), "centered": centered}
     if T is not None:
-        T = mpf(T)
+        # T — точная дробь: в mpf она переводится здесь, при рабочей точности
+        T = T if isinstance(T, mpf) else frac_to_mp(to_frac(T))
         zs = [mpf(0)] + _zeros(eps, mpf(0), T, h) + [T]
         I1 = sum(abs(F.eval(b) - F.eval(a)) for a, b in zip(zs[:-1], zs[1:]))
         I2 = sum(mp.quad(lambda t: eps.eval(t) ** 2, [a, b]) for a, b in zip(zs[:-1], zs[1:]))
@@ -184,6 +185,7 @@ def _integrals(num, den, centered, T, dps):
     target = mpf(10) ** (-(dps + 3))
     T = max(mpf(10), 10 / eta)
     while True:
+        check_deadline()
         xT = mp.matrix([xi[k].eval(T) for k in range(n)])
         tail = mp.sqrt(abs((xT.T * Pa * xT)[0]) / (2 * alpha))
         if tail < target:
@@ -200,10 +202,13 @@ def _integrals(num, den, centered, T, dps):
 def integrals(num, den, centered=True, T=None, dps=50):
     """I₁ и I₂ для сигнала num/(den·s) (ступенька на входе Φ = num/den).
 
-    T = None — промежуток [0, ∞), иначе [0, T].
+    T = None — промежуток [0, ∞), иначе [0, T] (дробь, строка или число JSON;
+    в mpf переводится внутри, при рабочей точности).
     Возвращает I1, I2 (на бесконечности ещё I2_exact — дробь), s_inf,
     tail_bound, err_I1, err_I2.
     """
+    if T is not None and not isinstance(T, mpf):
+        T = to_frac(T)
     r, d = twice(_integrals, dps, num, den, centered, T, dps)
     out = dict(r)
     for k in ("I1", "I2"):

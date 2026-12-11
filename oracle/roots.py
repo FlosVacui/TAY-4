@@ -35,7 +35,7 @@ from fractions import Fraction
 from mpmath import mp, mpf, mpc
 
 from . import poly as P
-from .common import frac_to_mp, round_key, twice, floor_err, GUARD, EXTRA
+from .common import frac_to_mp, round_key, twice, floor_err, check_deadline, GUARD, EXTRA
 
 
 # ------------------------------------------------- метод Аберта–Эрлиха
@@ -58,6 +58,7 @@ def _aberth(c, maxit=2000):
     eps = mpf(10) ** (-mp.dps + 3)
     aa = [abs(x) for x in a]
     for _ in range(maxit):
+        check_deadline()
         done = True
         for i in range(n):
             pz = P.evalp(a, z[i])
@@ -322,10 +323,26 @@ def roots(p, dps: int = 50):
             raw = item["err"] + extra
             item["accurate"] = bool(raw <= mpf(10) ** (-dps) * abs(item["z"])) \
                 if item["z"] != 0 else bool(raw <= mpf(10) ** (-dps))
-            item["err"] = floor_err(abs(item["z"]), raw, dps)
+            # err_method — оценка ошибки счёта (радиус включения плюс разность
+            # прогонов) без округления печати: по ней решается, достигнута ли
+            # точность, и строятся err_eta, err_mu
+            item["err_method"] = raw
+            # err — радиус круга вокруг напечатанного z: покрывает и округление
+            # печати Re и Im (dps цифр каждая). err_re, err_im — то же для
+            # каждой части отдельно (у корня у оси Re мала, и общий err
+            # определяется округлением Im)
+            _set_errs(item, dps)
         if not exact or all(item["accurate"] for item in r) or d_run >= 16 * dps:
             return r
         d_run *= 2
+
+
+def _set_errs(item, dps):
+    """err, err_re, err_im корня для печати с dps цифрами (из err_method)."""
+    raw = item["err_method"]
+    item["err"] = floor_err(item["z"], raw, dps)
+    item["err_re"] = floor_err(item["z"].real, raw, dps)
+    item["err_im"] = floor_err(item["z"].imag, raw, dps)
 
 
 def expand(rs):
@@ -372,7 +389,7 @@ def stability_indices_err(rs, stable=None):
         return None, None, None, None
     items = []
     for d in rs:
-        z, r = d["z"], d["err"]
+        z, r = d["z"], d.get("err_method", d["err"])
         items.append((-z.real, abs(z.imag), r))
     a_s, _, r_s = min(items, key=lambda it: it[0])
     err_eta = max([r_s] + [r for a, _, r in items if a - r < eta])
@@ -403,13 +420,18 @@ def indices(p, dps: int = 50, stable=None, rs=None):
             eta, mu, ee, em = stability_indices_err(rs, stable)
             if eta is None:
                 return None, None, None, None, rs
-            good = all(d["err"] <= mpf(10) ** (-dps) * abs(d["z"].real) for d in rs)
+            good = all(d.get("err_method", d["err"]) <= mpf(10) ** (-dps) * abs(d["z"].real) for d in rs)
             if good or not exact or d_run >= 16 * dps:
                 break
             d_run *= 2
             rs = roots(p, d_run)
         ee = floor_err(eta, ee, dps)
         em = floor_err(mu, em, dps) if mp.isfinite(em) else em
+        # корни, уточнённые при большей точности, печатаются с dps цифрами:
+        # err пересчитывается для этой печати
+        for d in rs:
+            if "err_method" in d:
+                _set_errs(d, dps)
     return eta, mu, ee, em, rs
 
 
@@ -458,3 +480,222 @@ def _qv(terms, s):
     for pk, tk in terms:
         v += P.evalp(P.to_mp(pk), s) * mp.exp(-tk * s)
     return v
+
+
+# ------------------- продолжение корней квазимногочлена (адаптивное)
+
+class QuasiFamily:
+    """F(s, t) = Σ_k P_k(s)·e^{−c_k·t·s}: запаздывания линейны по параметру t.
+
+    terms — список (P_k, c_k): P_k — точные коэффициенты по убыванию,
+    c_k ≥ 0 — дробь (запаздывание при t = 1). t может быть комплексным
+    (обход точки слияния корней в комплексной плоскости параметра)."""
+
+    def __init__(self, terms):
+        self.terms = [(P.frac(p), Fraction(c)) for p, c in terms]
+        if any(c < 0 for _p, c in self.terms):
+            raise ValueError("запаздывание должно быть неотрицательным")
+
+    def _mp(self):
+        key = mp.prec
+        if getattr(self, "_cache_prec", None) != key:
+            self._cache = [(P.to_mp(p), P.to_mp(P.deriv(p)) if len(p) > 1 else [mpf(0)],
+                            P.to_mp(P.deriv(P.deriv(p))) if len(p) > 2 else [mpf(0)],
+                            frac_to_mp(c)) for p, c in self.terms]
+            self._cache_prec = key
+        return self._cache
+
+    def eval(self, s, t):
+        """(F, F_s, F_t, mag): mag — сумма модулей слагаемых F (для округления)."""
+        F = Fs = Ft = mpc(0)
+        mag = mpf(0)
+        for p, dp, _ddp, c in self._mp():
+            e = mp.exp(-c * t * s)
+            pv = P.evalp(p, s)
+            F += pv * e
+            Fs += (P.evalp(dp, s) - c * t * pv) * e
+            Ft += (-c * s) * pv * e
+            mag += abs(pv * e)
+        return F, Fs, Ft, mag
+
+    def d2_bound(self, z, rho, t):
+        """Строгая оценка sup |F_ss| на круге |s − z| ≤ rho при вещественном t ≥ 0."""
+        tot = mpf(0)
+        R = abs(z) + rho
+        for p, dp, ddp, c in self._mp():
+            ct = c * abs(t)
+            ab = lambda q: P.evalp([abs(x) for x in q], R)
+            poly = ab(ddp) + 2 * ct * ab(dp) + ct * ct * ab(p)
+            tot += poly * mp.exp(-ct * (mpc(z).real - rho))
+        return tot * (1 + mpf(2) ** -20)
+
+
+class _TrackFail(Exception):
+    pass
+
+
+def _track(fam, z0, val, beta, steps):
+    """Корень F(s, t) = 0 вдоль пути t(u) = val·(u + jβ·u(1 − u)), u: 0 → 1.
+
+    Предиктор — шаг Эйлера по dz/du = −F_t/F_s·dt/du, корректор — Ньютон.
+    Шаг принимается, если Ньютон сошёлся за ≤ 6 итераций и поправка мала
+    против шага предиктора (иначе шаг делится пополам: так корень не
+    перескакивает на соседний). Шаг меньше 1e-9 — отказ (_TrackFail):
+    путь проходит слишком близко к точке слияния корней."""
+    tol = mpf(10) ** (-(mp.dps - 5))
+    z = mpc(z0)
+    u = mpf(0)
+    du = mpf(1) / steps
+    vm = frac_to_mp(val)
+    tp = lambda uu: vm * mpc(uu, beta * uu * (1 - uu))
+    dtp = lambda uu: vm * mpc(1, beta * (1 - 2 * uu))
+    while u < 1:
+        check_deadline()
+        du = min(du, 1 - u)
+        if du < mpf(10) ** -9:
+            raise _TrackFail("шаг продолжения стал меньше 1e-9")
+        F, Fs, Ft, _m = fam.eval(z, tp(u))
+        if Fs == 0:
+            raise _TrackFail("F_s = 0: кратный корень на пути")
+        zp = z - du * Ft / Fs * dtp(u)
+        t1 = tp(u + du)
+        zc = zp
+        ok = False
+        for it in range(8):
+            F, Fs, _Ft, _m = fam.eval(zc, t1)
+            if Fs == 0:
+                break
+            dz = F / Fs
+            zc -= dz
+            if abs(dz) <= tol * max(1, abs(zc)):
+                ok = it <= 5
+                break
+        pred = abs(zp - z)
+        if ok and abs(zc - zp) <= mpf("0.3") * pred + tol * max(1, abs(zc)):
+            z, u = zc, u + du
+            du *= mpf("1.5")
+        else:
+            du /= 2
+    return z
+
+
+def quasi_root(fam, z0, val, steps=200):
+    """Продолжение корня z0 (при t = 0) до t = val с оценкой погрешности.
+
+    Сначала путь по вещественному t. Если он проходит через точку слияния
+    корней (кратный корень при вещественном t: так у s + e^{−τs} при
+    τ = 1/e два вещественных корня сливаются и уходят в комплексную пару),
+    шаг падает до нуля; тогда путь обходит такие точки в комплексной
+    плоскости параметра: t(u) = val·(u + jβu(1 − u)), β = 0,25; 0,5; 1.
+    Конец пути — вещественный t = val. При обходе сверху и снизу корни
+    сопряжены; выдаётся один из пары, второй — сопряжённый.
+
+    Возвращает (z, path, err): err — радиус круга, в котором по теореме
+    Руше ровно один корень F(s, val) (None, если оценка не получилась)."""
+    last = None
+    for beta, path in ((0, "real"), (mpf("0.25"), "complex"), (mpf("0.5"), "complex"),
+                       (mpf(1), "complex")):
+        try:
+            z = _track(fam, z0, val, beta, steps)
+            break
+        except _TrackFail as e:
+            last = e
+    else:
+        raise _TrackFail(str(last))
+    # полировка при t = val и круг Руше: g(s) = F0 + F_s0·(s − z) имеет один
+    # нуль в круге радиуса ρ, и |F − g| ≤ M2·ρ²/2 < |g| на окружности
+    vm = frac_to_mp(val)
+    for _ in range(4):
+        F, Fs, _Ft, _m = fam.eval(z, vm)
+        if Fs == 0:
+            break
+        z -= F / Fs
+    F, Fs, _Ft, mag = fam.eval(z, vm)
+    rnd = mpf(10) ** (-(mp.dps - 5)) * (mag + 1)
+    f0 = abs(F) + rnd
+    fs = abs(Fs) - rnd
+    err = None
+    if fs > 0:
+        rho = 2 * f0 / fs
+        M2 = fam.d2_bound(z, rho, vm)
+        if f0 + M2 * rho ** 2 / 2 < fs * rho:
+            err = rho
+    if z.imag != 0 and abs(z.imag) <= (err if err is not None else 0):
+        z = mpc(z.real, 0)  # круг с одним корнем задевает ось: корень вещественный
+    return z, path, err
+
+
+def quasi_roots(fam, val, count=2, steps=200, dps=50):
+    """count самых правых корней F(s, val) продолжением от корней F(s, 0).
+
+    Корни при t = 0 — корни многочлена Σ P_k (точно, roots). Считается
+    дважды (twice); err — радиус круга Руше плюс разность прогонов плюс
+    половина единицы последнего напечатанного знака. Ответ по корню:
+    start, root, err (None — «оценки нет»), path (real/complex), status.
+
+    Ограничение: при t > 0 из −∞ приходят новые корни; правее ведомых
+    корней могут оказаться другие. Полного поиска нет."""
+    D0 = [Fraction(0)]
+    for p, _c in fam.terms:
+        D0 = P.add(D0, p)
+    if P.deg(D0) < 1:
+        raise ValueError("при значении параметра 0 характеристический многочлен — константа")
+    rs0 = roots(D0, dps)
+    starts = sorted(rs0, key=lambda d: -d["z"].real)[:count]
+
+    def core():
+        out = []
+        for d0 in starts:
+            z0 = d0["z"]
+            if d0["mult"] > 1:
+                out.append({"start": z0, "root": None, "err": None, "path": None,
+                            "status": "multiple_start",
+                            "message": f"корень кратности {d0['mult']} при параметре 0: "
+                                       "продолжение не определено"})
+                continue
+            # корень при t = 0 — уточняем при рабочей точности
+            z0 = _roots_at_prec(D0, z0)
+            try:
+                z, path, err = quasi_root(fam, z0, val, steps)
+            except _TrackFail as e:
+                out.append({"start": z0, "root": None, "err": None, "path": None,
+                            "status": "failed",
+                            "message": f"продолжение не удалось ({e}): путь проходит через "
+                                       "точку слияния корней; оценки нет"})
+                continue
+            F, _Fs, _Ft, _m = fam.eval(z, frac_to_mp(val))
+            out.append({"start": z0, "root": z, "err": err, "path": path,
+                        "status": "ok" if err is not None else "no_estimate",
+                        "residual": abs(F)})
+        return out
+
+    r, d = twice(core, dps)
+    for item, dd in zip(r, d if isinstance(d, list) else [None] * len(r)):
+        if item["root"] is None:
+            continue
+        diff = dd.get("root") if isinstance(dd, dict) else None
+        if item["err"] is None or diff is None:
+            item["err"] = None
+            item["status"] = "no_estimate"
+            item["message"] = "оценки нет: круг Руше не построен или прогоны разошлись"
+        else:
+            item["err"] = floor_err(item["root"], item["err"] + diff, dps)
+    return r
+
+
+def _roots_at_prec(p, z0):
+    """Уточнить простой корень точного многочлена Ньютоном при текущей точности."""
+    pm = P.to_mp(p)
+    dp = P.deriv(pm)
+    z = mpc(z0)
+    for _ in range(mp.prec):
+        d = P.evalp(dp, z)
+        if d == 0:
+            break
+        dz = P.evalp(pm, z) / d
+        z -= dz
+        if abs(dz) <= mpf(10) ** (-(mp.dps - 3)) * max(1, abs(z)):
+            break
+    if z.imag != 0 and abs(z.imag) <= mpf(10) ** (-(mp.dps - 5)) * max(1, abs(z)):
+        z = mpc(z.real, 0)
+    return z

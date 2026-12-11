@@ -3,13 +3,18 @@
 Запуск: python -m oracle <команда> '<json>' | @файл.json | -   (stdin)
 
 Общие поля запроса:
-  dps     — число верных знаков (по умолчанию 50);
+  dps     — число верных знаков (по умолчанию 50, допустимо 5…2000);
+  timeout — предел времени счёта, с (по умолчанию 600, не больше 86400);
   params  — значения буквенных параметров {"A": "4.07396", ...};
   scheme  — схема {"W": звено, "R": ..., "H": ..., "G": ...};
             звено: {"num": [...], "den": [...], "k": ..., "tau": ...,
                     "num_factors": [[...], ...], "den_factors": [[...], ...]}
             или число (усилительное звено). Коэффициенты по убыванию
             степеней p; числа — строки ('1.17') или выражения ('0.4*A').
+Числа на входе точные: строка '0.1' и число JSON 0.1 (по кратчайшей
+десятичной записи) дают ровно 1/10. В mpf они переводятся только при
+рабочей точности. Пределы входа — common.py (MAX_DIGITS, MAX_EXP) и здесь
+(MAX_DEG, MAX_LIST, MAX_TIME).
 Числа в ответе — десятичные строки с dps значащими цифрами; точные дроби —
 {"exact": "p/q", "value": "..."}; комплексные — {"re": ..., "im": ...}.
 """
@@ -27,8 +32,15 @@ from . import freq as Fq
 from . import step as St
 from . import integral as In
 from . import nonlinear as NL
-from .common import DEFAULT_DPS, to_frac, frac_to_mp, GUARD, EXTRA
+from .common import (DEFAULT_DPS, MIN_DPS, MAX_DPS, to_frac, frac_to_mp, floor_err,
+                     set_deadline, GUARD, EXTRA)
 from .scheme import Scheme, Link, QuasiRational
+
+MAX_DEG = 100          # степень многочлена или схемы
+MAX_LIST = 10000       # длина списков ω, моментов, амплитуд, скачков
+MAX_TIME = 10 ** 9     # моменты времени, T, t_end
+DEFAULT_TIMEOUT = 600  # с
+MAX_TIMEOUT = 86400    # с
 
 
 # ------------------------------------------------------ сериализация
@@ -58,13 +70,85 @@ def jsonable(x, dps):
     return str(x)
 
 
+# --------------------------------------------------------- проверка входа
+
+def _need(req, key, what=None):
+    if key not in req:
+        raise ValueError(f"нет обязательного поля «{key}»" + (f" ({what})" if what else ""))
+    return req[key]
+
+
+def _list(x, name, maxlen=MAX_LIST, minlen=0):
+    if not isinstance(x, list):
+        raise ValueError(f"поле «{name}» должно быть списком")
+    if len(x) > maxlen:
+        raise ValueError(f"поле «{name}»: больше {maxlen} элементов")
+    if len(x) < minlen:
+        raise ValueError(f"поле «{name}»: нужно не меньше {minlen} элементов")
+    return x
+
+
+def _time(x, name, positive=False):
+    """Момент или длительность: точная дробь в [0, MAX_TIME] (или (0, …])."""
+    t = to_frac(x)
+    if t < 0 or (positive and t == 0) or t > MAX_TIME:
+        raise ValueError(f"поле «{name}» = {x!r}: нужно {'0 <' if positive else '0 ≤'} "
+                         f"значение ≤ {MAX_TIME}")
+    return t
+
+
+def _check_deg(p, what):
+    if P.deg(p) > MAX_DEG:
+        raise ValueError(f"{what}: степень {P.deg(p)} больше {MAX_DEG}")
+    return p
+
+
+def _dps(req):
+    d = req.get("dps", DEFAULT_DPS)
+    if isinstance(d, bool):
+        raise ValueError("dps должно быть целым числом")
+    if isinstance(d, float):
+        if not d.is_integer():
+            raise ValueError(f"dps должно быть целым числом, получено {d!r}")
+        d = int(d)
+    elif isinstance(d, str):
+        if not d.strip().isdigit():
+            raise ValueError(f"dps должно быть целым числом, получено {d!r}")
+        d = int(d)
+    elif not isinstance(d, int):
+        raise ValueError(f"dps должно быть целым числом, получено {d!r}")
+    if not MIN_DPS <= d <= MAX_DPS:
+        raise ValueError(f"dps = {d} вне допустимых пределов {MIN_DPS}…{MAX_DPS}")
+    return d
+
+
+def _timeout(req):
+    t = req.get("timeout", DEFAULT_TIMEOUT)
+    if t is None:
+        return None
+    if isinstance(t, bool) or not isinstance(t, (int, float, str)):
+        raise ValueError("timeout должно быть числом секунд")
+    t = float(to_frac(t))
+    if not 0 < t <= MAX_TIMEOUT:
+        raise ValueError(f"timeout = {t:g} с вне пределов (0, {MAX_TIMEOUT}]")
+    return t
+
+
 # --------------------------------------------------------- помощники
 
 def _scheme(req, extra_params=None):
-    params = dict(req.get("params", {}))
+    params = dict(req.get("params", {}) or {})
+    if not isinstance(params, dict):
+        raise ValueError("поле «params» должно быть объектом")
     if extra_params:
         params.update(extra_params)
-    return Scheme.from_json(req["scheme"], params)
+    sch = _need(req, "scheme", "схема из звеньев W, R, H, G")
+    if not isinstance(sch, dict):
+        raise ValueError("поле «scheme» должно быть объектом {\"W\": …}")
+    out = Scheme.from_json(sch, params)
+    for p, _t in out.char_terms():
+        _check_deg(p, "характеристический многочлен схемы")
+    return out
 
 
 def _channel(req):
@@ -73,17 +157,28 @@ def _channel(req):
     if "link" in req:
         return Link.from_json(req["link"], params)
     if "num" in req and "scheme" not in req:
-        return Link(P.frac(req["num"], params), P.frac(req["den"], params),
-                    to_frac(req.get("tau", 0), params))
+        num = _check_deg(P.frac(_list(req["num"], "num", MAX_DEG + 1, 1), params), "num")
+        den = _check_deg(P.frac(_list(_need(req, "den"), "den", MAX_DEG + 1, 1), params), "den")
+        if P.is_zero(den):
+            raise ValueError("знаменатель равен нулю")
+        return Link(num, den, to_frac(req.get("tau", 0), params))
     sch = _scheme(req)
     ch = req.get("channel", "h")
-    return {"h": sch.open_h, "x": sch.open_x, "phi": sch.phi, "err": sch.err}[ch]()
+    chans = {"h": sch.open_h, "x": sch.open_x, "phi": sch.phi, "err": sch.err}
+    if ch not in chans:
+        raise ValueError(f"channel = {ch!r}: допустимо {', '.join(chans)}")
+    return chans[ch]()
 
 
 def _poly(req):
     params = req.get("params", {})
     if "poly" in req:
-        return P.frac(req["poly"], params)
+        p = P.frac(_list(req["poly"], "poly", MAX_DEG + 1, 1), params)
+        if P.is_zero(p):
+            raise ValueError("нулевой многочлен")
+        return _check_deg(p, "poly")
+    if "scheme" not in req:
+        raise ValueError("нужно поле «poly» или «scheme»")
     return _scheme(req).D()
 
 
@@ -129,22 +224,36 @@ def cmd_routh(req, dps):
 
 def cmd_critical_gain(req, dps):
     par = req.get("param", "A")
-    base = dict(req.get("params", {}))
+    base = dict(req.get("params", {}) or {})
+    if "scheme" not in req and "poly" not in req:
+        raise ValueError("нужно поле «scheme» или «poly» с параметром " + str(par))
 
     def D_of(k):
         pp = dict(base)
         pp[par] = k
         return Scheme.from_json(req["scheme"], pp).D() if "scheme" in req else P.frac(req["poly"], pp)
 
+    _check_deg(D_of(Fraction(1)), "характеристический многочлен")
     r = Ro.critical_gain(D_of, to_frac(req.get("from", 0)), dps=dps)
     r["hurwitz_poly"] = P.fmt(r["hurwitz_poly"])
+    if r["k_cr"] is not None:
+        # err относится к десятичной записи value (dps цифр); у точной дроби
+        # это только округление печати
+        r["err"] = floor_err(r["k_cr"], r["err"], dps)
     return r
 
 
 def cmd_freq(req, dps):
     n, d, t = _rat(_channel(req))
     W = Fq.RationalDelay(n, d, t)
-    return {"points": [Fq.point(W, to_frac(w), dps) for w in req["omega"]]}
+    ws = _list(_need(req, "omega", "список частот"), "omega")
+    out = []
+    for w in ws:
+        wq = to_frac(w)
+        if wq < 0:
+            raise ValueError(f"частота ω = {w!r} отрицательна")
+        out.append(Fq.point(W, wq, dps))
+    return {"points": out}
 
 
 def cmd_margins(req, dps):
@@ -157,7 +266,10 @@ def cmd_peak(req, dps):
     req.setdefault("channel", "phi")
     tf = _channel(req)
     if isinstance(tf, QuasiRational) and not tf.is_rational_delay():
-        return Fq.peak_numeric(tf, frac_to_mp(to_frac(req.get("wmax", 20))), dps)
+        wmax = to_frac(req.get("wmax", 20))
+        if wmax <= 0:
+            raise ValueError("wmax должно быть больше нуля")
+        return Fq.peak_numeric(tf, wmax, dps)
     n, d, t = _rat(tf)
     if isinstance(tf, QuasiRational) and len(tf.den) == 1 and tf.den[0][1] != 0:
         t = 0
@@ -170,89 +282,151 @@ def cmd_step(req, dps):
         if t != 0:
             raise ValueError("процесс линейной системы с запаздыванием здесь не считается")
     else:
+        if "num" not in req or "den" not in req:
+            raise ValueError("нужно поле «scheme» или поля «num» и «den»")
         params = req.get("params", {})
-        n, d = P.frac(req["num"], params), P.frac(req["den"], params)
-    out = St.indicators(n, d, to_frac(req.get("band", "0.05")), dps,
-                        T=to_frac(req["T"]) if req.get("T") is not None else None)
+        n = _check_deg(P.frac(_list(req["num"], "num", MAX_DEG + 1, 1), params), "num")
+        d = _check_deg(P.frac(_list(req["den"], "den", MAX_DEG + 1, 1), params), "den")
+        if P.is_zero(d):
+            raise ValueError("знаменатель равен нулю")
+    band = to_frac(req.get("band", "0.05"))
+    if not 0 < band < 1:
+        raise ValueError(f"band = {req.get('band')!r}: нужно 0 < Δ < 1")
+    T = _time(req["T"], "T", positive=True) if req.get("T") is not None else None
+    out = St.indicators(n, d, band, dps, T=T)
     if "times" in req:
-        out["curve"] = St.curve(n, d, req["times"], dps)
+        ts = [_time(x, "times") for x in _list(req["times"], "times")]
+        out["curve"] = St.curve(n, d, ts, dps)
     return out
 
 
 def cmd_integral(req, dps):
     sch = _scheme(req)
     sig = req.get("signal", "e")
+    if sig not in ("e", "y"):
+        raise ValueError(f"signal = {sig!r}: допустимо 'e' или 'y'")
     tf = sch.err() if sig == "e" else sch.phi()
     n, d, t = _rat(tf)
     if t != 0:
         raise ValueError("запаздывание не поддерживается")
     T = req.get("T")
+    # T — точная дробь; в mpf переводится внутри, при рабочей точности
     return In.integrals(n, d, req.get("centered", True),
-                        frac_to_mp(to_frac(T)) if T is not None else None, dps)
+                        _time(T, "T", positive=True) if T is not None else None, dps)
+
+
+def _relay(req):
+    rl = _need(req, "relay", "реле: {\"type\": ideal|deadzone|hysteresis|general, \"b\": …}")
+    if not isinstance(rl, dict):
+        raise ValueError("поле «relay» должно быть объектом")
+    return NL.Relay.from_json(rl, req.get("params", {}))
 
 
 def cmd_describing(req, dps):
-    relay = NL.Relay.from_json(req["relay"], req.get("params", {}))
-    return {"N": NL.describing(relay, req["a"], dps)}
+    relay = _relay(req)
+    a = _list(_need(req, "a", "список амплитуд"), "a")
+    return {"N": NL.describing(relay, a, dps)}
 
 
 def cmd_harmonic(req, dps):
     sch = _scheme(req)
-    relay = NL.Relay.from_json(req["relay"], req.get("params", {}))
+    relay = _relay(req)
     L = sch.open_x()
-    out = {"solutions": NL.harmonic_balance(L, relay, req.get("wmin", "0.01"),
-                                            req.get("wmax", "100"), req.get("amax"),
-                                            int(req.get("grid", 60)), req.get("rel", "0.01"), dps)}
+    grid = int(req.get("grid", 60))
+    if not 10 <= grid <= 2000:
+        raise ValueError("grid (узлов сетки ω на декаду) должно быть в пределах 10…2000")
+    info = {}
+    out = {"solutions": NL.harmonic_balance(L, relay, req.get("wmin"), req.get("wmax"),
+                                            req.get("amax"), grid, req.get("rel", "0.01"), dps,
+                                            info=info)}
+    out["range"] = {"wmin": info["wmin"], "wmax": info["wmax"]}
+    warnings = list(info["warnings"])
     if relay.c_on == relay.c_off and L.is_rational_delay() and L.as_rational_delay()[2] == 0:
-        out["closed_form"] = NL.harmonic_balance_real(L, relay, dps)
+        cf = NL.harmonic_balance_real(L, relay, dps)
+        out["closed_form"] = cf
+        # сверка полноты: каждое решение замкнутой формы должно быть найдено
+        for c in cf:
+            for key in ("a_big", "a_small"):
+                a = c.get(key)
+                if a is None:
+                    continue
+                if not any(abs(s["a"] - a) <= mpf(10) ** (-(dps // 2)) * a and
+                           abs(s["omega"] - c["omega"]) <= mpf(10) ** (-(dps // 2)) * c["omega"]
+                           for s in out["solutions"]):
+                    warnings.append(f"решение замкнутой формы ω = {mp.nstr(c['omega'], 10)}, "
+                                    f"a = {mp.nstr(a, 10)} не найдено поиском")
+    out["warnings"] = warnings
     return out
 
 
 def cmd_relay_process(req, dps):
     sch = _scheme(req)
-    relay = NL.Relay.from_json(req["relay"], req.get("params", {}))
-    f = req.get("f", [[0, 1]])
-    r = NL.relay_process(sch, relay, f, to_frac(req.get("t_end", 50)), req.get("order", "N"),
-                         req.get("s0"), req.get("window"), req.get("sample"), dps)
+    relay = _relay(req)
+    f = _list(req.get("f", [[0, 1]]), "f", MAX_LIST, 1)
+    jumps = []
+    for item in f:
+        if not isinstance(item, list) or len(item) != 2:
+            raise ValueError("поле «f»: нужен список пар [момент, скачок]")
+        jumps.append((_time(item[0], "f: момент"), to_frac(item[1])))
+    order = req.get("order", "N")
+    if order not in ("N", "R"):
+        raise ValueError(f"order = {order!r}: допустимо 'N' или 'R'")
+    s0 = req.get("s0")
+    if s0 not in (None, -1, 0, 1):
+        raise ValueError("s0 — начальное состояние реле: −1, 0 или 1")
+    window = req.get("window")
+    if window is not None:
+        window = _list(window, "window", 2, 2)
+        window = (_time(window[0], "window"), _time(window[1], "window"))
+    sample = req.get("sample")
+    if sample is not None:
+        sample = [_time(x, "sample") for x in _list(sample, "sample")]
+    # все числа — точные дроби: в mpf они переводятся внутри relay_process,
+    # при рабочей точности (раньше t_end-дробь давала TypeError)
+    r = NL.relay_process(sch, relay, jumps, _time(req.get("t_end", 50), "t_end", positive=True),
+                         order, s0, window, sample, dps)
     if not req.get("full", False):
         r["switches"] = r["switches"][:50]
+        if r.get("err_switches"):
+            r["err_switches"] = r["err_switches"][:50]
     return r
 
 
 def cmd_quasi_roots(req, dps):
     """Корни квазимногочлена схемы при param = value, продолжением от param = 0.
 
-    Параметр входит только в запаздывания и линейно (τ = c·A). Ведутся
-    count самых правых корней многочлена при A = 0.
+    Параметр входит только в запаздывания и линейно (τ = c·A) — это
+    проверяется. Ведутся count самых правых корней многочлена при A = 0.
+    Через точку слияния корней путь обходит её в комплексной плоскости
+    параметра (roots.quasi_root). err — радиус круга с ровно одним корнем
+    (теорема Руше) плюс разность прогонов; None — оценки нет.
     """
     par = req.get("param", "A")
-    base = dict(req.get("params", {}))
-    val = to_frac(req["value"])
+    base = dict(req.get("params", {}) or {})
+    val = to_frac(_need(req, "value", "значение параметра"))
+    if val <= 0:
+        raise ValueError("value должно быть больше нуля")
     k = int(req.get("count", 2))
+    if not 1 <= k <= MAX_DEG:
+        raise ValueError(f"count должно быть от 1 до {MAX_DEG}")
+    steps = int(req.get("steps", 200))
+    if not 1 <= steps <= 10 ** 5:
+        raise ValueError("steps должно быть от 1 до 100000")
+    _need(req, "scheme")
 
     def terms_at(x):
         pp = dict(base)
         pp[par] = x
-        return Scheme.from_json(req["scheme"], pp).char_terms()
+        return _scheme({"scheme": req["scheme"], "params": pp}).char_terms()
 
-    with mp.workdps(dps + GUARD + EXTRA):
-        t0 = terms_at(Fraction(0))
-        D0 = [Fraction(0)]
-        for p, _t in t0:
-            D0 = P.add(D0, p)
-        starts = sorted(Rt.expand(Rt.roots(D0, dps)), key=lambda z: -z.real)[:k]
-
-        def terms_of(tau):
-            # запаздывание линейно по параметру: члены при val и масштаб tau/val
-            tv = terms_at(val)
-            return [(p, frac_to_mp(t) * tau / frac_to_mp(val)) for p, t in tv]
-
-        out = []
-        for z0 in starts:
-            z = Rt.quasi_track(terms_of, val, z0, steps=int(req.get("steps", 200)))
-            out.append({"start": z0, "root": z,
-                        "residual": abs(Rt._qv(terms_of(frac_to_mp(val)), z))})
-    return {"roots": out}
+    tv, th, t0 = terms_at(val), terms_at(val / 2), terms_at(Fraction(0))
+    # линейность по параметру: при val/2 те же многочлены, запаздывания вдвое меньше
+    if (len(tv) != len(th) or any(pv != ph or tq != 2 * tqh for (pv, tq), (ph, tqh) in zip(tv, th))):
+        raise ValueError(f"параметр {par} должен входить только в запаздывания и линейно (τ = c·{par})")
+    fam = Rt.QuasiFamily([(p, t / val) for p, t in tv])
+    if any(t != 0 for _p, t in t0) and len(t0) > 1:
+        raise ValueError(f"при {par} = 0 остаются запаздывания: нужно τ = c·{par}")
+    return {"roots": Rt.quasi_roots(fam, val, k, steps, dps)}
 
 
 COMMANDS = {
@@ -265,8 +439,17 @@ COMMANDS = {
 
 
 def run(command, req):
-    dps = int(req.get("dps", DEFAULT_DPS))
     if command not in COMMANDS:
         raise ValueError(f"неизвестная команда {command}; есть: {', '.join(COMMANDS)}")
-    res = COMMANDS[command](req, dps)
+    if not isinstance(req, dict):
+        raise ValueError("запрос должен быть объектом JSON")
+    dps = _dps(req)
+    set_deadline(_timeout(req))
+    try:
+        res = COMMANDS[command](req, dps)
+    except KeyError as exc:
+        raise ValueError(f"команда {command}: в запросе (или в его части: схема, звено, реле) "
+                         f"нет поля {exc.args[0]!r}") from None
+    finally:
+        set_deadline(None)
     return jsonable(res, dps)

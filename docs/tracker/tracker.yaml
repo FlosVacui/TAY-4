@@ -141,7 +141,7 @@ items:
     owner: "Sonnet high (отдельный автор)"
     review: "Opus high + ВН-02"
     plan: {start: 2026-11-12, end: 2026-11-27}
-    fact: {6: "В работе"}
+    fact: {6: "Выполнено"}
   - id: "1.6"
     title: "Сценарии UC по методичкам и аналитическим частям скиллов tau-lab-*/tau-dz-*"
     owner: "Sonnet medium"
@@ -651,6 +651,13 @@ history:
     rounds: 2
     tokens: 1367015
     link: "docs/testing/tolerances.md"
+  - date: 2026-12-11
+    item: "1.5"
+    what: "Оракул mpmath принят после двух раундов ревью и ВН-02"
+    who: "субагенты Opus 5.5 / high"
+    rounds: 3
+    tokens: 1904190
+    link: "oracle/README.md"
 
 reviews:
   - id: "R-0.2-1"

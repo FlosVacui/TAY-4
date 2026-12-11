@@ -223,13 +223,16 @@ def test_cli_roots_eta_err_near_axis(e):
         mu, em = mpf(r["mu"]), mpf(r["err_mu"])
         eta_t = mpf(10) ** -e
         mu_t = mpf(10) ** e          # |Im/Re| = 1/a
-        assert abs(eta - eta_t) <= ee and ee <= eta_t * mpf(10) ** -30
+        # ВН-02: err включает половину единицы последнего напечатанного
+        # знака (до 5·10^−dps относительно), поэтому граница — 6·10^−dps
+        assert abs(eta - eta_t) <= ee and ee <= 6 * eta_t * mpf(10) ** -30
         assert abs(mu - mu_t) <= em and em <= mu_t * mpf(10) ** -29
-        # в ответе — уточнённые корни: Re у пары верна до dps знаков
+        # в ответе — уточнённые корни: Re у пары верна до dps знаков (err_re;
+        # общий err круга вокруг z определяется округлением печати Im ≈ 1)
         for d in r["roots"]:
-            re, er = mpf(d["z"]["re"]), mpf(d["err"])
+            re, er = mpf(d["z"]["re"]), mpf(d["err_re"])
             true_re = -1 if re < mpf("-0.5") else -eta_t
-            assert abs(re - true_re) <= er and er <= abs(true_re) * mpf(10) ** -30
+            assert abs(re - true_re) <= er and er <= 6 * abs(true_re) * mpf(10) ** -30
     assert r["status"] == "stable"
 
 
@@ -239,14 +242,15 @@ def test_roots_indices_err_bounds():
     должна лежать внутри."""
     p = P.mul(P.frac([1, 1]), P.frac([1, 2, 5]))
     rs = Rt.roots(p, 30)
+    # ВН-02: радиусы кругов берутся из err_method (без округления печати)
     for d in rs:
-        d["err"] = mpf("1e-3")
+        d["err"] = d["err_method"] = mpf("1e-3")
     eta, mu, ee, em = Rt.stability_indices_err(rs, True)
     assert abs(eta - 1) <= ee and abs(mu - 2) <= em
     assert ee == mpf("1e-3") and em < mpf("0.01")
     # круг задевает ось — μ не ограничена
     for d in rs:
-        d["err"] = mpf(2)
+        d["err"] = d["err_method"] = mpf(2)
     assert Rt.stability_indices_err(rs, True)[3] == mp.inf
 
 

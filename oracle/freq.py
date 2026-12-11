@@ -31,7 +31,7 @@ from mpmath import mp, mpf, mpc
 
 from . import poly as P
 from . import roots as Rt
-from .common import frac_to_mp, twice, floor_err, GUARD, EXTRA
+from .common import frac_to_mp, to_frac, twice, floor_err, check_deadline, GUARD, EXTRA
 from .scheme import QuasiRational
 
 
@@ -120,6 +120,9 @@ def _root_arg0(z):
 # ------------------------------------------------------------ точка
 
 def _point(W, w):
+    # ω — точная дробь: в mpf она переводится здесь, при рабочей точности
+    if not isinstance(w, (mpf, mpc)):
+        w = frac_to_mp(to_frac(w))
     v = W.value(w)
     ph = W.phase(w)
     A = abs(v)
@@ -134,7 +137,8 @@ def _point(W, w):
 def point(W, w, dps=50):
     """W(jω): U, V, A, L (дБ), φ (град, развёрнутая), с погрешностями."""
     W = RationalDelay.of(W)
-    w = frac_to_mp(Fraction(w)) if isinstance(w, (str, Fraction, int)) else w
+    # строка, дробь, целое или число JSON (float — по кратчайшей записи)
+    w = w if isinstance(w, mpf) else to_frac(w)
     r, d = twice(_point, dps, W, w)
     err = {}
     for k in ("U", "V", "A", "L", "phi_deg"):
@@ -223,8 +227,13 @@ def _margins(W):
     if res["crossover"]:
         res["phase_margin_deg"] = min(c["phase_margin_deg"] for c in res["crossover"])
         w0 = res["crossover"][0]["omega"]
+        # τкр — ДОПОЛНИТЕЛЬНОЕ запаздывание, которое выдерживает система
+        # сверх уже имеющегося в W (W.tau): при нём запас по фазе равен нулю.
+        # Полное критическое запаздывание — W.tau + τкр (tau_cr_total)
         res["tau_cr"] = (res["phase_margin_deg"] * mp.pi / 180) / w0 \
             if len(res["crossover"]) == 1 else None
+        if res["tau_cr"] is not None:
+            res["tau_cr_total"] = res["tau_cr"] + frac_to_mp(W.tau)
     if res["phase_crossover"]:
         res["gain_margin"] = res["phase_crossover"][0]["gain_margin"]
         res["gain_margin_db"] = res["phase_crossover"][0]["gain_margin_db"]
@@ -234,8 +243,10 @@ def _margins(W):
 def margins(W, dps=50):
     """Частоты среза, ω₁₈₀, запасы по фазе и модулю, τкр.
 
-    τкр = γ/ωс (рад) — критическое дополнительное запаздывание при одной
-    частоте среза.
+    τкр = γ/ωс (рад) — критическое ДОПОЛНИТЕЛЬНОЕ запаздывание при одной
+    частоте среза: запас сверх запаздывания τ, уже входящего в W.
+    tau_cr_total = τ + τкр — полное критическое запаздывание контура.
+    Если τкр < 0 (γ < 0), система неустойчива уже без добавки.
     """
     W = RationalDelay.of(W)
     r, d = twice(_margins, dps, W)
@@ -307,30 +318,48 @@ def peak(W, dps=50):
     W = RationalDelay.of(W)
     if W.tau != 0:
         W = RationalDelay(W.num, W.den, 0)  # модуль от e^{−τp} не зависит
+    st = pole_status(W)
+    if st["axis_poles"]:
+        # полюс на мнимой оси при ω ≠ 0: |W(jω)| неограничен, M не определён
+        def core():
+            A0 = (abs(P.evalp(P.to_mp(W.num), 0) / P.evalp(P.to_mp(W.den), 0))
+                  if P.evalp(W.den, Fraction(0)) != 0 else mp.inf)
+            om = sorted(d["z"].imag for d in Rt._roots_core(st["den"])
+                        if d["z"].real == 0 and d["z"].imag > 0)
+            return {"A0": A0, "omega_poles": om}
+        r, d = twice(core, dps)
+        out = _attach(r, d, dps)
+        if len(d["omega_poles"] or []) == len(r["omega_poles"]):
+            out["err_omega_poles"] = [floor_err(w, e, dps)
+                                      for w, e in zip(r["omega_poles"], d["omega_poles"])]
+        out.update({"status": st["status"], "Amax": mp.inf, "M": None, "omega_r": None,
+                    "message": "полюсы на мнимой оси при ω = omega_poles: |W(jω)| "
+                               "неограничен, M не определён — система на границе "
+                               "устойчивости" + (" или неустойчива" if st["status"] == "unstable" else "")})
+        return out
     r, d = twice(_peak, dps, W)
-    return _attach(r, d, dps)
+    out = _attach(r, d, dps)
+    out["status"] = st["status"]
+    if st["status"] == "unstable":
+        out["message"] = "знаменатель неустойчив (есть полюсы справа): M формален, смысла показателя нет"
+    elif st["status"] == "neutral":
+        out["message"] = "полюс в нуле: A(0) = ∞, M не определён"
+    return out
 
 
-def peak_numeric(q: QuasiRational, wmax, dps=50, N=4000):
-    """Максимум |Φ(jω)| для знаменателя с запаздыванием: сетка + уточнение."""
-
-    def core():
-        best = None
-        for i in range(N + 1):
-            w = wmax * mpf(i) / N
-            v = abs(q.value(mpc(0, w)))
-            if best is None or v > best[1]:
-                best = (w, v)
-        w0 = best[0]
-        if w0 > 0:
-            f = lambda w: mp.diff(lambda x: abs(q.value(mpc(0, x))), w)
-            try:
-                w0 = mp.findroot(f, w0)
-            except Exception:
-                pass
-        A0 = abs(q.value(mpc(0, 0)))
-        Am = abs(q.value(mpc(0, w0)))
-        return {"A0": A0, "Amax": Am, "omega_r": w0, "M": Am / A0}
-
-    r, d = twice(core, dps)
-    return _attach(r, d, dps)
+def pole_status(W):
+    """Точная устойчивость знаменателя W (после сокращения общих множителей
+    с числителем): stable / neutral (полюсы на мнимой оси, правых нет) /
+    unstable. axis_poles — есть ли полюсы на мнимой оси при ω ≠ 0;
+    den — сокращённый знаменатель (дроби)."""
+    from . import routh as Ro
+    num, den = P.frac(W.num), P.frac(W.den)
+    g = P.gcd(num, den) if not P.is_zero(num) else [Fraction(1)]
+    if P.deg(g) > 0:
+        den = P.exact_div(den, g)
+    if P.deg(den) <= 0:
+        return {"status": "stable", "axis_poles": False, "den": den}
+    t = Ro.routh_table(den)
+    status = "stable" if t["n_right"] == 0 and t["n_imag"] == 0 else \
+        ("neutral" if t["n_right"] == 0 else "unstable")
+    return {"status": status, "axis_poles": t["n_imag"] - t["zero_roots"] > 0, "den": den}

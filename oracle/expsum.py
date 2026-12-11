@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from mpmath import mp, mpf, mpc
 
-from .common import frac_to_mp
+from .common import frac_to_mp, check_deadline
 
 
 class ExpSum:
@@ -277,6 +277,8 @@ class ZeroFinder:
 
         while stack:
             budget -= 1
+            if budget % 256 == 0:
+                check_deadline()
             if budget < 0:
                 raise RuntimeError("поиск нулей: слишком много делений (f почти тождественный нуль?)")
             p, q, ep, eq = stack.pop()

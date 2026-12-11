@@ -302,7 +302,8 @@ def test_roots_close_accuracy(p, dps, true):
     for d in rs:
         e = min(abs(d["z"] - _fr(F(x))) for x in true)
         assert e <= d["err"]
-        assert d["err"] <= abs(d["z"]) * mpf(10) ** -dps
+        # ВН-02: err включает половину единицы последнего напечатанного знака
+        assert d["err"] <= 6 * abs(d["z"]) * mpf(10) ** -dps
 
 
 def test_roots_mpf_flag():
