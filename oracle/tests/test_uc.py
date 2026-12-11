@@ -14,16 +14,11 @@ from mpmath import mp, mpf
 from oracle import step as St, poly as P
 from oracle.tests import uc_cases as U
 
-KNOWN = {
-    ("UC-02", "ξ=0.2 tmax"):
-        "tmax = πT/√(1−ξ²) = 3,84764949…; правильно 3,8476. В UC 3,8477 — двойное округление (3,84765).",
-    ("UC-09", "K₂=0,56485: σ, %"):
-        "При K₂ = 0,56485 (как вводится в схему) σ = 8,09132 %; 8,0912 % из UC получено при "
-        "K₂ = 0,0466/0,0825 = 0,564848… без округления (см. вариант K₂=0,0466/0,0825).",
-    ("UC-09", "K₂=0,56485: η·T₀"):
-        "η·T₀ = 0,0429615 при K₂ = 0,56485; 0,042962 в UC — от неокруглённого K₂ "
-        "(η = 0,5207471) или от округлённого η = 0,52075.",
-}
+# Расхождений нет. Прежние три (UC-02 tmax при ξ = 0,2; UC-09 σ и η·T₀ при
+# K₂ = 0,56485) исправлены в use-cases.md (задание 1.6-2, 11.12.2026) и
+# проверяются как совпадения; доказательства — test_known_uc02_tmax и
+# test_known_uc09_variants.
+KNOWN: dict = {}
 
 
 def _cases(fn):
@@ -55,6 +50,7 @@ def test_uc07_process(row, delta):
 
 
 def test_known_uc02_tmax():
+    """UC-02, ξ = 0,2: tmax = πT/√(1−ξ²) = 3,84764949… → 3,8476 (одно округление)."""
     with mp.workdps(40):
         t = mp.pi * mpf("1.2") / mp.sqrt(1 - mpf("0.04"))
         assert mp.nstr(t, 9) == "3.84764949"
@@ -64,12 +60,15 @@ def test_known_uc02_tmax():
 
 def test_known_uc09_variants():
     rows = {name: (exp, val) for uc, name, exp, val in U.uc09()}
-    # вариант с точным K₂ совпадает с UC во всех числах
+    # оба варианта K₂ совпадают с UC во всех числах: введённый 0,56485 —
+    # с «Ожидаемым результатом», точный 0,0466/0,0825 — с отдельной строкой UC
     for name, (exp, val) in rows.items():
-        if name.startswith("K₂=0,0466/0,0825:"):
-            assert U.agree(exp, val), name
-    # независимый расчёт ревьюера (RV-1.5-1, .scratch/rv-1.5/indep2.py ->
-    # indep_part2.json, без кода оракула)
+        assert U.agree(exp, val), name
+    assert rows["K₂=0,56485: σ, %"][0] == "8.0913"
+    assert rows["K₂=0,0466/0,0825: σ, %"][0] == "8.0912"
+    assert rows["K₂=0,56485: η·T₀"][0] == "0.042961"
+    assert rows["K₂=0,0466/0,0825: η·T₀"][0] == "0.042962"
+    # независимый расчёт ревьюера RV-1.5-1, без кода оракула
     with mp.workdps(60):
         assert abs(rows["K₂=0,56485: σ, %"][1]
                    - mpf("8.091323762302800689740645385912720347052")) < mpf("1e-25")

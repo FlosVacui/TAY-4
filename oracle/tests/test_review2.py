@@ -2,8 +2,8 @@
 
 Ожидаемые числа получены без модулей оракула: h(t) = 1 + Σ a_j x^j,
 x = e^{−t}, с w ∝ x·q(x) и известными корнями q; σ, I₁ и нули считаются
-в дробях или прямо по формулам. Скрипты ревьюера — .scratch/rv-1.5-2/
-(multi_zero.py, zf_stress.py, multi_zero_I1.py, near_axis2.py).
+в дробях или прямо по формулам. Скрипты ревьюера (multi_zero.py, zf_stress.py,
+multi_zero_I1.py, near_axis2.py) — локальные, в репозиторий не входят.
 """
 from __future__ import annotations
 

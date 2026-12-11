@@ -661,6 +661,13 @@ history:
     rounds: 3
     tokens: 1904190
     link: "oracle/README.md"
+  - date: 2026-12-11
+    item: "1.6"
+    what: "Доработка: UC-02/04/09 по оракулу, замечания 1.3 к спецификациям, ISO 8601"
+    who: "Opus 5.5 high (исполнитель, ревьюер)"
+    rounds: 2
+    tokens: 1088779
+    link: "docs/reviews/RV-1.6-4.md"
 
 reviews:
   - id: "R-0.2-1"
