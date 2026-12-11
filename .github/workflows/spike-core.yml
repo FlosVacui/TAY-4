@@ -1,0 +1,200 @@
+# Мини-CI подэтапа 2.2 для наброска ядра Rust (2.3): тесты, хеши результатов
+# на трёх ОС и в WASM, проверка FMA, скорость, сверка с оракулом, PyO3.
+# Задание `compare` падает, если хеши хоть одной группы различаются.
+name: spike-core
+
+on:
+  push:
+    branches: ['spike/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-core-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: '1.100.1'
+  CARGO_TERM_COLOR: never
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  core:
+    name: core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: spikes
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component llvm-tools --target wasm32-wasip1
+          rustup default "$RUST_TOOLCHAIN"
+          rustc -vV
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Метка прогона
+        run: |
+          echo "LABEL=$(echo '${{ runner.os }}-${{ runner.arch }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          mkdir -p out
+
+      - name: Тесты
+        run: cargo test --release -p tay4-core-spike
+
+      - name: Хеши, нативно
+        run: |
+          cargo build --release --bin hashes --bin bench
+          cargo run --release --bin hashes > "out/hashes-$LABEL-native.txt"
+          cargo run --release --bin hashes -- --threads 1 > "out/hashes-$LABEL-native-1thread.txt"
+          cat "out/hashes-$LABEL-native.txt"
+
+      - name: Хеши, WASM в Node
+        run: |
+          cargo build --release --target wasm32-wasip1 --bin hashes --bin bench
+          node --version
+          node core/wasm/run_wasi.mjs target/wasm32-wasip1/release/hashes.wasm > "out/hashes-$LABEL-wasm.txt"
+          cat "out/hashes-$LABEL-wasm.txt"
+
+      - name: Нативно = WASM на этой ОС
+        run: python core/scripts/compare_hashes.py out --min-runs 3
+
+      - name: Нет FMA (без target-cpu и с target-cpu=native)
+        run: |
+          EXE=target/release/hashes; [ -f "$EXE.exe" ] && EXE="$EXE.exe"
+          python core/scripts/check_fma.py --cpu default --objdump "$EXE" --json "out/fma-$LABEL-default.json"
+          python core/scripts/check_fma.py --cpu native --json "out/fma-$LABEL-native.json"
+          # положительные контроли: детектор обязан найти явный mul_add
+          # и неявное слияние при -fp-contract=fast
+          python core/scripts/check_fma.py --cpu native --canary
+          python core/scripts/check_fma.py --cpu native --contract
+
+      - name: Нет FMA, кросс-сборка aarch64 (только ассемблер)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add aarch64-unknown-linux-gnu
+          python core/scripts/check_fma.py --target aarch64-unknown-linux-gnu --cpu default --json out/fma-cross-aarch64-default.json
+          python core/scripts/check_fma.py --target aarch64-unknown-linux-gnu --cpu neoverse-v2 --json out/fma-cross-aarch64-neoverse-v2.json
+          python core/scripts/check_fma.py --target aarch64-unknown-linux-gnu --cpu default --contract
+
+      - name: Скорость, медиана 20 прогонов
+        run: |
+          cargo run --release --bin bench | tee "out/bench-$LABEL-native.txt"
+          node core/wasm/run_wasi.mjs target/wasm32-wasip1/release/bench.wasm | tee "out/bench-$LABEL-wasm.txt"
+          cargo run --release --bin ratbench | tee "out/ratbench-$LABEL.txt"
+
+      - name: Итог в сводку
+        if: always()
+        run: |
+          {
+            echo "### $LABEL"
+            echo '```'
+            cat out/hashes-*-native.txt 2>/dev/null | head -12
+            grep -h -E '^(ES-|horner|threads|target)' out/bench-*.txt 2>/dev/null
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-core-${{ matrix.os }}
+          path: spikes/out/
+          if-no-files-found: error
+
+  compare:
+    name: сравнение хешей трёх ОС
+    needs: core
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: spike-core-*
+          path: all
+      - name: Хеши совпадают на всех ОС и в WASM
+        run: |
+          ls -R all
+          python spikes/core/scripts/compare_hashes.py all --min-runs 9 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  oracle:
+    name: сверка с оракулом и libm (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: spikes
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Зависимости Python
+        run: python -m pip install mpmath numpy pytest
+      - name: Контрольные величины против оракула (без системы порядка 60)
+        run: |
+          mkdir -p out
+          cargo run --release --bin control > out/control.json
+          python core/scripts/oracle_check.py out/control.json --skip sys60 --json out/oracle_check.json
+      - name: libm против mpmath (выборка 10 %)
+        run: |
+          cargo run --release --bin libm_dump -- out/libm 0.1
+          python core/scripts/libm_ulp.py out/libm --json out/libm_ulp.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oracle-ubuntu
+          path: |
+            spikes/out/*.json
+            spikes/out/*.txt
+
+  pyo3:
+    name: модуль Python (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Зависимости Python
+        run: python -m pip install mpmath pytest
+      - name: Сборка PyO3 и pytest против оракула
+        run: |
+          python spikes/core-py/build_ext.py
+          python -m pytest spikes/core-py/tests -q

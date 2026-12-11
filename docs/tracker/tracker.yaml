@@ -670,6 +670,13 @@ history:
     rounds: 2
     tokens: 1088779
     link: "docs/reviews/RV-1.6-4.md"
+  - date: 2026-12-11
+    item: "2.3"
+    what: "Набросок ядра Rust и мини-CI: биты, FMA, libm, скорость; ждёт CI на трёх ОС"
+    who: "Opus 5.5 high (исполнитель, ревьюер)"
+    rounds: 2
+    tokens: 1522423
+    link: "docs/reports/2.3-core.md"
 
 reviews:
   - id: "R-0.2-1"

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["core", "core-py"]
+default-members = ["core", "core-py"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+# Без -ffast-math и без LTO-фокусов: замеряем то, что будет в ядре.
+opt-level = 3
+debug = false
+codegen-units = 16

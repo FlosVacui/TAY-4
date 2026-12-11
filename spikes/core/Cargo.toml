@@ -1,0 +1,35 @@
+[package]
+name = "tay4-core-spike"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Набросок ядра ТАУ-4 для замеров подэтапа 2.3 (не ядро этапа 5)"
+
+[lib]
+name = "core_spike"
+
+[dependencies]
+libm = "0.2.16"
+sha2 = "0.11"
+num-bigint = "0.4"
+num-rational = { version = "0.4", default-features = false, features = ["num-bigint", "std"] }
+num-integer = "0.1"
+num-traits = "0.2"
+dashu-int = "0.6"
+dashu-ratio = "0.6"
+dashu-base = "0.6"
+# только для сравнения в п. 4 (ddcheck), в ядре не используются
+twofloat = { version = "0.8", optional = true }
+xprec = { version = "0.2", optional = true }
+
+[features]
+# Сравнение с чужими double-double (п. 4). Обе библиотеки построены на FMA
+# и тянут зависимости с лицензиями CC0/Unicode (hexf, syn) — в ядро не идут.
+compare-dd = ["dep:twofloat", "dep:xprec"]
+# Положительный контроль детектора FMA: в коде появляется явный mul_add.
+fma-canary = []
+
+[[bin]]
+name = "ddcheck"
+required-features = ["compare-dd"]
