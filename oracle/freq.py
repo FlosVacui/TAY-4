@@ -263,7 +263,9 @@ def _attach(r, d, dps):
                 out[k] = _attach(v, dv, dps)
             else:
                 out[k] = v
-                if isinstance(v, (mpf, mpc)) and k != "err":
+                if isinstance(v, mpf) and mp.isinf(v):
+                    out["err_" + k] = mpf(0)  # бесконечность точна (inf − inf = nan)
+                elif isinstance(v, (mpf, mpc)) and k != "err":
                     base = dv if dv is not None else mpf(0)
                     extra = r.get("err", mpf(0)) if k == "omega" else mpf(0)
                     out["err_" + k] = floor_err(abs(v), base + (extra or 0), dps)
@@ -316,8 +318,13 @@ def peak(W, dps=50):
     Полоса — наибольшая ω, где |W| = A(0)/√2.
     """
     W = RationalDelay.of(W)
-    if W.tau != 0:
-        W = RationalDelay(W.num, W.den, 0)  # модуль от e^{−τp} не зависит
+    # модуль от e^{−τp} не зависит; общие множители числителя и знаменателя
+    # сокращаются (|W| по непрерывности тот же, A(0) — верный предел)
+    num, den = P.frac(W.num), P.frac(W.den)
+    g = P.gcd(num, den) if not P.is_zero(num) else [Fraction(1)]
+    if P.deg(g) > 0:
+        num, den = P.exact_div(num, g), P.exact_div(den, g)
+    W = RationalDelay(num, den, 0)
     st = pole_status(W)
     if st["axis_poles"]:
         # полюс на мнимой оси при ω ≠ 0: |W(jω)| неограничен, M не определён
@@ -337,14 +344,56 @@ def peak(W, dps=50):
                                "неограничен, M не определён — система на границе "
                                "устойчивости" + (" или неустойчива" if st["status"] == "unstable" else "")})
         return out
+    if P.evalp(W.den, Fraction(0)) == 0:
+        # ОР-1: полюс в нуле. |W(jω)| → ∞ при ω → 0+: A(0) = ∞, sup = ∞,
+        # M = Amax/A(0), ωр и полоса (|W| = A(0)/√2) не определены.
+        # Конечные локальные максимумы |W| при ω > 0 выдаются отдельно.
+        r, d = twice(_peak_pole_at_zero, dps, W)
+        out = _attach(r, d, dps)
+        out["status"] = st["status"]
+        out["message"] = ("полюс в нуле: |W(jω)| → ∞ при ω → 0, A0 = ∞; M, ωр и полоса "
+                          "не определены; local_maxima — конечные локальные максимумы "
+                          "|W| при ω > 0" +
+                          ("; знаменатель к тому же неустойчив" if st["status"] == "unstable" else ""))
+        return out
     r, d = twice(_peak, dps, W)
     out = _attach(r, d, dps)
     out["status"] = st["status"]
     if st["status"] == "unstable":
         out["message"] = "знаменатель неустойчив (есть полюсы справа): M формален, смысла показателя нет"
-    elif st["status"] == "neutral":
-        out["message"] = "полюс в нуле: A(0) = ∞, M не определён"
     return out
+
+
+def _local_max_u(n2, d2):
+    """Локальные максимумы n2(u)/d2(u) при u > 0: (u, err) по корням
+    производной n2' d2 − n2 d2' (точный многочлен), где её знак меняется
+    с + на −. Знак — точно, в дробях, в средних точках между корнями."""
+    crit = P.sub(P.mul(P.deriv(n2), d2), P.mul(n2, P.deriv(d2)))
+    if P.is_zero(crit):
+        return []
+    us = _positive_u_roots(crit)
+    if not us:
+        return []
+    pts = [mpf(0)] + [u for u, _ in us]
+    out = []
+    for i, (u, e) in enumerate(us):
+        left = to_frac((pts[i] + u) / 2)
+        right = to_frac(u + (us[i + 1][0] - u) / 2 if i + 1 < len(us) else 2 * u + 1)
+        if P.evalp(crit, left) > 0 > P.evalp(crit, right):
+            out.append((u, e))
+    return out
+
+
+def _peak_pole_at_zero(W):
+    n2, d2 = P.mag2_u(W.num), P.mag2_u(W.den)
+    loc = []
+    for u, e in _local_max_u(n2, d2):
+        w = mp.sqrt(u)
+        loc.append({"omega": w, "A": mp.sqrt(P.evalp(P.to_mp(n2), u) / P.evalp(P.to_mp(d2), u)),
+                    "err": e / (2 * w)})
+    return {"A0": mp.inf, "Amax": mp.inf, "omega_r": None, "M": None,
+            "bandwidth": None, "bandwidth_all": [], "sup_at_infinity": False,
+            "local_maxima": loc}
 
 
 def pole_status(W):
@@ -363,3 +412,692 @@ def pole_status(W):
     status = "stable" if t["n_right"] == 0 and t["n_imag"] == 0 else \
         ("neutral" if t["n_right"] == 0 else "unstable")
     return {"status": status, "axis_poles": t["n_imag"] - t["zero_roots"] > 0, "den": den}
+
+
+# ------------------- АЧХ замкнутой системы с несколькими запаздываниями (ОР-2)
+#
+# Φ(s) = Σ N_k(s) e^{−a_k s} / Σ D_k(s) e^{−b_k s} — отношение
+# квазимногочленов. |Φ(jω)|² уже не многочлен от ω², поэтому максимум и
+# полоса ищутся численно: сетка по ω, самопроверка сеткой с половинным шагом,
+# уточнение корней производной d|Φ|²/dω (максимумы) и |Φ|² − A(0)²/2
+# (полоса). Хвост ω > W оценивается строго, в дробях (_tail_bounds): если
+# оценка не исключает максимум или пересечение за W, W удваивается.
+# A(0) = |Σ N_k(0) / Σ D_k(0)| — точная дробь (e^0 = 1).
+# Устойчивость знаменателя — критерий Михайлова для квазимногочлена
+# запаздывающего типа (_quasi_status).
+#
+# Источник: Бесекерский, Попов, гл. 6, 8 (показатель колебательности,
+# полоса); Эльсгольц, Норкин «Введение в теорию дифференциальных уравнений
+# с отклоняющимся аргументом», гл. 3 (типы квазимногочленов, принцип
+# аргумента, критерий Михайлова).
+
+GRID_PTS = 2000         # начальное число шагов сетки на [0, wmax]
+GRID_CAP = 200000       # предел числа точек сетки
+W_GROW = 16             # W растёт не дальше W_GROW·wmax
+SCAN_DPS = 30           # точность просмотра сетки (уточнение — при dps)
+
+
+class _QuasiEval:
+    """Значения Φ(jω), dΦ/dω и знаменателя для QuasiRational."""
+
+    def __init__(self, q):
+        self.num = [(P.frac(p), Fraction(t)) for p, t in q.num]
+        self.den = [(P.frac(p), Fraction(t)) for p, t in q.den]
+        self._cache = None
+        self.pole_hits = []
+        self._fcache = {}
+
+    def _mp(self):
+        if self._cache is None or self._cache[0] != mp.prec:
+            def conv(terms):
+                return [(P.to_mp(p), P.to_mp(P.deriv(p)), frac_to_mp(t)) for p, t in terms]
+            self._cache = (mp.prec, conv(self.num), conv(self.den))
+        return self._cache[1], self._cache[2]
+
+    @staticmethod
+    def _sum(terms, s):
+        v = dv = mpc(0)
+        for c, dc, t in terms:
+            e = mp.exp(-t * s) if t else mpf(1)
+            pv = P.evalp(c, s)
+            v += pv * e
+            dv += (P.evalp(dc, s) - t * pv) * e
+        return v, dv
+
+    def at(self, w):
+        """(Φ(jω), dΦ/dω)."""
+        tn, td = self._mp()
+        s = mpc(0, w)
+        n, dn = self._sum(tn, s)
+        d, dd = self._sum(td, s)
+        return n / d, mpc(0, 1) * (dn * d - n * dd) / d ** 2
+
+    def F(self, w):
+        """|Φ(jω)|² и его производная по ω. Если D(jω) = 0 в точности (полюс
+        на оси в узле сетки, R-1.5-17): (+inf, 0), частота запоминается."""
+        key = (mp.prec, w)
+        if key in self._fcache:          # узлы сетки повторяются при росте W
+            return self._fcache[key]
+        try:
+            phi, dphi = self.at(w)
+        except ZeroDivisionError:
+            self.pole_hits.append(w)
+            return mp.inf, mpf(0)
+        v = (abs(phi) ** 2, 2 * (phi.conjugate() * dphi).real)
+        if len(self._fcache) < 4 * GRID_CAP:
+            self._fcache[key] = v
+        return v
+
+    def at_zero(self):
+        """(Σ N_k(0), Σ D_k(0)) — точные дроби."""
+        return (sum((P.evalp(p, Fraction(0)) for p, _ in self.num), Fraction(0)),
+                sum((P.evalp(p, Fraction(0)) for p, _ in self.den), Fraction(0)))
+
+    def tau_max(self):
+        return max(t for _p, t in self.num + self.den)
+
+
+def _coef_by_power(terms):
+    """{i: [|c_{k,i}| по членам k]} — модули коэффициентов при s^i."""
+    out = {}
+    for p, _t in terms:
+        p = P.trim(p)
+        n = len(p) - 1
+        for j, c in enumerate(p):
+            if c != 0:
+                out.setdefault(n - j, []).append(abs(Fraction(c)))
+    return out
+
+
+def _tail_bounds(qe, W):
+    """Строгие оценки sup и inf |Φ(jω)| при ω ≥ W > 0, точные дроби.
+
+    |Σ_k c_{k,i} (jω)^i e^{−jωτ_k}| ≤ Σ_k |c_{k,i}| ω^i, а для старшей
+    степени n знаменателя |Σ_k d_{k,n} e^{−jωb_k}| ≥ 2 max_k|d_{k,n}| −
+    Σ_k|d_{k,n}| = L_n. Отсюда при m ≤ n
+        |Φ| ≤ Σ_i cn_i ω^{i−n} / (L_n − Σ_{i<n} cd_i ω^{i−n}):
+    числитель не растёт, знаменатель не убывает с ω, значит оценка при ω = W
+    верна для всех ω ≥ W. Нижняя оценка — так же при m = n.
+    Возвращает (upper или None, lower)."""
+    cn, cd = _coef_by_power(qe.num), _coef_by_power(qe.den)
+    if not cn:
+        return Fraction(0), Fraction(0)
+    m, n = max(cn), max(cd)
+    W = Fraction(W)
+    upper = None
+    Ln = 2 * max(cd[n]) - sum(cd[n])
+    if m <= n and Ln > 0:
+        lo = Ln - sum(sum(cd[i]) * W ** (i - n) for i in cd if i < n)
+        if lo > 0:
+            upper = sum(sum(cn[i]) * W ** (i - n) for i in cn) / lo
+    lower = Fraction(0)
+    if m == n:
+        Lm = 2 * max(cn[m]) - sum(cn[m])
+        up = Lm - sum(sum(cn[i]) * W ** (i - m) for i in cn if i < m)
+        if up > 0:
+            lower = up / sum(sum(cd[i]) * W ** (i - n) for i in cd)
+    return upper, lower
+
+
+class _Unknown(Exception):
+    pass
+
+
+TAYLOR_MAX = 60         # предел порядка при поиске кратности корня в нуле
+
+
+def _taylor_quasi(terms, K):
+    """Коэффициенты Тейлора Σ_k D_k(s) e^{−b_k s} в нуле до s^K — точные
+    дроби: a s^i e^{−bs} = Σ_m a (−b)^m s^(i+m)/m!."""
+    c = [Fraction(0)] * (K + 1)
+    for p, b in terms:
+        p = P.trim(p)
+        n = len(p) - 1
+        for j, a in enumerate(p):
+            i = n - j
+            if a == 0 or i > K:
+                continue
+            f = Fraction(a)
+            c[i] += f
+            for m in range(1, K - i + 1):
+                f = f * (-b) / m
+                if f == 0:
+                    break
+                c[i + m] += f
+    return c
+
+
+def _quasi_status(den):
+    """Устойчивость квазимногочлена Σ D_k(s) e^{−b_k s} по Михайлову.
+
+    Множитель e^{b_min s} корней не меняет: D̃ = Σ D_k e^{−(b_k − b_min) s},
+    главный член P — без запаздывания, степени n. Если запаздывающие члены
+    старше P — опережающий тип: корней справа бесконечно много (неустойчив).
+    Если степень равна (нейтральный тип), нужно преобладание главного члена:
+    q = Σ|d_{k,n}|/|p_n| по запаздывающим членам меньше 1, иначе unknown.
+
+    Корень в нуле: кратность k — номер первого ненулевого коэффициента Тейлора
+    c_k (точные дроби, _taylor_quasi). Дальше считается целая функция
+    E = D̃/s^k, у неё те же корни, кроме нуля.
+
+    При |s| ≥ Ω, Re s ≥ 0, где q + Σ_{i<n} c_i Ω^{i−n}/|p_n| ≤ (1+q)/2,
+    отношение D̃(s)/(p_n s^n) лежит в круге радиуса (1+q)/2 < 1 около 1
+    (|e^{−bs}| ≤ 1): корней там нет, аргумент отношения — непрерывная ветвь
+    в (−π/2, π/2). Принцип аргумента для E на контуре «отрезок оси +
+    полуокружность» даёт число корней справа N = (n − k)/2 − Δ/π, где
+    Δ = Δ_{[0, Ω]} arg E(jω) − arg(E(jΩ)/(p_n (jΩ)^(n−k))).
+
+    Δ на [0, Ω] считается строгим шагом (R-1.5-12). На [a, b] при
+    (b − a)·max|E′| < |E(a)| значения E лежат в круге радиуса |E(a)| около
+    E(a), нуль не обходится и |Δ arg| < π/2: главное значение
+    arg(E(b)/E(a)) верно. Оценка |dE/dω| при ω ∈ [a, b], a > 0:
+    M1(b)/a^k + k·M0(b)/a^(k+1), где M0(b) = Σ|d_{k,i}| b^i ≥ |D̃|,
+    M1(b) = Σ|d_{k,i}|(i b^(i−1) + τ_k b^i) ≥ |D̃′|. Шаг — 0,9·|E(a)|/max|E′|,
+    но не больше min(Ω/400, 1/(8τmax)). При k > 0 начальный отрезок [0, ε]:
+    |E(jω) − c_k| ≤ ε^(−k)·Σ_{j>k}|c_j| ε^j ≤ ε^(−k)·B(ε), где
+    B(ε) = Σ|d_{k,i}| ε^i e^{τ_k ε}(τ_k ε)^r/r!, r = max(0, k + 1 − i);
+    ε делится пополам, пока B(ε)/ε^k ≥ |c_k|/2, и Δ на [0, ε] = arg(E(jε)/c_k).
+    Шаг меньше 10^-20·Ω или больше GRID_CAP шагов — корень на оси или рядом:
+    unknown.
+    Возвращает (status, n_right или None, примечание)."""
+    bmin = min(t for _p, t in den)
+    terms = [(P.trim(p), t - bmin) for p, t in den if not P.is_zero(p)]
+    princ = [p for p, t in terms if t == 0][0]
+    n = P.deg(princ)
+    other = max([P.deg(p) for p, t in terms if t != 0] + [-1])
+    if other > n:
+        return "unstable", None, ("опережающий тип: у запаздывающего члена степень выше, "
+                                  "корней справа бесконечно много")
+    pn = abs(princ[0])
+    # нейтральный тип: старшие коэффициенты запаздывающих членов
+    q = sum((abs(p[0]) for p, t in terms if t != 0 and P.deg(p) == n), Fraction(0)) / pn
+    if q >= 1:
+        return "unknown", None, ("нейтральный тип квазимногочлена без преобладания главного "
+                                 "члена: устойчивость здесь не решается")
+    tc = _taylor_quasi(terms, TAYLOR_MAX)
+    k = next((j for j, cj in enumerate(tc) if cj != 0), None)
+    if k is None:
+        return "unknown", None, f"корень в нуле кратности больше {TAYLOR_MAX}"
+    ck = tc[k]
+    c = {}
+    for p, _t in terms:
+        for j, a in enumerate(p):
+            i = len(p) - 1 - j
+            if i < n:
+                c[i] = c.get(i, Fraction(0)) + abs(a)
+    Om = Fraction(1)
+    while q + sum(ci * Om ** (i - n) for i, ci in c.items()) / pn > (1 + q) / 2:
+        Om *= 2
+    with mp.workdps(SCAN_DPS):
+        tm = [(P.to_mp(p), frac_to_mp(t)) for p, t in terms]
+        # модули коэффициентов: (|d_i|, i, τ)
+        mods = [(abs(a), len(p) - 1 - j, t) for p, t in tm for j, a in enumerate(p) if a != 0]
+
+        def M0(b):
+            return sum((a * b ** i for a, i, _t in mods), mpf(0))
+
+        def M1(b):
+            return sum((a * (i * b ** (i - 1) if i else 0) + a * t * b ** i
+                        for a, i, t in mods), mpf(0))
+
+        def E(w):
+            s = mpc(0, w)
+            v = sum((P.evalp(p, s) * (mp.exp(-t * s) if t else 1) for p, t in tm), mpc(0))
+            return v / s ** k if k else v
+
+        Omp = frac_to_mp(Om)
+        tau = max(t for _p, t in tm)
+        hmax = Omp / 400 if tau == 0 else min(Omp / 400, 1 / (8 * tau))
+        ckm = frac_to_mp(ck)
+        if k:
+            eps = mpf(1) / 2
+            for _ in range(400):
+                B = sum((a * eps ** i * mp.exp(t * eps) * (t * eps) ** max(0, k + 1 - i)
+                         / mp.factorial(max(0, k + 1 - i)) for a, i, t in mods), mpf(0))
+                if B / eps ** k < abs(ckm) / 2:
+                    break
+                eps /= 2
+            else:
+                return "unknown", None, "не удалось отделить корень в нуле"
+            a = min(eps, Omp)
+            Ea = E(a)
+            delta = mp.arg(Ea / ckm)
+        else:
+            a, Ea, delta = mpf(0), E(mpf(0)), mpf(0)
+        tiny = mpf(10) ** -20 * max(Omp, 1)
+        steps = 0
+        while a < Omp:
+            steps += 1
+            if steps % 256 == 0:
+                check_deadline()
+            if steps > GRID_CAP or Ea == 0:
+                return "unknown", None, "корень знаменателя на мнимой оси или рядом с ней"
+            bt = min(a + hmax, Omp)
+            Mb = M1(bt) / a ** k + k * M0(bt) / a ** (k + 1) if k else M1(bt)
+            step = bt - a if Mb == 0 else min(bt - a, mpf("0.9") * abs(Ea) / Mb)
+            if step < tiny:
+                return "unknown", None, "корень знаменателя на мнимой оси или рядом с ней"
+            b = a + step
+            Eb = E(b)
+            delta += mp.arg(Eb / Ea)
+            a, Ea = b, Eb
+        delta -= mp.arg(Ea / (frac_to_mp(princ[0]) * mpc(0, Omp) ** (n - k)))
+        nr = mpf(n - k) / 2 - delta / mp.pi
+        r = int(mp.nint(nr))
+        if abs(nr - r) > mpf("1e-10") or r < 0:
+            return "unknown", None, "приращение аргумента не дало целого числа корней"
+    if r > 0:
+        return "unstable", r, f"корней знаменателя справа: {r} (критерий Михайлова)"
+    if k:
+        return "neutral", 0, f"корень знаменателя в нуле кратности {k}, остальные слева"
+    return "stable", 0, "все корни знаменателя слева (критерий Михайлова)"
+
+
+def _scan(qe, W, h, lev, start):
+    """Скобки максимумов |Φ|² и пересечений |Φ|² = lev на сетке 0, h, …, ≥ W.
+
+    Первый отрезок [0, h] здесь не смотрится: его разбирает _scan_zero
+    (R-1.5-11, R-1.5-21). Возвращает (грубая сетка 2h, мелкая сетка h без
+    [0, 2h] — для сравнения сеток, мелкая сетка без [0, h], число точек)."""
+    N = int(mp.ceil(W / h))
+    ws, F, dF = [], [], []
+    for i in range(N + 1):
+        if i % 256 == 0:
+            check_deadline()
+        w = h * i
+        ws.append(w)
+        if i < max(start, 1):
+            F.append(mp.inf)
+            dF.append(mpf(0))
+            continue
+        f, df = qe.F(w)
+        F.append(f)
+        dF.append(df)
+
+    def brackets(step, skip):
+        mx, bw = [], []
+        idx = list(range(0, N + 1, step))
+        for a, b in zip(idx, idx[1:]):
+            if a < skip:
+                continue
+            if dF[a] > 0 and dF[b] <= 0:
+                mx.append((ws[a], ws[b]))
+            if lev is not None:
+                g0, g1 = F[a] - lev, F[b] - lev
+                if g0 == 0:
+                    bw.append((ws[a], ws[a]))
+                elif g0 * g1 < 0:
+                    bw.append((ws[a], ws[b]))
+        return mx, bw
+
+    s1 = max(start, 1)
+    return brackets(2, max(s1, 2)), brackets(1, max(s1, 2)), brackets(1, s1), N + 1
+
+
+ZERO_OCT = 60           # октав логарифмической сетки у нуля
+ZERO_PER_OCT = 16       # узлов на октаву
+
+
+def _scan_zero(qe, x_hi, lev, inc0, F0):
+    """Скобки на первом отрезке (0, x_hi] по логарифмическим узлам
+    x_hi·2^(−j/16), j = 0…960 (R-1.5-21): шаг сетки абсолютный, и у медленных
+    систем провал и резонанс могут лежать внутри первого шага. На (0, x_min]
+    максимум ищется по знаку роста |Φ|² от нуля (inc0, _zero_trend); F0 = A0²
+    или None (полюс в нуле)."""
+    xs = [x_hi * mpf(2) ** (-mpf(j) / ZERO_PER_OCT) for j in range(ZERO_OCT * ZERO_PER_OCT, -1, -1)]
+    vals = [qe.F(x) for x in xs]
+    mx, bw = [], []
+    if F0 is not None:
+        if inc0 > 0 and vals[0][1] <= 0:
+            br = _first_bracket(lambda x: qe.F(x)[1], xs[0])
+            if br is not None:
+                mx.append(br)
+        if lev is not None and (F0 - lev) * (vals[0][0] - lev) < 0:
+            bw.append((mpf(0), xs[0]))
+    for i in range(len(xs) - 1):
+        (f0, d0), (f1, d1) = vals[i], vals[i + 1]
+        if d0 > 0 and d1 <= 0:
+            mx.append((xs[i], xs[i + 1]))
+        if lev is not None:
+            g0, g1 = f0 - lev, f1 - lev
+            if g0 == 0:
+                bw.append((xs[i], xs[i]))
+            elif g0 * g1 < 0:
+                bw.append((xs[i], xs[i + 1]))
+    return mx, bw
+
+
+def _root_in(f, a, b):
+    """Корень f на [a, b] при разных знаках на концах."""
+    if a == b:
+        return a
+    fa, fb = f(a), f(b)
+    if fa == 0:
+        return a
+    if fb == 0:
+        return b
+    try:
+        x = mp.findroot(f, (a, b), solver="anderson")
+        if a <= x <= b:
+            return x
+    except (ValueError, ZeroDivisionError):
+        pass
+    for _ in range(mp.prec + 10):
+        m = (a + b) / 2
+        fm = f(m)
+        if fm == 0 or m in (a, b):
+            return m
+        if (fm > 0) == (fa > 0):
+            a, fa = m, fm
+        else:
+            b = m
+    return (a + b) / 2
+
+
+def _first_bracket(f, b):
+    """Скобка (x, y) ⊂ (0, b] с f(x) > 0 ≥ f(y) для первого отрезка сетки
+    (f(0) = 0, f(b) ≤ 0): 64 точки на (0, b), затем деление к нулю."""
+    xs = [b * i / 64 for i in range(1, 64)]
+    right = b
+    for x in reversed(xs):
+        if f(x) > 0:
+            return x, right
+        right = x
+    x = xs[0]
+    for _ in range(300):
+        y, x = x, x / 2
+        if f(x) > 0:
+            return x, y
+    return None
+
+
+def _zero_trend(qe, L=20):
+    """Знак первого ненулевого коэффициента ряда |Φ(jω)|² = Σ f_l ω^(2l), l ≥ 1
+    (+1 — |Φ| растёт от ω = 0, −1 — убывает, 0 — до ω^(2L) ряд постоянен).
+    Ряды N и D — точные дроби (_taylor_quasi), φ = N/D, G(s) = φ(s)φ(−s),
+    f_l = (−1)^l g_(2l)."""
+    K = 2 * L
+    nc, dc = _taylor_quasi(qe.num, K), _taylor_quasi(qe.den, K)
+    phi = []
+    for j in range(K + 1):
+        phi.append((nc[j] - sum(dc[i] * phi[j - i] for i in range(1, j + 1))) / dc[0])
+    for l in range(1, L + 1):
+        j = 2 * l
+        g = sum(phi[i] * phi[j - i] * (-1) ** (j - i) for i in range(j + 1))
+        f = g if l % 2 == 0 else -g
+        if f != 0:
+            return 1 if f > 0 else -1
+    return 0
+
+
+def _sup_inf(qe):
+    """limsup |Φ(jω)| при ω → ∞ (R-1.5-15): точная дробь, mp.inf или None
+    (не вычисляется). При m = n остаются старшие члены: a = Σ a_k e^{−jωα_k},
+    d = Σ d_k e^{−jωβ_k}. Один член в d и один в a: |a/d|. Один в a, два в d:
+    фаза ω(β₁ − β₂) пробегает все значения, sup = |a|/||d₁| − |d₂||. Два в a,
+    один в d: (|a₁| + |a₂|)/|d|. Иначе None."""
+    cn, cd = _coef_by_power(qe.num), _coef_by_power(qe.den)
+    if not cn:
+        return Fraction(0)
+    m, n = max(cn), max(cd)
+    if m < n:
+        return Fraction(0)
+    A, D = cn[m], cd[n]
+    if m > n:
+        return mp.inf if len(A) == 1 else None
+    if len(A) == 1 and len(D) == 1:
+        return A[0] / D[0]
+    if len(A) == 1 and len(D) == 2:
+        dd = abs(D[0] - D[1])
+        return A[0] / dd if dd else mp.inf
+    if len(A) == 2 and len(D) == 1:
+        return (A[0] + A[1]) / D[0]
+    return None
+
+
+def _cancel_common(q):
+    """Сократить общий множитель всех многочленов числителя и знаменателя
+    (НОД в дробях, R-1.5-13), как в peak."""
+    polys = [P.frac(p) for p, _t in q.num + q.den if not P.is_zero(P.frac(p))]
+    g = polys[0]
+    for p in polys[1:]:
+        g = P.gcd(g, p)
+        if P.deg(g) <= 0:
+            return q
+    if P.deg(g) <= 0:
+        return q
+
+    def div(terms):
+        return [(P.exact_div(P.frac(p), g) if not P.is_zero(P.frac(p)) else P.frac(p), t)
+                for p, t in terms]
+    return QuasiRational(div(q.num), div(q.den))
+
+
+def _tail_possible(qe):
+    """Строится ли оценка хвоста _tail_bounds хоть при каком W (R-1.5-20):
+    нужно m ≤ n и L_n > 0; тогда при большом W знаменатель оценки > 0."""
+    cn, cd = _coef_by_power(qe.num), _coef_by_power(qe.den)
+    if not cn:
+        return True
+    m, n = max(cn), max(cd)
+    return m <= n and 2 * max(cd[n]) - sum(cd[n]) > 0
+
+
+def _axis_pole_peak(qe, g, dps):
+    """R-1.5-17: общий множитель g всех многочленов знаменателя с корнями на
+    мнимой оси при ω ≠ 0 (числитель его не содержит — общий множитель с ним
+    уже сокращён). |Φ(jω)| неограничен: ответ как в рациональном peak.
+    Статус — Раус для g вместе с Михайловым для D/g."""
+    from . import routh as Ro
+    t = Ro.routh_table(g)
+    rest = [(P.exact_div(P.frac(p), g), tt) for p, tt in qe.den]
+    st_r, nr_r, note_r = _quasi_status(rest)
+    if t["n_right"] > 0 or st_r == "unstable":
+        st = "unstable"
+    elif st_r == "unknown":
+        st = "unknown"
+    else:
+        st = "neutral"
+    nr = t["n_right"] + nr_r if nr_r is not None else None
+    n0, d0 = qe.at_zero()
+
+    def core():
+        A0 = mp.inf if d0 == 0 else frac_to_mp(abs(n0 / d0))
+        om = sorted(d["z"].imag for d in Rt._roots_core(g)
+                    if d["z"].real == 0 and d["z"].imag > 0)
+        return {"A0": A0, "omega_poles": om}
+
+    r, d = twice(core, dps)
+    out = _attach(r, d, dps)
+    if len(d["omega_poles"] or []) == len(r["omega_poles"]):
+        out["err_omega_poles"] = [floor_err(w, e, dps)
+                                  for w, e in zip(r["omega_poles"], d["omega_poles"])]
+    out.update({"Amax": mp.inf, "err_Amax": mpf(0), "M": None, "omega_r": None,
+                "bandwidth": None, "bandwidth_all": [], "local_maxima": [],
+                "status": st, "n_right": nr,
+                "status_note": f"общий множитель знаменателя {P.fmt(g)} — корни на оси (Раус); "
+                               f"остаток: {note_r}",
+                "method": "axis_poles", "complete": True,
+                "message": "полюсы Φ на мнимой оси при ω = omega_poles (общий множитель всех "
+                           "членов знаменателя): |Φ(jω)| неограничен, M не определён — система "
+                           "на границе устойчивости" + (" или неустойчива" if st == "unstable" else "")})
+    return out
+
+
+def peak_numeric(q, wmax=20, dps=50):
+    """A(0), Amax, ωр, M, полоса для Φ с несколькими запаздываниями (ОР-2).
+
+    Сетка на [0, W], W = wmax и дальше удваивается (до W_GROW·wmax и
+    GRID_CAP точек), пока строгая оценка хвоста (_tail_bounds) не исключит
+    больший максимум и пересечения |Φ| = A(0)/√2 за W. Шаг
+    h = min(W/2000, 1/(8 τmax)); сетка проверяется сеткой с шагом h/2: если
+    число скобок различается, шаг делится пополам. Первый отрезок — по
+    логарифмическим узлам (_scan_zero). Максимумы — корни d|Φ|²/dω со сменой
+    знака + на −, полоса — корни |Φ|² − A(0)²/2; уточнение при dps дважды
+    (twice), err — разность прогонов плюс превышение оценки хвоста над Amax
+    плюс округление печати. Ограничение метода: пик уже шага сетки может быть
+    не найден; поля wmax_used, grid_points, grid_check, complete и
+    bandwidth_complete показывают охват. complete = true только когда
+    оценка хвоста доказывает, что за W нет значений больше Amax.
+    """
+    if isinstance(q, QuasiRational):
+        q = QuasiRational(list(q.num), list(q.den)).simplify()
+    q = _cancel_common(q)
+    qe = _QuasiEval(q)
+    wmax = Fraction(wmax) if not isinstance(wmax, Fraction) else wmax
+    if wmax <= 0:
+        raise ValueError("wmax должно быть больше нуля")
+    # R-1.5-17: полюсы на оси от общего множителя всех членов знаменателя
+    dpolys = [P.frac(p) for p, _t in qe.den if not P.is_zero(P.frac(p))]
+    g = dpolys[0]
+    for p in dpolys[1:]:
+        g = P.gcd(g, p)
+    if P.deg(g) > 0:
+        from . import routh as Ro
+        tg = Ro.routh_table(g)
+        if tg["n_imag"] - tg["zero_roots"] > 0:
+            return _axis_pole_peak(qe, g, dps)
+    n0, d0 = qe.at_zero()
+    A0 = None if d0 == 0 else abs(n0 / d0)          # None — полюс в нуле
+    st, nr, note = _quasi_status(qe.den)
+    lev_exact = A0 * A0 / 2 if A0 not in (None, 0) else None
+    start = 1 if A0 is None else 0
+    inc0 = _zero_trend(qe) if A0 is not None else 0
+    A_inf = _sup_inf(qe)
+    tail_ok = _tail_possible(qe)
+    tau = qe.tau_max()
+    W = wmax
+    points = 0
+    h = W / GRID_PTS
+    if tau > 0:
+        h = min(h, 1 / (8 * tau))
+    with mp.workdps(SCAN_DPS):
+        lev = frac_to_mp(lev_exact) if lev_exact is not None else None
+        F0 = frac_to_mp(A0 * A0) if A0 is not None else None
+        while True:
+            while True:
+                coarse, fine_cmp, fine, npts = _scan(qe, frac_to_mp(W), frac_to_mp(h / 2), lev, start)
+                points = npts
+                grid_ok = (len(coarse[0]), len(coarse[1])) == (len(fine_cmp[0]), len(fine_cmp[1]))
+                if grid_ok or 2 * npts > GRID_CAP:
+                    break
+                h /= 2
+            zmx, zbw = _scan_zero(qe, frac_to_mp(h / 2), lev, inc0, F0)
+            mx, bw = zmx + fine[0], zbw + fine[1]
+            amax = frac_to_mp(A0) if A0 is not None else mpf(0)
+            for a, b in mx:
+                w = _root_in(lambda x: qe.F(x)[1], a, b)
+                amax = max(amax, mp.sqrt(qe.F(w)[0]))
+            upper, lower = _tail_bounds(qe, W)
+            max_ok = upper is not None and frac_to_mp(upper) <= amax * (1 + mpf(10) ** -20)
+            bw_ok = lev_exact is None or (upper is not None and upper * upper < lev_exact) \
+                or lower * lower > lev_exact
+            if A0 is None:
+                max_ok = True   # Amax = ∞ точно; local_maxima — справочно, на [0, W]
+                break
+            # R-1.5-18: рост W не обрывается из-за A_inf; R-1.5-20: отсутствие
+            # оценки хвоста при данном W — не повод остановиться, если при
+            # большем W она появится (tail_ok)
+            if (max_ok and bw_ok) or not tail_ok or 2 * points > GRID_CAP \
+                    or 2 * W > W_GROW * wmax:
+                break
+            W *= 2
+        h_used = h / 2
+    upper_final = upper
+
+    def core():
+        A0m = frac_to_mp(A0) if A0 is not None else mp.inf
+        loc = []
+        for a, b in mx:
+            w = _root_in(lambda x: qe.F(x)[1], mpf(a), mpf(b))
+            loc.append({"omega": w, "A": mp.sqrt(qe.F(w)[0])})
+        if A0 is None:
+            return {"A0": mp.inf, "Amax": mp.inf, "omega_r": None, "M": None,
+                    "bandwidth": None, "bandwidth_all": [], "local_maxima": loc}
+        Amax, wr = A0m, mpf(0)
+        for d in loc:
+            if d["A"] > Amax:
+                Amax = d["A"]
+        tol = Amax * mpf(10) ** (-dps - 5)
+        # ωр — наименьшая частота максимума (при равных значениях — первая)
+        cands = [(mpf(0), A0m)] + [(d["omega"], d["A"]) for d in loc]
+        wr = min(w for w, a in cands if a >= Amax - tol)
+        bws = [_root_in(lambda x: qe.F(x)[0] - frac_to_mp(lev_exact), mpf(a), mpf(b))
+               for a, b in bw] if lev_exact is not None else []
+        finite = mp.isfinite(Amax)
+        excess = max(mpf(0), frac_to_mp(upper_final) - Amax) \
+            if upper_final is not None and finite else mpf(0)
+        return {"A0": A0m, "Amax": Amax, "omega_r": wr if finite else None,
+                "A_inf": (A_inf if not isinstance(A_inf, Fraction) else frac_to_mp(A_inf)),
+                "M": Amax / A0m if A0 != 0 and finite else None,
+                "bandwidth_all": bws, "bandwidth": bws[-1] if bws else None,
+                "local_maxima": loc, "tail_excess": excess}
+
+    r, d = twice(core, dps)
+    excess = r.pop("tail_excess", mpf(0))
+    if isinstance(d, dict):
+        d.pop("tail_excess", None)
+    out = _attach(r, d, dps)
+    pole_hit = bool(qe.pole_hits) or (A0 is not None and not mp.isfinite(r["Amax"]))
+    complete = max_ok and not pole_hit
+    # R-1.5-18: sup_at_infinity = true только если оценка хвоста доказывает
+    # |Φ| ≤ A_inf при ω ≥ W; false — если найденный Amax не меньше A_inf
+    # (верхняя грань достигается при конечной ω); иначе null (не доказано)
+    sup_note = None
+    if A0 is None or pole_hit:
+        sup_flag = False if A0 is None else None
+    elif not isinstance(A_inf, Fraction):
+        sup_flag = None
+    elif r["A_inf"] <= r["Amax"] * (1 + mpf(10) ** -dps):
+        sup_flag = False
+    elif upper is not None and upper <= A_inf:
+        sup_flag = True
+        sup_note = ("sup |Φ| = A_inf больше Amax и достигается только при ω → ∞ "
+                    "(оценка хвоста ≤ A_inf); Amax и ωр — наибольший максимум на [0, wmax_used]")
+    else:
+        sup_flag = None
+        sup_note = ("limsup |Φ| при ω → ∞ равен A_inf и больше найденного Amax: sup |Φ| ≥ A_inf, "
+                    "глобальный максимум не доказан; Amax и ωр — наибольший максимум на [0, wmax_used]")
+    out["sup_at_infinity"] = sup_flag
+    with mp.workdps(dps + GUARD):
+        tail_mp = frac_to_mp(upper) if upper is not None else None
+    if complete and excess > 0 and mp.isfinite(r["Amax"]):
+        # оценка хвоста может совпасть с максимумом (нейтральный тип):
+        # её превышение над Amax входит в погрешность
+        out["err_Amax"] = out["err_Amax"] + excess
+        if out.get("M") is not None:
+            out["err_M"] = out["err_M"] + excess / r["A0"]
+    out.update({
+        "status": st, "n_right": nr, "status_note": note,
+        "method": "grid", "wmax_used": W, "grid_points": points,
+        "grid_step": h_used, "tail_bound": tail_mp,
+        "complete": complete, "grid_check": grid_ok,
+        "bandwidth_complete": bool(bw_ok) and not pole_hit if lev_exact is not None else None,
+    })
+    msg = ["Φ с несколькими запаздываниями: максимум и полоса — по сетке с самопроверкой "
+           "(шаг h и h/2, у нуля — логарифмические узлы) и уточнением корней; пик уже шага "
+           "сетки может быть пропущен"]
+    if A0 is None:
+        msg.append("полюс в нуле: A0 = ∞; M, ωр и полоса не определены")
+    if pole_hit:
+        ws_hit = ", ".join(mp.nstr(w, 12) for w in qe.pole_hits[:5])
+        msg.append("знаменатель обратился в нуль на мнимой оси" +
+                   (f" (ω ≈ {ws_hit})" if ws_hit else "") +
+                   ": |Φ(jω)| неограничен, Amax = +inf, M не определён")
+    if not grid_ok:
+        msg.append("сетки с шагом h и h/2 нашли разное число максимумов или пересечений "
+                   "(предел точек сетки): возможен пропуск узкого пика")
+    if sup_note:
+        msg.append(sup_note)
+    elif A0 is not None and A_inf is None:
+        msg.append("предел огибающей |Φ| при ω → ∞ (A_inf) здесь не вычисляется")
+    if not complete and not pole_hit:
+        msg.append("оценка хвоста не исключает больший максимум при ω > wmax_used")
+    if lev_exact is not None and not bw_ok:
+        msg.append("оценка хвоста не исключает пересечение |Φ| = A0/√2 при ω > wmax_used")
+    if st == "unstable":
+        msg.append("знаменатель неустойчив: M формален, смысла показателя нет")
+    elif st == "unknown":
+        msg.append("устойчивость знаменателя не решена: " + note)
+    out["message"] = "; ".join(msg)
+    return out

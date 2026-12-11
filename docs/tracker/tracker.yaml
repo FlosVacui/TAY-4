@@ -707,6 +707,13 @@ history:
     rounds: 3
     tokens: 2236450
     link: "docs/reports/2.4-shells.md"
+  - date: 2026-12-12
+    item: "1.5"
+    what: "Исправлены ОР-1, ОР-2 (peak при полюсах, peak_numeric с запаздываниями); 583 теста"
+    who: "Opus 5.5 high (исполнитель, ревьюер)"
+    rounds: 3
+    tokens: 1297625
+    link: "docs/reviews/RV-1.5-4.md"
 
 reviews:
   - id: "R-0.2-1"
