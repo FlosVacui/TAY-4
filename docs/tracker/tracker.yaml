@@ -136,7 +136,7 @@ items:
     owner: "Sonnet medium + Haiku low"
     review: "Opus high"
     plan: {start: 2026-11-09, end: 2026-11-27}
-    fact: {6: "В работе"}
+    fact: {6: "Выполнено"}
   - id: "1.5"
     title: "Независимый оракул высокой точности на mpmath (по учебникам)"
     owner: "Sonnet high (отдельный автор)"
@@ -686,6 +686,13 @@ history:
     rounds: 3
     tokens: 2129619
     link: "docs/design/3.2-ia.md"
+  - date: 2026-12-11
+    item: "1.4"
+    what: "Оракул Delphi: ветка oracle, 354 варианта, 236 тыс. значений, сверка 0 сверх допуска"
+    who: "Opus 5.5 high (исполнитель, ревьюер)"
+    rounds: 3
+    tokens: 4285469
+    link: "fixtures/DISCREPANCIES.md"
 
 reviews:
   - id: "R-0.2-1"

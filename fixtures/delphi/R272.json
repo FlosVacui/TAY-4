@@ -1,0 +1,13 @@
+{"schema":"tau4-fixtures-delphi/1","id":"R272","class":"edge","title":"W = −1 (тип 1, нестрого правильное звено): ошибка сборки","input":{"elements":{"W":{"type":1,"params":["-1"]},"R":{"type":1,"params":["1"]},"H":{"type":1,"params":["1"]}},"letters":{},"pade":4,"openpt":1,"order":"R","step":"0.01","cell":108},"source":{"program":"tests/OracleDump.exe","branch":"oracle","base":"v2-delphi-final","commit":"b94b5e7"},"count":11,"values":[
+{"window":"input","quantity":"NL","tol":"Д-Т","quirk":null,"args":["-"],"int":[0]},
+{"window":"input","quantity":"LetAB","tol":"Д-Т","quirk":null,"args":["-"],"int":[0]},
+{"window":"input","quantity":"LetABwrhg","tol":"Д-Т","quirk":null,"args":["-"],"int":[0]},
+{"window":"input","quantity":"LetCD","tol":"Д-Т","quirk":null,"args":["-"],"int":[0]},
+{"window":"input","quantity":"A","tol":"Д-Т","quirk":null,"args":["-"],"hex80":["00000000000000000000"],"dec":["0"]},
+{"window":"input","quantity":"B","tol":"Д-Т","quirk":null,"args":["-"],"hex80":["00000000000000000000"],"dec":["0"]},
+{"window":"input","quantity":"C","tol":"Д-Т","quirk":null,"args":["-"],"hex80":["00000000000000000000"],"dec":["0"]},
+{"window":"input","quantity":"D","tol":"Д-Т","quirk":null,"args":["-"],"hex80":["00000000000000000000"],"dec":["0"]},
+{"window":"input","quantity":"step","tol":"Д-Т","quirk":null,"args":["-"],"hex80":["3FF8A3D70A3D70A3D70A"],"dec":["9.99999999999999999980E-3"]},
+{"window":"cls","quantity":"err","tol":"Д-Т","quirk":null,"args":["-"],"int":[27]},
+{"window":"scheme","quantity":"err","tol":"Д-Т","quirk":null,"args":["-"],"int":[27]}
+],"messages":[{"window":"cls","name":"msg","text":"Неверно задан элемент системы W"},{"window":"scheme","name":"msg","text":"Неверно задан элемент системы W"}]}
