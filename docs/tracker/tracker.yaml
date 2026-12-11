@@ -187,6 +187,7 @@ items:
     owner: "Sonnet high ×2 (worktree)"
     review: "Sonnet high + UX"
     plan: {start: 2026-11-16, end: 2026-11-26}
+    fact: {6: "В работе"}
   - id: "2.5"
     title: "Развилки Р-2 (стек) и Р-3 (веб-версия) после набросков"
     owner: "Пользователь"
@@ -218,6 +219,7 @@ items:
     owner: "Sonnet high"
     review: "UX"
     plan: {start: 2026-11-23, end: 2026-12-04}
+    fact: {6: "В работе"}
   - id: "3.4"
     title: "Дизайн-система: темы, ч/б графики, шрифты, значки звеньев (ВН-04), WCAG 2.2 AA"
     owner: "Sonnet high"
