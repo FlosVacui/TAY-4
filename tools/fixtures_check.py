@@ -1,7 +1,7 @@
 """Сверка эталонов Delphi (fixtures/delphi) с оракулом mpmath 1.5 (подэтап 1.4).
 
   python tools/fixtures_check.py [--dir fixtures/delphi] [--only ID,ID] [--jobs N] [--subprocess] [--report ФАЙЛ.json]
-  python tools/fixtures_check.py --selftest      # классы допуска и мутации M1–M6: каждая обязана дать «сверх допуска»
+  python tools/fixtures_check.py --selftest      # классы допуска и мутации M1–M6, N1–N11, P1–P16: каждая обязана дать «сверх допуска»
 
 Для каждого варианта строится точная модель метода 1.1 (пара В, tolerances.md §3.2): звенья — точные дроби
 из десятичного текста параметров (звено-формула — тот же разбор, что TFParse), запаздывание — точной дробью Паде
@@ -1234,82 +1234,177 @@ def check_panel(rep, V, model, sch, mg, win, dLdlnw):
                            '(по М-E-011 скачок пересечением не считается)')
             rep.add(win, 'w180', '-', float(fq['w180']), 'нет', 0, False, rsn, qk.get('w180'), known=known)
     if any(q in fq for q in ('A0', 'M', 'wres', 'wband')):
-        if model['delay']:
-            rep.skip(win, 'A0/M/wres/wband', 1, 'запаздывание в Φ: команда peak оракула не считает (ОР-2)')
-            return
-        pk = oracle('peak', {'scheme': sch, 'dps': 25})
-        a0p, _ = freq_points(sch, 'phi', [Fraction(-4)])
-        if 'error' in pk or not a0p:
-            rep.skip(win, 'M', 1, 'оракул peak: ' + str(pk.get('error')))
-            return
-        A0 = num(a0p[0]['A'])
-        why = 'A0 = |Φ(j·1e-4)| — определение панели (e_freq §6 FR-QLT-004); оракул взят по тому же определению'
-        if 'A0' in fq:
-            T = 4 * U * float(A0) + 1e-15 * float(A0)
-            rep.add(win, 'A0', '-', float(fq['A0']), A0, T, abs(float(fq['A0']) - float(A0)) <= T, why, qk.get('A0'))
+        check_panel_closed(rep, model, sch, win, fq, qk)
+
+
+PANEL_GRID = 2000                   # Quality.FreqGrid: интервалов сетки lg ω панели
+PANEL_X0, PANEL_X1 = -4, 4          # GraphTools: FreqQuality(L, −4, 4)
+
+
+def phi_evaluators(model, sch):
+    """|Φ(jω)| и знаменатель Delphi в точке ω (mpmath, 40 знаков).
+    Без запаздывания: |Φ| — оракул freq, знаменатель — CharPoly (P1584) модели, как FreqPointOf.
+    С запаздыванием: Φ — QuasiRational оракула (Scheme.phi), знаменатель — его char_terms; это те же произведения
+    Hd·Wd·(Rd·Gd + Rn·Gn·e^(−jωτG)) + Gd·Rn·Wn·Hn·e^(−jω(τW+τH)), что FreqPointExact (режим 'a')."""
+    if not model['delay']:
         D = trim(model['P1584'])
 
         def D2(w):
             with mp.workdps(40):
-                z = mp.mpc(0, w)
-                return mp.polyval([mp.mpf(c.numerator) / c.denominator for c in D], z)
+                return mp.polyval([mp.mpf(c.numerator) / c.denominator for c in D], mp.mpc(0, w))
 
         def absphi(w):
             pts, _ = freq_points(sch, 'phi', [Fraction(mp.nstr(mp.log10(w), 40))])
             return num(pts[0]['A'])
+        return absphi, D2
+    from oracle.scheme import Scheme
+    S = Scheme.from_json(sch)
+    q = S.phi()
+    terms = [([mp.mpf(c.numerator) / c.denominator for c in p], mp.mpf(t.numerator) / t.denominator)
+             for p, t in S.char_terms()]
 
-        if 'M' in fq and pk.get('Amax') not in (None, '+inf'):
-            wr = pk.get('omega_r')
-            ref = num(pk['Amax']) / A0
-            if wr is None or num(wr) < mp.mpf('1e-4'):
-                ref = mp.mpf(1)        # максимум |Φ| при ω < 1e-4: на сетке панели он в первом узле, M = 1
-            T = 1e-12 * float(ref)
-            ok = abs(float(fq['M']) - float(ref)) <= T
-            rsn = 'M = max|Φ|/A0 по определению панели'
-            if not ok and wr is not None and 'wres' in fq:
-                # почти равный случай (ПД-29): вершина там, где FreqPoint отбрасывает точку (|D(jω)|² < 1e-10);
-                # тогда M Delphi — значение в его ωр, которое проверяется по оракулу
-                g = float(abs(D2(num(wr))) ** 2) - 1e-10
-                wd = float(fq['wres'])
-                gD = float(abs(D2(wd)) ** 2) - 1e-10
-                Md = absphi(wd) / A0
-                if g < 0 <= gD and abs(float(fq['M']) - float(Md)) <= 1e-9 * float(Md):
-                    ok = True
-                    rsn = (f'почти равный случай (ПД-29): в вершине оракула |D|² − 1e-10 = {g:.3g} < 0, точка отброшена '
-                           f'FreqPoint; M Delphi = |Φ(jωр Delphi)|/A0 = {mp.nstr(Md, 10)}')
-            rep.add(win, 'M', '-', float(fq['M']), ref, T, ok, rsn, qk.get('M'))
-        if 'wres' in fq and pk.get('omega_r') not in (None, '0.0'):
-            ref = num(pk['omega_r'])
-            # таблица 5.1: T(ωр) = √(2T(|Φ|)/|∂²|Φ|/∂ω²|); |Φ|″ — разностью по оракулу; плюс разрешение тернарного поиска
-            hstep = ref * mp.mpf('1e-4')
-            Ap, A_, Am = absphi(ref + hstep), absphi(ref), absphi(ref - hstep)
-            d2 = abs(float((Ap - 2 * A_ + Am) / hstep ** 2))
-            polys, Ms = channel_polys(model, 'phi', True)
-            kc = kappa(polys, Ms, float(ref))
-            TA = 4 * U * float(A_) + (MPAR * RHO + 8 * (model['order'] + 1) * UW) * float(A_) * kc
-            T = math.sqrt(2 * TA / d2) + float(ref) * math.log(10) * 1e-12 if d2 > 0 else float('inf')
-            ok = abs(float(fq['wres']) - float(ref)) <= T
-            rsn = 'вершина: T = √(2T(|Φ|)/|Φ″|) (таблица 5.1)'
-            if not ok and 'M' in fq and float(abs(D2(ref)) ** 2) < 1e-10:
-                wd = float(fq['wres'])
-                # допустимая точка (|D|² ≥ 1e-10) и не дальше шага сетки панели (0.004 по lg ω) от вершины оракула
-                ok = float(abs(D2(wd)) ** 2) >= 1e-10 and abs(math.log10(wd / float(ref))) <= 0.004
-                rsn = 'почти равный случай (ПД-29): вершина оракула отброшена FreqPoint (|D|² < 1e-10), ωр Delphi — допустимая точка'
-            rep.add(win, 'wres', '-', float(fq['wres']), ref, T, ok, rsn, qk.get('wres'))
-        if 'wband' in fq and pk.get('bandwidth_all'):
-            refs = [num(x) for x in pk['bandwidth_all']]
+    def D2q(w):
+        with mp.workdps(40):
+            s = mp.mpc(0, w)
+            return sum((mp.polyval(c, s) * mp.exp(-t * s) for c, t in terms), mp.mpc(0))
+
+    def absphiq(w):
+        with mp.workdps(40):
+            return abs(q.value(mp.mpc(0, w)))
+    return absphiq, D2q
+
+
+def panel_first_node(D2):
+    """Первый узел сетки панели, где FreqPoint не отбрасывает точку: |D(jω)|² ≥ 1e-10 (ClosedPoint, j0).
+    Узел i: lg ω = −4 + i·0.004. Возвращает (i, ω) или (None, None)."""
+    step = Fraction(PANEL_X1 - PANEL_X0, PANEL_GRID)
+    for i in range(PANEL_GRID + 1):
+        x = PANEL_X0 + i * step
+        w = mp.mpf(omega_of(x))
+        if float(abs(D2(w)) ** 2) >= 1e-10:
+            return i, w
+    return None, None
+
+
+def check_panel_closed(rep, model, sch, win, fq, qk):
+    """Замкнутая часть панели FreqQuality: A0 = |Φ| в первом допустимом узле сетки j0 (|D|² ≥ 1e-10, FreqPoint;
+    при полюсе Φ в нуле это не ω = 1e-4), M = max|Φ|/A0 по узлам от j0, ωр — тернарный поиск, полоса — первое
+    падение ниже A0/√2 после j0. Эталон: оракул peak (без запаздывания — точные корни; с несколькими запаздываниями —
+    peak_numeric, берётся только при complete = grid_check = true, полоса — при bandwidth_complete = true)."""
+    names = [q for q in ('A0', 'M', 'wres', 'wband') if q in fq]
+    pk = oracle('peak', {'scheme': sch, 'dps': 25})
+    if 'error' in pk:
+        rep.skip(win, 'A0/M/wres/wband', len(names), 'оракул peak: ' + str(pk.get('error')))
+        return
+    numeric = pk.get('method') == 'grid'
+    if numeric and not (pk.get('complete') and pk.get('grid_check')):
+        rep.skip(win, 'A0/M/wres/wband', len(names), 'peak_numeric: complete или grid_check = false — максимум не доказан')
+        return
+    absphi, D2 = phi_evaluators(model, sch)
+    j0, w0 = panel_first_node(D2)
+    if j0 is None:
+        rep.skip(win, 'A0/M/wres/wband', len(names), 'нет допустимых узлов Φ(jω) на сетке панели')
+        return
+    A0 = absphi(w0)
+    x0 = PANEL_X0 + j0 * Fraction(PANEL_X1 - PANEL_X0, PANEL_GRID)
+    why = (f'A0 = |Φ(jω)| в первом допустимом узле панели (lg ω = {float(x0):g}, |D|² ≥ 1e-10, FreqPoint) — '
+           'определение панели (e_freq §6 FR-QLT-004); оракул взят по тому же определению')
+    if 'A0' in fq:
+        T = 4 * U * float(A0) + 1e-15 * float(A0)
+        rep.add(win, 'A0', '-', float(fq['A0']), A0, T, abs(float(fq['A0']) - float(A0)) <= T, why, qk.get('A0'))
+    # вершина |Φ| на сетке от узла j0: полюс Φ в нуле (A0 оракула = +inf) — локальные максимумы правее ω_j0;
+    # иначе — Amax, ωр оракула (ωр левее ω_j0 — на сетке максимум в j0, M = 1)
+    if pk.get('A0') == '+inf':
+        lm = [(num(m['omega']), num(m['A'])) for m in pk.get('local_maxima', []) if num(m['omega']) > w0]
+        best = max(lm, key=lambda t: t[1]) if lm else None
+        wr, Amax = (best if best and best[1] > A0 else (None, None))
+        bands = []
+    else:
+        if pk.get('Amax') in (None, '+inf'):
+            wr, Amax = None, None
+        else:
+            Amax = num(pk['Amax'])
+            wr = num(pk['omega_r']) if pk.get('omega_r') is not None else None
+            if wr is not None and wr < w0:
+                wr = None
+        bands = pk.get('bandwidth_all') or []
+        if numeric and not pk.get('bandwidth_complete'):
+            bands = None
+    finite = pk.get('A0') == '+inf' or pk.get('Amax') not in (None, '+inf')
+    if 'M' in fq and finite:
+        ref = Amax / A0 if wr is not None else mp.mpf(1)
+        T = 1e-12 * float(ref)
+        ok = abs(float(fq['M']) - float(ref)) <= T
+        rsn = 'M = max|Φ|/A0 по определению панели'
+        if not ok and wr is not None and 'wres' in fq:
+            # почти равный случай (ПД-29): вершина там, где FreqPoint отбрасывает точку (|D(jω)|² < 1e-10);
+            # тогда M Delphi — значение в его ωр, которое проверяется по оракулу
+            g = float(abs(D2(wr)) ** 2) - 1e-10
+            wd = float(fq['wres'])
+            gD = float(abs(D2(wd)) ** 2) - 1e-10
+            Md = absphi(wd) / A0
+            if g < 0 <= gD and abs(float(fq['M']) - float(Md)) <= 1e-9 * float(Md):
+                ok = True
+                rsn = (f'почти равный случай (ПД-29): в вершине оракула |D|² − 1e-10 = {g:.3g} < 0, точка отброшена '
+                       f'FreqPoint; M Delphi = |Φ(jωр Delphi)|/A0 = {mp.nstr(Md, 10)}')
+        rep.add(win, 'M', '-', float(fq['M']), ref, T, ok, rsn, qk.get('M'))
+    if 'wres' in fq and wr is not None and wr > 0:
+        ref = wr
+        # таблица 5.1: T(ωр) = √(2T(|Φ|)/|∂²|Φ|/∂ω²|); |Φ|″ — разностью по оракулу; плюс разрешение тернарного поиска
+        hstep = ref * mp.mpf('1e-4')
+        Ap, A_, Am = absphi(ref + hstep), absphi(ref), absphi(ref - hstep)
+        d2 = abs(float((Ap - 2 * A_ + Am) / hstep ** 2))
+        polys, Ms = channel_polys(model, 'phi', True)
+        kc = kappa(polys, Ms, float(ref))
+        TA = 4 * U * float(A_) + (MPAR * RHO + 8 * (model['order'] + 1) * UW) * float(A_) * kc
+        T = math.sqrt(2 * TA / d2) + float(ref) * math.log(10) * 1e-12 if d2 > 0 else float('inf')
+        ok = abs(float(fq['wres']) - float(ref)) <= T
+        rsn = 'вершина: T = √(2T(|Φ|)/|Φ″|) (таблица 5.1)'
+        if not ok and 'M' in fq and float(abs(D2(ref)) ** 2) < 1e-10:
+            wd = float(fq['wres'])
+            # допустимая точка (|D|² ≥ 1e-10) и не дальше шага сетки панели (0.004 по lg ω) от вершины оракула
+            ok = float(abs(D2(wd)) ** 2) >= 1e-10 and abs(math.log10(wd / float(ref))) <= 0.004
+            rsn = 'почти равный случай (ПД-29): вершина оракула отброшена FreqPoint (|D|² < 1e-10), ωр Delphi — допустимая точка'
+        rep.add(win, 'wres', '-', float(fq['wres']), ref, T, ok, rsn, qk.get('wres'))
+    if 'wband' in fq and bands is not None:
+        target = A0 / mp.sqrt(2)
+        if bands:
+            refs = [num(x) for x in bands]
             ref0 = min(refs, key=lambda c: abs(float(c) - float(fq['wband'])))
-            ref = solve_level(sch, A0 / mp.sqrt(2), ref0)
+            ref = solve_level(absphi, target, ref0)
+        elif pk.get('A0') == '+inf' and wr is None:
+            # полюс в нуле, правее ω_j0 максимумов нет: |Φ| убывает, уровень A0/√2 пересекается один раз
+            ref = bracket_level(absphi, target, w0)
+        else:
+            ref = None
+        if ref is not None:
             T = float(ref) * (1e-12 + 8 * U)
             ok = abs(float(fq['wband']) - float(ref)) <= T
-            rep.add(win, 'wband', '-', float(fq['wband']), ref, T, ok, 'уровень A0/√2 по определению панели (FR-QLT-004)', qk.get('wband'))
+            rep.add(win, 'wband', '-', float(fq['wband']), ref, T, ok, 'уровень A0/√2 по определению панели (FR-QLT-004)',
+                    qk.get('wband'))
 
 
-def solve_level(sch, target, w0):
-    """ω, где |Φ(jω)| = target, секущими по ln ω от w0 (значения — оракул freq)."""
+def bracket_level(absphi, target, w0):
+    """ω > w0, где убывающая |Φ(jω)| = target: удвоение до скобки, затем бисекция по ln ω (100 шагов)."""
+    with mp.workdps(40):
+        lo, hi = mp.mpf(w0), mp.mpf(w0) * 2
+        for _ in range(200):
+            if absphi(hi) < target:
+                break
+            lo, hi = hi, hi * 2
+        for _ in range(100):
+            mid = mp.sqrt(lo * hi)
+            if absphi(mid) >= target:
+                lo = mid
+            else:
+                hi = mid
+        return mp.sqrt(lo * hi)
+
+
+def solve_level(absphi, target, w0):
+    """ω, где |Φ(jω)| = target, секущими по ln ω от w0 (|Φ| — оракул)."""
     def g(lw):
-        pts, _ = freq_points(sch, 'phi', [Fraction(mp.nstr(lw / mp.log(10), 40))])
-        return mp.log(num(pts[0]['A'])) - mp.log(target)
+        return mp.log(absphi(mp.exp(lw))) - mp.log(target)
     with mp.workdps(30):
         x0 = mp.log(w0)
         x1 = x0 + mp.mpf('1e-6')
@@ -1946,6 +2041,11 @@ MUTATIONS = [
     ('P10', 'X031', [('add', 'cls', 'y', '100', Fraction(1, 10 ** 6))]),
     ('P11', 'R172', [('add', 'weight', 'twmax', '-', Fraction(1, 100))]),
     ('P12', 'R172', [('add', 'cls', 'u', '100', Fraction(1, 10 ** 6))]),
+    # R-1.8-1: A0 панели в первом допустимом узле (полюс Φ в нуле) и каналы с запаздыванием (peak_numeric)
+    ('P13', 'R270', [('mul', 'freqqa', 'A0', '-', Fraction(1000000001, 1000000000))]),
+    ('P14', 'CORE03', [('mul', 'freqqa', 'M', '-', Fraction(1000000001, 1000000000))]),
+    ('P15', 'CORE03', [('mul', 'freqqa', 'wband', '-', Fraction(1000001, 1000000))]),
+    ('P16', 'R094', [('mul', 'freqqa', 'wres', '-', Fraction(1001, 1000))]),
 ]
 CLASS_TEST = [('ach', 'A', 'Д-Н'), ('frqtab', 'ncut', 'Д-Р'), ('cls', 'T', 'Д-Р'), ('lah', 'PhaseOff', 'Д-Т'),
               ('min', 'maxRe', 'Д-К'), ('god', 'A', 'Д-Н'), ('rthgrid', 'B', 'Д-Н'), ('freqq', 'hascut', 'Д-Р'),
@@ -1995,7 +2095,7 @@ def _mutate(d, ops):
 
 
 def selftest(fixdir):
-    """Самопроверка: классы допуска и мутации M1–M6, N1–N11. Мутация поймана, если в изменённой копии есть строка
+    """Самопроверка: классы допуска и мутации M1–M6, N1–N11, P1–P16. Мутация поймана, если в изменённой копии есть строка
     «сверх допуска», а в исходном варианте таких строк нет."""
     import tempfile
     from fixtures_gen import tol_class
@@ -2036,7 +2136,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument('--subprocess', action='store_true')
     ap.add_argument('--report', default='', help='полный отчёт JSON (по умолчанию не пишется)')
-    ap.add_argument('--selftest', action='store_true', help='классы допуска и мутации M1–M6')
+    ap.add_argument('--selftest', action='store_true', help="классы допуска и мутации M1–M6, N1–N11, P1–P16")
     ap.add_argument('--show', type=int, default=40, help='сколько расхождений напечатать')
     a = ap.parse_args()
     USE_SUBPROCESS = a.subprocess
