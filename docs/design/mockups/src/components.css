@@ -1,0 +1,192 @@
+/* ===== Компоненты ТАУ-4 (подэтап 3.4). Только токены из tokens.css; сборка вставляет файл в макеты. =====
+   Состояния: обычное, :hover, :focus-visible, :active, :disabled / [aria-disabled=true], [aria-invalid=true] (ошибка).
+   Классы .is-hover, .is-focus, .is-active повторяют состояния для витрины (там они показаны неподвижно).
+   Литералы без токенов (исключения, R-3.4-2): 0; рамки и разделители 1px; 50% у круглых значков; 100% ширины;
+   calc(… − 1px) — поправка содержимого на рамку; 90vw — предел ширины палитры в узком окне. */
+* { box-sizing: border-box; }
+body { font: var(--typo-body); color: var(--color-text); background: var(--color-bg); }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible, .is-focus {
+  /* Рамка 2 px внутри элемента (её не обрежет overflow полос) и под ней кольцо 2 px цвета --color-focus-inner:
+     кольцо от края до 4 px, рамка его закрывает до 2 px — видна полоса 2 px. Цвет рамки — отдельный (R-3.4-4):
+     ≥ 3 : 1 и к фону, и к акценту. */
+  outline: var(--border-focus) solid var(--color-focus); outline-offset: calc(-1 * var(--border-focus)); border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 var(--border-focus-ring) var(--color-focus-inner);
+}
+:disabled, [aria-disabled=true] { cursor: not-allowed; }
+kbd { font: var(--font-size-sm) var(--font-family-ui); border: 1px solid var(--color-border); border-bottom-width: var(--border-selected); border-radius: var(--radius-sm);
+  padding: 0 var(--space-2); color: var(--color-text-muted); background: var(--color-surface); }
+
+/* --- пункт меню --- */
+.mi { border: 0; background: none; padding: 0 var(--space-4); height: var(--size-target-min); border-radius: var(--radius-sm); }
+.mi:hover, .mi.is-hover { background: var(--color-surface-hover); }
+.mi:active, .mi.is-active { background: var(--color-surface-pressed); }
+
+/* --- кнопка панели команд (без рамки, со значком) --- */
+.ib { height: var(--size-button); min-width: var(--size-button); padding: 0 var(--space-4); border: 1px solid transparent; border-radius: var(--radius-md);
+  background: none; display: inline-flex; align-items: center; gap: var(--space-3); white-space: nowrap; }
+.ib:hover, .ib.is-hover { background: var(--color-surface-hover); border-color: var(--color-border-control); }
+.ib:active, .ib.is-active { background: var(--color-surface-pressed); }
+.ib[aria-pressed=true] { background: var(--color-accent-subtle); border-color: var(--color-accent-text); color: var(--color-text); font-weight: var(--font-weight-semibold); }
+.ib svg { width: var(--size-icon); height: var(--size-icon); }
+.ib.pri { background: var(--color-accent); color: var(--color-on-accent); }
+.ib.pri:hover, .ib.pri.is-hover { background: var(--color-accent-hover); border-color: transparent; }
+.ib.pri:active, .ib.pri.is-active { background: var(--color-accent-pressed); }
+.ib.pri kbd { color: var(--color-on-accent); background: transparent; border-color: currentColor; }
+.ib:disabled, .ib[aria-disabled=true] { color: var(--color-text-disabled); background: none; border-color: transparent; }
+.ib.pri:disabled { background: var(--color-surface-2); color: var(--color-text-disabled); border-color: var(--color-border-subtle); }
+.sep { width: 1px; height: var(--size-separator); background: var(--color-border); margin: 0 var(--space-2); }
+
+/* --- кнопка с рамкой (вторичная) --- */
+.btn { min-height: var(--size-target-min); padding: 0 var(--space-4); border: 1px solid var(--color-border-control); border-radius: var(--radius-md);
+  background: var(--color-surface); font-size: var(--font-size-sm); white-space: nowrap; display: inline-flex; align-items: center; gap: var(--space-2); }
+.btn:hover, .btn.is-hover { background: var(--color-surface-hover); border-color: var(--color-text-muted); }
+.btn:active, .btn.is-active { background: var(--color-surface-pressed); }
+.btn.acc { border-color: var(--color-accent-text); color: var(--color-accent-text); font-weight: var(--font-weight-semibold); }
+.btn.acc:hover, .btn.acc.is-hover { background: var(--color-accent-subtle); }
+.btn:disabled, .btn[aria-disabled=true] { color: var(--color-text-disabled); border-color: var(--color-border-subtle); background: var(--color-surface); }
+
+/* --- сегмент (выбор одного из нескольких) --- */
+.seg { display: inline-flex; border: 1px solid var(--color-border-control); border-radius: var(--radius-md); overflow: hidden; }
+.seg button { border: 0; background: var(--color-surface); padding: 0 var(--space-5); min-height: var(--size-target-min); white-space: nowrap; }
+.seg button + button { border-left: 1px solid var(--color-border-control); }
+.seg button:hover, .seg button.is-hover { background: var(--color-surface-hover); }
+.seg button:active, .seg button.is-active { background: var(--color-surface-pressed); }
+.seg button[aria-pressed=true] { background: var(--color-accent); color: var(--color-on-accent); font-weight: var(--font-weight-semibold); }
+.seg button[aria-pressed=true]:hover, .seg button[aria-pressed=true].is-hover { background: var(--color-accent-hover); }
+.seg button:disabled { color: var(--color-text-disabled); background: var(--color-surface); }
+.seg svg { width: var(--size-icon); height: var(--size-icon); vertical-align: middle; }
+
+/* --- выпадающий список на полосе («Размыкание h ▾») --- */
+.pill { min-height: var(--size-control); display: inline-flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4);
+  border: 1px solid var(--color-border-control); border-radius: var(--radius-md); background: var(--color-surface); }
+.pill .k { color: var(--color-text-muted); }
+.pill:hover, .pill.is-hover { background: var(--color-surface-hover); border-color: var(--color-text-muted); }
+.tsel { height: var(--size-control); display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-4);
+  border: 1px solid var(--color-border-control); border-radius: var(--radius-md); background: var(--color-surface); width: 100%; text-align: left; }
+.tsel:hover, .tsel.is-hover { background: var(--color-surface-hover); }
+
+/* --- поле числа с единицей --- */
+.fld { display: inline-flex; align-items: center; gap: var(--space-2); }
+.fld .lb, .lb { color: var(--color-text-muted); }
+.num, .fld input { width: var(--size-field-num); height: var(--size-control); border: 1px solid var(--color-border-control); border-radius: var(--radius-md);
+  padding: 0 var(--space-2); background: var(--color-surface); font-variant-numeric: tabular-nums; }
+.num:hover, .fld input:hover, .num.is-hover { border-color: var(--color-text-muted); }
+.num[aria-invalid=true], .fld input[aria-invalid=true] { border: var(--border-selected) solid var(--color-negative); padding: 0 calc(var(--space-2) - 1px); }
+.num:disabled, .fld input:disabled { color: var(--color-text-disabled); border-color: var(--color-border-subtle); background: var(--color-surface-2); }
+.u { color: var(--color-text-muted); font-size: var(--font-size-sm); white-space: nowrap; }
+.ferr { color: var(--color-negative); font-size: var(--font-size-sm); display: inline-flex; gap: var(--space-2); align-items: center; }
+.ferr::before { content: "!"; display: inline-flex; width: var(--size-icon); height: var(--size-icon); border-radius: 50%; background: var(--color-negative); color: var(--color-surface);
+  font-weight: var(--font-weight-bold); font-size: var(--font-size-sm); align-items: center; justify-content: center; }
+
+/* --- кнопка «i» (объяснение) --- */
+.info { width: var(--size-target-min); height: var(--size-target-min); border-radius: var(--radius-round); border: 1px solid var(--color-border-control);
+  background: var(--color-surface); color: var(--color-accent-text); font: italic var(--font-weight-bold) var(--font-size-md) var(--font-family-math); padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; }
+.info:hover, .info.is-hover { background: var(--color-accent-subtle); border-color: var(--color-accent-text); }
+
+/* --- переключатель --- */
+.swb { border: 0; background: none; min-height: var(--size-target-min); display: inline-flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-2); color: inherit; }
+.sw2 { --knob-gap: calc((var(--size-switch-h) - var(--size-switch-knob)) / 2);
+  display: inline-block; width: var(--size-switch-w); height: var(--size-switch-h); border-radius: calc(var(--size-switch-h) / 2); background: var(--color-accent); position: relative; flex-shrink: 0; }
+.sw2::after { content: ""; position: absolute; right: var(--knob-gap); top: var(--knob-gap); width: var(--size-switch-knob); height: var(--size-switch-knob); border-radius: 50%; background: var(--color-surface); }
+.sw2.off, [aria-checked=false] > .sw2 { background: var(--color-border-control); }
+.sw2.off::after, [aria-checked=false] > .sw2::after { left: var(--knob-gap); right: auto; }
+.swb:hover .sw2, .swb.is-hover .sw2 { box-shadow: 0 0 0 var(--border-focus) var(--color-accent-subtle); }
+.swb:disabled { color: var(--color-text-disabled); }
+.swb:disabled .sw2 { background: var(--color-border-subtle); }
+
+/* --- вкладки --- */
+.tab { border: 0; background: none; padding: 0 var(--space-6); color: var(--color-text-muted); border-bottom: var(--border-selected) solid transparent; min-height: var(--layout-tabbar); }
+.tab:hover, .tab.is-hover { color: var(--color-text); background: var(--color-surface-hover); }
+.tab[aria-selected=true] { color: var(--color-text); font-weight: var(--font-weight-semibold); border-bottom-color: var(--color-accent); }
+.tab.side { color: var(--color-text); border-bottom: var(--border-selected) dashed var(--color-accent); }
+
+/* --- заголовок области --- */
+.ph2 { display: flex; align-items: center; gap: var(--space-3); height: var(--size-target-min); flex-shrink: 0; padding: 0 var(--space-2) 0 var(--space-5);
+  font: var(--typo-heading); background: var(--color-surface-2); border-bottom: 1px solid var(--color-border-subtle); border-top: 1px solid var(--color-border-subtle);
+  white-space: nowrap; overflow: hidden; }
+.ph2 .sub { color: var(--color-text-muted); font-weight: var(--font-weight-regular); }
+.ph2 .r { margin-left: auto; display: inline-flex; gap: var(--space-1); }
+.ph2 button { height: var(--size-target-min); min-width: var(--size-target-min); border: 0; background: none; padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: var(--font-size-sm); }
+.ph2 button:hover { background: var(--color-border-subtle); }
+
+/* --- полоса настроек вида («⋯» собирает то, что не влезло) --- */
+.setbar { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); white-space: nowrap; overflow: hidden;
+  border-bottom: 1px solid var(--color-border-subtle); height: var(--layout-setbar); }
+.setbar > * { flex-shrink: 0; }
+
+/* --- таблица показателей --- */
+.tbl { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tbl th { color: var(--color-text-muted); font-weight: var(--font-weight-semibold); text-align: right; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--color-border); }
+.tbl td { text-align: right; padding: 0 var(--space-2); height: var(--size-target-min); border-bottom: 1px solid var(--color-border-subtle); }
+.tbl th:first-child, .tbl td:first-child { text-align: left; }
+.tbl tr.cur td { background: var(--color-row-current); font-weight: var(--font-weight-semibold); }
+.tbl tr.cur td:first-child { box-shadow: inset var(--border-status) 0 0 var(--color-accent-text); }
+.tbl .sw, .sw { vertical-align: middle; }
+.st-ok { color: var(--color-positive); font-weight: var(--font-weight-semibold); }
+.st-bad { color: var(--color-negative); font-weight: var(--font-weight-semibold); }
+.kv { display: grid; grid-template-columns: 1fr auto var(--size-target-min); align-items: center; gap: var(--space-3); min-height: var(--size-target-min); }
+.kv .n { color: var(--color-text-muted); line-height: var(--line-height-tight); }
+.kv .v { font-weight: var(--font-weight-semibold); text-align: right; white-space: nowrap; }
+
+/* --- строка курсора и легенда --- */
+.cbar { display: flex; align-items: center; gap: var(--space-6); padding: 0 var(--space-5); overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--color-border-subtle); font-size: var(--font-size-sm); height: var(--layout-cursorbar); }
+.cbar .lab { color: var(--color-text-muted); }
+.cbar b { color: var(--plot-cursor); font-weight: var(--font-weight-semibold); }
+.legend { display: flex; align-items: center; gap: var(--space-6); padding: 0 var(--space-5); overflow: hidden; white-space: nowrap; border-top: 1px solid var(--color-border-subtle);
+  font-size: var(--font-size-sm); height: var(--layout-legend); font-variant-numeric: tabular-nums; }
+.legend .cur { font-weight: var(--font-weight-semibold); }
+.legend .btn { margin-left: auto; }
+
+/* --- уведомление (в углу окна; с действием «Отменить») --- */
+.toast { display: grid; grid-template-columns: var(--size-toast-icon) 1fr auto; gap: var(--space-4); align-items: start; padding: var(--space-4) var(--space-5);
+  min-width: var(--size-toast-min); max-width: var(--size-toast-max); background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border);
+  border-left: var(--border-status) solid var(--color-accent); border-radius: var(--radius-lg); box-shadow: var(--shadow-toast); font-size: var(--font-size-md); }
+.toast .ico { width: var(--size-toast-icon); height: var(--size-toast-icon); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-sm); background: var(--color-accent); color: var(--color-on-accent); }
+.toast .t { font-weight: var(--font-weight-semibold); }
+.toast .d { color: var(--color-text-muted); font-size: var(--font-size-sm); }
+.toast .acts { display: flex; gap: var(--space-3); margin-top: var(--space-3); }
+.toast .btn { border-color: var(--color-text-muted); }
+.toast.ok { border-left-color: var(--color-positive); } .toast.ok .ico { background: var(--color-positive); color: var(--color-surface); }
+.toast.warn { border-left-color: var(--color-warning); background: var(--color-warning-subtle); } .toast.warn .ico { background: var(--color-warning); color: var(--color-surface); }
+.toast.err { border-left-color: var(--color-negative); background: var(--color-negative-subtle); } .toast.err .ico { background: var(--color-negative); color: var(--color-surface); }
+
+/* --- палитра команд --- */
+.scrim { position: fixed; inset: 0; background: var(--color-scrim); display: flex; justify-content: center; align-items: flex-start; padding-top: var(--size-popover-top); z-index: 10; }
+.palette { width: min(var(--size-palette), 90vw); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-popover); overflow: hidden; }
+.palette .in { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-5) var(--space-6); border-bottom: 1px solid var(--color-border-subtle); font-size: var(--font-size-lg); }
+.palette .in input { flex: 1; border: 0; background: none; font-size: var(--font-size-lg); outline: none; box-shadow: none; min-height: var(--size-target-min); }
+.palette .in:focus-within { outline: var(--border-focus) solid var(--color-focus); outline-offset: calc(-1 * var(--border-focus)); }   /* фокус поля — рамка всей строки ввода */
+.palette .grp { padding: var(--space-3) var(--space-6) var(--space-1); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-muted); }
+.palette .it { display: flex; align-items: center; gap: var(--space-5); padding: 0 var(--space-6); min-height: var(--size-button); }
+.palette .it.on { background: var(--color-accent-subtle); box-shadow: inset var(--border-status) 0 0 var(--color-accent-text); }
+.palette .it .p { color: var(--color-text-muted); font-size: var(--font-size-sm); } .palette .it kbd { margin-left: auto; }
+.palette .ft { padding: var(--space-4) var(--space-6); border-top: 1px solid var(--color-border-subtle); color: var(--color-text-muted); font-size: var(--font-size-sm); display: flex; gap: var(--space-6); }
+
+/* --- диаграмма: рамка фокуса внутри поля, чтобы её не обрезал overflow --- */
+svg[tabindex]:focus-visible { outline: var(--border-focus-plot) solid var(--color-focus); outline-offset: calc(-1 * var(--border-focus-plot)); border-radius: var(--radius-sm); box-shadow: none; }
+
+/* ===== Контрастные темы Windows (forced-colors: active) =====
+   Цвета HTML ОС задаёт сама; здесь — то, что без правил пропало бы: выбранное состояние (заливка сбрасывается),
+   дорожка переключателя, отметка текущей строки. Рисунки (диаграммы, схема, образцы кривых) берут системные цвета
+   через токены и не перекрашиваются браузером. */
+@media (forced-colors: active) {
+  .seg button[aria-pressed=true], .ib[aria-pressed=true], .ib.pri, .palette .it.on {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .ib.pri kbd, .palette .it.on * { color: HighlightText; border-color: HighlightText; background: transparent; }
+  .tbl tr.cur td:first-child { border-left: var(--border-status) solid Highlight; }      /* фон строки не трогаем: на нём образец текущей кривой цвета Highlight */
+  .tab { border-bottom-color: Canvas; }                               /* прозрачная рамка стала бы CanvasText у всех вкладок */
+  .tab[aria-selected=true] { border-bottom: var(--border-focus-plot) solid Highlight; }
+  .sw2, .sw2::after { forced-color-adjust: none; }
+  .sw2 { background: Highlight; } .sw2::after { background: HighlightText; }
+  .sw2.off, [aria-checked=false] > .sw2 { background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; }
+  .sw2.off::after, [aria-checked=false] > .sw2::after { background: CanvasText; }
+  .toast .ico, .ferr::before { forced-color-adjust: none; background: CanvasText; color: Canvas; }
+  svg { forced-color-adjust: none; }
+  :focus-visible, .is-focus { outline-color: Highlight; box-shadow: none; }
+  [aria-pressed=true]:focus-visible, [aria-pressed=true].is-focus, .ib.pri:focus-visible, .ib.pri.is-focus { outline-color: HighlightText; }
+}

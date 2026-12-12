@@ -6,173 +6,101 @@
 <title>ТАУ-4 · Итоговая концепция (Р-4) · макет 3.3</title>
 <style>
 /* Итоговая концепция по решению Р-4: раскладка и бюджет 3.2, схема всегда видна; Показатели таблицей «строка на кривую» (из А);
-   оформление, мишени ≥ 24 px, темы, автопересчёт и палитра (из Б); объяснения словами и необязательное «Задание» (из В). */
-:root {
-  --bg: #EEF0F3; --card: #FFFFFF; --card2: #F6F7F9; --line: #D5D9DF; --line2: #E6E9ED; --fline: #848C98;
-  --text: #1B1F24; --muted: #545B66; --accent: #1F5FD1; --accent-bg: #E5EDFB; --focus: #1F5FD1; --on-accent: #FFFFFF;
-  --ok: #17663A; --bad: #B0221E; --row: #EEF3FC;
-  --plot-bg: #FFFFFF; --plot-grid: #DDE1E6; --plot-axis: #3B424C; --plot-frame: #B9C0CA; --plot-text: #3B424C;
-  --plot-unit: #6A7380; --plot-crit: #C81E1E; --plot-cursor: #0F7A55; --plot-accent: #B0186A;
-  --c0: #1F5FD1; --c1: #C2410C; --c2: #15803D; --c3: #7E3AA8; --c4: #8A6A00;
-  --plot-font: 12; --plot-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; --plot-lw: 1.7;
-}
-:root[data-theme=dark] {
-  --bg: #111317; --card: #1B1E24; --card2: #22262D; --line: #343A44; --line2: #2A2F37; --fline: #6E7785;
-  --text: #E7EAEE; --muted: #A4ACB8; --accent: #7EA6F8; --accent-bg: #23314D; --focus: #9DBBFF; --on-accent: #0D1117;
-  --ok: #6CD49A; --bad: #FF8E86; --row: #222B3A;
-  --plot-bg: #16191E; --plot-grid: #2E343D; --plot-axis: #B9C0CA; --plot-frame: #4A525E; --plot-text: #B9C0CA;
-  --plot-unit: #8A93A0; --plot-crit: #FF6B6B; --plot-cursor: #4FD1A1; --plot-accent: #F472B6;
-  --c0: #7EA6F8; --c1: #FB9A6A; --c2: #5FD08A; --c3: #CDA2F5; --c4: #E3C452;
-}
-* { box-sizing: border-box; }
+   оформление, мишени ≥ 24 px, темы, автопересчёт и палитра (из Б); объяснения словами и необязательное «Задание» (из В).
+   С 3.4 — на токенах: цвета, размеры и шрифты только из tokens.css, компоненты — из components.css (вставляет build.py). */
+/*TOKENS*/
+/*COMPONENTS*/
 html, body { margin: 0; height: 100%; overflow: hidden; }
-body { font: 13px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--bg); }
-button, input, select { font: inherit; color: inherit; }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 4px; }
 /* бюджет 3.2: меню 24, панель команд 36, строка состояния 24 */
-.app { display: grid; grid-template-rows: 24px 36px minmax(0, 1fr) 24px; height: 100vh; }
-.menubar { display: flex; align-items: stretch; padding: 0 4px; background: var(--card); border-bottom: 1px solid var(--line2); }
-.mi { border: 0; background: none; padding: 0 9px; height: 24px; border-radius: 4px; }
-.mi:hover { background: var(--card2); }
+.app { display: grid; grid-template-rows: var(--layout-menu) var(--layout-toolbar) minmax(0, 1fr) var(--layout-status); height: 100vh; }
+.menubar { display: flex; align-items: stretch; padding: 0 var(--space-2); background: var(--color-surface); border-bottom: 1px solid var(--color-border-subtle); }
 .spacer { flex: 1; }
-.seg { display: inline-flex; border: 1px solid var(--fline); border-radius: 6px; overflow: hidden; }
-.seg button { border: 0; background: var(--card); padding: 0 10px; min-height: 24px; }
-.seg button + button { border-left: 1px solid var(--fline); }
-.seg button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.menubar .seg { margin: 0 2px; border-radius: 0; border-top: 0; border-bottom: 0; } .menubar .seg button { min-height: 24px; padding: 0 8px; font-size: 12px; }
-.ib { height: 30px; min-width: 30px; padding: 0 9px; border: 1px solid transparent; border-radius: 6px; background: none; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.ib:hover { background: var(--card2); border-color: var(--line); }
-.ib.pri { background: var(--accent); color: var(--on-accent); }
-.ib kbd, kbd { font: 11px "Segoe UI", sans-serif; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--muted); background: var(--card); }
-.ib.pri kbd { color: var(--on-accent); background: transparent; border-color: currentColor; }
-.ib svg { width: 16px; height: 16px; }
-.cmdbar { display: flex; align-items: center; gap: 2px; padding: 0 6px; background: var(--card); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.menubar .seg { margin: 0 var(--space-1); border-radius: 0; border-top: 0; border-bottom: 0; } .menubar .seg button { min-height: var(--size-target-min); padding: 0 var(--space-4); font-size: var(--font-size-sm); }
+.cmdbar { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-3); background: var(--color-surface); border-bottom: 1px solid var(--color-border); white-space: nowrap; overflow: hidden; }
 .cmdbar > * { flex-shrink: 0; }
-.sep { width: 1px; height: 20px; background: var(--line); margin: 0 5px; }
-.pal { flex: 0 1 280px !important; height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--fline); border-radius: 7px; background: var(--card2); color: var(--muted); margin-left: auto; min-width: 150px; }
+.pal { flex: 0 1 var(--size-palette-field) !important; height: var(--size-control); display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-4); border: 1px solid var(--color-border-control); border-radius: var(--radius-md); background: var(--color-surface-2); color: var(--color-text-muted); margin-left: auto; min-width: var(--size-palette-field-min); }
+.pal:hover { border-color: var(--color-text-muted); }
 .pal .ph { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .main { display: grid; grid-template-columns: var(--lw) minmax(0, 1fr) var(--tw, 0px) var(--rw); min-height: 0; }
-.ind.strip { border-left: 1px solid var(--line); }
-.vstrip { border: 0; background: var(--card2); width: 100%; height: 100%; padding: 8px 0; color: var(--text); font-weight: 600; font-size: 12.5px; }
+.ind.strip { border-left: 1px solid var(--color-border); }
+.vstrip { border: 0; background: var(--color-surface-2); width: 100%; height: 100%; padding: var(--space-4) 0; color: var(--color-text); font: var(--typo-heading); }
 .vstrip span { writing-mode: vertical-rl; white-space: nowrap; }
-.panel { background: var(--card); border-right: 1px solid var(--line); min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-.ph2 { display: flex; align-items: center; gap: 6px; height: 24px; flex-shrink: 0; padding: 0 4px 0 10px; font-weight: 600; font-size: 12.5px; background: var(--card2); border-bottom: 1px solid var(--line2); border-top: 1px solid var(--line2); white-space: nowrap; overflow: hidden; }
-.ph2 .sub { color: var(--muted); font-weight: 400; }
-.ph2 .r { margin-left: auto; display: inline-flex; gap: 2px; }
-.ph2 button { height: 24px; min-width: 24px; border: 0; background: none; padding: 0 6px; border-radius: 4px; font-size: 12px; }
-.ph2 button:hover { background: var(--line2); }
+.panel { background: var(--color-surface); border-right: 1px solid var(--color-border); min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 /* схема */
 .schemebox { padding: 0; flex-shrink: 0; }
 .scheme { width: 100%; height: auto; display: block; }
-.scheme .ln { stroke: var(--text); stroke-width: 1.3; fill: none; } .scheme .ar { marker-end: url(#ah); } .scheme .ah { fill: var(--text); }
-.scheme .sum { fill: var(--card); stroke: var(--text); stroke-width: 1.3; } .scheme .pt { fill: var(--text); }
-.scheme .blk rect:not(.hit) { fill: var(--card2); stroke: var(--fline); stroke-width: 1.3; }
-.scheme .blk.sel rect:not(.hit) { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 2.6; }
-.scheme .bl { font: 700 16px "Segoe UI", sans-serif; text-anchor: middle; fill: var(--text); }
-.scheme .bs { font: 10px "Segoe UI", sans-serif; text-anchor: middle; fill: var(--muted); }
-.scheme .lab { font: italic 12px "Segoe UI", sans-serif; fill: var(--muted); } .scheme .sg { font: 700 13px "Segoe UI", sans-serif; fill: var(--text); }
-.scheme .blk:focus-visible { outline: none; } .scheme .blk:focus-visible rect.hit { stroke: var(--focus); stroke-width: 3; }
-.sfoot { display: flex; gap: 8px; padding: 0 10px 2px; color: var(--muted); font-size: 12px; align-items: center; min-height: 24px; }
-.sfoot button { border: 1px solid var(--fline); background: var(--card); border-radius: 5px; min-height: 24px; padding: 0 8px; margin-left: auto; font-size: 12px; }
+.scheme .ln { stroke: var(--color-text); stroke-width: 1.3; fill: none; } .scheme .ar { marker-end: url(#ah); } .scheme .ah { fill: var(--color-text); }
+.scheme .sum { fill: var(--color-surface); stroke: var(--color-text); stroke-width: 1.3; } .scheme .pt { fill: var(--color-text); }
+.scheme .blk rect:not(.hit) { fill: var(--color-surface-2); stroke: var(--color-border-control); stroke-width: 1.3; }
+.scheme .blk.sel rect:not(.hit) { fill: var(--color-accent-subtle); stroke: var(--color-accent-text); stroke-width: 2.6; }
+.scheme .blk:hover rect:not(.hit) { stroke: var(--color-text-muted); }
+/* Кегли схемы — экранные (R-3.4-1): схема масштабируется под ширину колонки, а --scheme-k (= ширина рисунка / ширина на экране,
+   ставит render) возвращает тексту кегль из токенов, не меньше --font-size-sm. */
+.scheme .bl { font: var(--font-weight-bold) calc(var(--font-size-lg) * var(--scheme-k, 1)) var(--font-family-ui); text-anchor: middle; fill: var(--color-text); }
+.scheme .bs { font: calc(var(--font-size-sm) * var(--scheme-k, 1)) var(--font-family-ui); text-anchor: middle; fill: var(--color-text-muted); }
+.scheme .lab { font: italic calc(var(--font-size-sm) * var(--scheme-k, 1)) var(--font-family-ui); fill: var(--color-text-muted); }
+.scheme .sg { font: var(--font-weight-bold) calc(var(--font-size-md) * var(--scheme-k, 1)) var(--font-family-ui); fill: var(--color-text); }
+.scheme .blk:focus-visible { outline: none; box-shadow: none; } .scheme .blk:focus-visible rect.hit { stroke: var(--color-focus); stroke-width: 3; }
+.sfoot { display: flex; gap: var(--space-4); padding: 0 var(--space-5) var(--space-1); color: var(--color-text-muted); font-size: var(--font-size-sm); align-items: center; min-height: var(--size-target-min); }
+.sfoot .btn { margin-left: auto; }
 /* свойства и значения */
-.pp { padding: 4px 10px; display: grid; gap: 4px; align-content: start; overflow: auto; min-height: 0; }
-.tsel { height: 28px; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; border: 1px solid var(--fline); border-radius: 6px; background: var(--card); width: 100%; text-align: left; }
-.fx { font: italic 13.5px "Cambria Math", "Times New Roman", serif; padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.prow { display: grid; grid-template-columns: 24px 1fr auto 24px; align-items: center; gap: 6px; }
-.prow b { font: italic 600 14px "Cambria Math", "Times New Roman", serif; }
-.prow input { height: 26px; border: 1px solid var(--fline); border-radius: 5px; padding: 0 7px; background: var(--card); width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
-.prow .u { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.info { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--fline); background: var(--card); color: var(--accent); font: italic 700 12px Georgia, serif; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-.vals { padding: 3px 10px 5px; flex-shrink: 0; }
+.pp { padding: var(--space-2) var(--space-5); display: grid; gap: var(--space-2); align-content: start; overflow: auto; min-height: 0; }
+.fx { font: italic var(--font-size-lg) var(--font-family-math); padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow { display: grid; grid-template-columns: var(--size-target-min) 1fr auto var(--size-target-min); align-items: center; gap: var(--space-3); }
+.prow b { font: italic var(--font-weight-semibold) var(--font-size-lg) var(--font-family-math); }
+.prow .num { width: 100%; min-width: 0; padding: 0 var(--space-3); }
+.vals { padding: var(--space-1) var(--space-5) var(--space-2); flex-shrink: 0; }
 /* вкладки: полоса 32, настройки 36, курсор 24, легенда 24 */
-.work { display: grid; grid-template-rows: 32px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); overflow: hidden; min-width: 0; min-height: 0; background: var(--card); border-right: 1px solid var(--line); }
-.tabs { display: flex; align-items: stretch; gap: 0; padding: 0 6px; border-bottom: 1px solid var(--line); min-width: 0; overflow: hidden; }
-.tab { border: 0; background: none; padding: 0 12px; color: var(--muted); border-bottom: 2px solid transparent; min-height: 32px; }
-.tab[aria-selected=true] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
-.tab.side { color: var(--text); border-bottom: 2px dashed var(--accent); }
-.tabs .r { margin-left: auto; display: flex; align-items: center; gap: 4px; }
-.tabs .r .seg button { min-height: 26px; padding: 0 6px; } .tabs .r svg { width: 16px; height: 16px; vertical-align: -3px; }
+.work { display: grid; grid-template-rows: var(--layout-tabbar) minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); overflow: hidden; min-width: 0; min-height: 0; background: var(--color-surface); border-right: 1px solid var(--color-border); }
+.tabs { display: flex; align-items: stretch; gap: 0; padding: 0 var(--space-3); border-bottom: 1px solid var(--color-border); min-width: 0; overflow: hidden; }
+.tabs .r { margin-left: auto; display: flex; align-items: center; gap: var(--space-2); }
+.tabs .r .seg button { min-height: var(--size-control); padding: 0 var(--space-3); }
 .panes { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
 .panes.two-h { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .panes.two-v { grid-template-rows: 1fr 1fr; }
-.pane { display: grid; grid-template-rows: 36px minmax(0, 1fr) 24px auto; min-height: 0; min-width: 0; border-left: 1px solid var(--line2); border-top: 1px solid var(--line2); }
+.pane { display: grid; grid-template-rows: var(--layout-setbar) minmax(0, 1fr) var(--layout-cursorbar) auto; min-height: 0; min-width: 0; border-left: 1px solid var(--color-border-subtle); border-top: 1px solid var(--color-border-subtle); }
 .panes > .pane:first-child { border-left: 0; } .panes.two-v > .pane:first-child { border-top: 0; }
-.setbar { display: flex; align-items: center; gap: 6px; padding: 0 8px; white-space: nowrap; overflow: hidden; border-bottom: 1px solid var(--line2); }
-.setbar > * { flex-shrink: 0; }
-.setbar .lb { color: var(--muted); }
-.fld { display: inline-flex; align-items: center; gap: 4px; }
-.fld input { width: 62px; height: 26px; border: 1px solid var(--fline); border-radius: 5px; padding: 0 5px; background: var(--card); font-variant-numeric: tabular-nums; }
-.pill { min-height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--fline); border-radius: 6px; background: var(--card); }
-.pill .k { color: var(--muted); }
-.sw2 { display: inline-block; width: 26px; height: 14px; border-radius: 7px; background: var(--accent); position: relative; flex-shrink: 0; }
-.sw2::after { content: ""; position: absolute; right: 2px; top: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--card); }
-.sw2.off { background: var(--fline); } .sw2.off::after { left: 2px; right: auto; }
-.swb { border: 0; background: none; min-height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; color: inherit; }
 .views { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; min-height: 0; min-width: 0; }
 .views.side { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .views.stack { grid-template-rows: 1fr 1fr; }
-.vp { position: relative; min-height: 0; min-width: 0; overflow: hidden; border-left: 1px solid var(--line2); }
-.views.stack .vp { border-left: 0; } .views.stack .vp + .vp { border-top: 1px solid var(--line2); } .views .vp:first-child { border-left: 0; }
-.vp .vt { position: absolute; left: 46px; top: 4px; z-index: 1; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--plot-bg) 85%, transparent); padding: 0 6px; border-radius: 4px; pointer-events: none; }
+.vp { position: relative; min-height: 0; min-width: 0; overflow: hidden; border-left: 1px solid var(--color-border-subtle); }
+.views.stack .vp { border-left: 0; } .views.stack .vp + .vp { border-top: 1px solid var(--color-border-subtle); } .views .vp:first-child { border-left: 0; }
+.vp .vt { position: absolute; left: calc(var(--plot-font) * 3.2px + var(--space-2)); top: var(--space-2); z-index: 1; font: var(--typo-heading); background: color-mix(in srgb, var(--plot-bg) 85%, transparent); padding: 0 var(--space-3); border-radius: var(--radius-sm); pointer-events: none; }
 .plot { position: absolute; inset: 0; } .plot svg { position: absolute; inset: 0; }
-.cbar { display: flex; align-items: center; gap: 12px; padding: 0 10px; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; border-top: 1px solid var(--line2); font-size: 12.5px; }
-.cbar .lab { color: var(--muted); }
-.cbar b { color: var(--plot-cursor); font-weight: 600; }
-.legend { display: flex; align-items: center; gap: 12px; padding: 0 10px; overflow: hidden; white-space: nowrap; border-top: 1px solid var(--line2); font-size: 12.5px; height: 24px; font-variant-numeric: tabular-nums; }
-.legend .cur { font-weight: 600; }
-.legend button { margin-left: auto; border: 1px solid var(--fline); background: var(--card); border-radius: 5px; min-height: 24px; padding: 0 8px; font-size: 12px; }
 /* Показатели */
-.ind { background: var(--card); min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-variant-numeric: tabular-nums; }
-.isec { padding: 6px 10px; display: grid; gap: 2px; }
-.gbig { display: flex; align-items: baseline; gap: 8px; }
-.gbig .v { font-size: 24px; font-weight: 650; }
-.st-ok { color: var(--ok); font-weight: 650; } .st-bad { color: var(--bad); font-weight: 650; }
-.expl { color: var(--muted); font-size: 12px; line-height: 1.3; }
-.kv { display: grid; grid-template-columns: 1fr auto 24px; align-items: center; gap: 6px; min-height: 24px; }
-.kv .n { color: var(--muted); line-height: 1.25; }
-.kv .v { font-weight: 600; text-align: right; white-space: nowrap; }
-.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; white-space: nowrap; }
-.tbl th { color: var(--muted); font-weight: 600; text-align: right; padding: 2px 5px; border-bottom: 1px solid var(--line); }
-.tbl td { text-align: right; padding: 0 5px; height: 24px; border-bottom: 1px solid var(--line2); }
-.tbl th:first-child, .tbl td:first-child { text-align: left; }
-.tbl tr.cur td { background: var(--row); font-weight: 600; }
-.tbl .sw { vertical-align: middle; }
-.ibtns { display: flex; gap: 6px; padding: 6px 10px; flex-wrap: wrap; }
-.ibtns button { border: 1px solid var(--fline); background: var(--card); border-radius: 5px; min-height: 26px; padding: 0 9px; font-size: 12.5px; }
+.ind { background: var(--color-surface); min-height: 0; display: flex; flex-direction: column; overflow: hidden; font-variant-numeric: tabular-nums; }
+.isec { padding: var(--space-3) var(--space-5); display: grid; gap: var(--space-1); }
+.gbig { display: flex; align-items: baseline; gap: var(--space-4); }
+.gbig .v { font: var(--typo-value-large); }
+.expl { color: var(--color-text-muted); font-size: var(--font-size-sm); line-height: 1.3; }
+.ibtns { display: flex; gap: var(--space-3); padding: var(--space-3) var(--space-5); flex-wrap: wrap; }
 /* строка состояния */
-.status { display: flex; align-items: center; gap: 12px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; }
-.status b { color: var(--ok); font-weight: 600; }
+.status { display: flex; align-items: center; gap: var(--space-6); padding: 0 var(--space-5); border-top: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text-muted); font-size: var(--font-size-sm); white-space: nowrap; overflow: hidden; }
+.status b { color: var(--color-positive); font-weight: var(--font-weight-semibold); }
 .status .sp { margin-left: auto; }
 /* «Задание» (необязательная панель) */
-.task { background: var(--card); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.task .ttl { padding: 6px 10px 2px; font-weight: 650; }
-.prog { margin: 4px 10px 4px; height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; } .prog span { display: block; height: 100%; background: var(--accent); }
-.steps { list-style: none; margin: 0; padding: 2px 6px 6px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.stp { display: grid; grid-template-columns: 24px 1fr; gap: 6px; padding: 3px 4px; border-radius: 6px; font-size: 12.5px; }
-.stp .n { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--fline); display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; color: var(--muted); }
-.stp.done { color: var(--muted); } .stp.done .n { background: var(--ok); border-color: var(--ok); color: var(--card); }
+.task { background: var(--color-surface); border-left: 1px solid var(--color-border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.task .ttl { padding: var(--space-3) var(--space-5) var(--space-1); font-weight: var(--font-weight-semibold); }
+.prog { margin: var(--space-2) var(--space-5); height: var(--size-progress); border-radius: calc(var(--size-progress) / 2); background: var(--color-border-subtle); overflow: hidden; box-shadow: inset 0 0 0 1px var(--color-border-control); } .prog span { display: block; height: 100%; background: var(--color-accent); }
+.steps { list-style: none; margin: 0; padding: var(--space-1) var(--space-3) var(--space-3); overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: var(--space-1); }
+.stp { display: grid; grid-template-columns: var(--size-target-min) 1fr; gap: var(--space-3); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); font-size: var(--font-size-sm); }
+.stp .n { width: var(--size-badge); height: var(--size-badge); border-radius: 50%; border: var(--border-selected) solid var(--color-border-control); display: inline-flex; align-items: center; justify-content: center; font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); color: var(--color-text-muted); }
+.stp.done { color: var(--color-text-muted); } .stp.done .n { background: var(--color-positive); border-color: var(--color-positive); color: var(--color-surface); }
 .stp > div { min-width: 0; }
-.stp.now { background: var(--accent-bg); outline: 1px solid var(--accent); } .stp.now .n { border-color: var(--accent); color: var(--accent); } .stp.now .h { font-weight: 600; }
-.stp .acts { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
-.stp .acts button { min-height: 26px; border: 1px solid var(--accent); color: var(--accent); background: var(--card); border-radius: 5px; padding: 0 8px; font-size: 12px; font-weight: 600; }
-.stp .d { margin-top: 2px; color: var(--muted); }
-/* палитра */
-.scrim { position: fixed; inset: 0; background: rgba(10, 15, 25, .3); display: flex; justify-content: center; align-items: flex-start; padding-top: 64px; z-index: 10; }
-.palette { width: min(560px, 90vw); background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); overflow: hidden; }
-.palette .in { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line2); font-size: 15px; }
-.palette .in input { flex: 1; border: 0; background: none; font-size: 15px; outline: none; }
-.palette .grp { padding: 6px 14px 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.palette .it { display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 30px; }
-.palette .it.on { background: var(--accent-bg); }
-.palette .it .p { color: var(--muted); font-size: 12px; } .palette .it kbd { margin-left: auto; }
-.palette .ft { padding: 8px 14px; border-top: 1px solid var(--line2); color: var(--muted); font-size: 12px; display: flex; gap: 14px; }
+.stp.now { background: var(--color-accent-subtle); outline: 1px solid var(--color-accent-text); } .stp.now .n { border-color: var(--color-accent-text); color: var(--color-accent-text); } .stp.now .h { font-weight: var(--font-weight-semibold); }
+.stp .acts { display: flex; gap: var(--space-3); margin-top: var(--space-2); flex-wrap: wrap; }
+.stp .d { margin-top: var(--space-1); color: var(--color-text-muted); }
+/* каркасы других вкладок */
 .wire { position: absolute; inset: 0; display: grid; grid-template-rows: 1fr auto; }
-.wire .cap { padding: 4px 10px; color: var(--muted); border-top: 1px dashed var(--line); }
+.wire .cap { padding: var(--space-2) var(--space-5); color: var(--color-text-muted); border-top: 1px dashed var(--color-border); }
 .sk { width: 100%; height: 100%; }
-.sk .ska { stroke: var(--plot-axis); stroke-width: 1.2; fill: none; } .sk .skc { stroke: var(--c0); stroke-width: 2.2; fill: none; }
-.sk .skb { stroke: var(--plot-unit); stroke-dasharray: 4 3; fill: none; } .sk .skx { stroke: var(--c1); stroke-width: 2; }
-.sk .skf { fill: var(--accent-bg); stroke: var(--line); } .sk .ske { fill: none; stroke: var(--line); } .sk .skl { fill: var(--line); }
-.sys { padding: 12px 16px; font: 15px "Cambria Math", "Times New Roman", serif; overflow: auto; }
-.sys td { padding: 4px 14px 4px 0; } .sys td:first-child { font-style: italic; white-space: nowrap; }
-.sw { vertical-align: middle; }
+.sk .ska { stroke: var(--plot-axis); stroke-width: 1.2; fill: none; } .sk .skc { stroke: var(--curve-0); stroke-width: 2.2; fill: none; }
+.sk .skb { stroke: var(--plot-unit); stroke-dasharray: 4 3; fill: none; } .sk .skx { stroke: var(--curve-1); stroke-width: 2; }
+.sk .skf { fill: var(--color-accent-subtle); stroke: var(--color-border); } .sk .ske { fill: none; stroke: var(--color-border); } .sk .skl { fill: var(--color-border); }
+.sys { padding: var(--space-6) var(--space-7); font: var(--font-size-lg) var(--font-family-math); overflow: auto; }
+.sys td { padding: var(--space-2) var(--space-6) var(--space-2) 0; } .sys td:first-child { font-style: italic; white-space: nowrap; }
+@media (forced-colors: active) {
+  .scheme .blk.sel rect:not(.hit) { stroke: Highlight; stroke-width: 3; } .prog span { background: Highlight; forced-color-adjust: none; }
+  .stp.now { outline: var(--border-focus) solid Highlight; } .stp.done .n { forced-color-adjust: none; background: CanvasText; color: Canvas; }
+}
 </style>
 </head>
 <body>
@@ -181,7 +109,7 @@ button, input, select { font: inherit; color: inherit; }
 /*CORE*/
 // ---------- итоговая концепция ----------
 Object.assign(T.ru, {
-  'f.palette': 'Команда или параметр…', 'f.task': 'Задание', 'f.theme': 'Тема', 'f.light': 'Светлая', 'f.dark': 'Тёмная',
+  'f.palette': 'Команда или параметр…', 'f.task': 'Задание', 'f.theme': 'Тема', 'f.light': 'Светлая', 'f.dark': 'Тёмная', 'f.hc': 'Высокий контраст', 'f.hcs': 'Контраст',
   'f.cur': 'Текущая кривая', 'f.held': 'Все кривые', 'f.stab': 'Устойч.', 'f.side': 'Вид рядом', 'f.stack': 'Друг над другом',
   'f.copy': 'Копировать таблицу', 'f.band': 'Полоса ±5 %', 'f.collapse': 'Свернуть', 'f.clear': 'Убрать закреплённые',
   'f.ttl': 'ЛР-3, часть 2 (UC-04)', 'f.stepof': 'Шаг 5 из 7', 'f.close': 'Закрыть',
@@ -195,7 +123,7 @@ Object.assign(T.ru, {
   'f.single': 'ЛАЧХ — Ctrl+PageDown', 'f.single1': 'Один вид', 'f.indstrip': 'Показатели — развернуть', 'f.proc': 'Процесс', 'f.cursor': 'Курсор', 'f.in': 'в W: τ',
 });
 Object.assign(T.en, {
-  'f.palette': 'Command or parameter…', 'f.task': 'Assignment', 'f.theme': 'Theme', 'f.light': 'Light', 'f.dark': 'Dark',
+  'f.palette': 'Command or parameter…', 'f.task': 'Assignment', 'f.theme': 'Theme', 'f.light': 'Light', 'f.dark': 'Dark', 'f.hc': 'High contrast', 'f.hcs': 'Contrast',
   'f.cur': 'Current curve', 'f.held': 'All curves', 'f.stab': 'Stable', 'f.side': 'Side by side', 'f.stack': 'One above the other',
   'f.copy': 'Copy table', 'f.band': '±5 % band', 'f.collapse': 'Collapse', 'f.clear': 'Clear held curves',
   'f.ttl': 'Lab 3, part 2 (UC-04)', 'f.stepof': 'Step 5 of 7', 'f.close': 'Close',
@@ -208,7 +136,7 @@ Object.assign(T.en, {
   'f.p.edit': 'Edit', 'f.p.study': 'Study', 'f.p.scheme': 'Block diagram', 'f.p.view': 'View', 'f.p.nav': 'select', 'f.p.run': 'run', 'f.p.esc': 'close',
   'f.single': 'Bode — Ctrl+PageDown', 'f.single1': 'One view', 'f.indstrip': 'Performance — expand', 'f.proc': 'Response', 'f.cursor': 'Cursor', 'f.in': 'in W: τ',
 });
-const STATE = { tab: P.get('tab') || 'freq', theme: P.get('theme') === 'dark' ? 'dark' : 'light', palette: P.get('palette') === '1',
+const STATE = { tab: P.get('tab') || 'freq', theme: ['dark', 'hc'].includes(P.get('theme')) ? P.get('theme') : 'light', palette: P.get('palette') === '1',
   task: P.get('task') === '1', side: P.get('side') === 'process', stack: P.get('stack') === '1' };
 const IC = {
   recalc: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/></svg>',
@@ -222,7 +150,7 @@ const info = key => `<button class="info" title="${t(key)}" aria-label="${t(key)
 function menuHTML() {
   return `<nav class="menubar" aria-label="menu">${['file', 'edit', 'scheme', 'research', 'analysis', 'calc', 'view', 'help'].map(k => `<button class="mi">${t('menu.' + k)}</button>`).join('')}
     <span class="spacer"></span>
-    <span class="seg" role="group" aria-label="${t('f.theme')}"><button data-th="light" aria-pressed="${STATE.theme === 'light'}">${t('f.light')}</button><button data-th="dark" aria-pressed="${STATE.theme === 'dark'}">${t('f.dark')}</button></span>
+    <span class="seg" role="group" aria-label="${t('f.theme')}"><button data-th="light" aria-pressed="${STATE.theme === 'light'}">${t('f.light')}</button><button data-th="dark" aria-pressed="${STATE.theme === 'dark'}">${t('f.dark')}</button><button data-th="hc" aria-pressed="${STATE.theme === 'hc'}" title="${t('f.hc')}" aria-label="${t('f.hc')}">${t('f.hcs')}</button></span>
     <span class="seg" role="group" aria-label="${t('lang')}"><button data-lang="ru">RU</button><button data-lang="en">EN</button></span></nav>`;
 }
 function cmdHTML() {
@@ -239,19 +167,19 @@ function leftHTML() {
   return `<aside class="panel" aria-label="${t('area.scheme')}">
     <div class="ph2" style="border-top:0">${t('area.scheme')}</div>
     <div class="schemebox">${schemeSVG({ sel: 'W', focusable: true })}</div>
-    <div class="sfoot"><span>${t('w.sys.order')}</span><span>NL —</span><span>NG —</span><button title="${t('cmd.swap')}">⇄ ${t('cmd.swap')}</button></div>
+    <div class="sfoot"><span>${t('w.sys.order')}</span><span>NL —</span><span>NG —</span><button class="btn" title="${t('cmd.swap')}">⇄ ${t('cmd.swap')}</button></div>
     <div class="ph2">${t('area.props')} <span class="sub">· ${t('role.W')}</span></div>
     <div class="pp" style="flex:1"><button class="tsel" aria-haspopup="listbox"><span>${t('p.type5')}</span><span>▾</span></button>
       <div class="fx">W(p) = K·e<sup>−τp</sup> / ((T<sub>1</sub>p + 1)(T<sub>2</sub>p + 1))</div>
-      ${[['K', fmt(1, 1), '', 'p.K'], ['τ', 'A', t('u.s'), 'p.tau'], ['T<sub>1</sub>', fmt(0.73, 2), t('u.s'), 'p.T1'], ['T<sub>2</sub>', fmt(0.37, 2), t('u.s'), 'p.T2']].map(([n, v, u, h]) => `<div class="prow"><b>${n}</b><input value="${v}" aria-label="${n.replace(/<[^>]+>/g, '')}"><span class="u">${u}</span>${info(h)}</div>`).join('')}</div>
+      ${[['K', fmt(1, 1), '', 'p.K'], ['τ', 'A', t('u.s'), 'p.tau'], ['T<sub>1</sub>', fmt(0.73, 2), t('u.s'), 'p.T1'], ['T<sub>2</sub>', fmt(0.37, 2), t('u.s'), 'p.T2']].map(([n, v, u, h]) => `<div class="prow"><b>${n}</b><input class="num" value="${v}" aria-label="${n.replace(/<[^>]+>/g, '')}"><span class="u">${u}</span>${info(h)}</div>`).join('')}</div>
     <div class="ph2">${t('area.values')}</div>
-    <div class="vals"><div class="prow"><b>A</b><input value="${fmt(0, 1)}" aria-label="A"><span class="u">${t('f.in')}</span><button class="info" aria-label="${t('v.slider')}" title="${t('v.slider')}">⇔</button></div></div>
+    <div class="vals"><div class="prow"><b>A</b><input class="num" value="${fmt(0, 1)}" aria-label="A"><span class="u">${t('f.in')}</span><button class="info" aria-label="${t('v.slider')}" title="${t('v.slider')}">⇔</button></div></div>
   </aside>`;
 }
 function taskHTML() {
   if (!STATE.task) return '';
   const s = (n, cls, key, extra = '') => `<li class="stp ${cls}" ${cls === 'now' ? 'aria-current="step"' : ''}><span class="n">${cls === 'done' ? '✓' : n}</span><div><div class="h">${t(key)}</div>${extra}</div></li>`;
-  const now = `<div class="d">${t('f.s5d')}</div><div class="acts"><button>${t('f.s5a')}</button><button>${t('f.s5b')}</button></div>`;
+  const now = `<div class="d">${t('f.s5d')}</div><div class="acts"><button class="btn acc">${t('f.s5a')}</button><button class="btn acc">${t('f.s5b')}</button></div>`;
   return `<aside class="task" aria-label="${t('f.task')}"><div class="ph2" style="border-top:0">${t('f.task')} <span class="sub">${t('f.stepof')}</span><span class="r"><button data-task aria-label="${t('f.close')}">✕</button></span></div>
     <div class="ttl">${t('f.ttl')}</div><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="7" aria-valuenow="4"><span style="width:57%"></span></div>
     <ol class="steps">${s(1, 'done', 'f.s1')}${s(2, 'done', 'f.s2')}${s(3, 'done', 'f.s3')}${s(4, 'done', 'f.s4')}${s(5, 'now', 'f.s5', now)}${s(6, 'next', 'f.s6')}${s(7, 'next', 'f.s7')}</ol></aside>`;
@@ -266,7 +194,7 @@ function freqSetbar(layout) {
 }
 function cbarInner() { const c = cursorParts(); return `<span class="lab" data-opt="1">${t('f.cursor')}:</span><span>A = <b>${c.a}</b></span><span>ω = <b>${c.w}</b> ${t('u.rads')}</span><span>Re = <b>${c.re}</b></span><span>Im = <b>${c.im}</b></span><span data-opt="3">|${c.wo}| = <b>${c.mag}</b></span><span data-opt="2">L = <b>${c.L}</b> ${t('u.db')}</span><span>φ = <b>${c.ph}°</b></span>`; }
 function onCursor() { const b = document.querySelector('.cbar[aria-live]'); if (b) { b.innerHTML = cbarInner(); fitBars(b.parentElement); } }
-function legendHTML() { return `<div class="legend">${legendItems().map(l => `<span class="${l.i === 0 ? 'cur' : ''}">${swatch(l.i, 30, 12)} ${l.label}${l.i === 0 ? `<span data-opt="1"> · ${l.state}</span>` : ''}</span>`).join('')}<button data-opt="2" title="${t('f.clear')} (${t('menu.edit')})">${t('f.clear')}</button></div>`; }
+function legendHTML() { return `<div class="legend">${legendItems().map(l => `<span class="${l.i === 0 ? 'cur' : ''}">${swatch(l.i, 30, 12)} ${l.label}${l.i === 0 ? `<span data-opt="1"> · ${l.state}</span>` : ''}</span>`).join('')}<button class="btn" data-opt="2" title="${t('f.clear')} (${t('menu.edit')})">${t('f.clear')}</button></div>`; }
 function paneFreq(layout, noLegend) {
   const views = layout === 'single'
     ? `<div class="views"><div class="vp"><span class="vt">${t('view.nyquist')}</span><div class="plot"><svg id="nyq" role="img" aria-label="${t('view.nyquist')}"></svg></div></div></div>`
@@ -312,7 +240,7 @@ function indStrip() {
 }
 function indHTML(wide) {
   const head = `<div class="ph2" style="border-top:0">${t('area.ind')} <span class="sub">· ${t('tab.' + STATE.tab)}${STATE.side ? ' + ' + t('tab.process') : ''}</span><span class="r"><button aria-label="${t('f.collapse')}" title="${t('f.collapse')}">⇥</button></span></div>`;
-  if (STATE.tab !== 'freq') return `<aside class="ind" aria-label="${t('area.ind')}">${head}<div class="isec">${tabIndicators(STATE.tab).map(([a, b]) => `<div class="kv"><span class="n">${a}</span><span class="v">${b}</span><span></span></div>`).join('')}</div><div class="ibtns"><button>${t('cmd.copy')}</button></div></aside>`;
+  if (STATE.tab !== 'freq') return `<aside class="ind" aria-label="${t('area.ind')}">${head}<div class="isec">${tabIndicators(STATE.tab).map(([a, b]) => `<div class="kv"><span class="n">${a}</span><span class="v">${b}</span><span></span></div>`).join('')}</div><div class="ibtns"><button class="btn">${t('cmd.copy')}</button></div></aside>`;
   const f = FAM[0], wc = LANG === 'en' ? 'ωc' : 'ωс', cls = g => g > 0 ? 'st-ok' : 'st-bad';
   const kv = (n, v, h) => `<div class="kv"><span class="n">${n}</span><span class="v">${v}</span>${info(h)}</div>`;
   const cur = `<div class="isec"><div class="expl">${t('f.cur')}: A = ${fmtA(0)}</div>
@@ -323,7 +251,7 @@ function indHTML(wide) {
   const table = `<div class="ph2">${t('f.held')} <span class="sub">· ${t('ind.held')}: 4</span></div><div class="isec" style="padding-top:2px"><table class="tbl"><thead><tr><th>A</th>${wide ? `<th>${wc}</th><th>φ(${wc}), °</th>` : ''}<th>γ, °</th>${wide ? `<th>ω180</th>` : ''}<th>Gm, ${t('u.db')}</th><th>${wide ? '' : t('f.stab')}</th></tr></thead><tbody>${rowsW}</tbody></table></div>`;
   const keep = `<div class="ph2">${t('ind.keep')}: ${t('ind.rootsec')} <span class="sub">· A = ${fmtA(0)}</span></div><div class="isec">${kv('η', fmt(ROOTS.eta), 'ind.eta')}${kv('μ', fmt(ROOTS.mu), 'ind.mu')}</div>`;
   const proc = STATE.side ? `<div class="ph2">${t('tab.process')} <span class="sub">· A = ${fmtA(0)}</span></div><div class="isec">${kv('σ, %', fmt(PROC.sigma), 'ind.sigma')}${kv((LANG === 'en' ? 'ts' : 'tр') + ' (±5 %), ' + t('u.s'), fmt(PROC.tr), 'ind.tr')}</div>` : '';
-  return `<aside class="ind" aria-label="${t('area.ind')}">${head}${cur}${table}${STATE.side ? proc : keep}<div class="ibtns"><button>${t('f.copy')}</button></div></aside>`;
+  return `<aside class="ind" aria-label="${t('area.ind')}">${head}${cur}${table}${STATE.side ? proc : keep}<div class="ibtns"><button class="btn">${t('f.copy')}</button></div></aside>`;
 }
 function paletteHTML() {
   const it = (on, name, where, key) => `<div class="it ${on ? 'on' : ''}" role="option" aria-selected="${on}"><span>${name}</span><span class="p">${where}</span>${key ? `<kbd>${key}</kbd>` : ''}</div>`;
@@ -332,28 +260,13 @@ function paletteHTML() {
     <div class="grp">${t('f.p.views')}</div>${it(false, t('f.p.ftab'), t('f.p.study'), 'Ctrl+PgDn')}${it(false, t('f.p.side'), t('f.p.view'), '')}
     <div class="ft"><span><kbd>↑</kbd> <kbd>↓</kbd> ${t('f.p.nav')}</span><span><kbd>Enter</kbd> ${t('f.p.run')}</span><span><kbd>Esc</kbd> ${t('f.p.esc')}</span></div></div></div>`;
 }
-// Полоса настроек — одна строка; что не помещается, уходит в «⋯» (3.2 §2.1). Сначала элементы с data-opt по возрастанию,
-// потом остальные с конца. Имена скрытого — в подсказке «⋯».
-function fitBars(root) {
-  // Строка курсора и легенда тоже в одну строку: сначала уходят второстепенные части (data-opt), числа курсора остаются.
-  for (const bar of root.querySelectorAll('.cbar, .legend')) {
-    const over = () => bar.scrollWidth > bar.clientWidth + 1;
-    for (const e of [...bar.querySelectorAll('[data-opt]')].sort((a, b) => a.dataset.opt - b.dataset.opt)) { if (!over()) break; e.style.display = 'none'; }
-  }
-  for (const bar of root.querySelectorAll('.setbar')) {
-    let more = bar.querySelector('.more');
-    if (!more) { bar.insertAdjacentHTML('beforeend', `<button class="ib more" aria-label="${t('cmd.more')}" title="${t('cmd.more')}">${IC.more}</button>`); more = bar.querySelector('.more'); }
-    const hidden = [], over = () => bar.scrollWidth > bar.clientWidth + 1;
-    const opt = [...bar.querySelectorAll('[data-opt]')].sort((a, b) => a.dataset.opt - b.dataset.opt);
-    for (const e of opt) {
-      if (!over()) break;
-      if (e.dataset.short) { e.title = e.textContent; e.textContent = e.dataset.short; continue; }   // подпись поля остаётся видимой, короче
-      e.style.display = 'none'; hidden.push(e.textContent.trim());
-    }
-    const kids = [...bar.children].filter(e => e !== more && !e.dataset.opt);
-    while (over() && kids.length > 1) { const e = kids.pop(); e.style.display = 'none'; hidden.push(e.textContent.trim() || e.getAttribute('aria-label') || ''); }
-    if (hidden.length) { more.title = t('cmd.more') + ': ' + hidden.filter(Boolean).join(', '); more.setAttribute('aria-label', more.title); }
-  }
+// Схема рисуется в единицах рисунка (475×210) и сжимается под колонку. Кегли текста возвращаются к экранным (токены),
+// а подписи под блоками сдвигаются по кеглю: перерисовка с k = ширина рисунка / ширина на экране (R-3.4-1).
+function fitScheme(root) {
+  const box = root.querySelector('.schemebox'); if (!box) return;
+  const w = box.getBoundingClientRect().width; if (!w) return;
+  const k = Math.max(1, 475 / w);
+  box.innerHTML = schemeSVG({ sel: 'W', focusable: true, k });
 }
 function render() {
   document.documentElement.dataset.theme = STATE.theme;
@@ -373,6 +286,7 @@ function render() {
       <button class="swb" role="switch" aria-checked="false"><span class="sw2 off"></span>${t('st.compat')}</button><button class="swb sp" role="switch" aria-checked="true"><span class="sw2"></span>${t('st.auto')}</button><span>${t('st.done')}</span></footer>
     ${STATE.palette ? paletteHTML() : ''}`;
   applyI18n(app);
+  fitScheme(app);
   fitBars(app);
   if (STATE.tab === 'freq') {
     const nyq = document.getElementById('nyq'), bode = document.getElementById('bode'), proc = document.getElementById('proc');

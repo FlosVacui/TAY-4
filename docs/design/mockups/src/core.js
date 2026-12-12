@@ -18,8 +18,9 @@ const CUR = { w: UC.wc, curve: 0 };   // курсор диаграмм: част
 // (сверка — src/nums.py, scipy); tр совпадает с UC-05 (7,138283), tmax = 1,874435.
 const PROC = { sigma: 46.531, tr: 7.1383, yinf: 0.80292, tmax: 1.8744 };
 const ROOTS = { eta: 0.39896117, mu: 4.8402847, r1: -4.1293442, re: -0.39896117, im: 1.9310857, phi0: 0.80291528 };
-const DASH = ['', '7 4', '2 3', '9 3 2 3', '14 4'];
-const MARK = ['circle', 'square', 'triangle', 'diamond', 'cross'];
+// Стили кривых — из токенов 3.4 (curve-style.0…8): build.py подставляет значения из tokens.json.
+const DASH = /*DASH*/['', '7 4', '2 3', '9 3 2 3', '14 4', '9 3 2 3 2 3', '4 2', '14 3 3 3', '18 3 2 3 2 3 2 3'];
+const MARK = /*MARK*/['circle', 'square', 'triangle', 'diamond', 'cross', 'plus', 'triangle-down', 'star', 'bowtie'];
 
 const P = new URLSearchParams(location.search);
 let LANG = P.get('lang') === 'en' ? 'en' : 'ru';
@@ -170,16 +171,25 @@ function niceStep(range, n) {
   return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p;
 }
 function decimalsFor(step) { return Math.max(0, -Math.floor(Math.log10(step) + 1e-9)); }
-function marker(g, kind, x, y, r, color, filled) {
-  const fill = filled ? color : 'var(--plot-bg)';
-  const sw = Math.max(1.2, r / 3);
+// Форма маркера: [тег, атрибуты]. Открытые формы (крестики) — только обводка.
+function markerShape(kind, x, y, r) {
+  const P = pts => 'M' + pts.map(([a, b]) => `${(x + a * r).toFixed(2)},${(y + b * r).toFixed(2)}`).join('L') + 'Z';
   switch (kind) {
-    case 'circle': return el('circle', { cx: x, cy: y, r, fill, stroke: color, 'stroke-width': sw }, g);
-    case 'square': return el('rect', { x: x - r * 0.85, y: y - r * 0.85, width: r * 1.7, height: r * 1.7, fill, stroke: color, 'stroke-width': sw }, g);
-    case 'triangle': return el('path', { d: `M${x},${y - r * 1.05}L${x + r},${y + r * 0.75}L${x - r},${y + r * 0.75}Z`, fill, stroke: color, 'stroke-width': sw }, g);
-    case 'diamond': return el('path', { d: `M${x},${y - r * 1.15}L${x + r * 1.05},${y}L${x},${y + r * 1.15}L${x - r * 1.05},${y}Z`, fill, stroke: color, 'stroke-width': sw }, g);
-    default: return el('path', { d: `M${x - r},${y - r}L${x + r},${y + r}M${x - r},${y + r}L${x + r},${y - r}`, stroke: color, 'stroke-width': sw * 1.3 }, g);
+    case 'circle': return ['circle', { cx: x, cy: y, r }];
+    case 'square': return ['path', { d: P([[-0.85, -0.85], [0.85, -0.85], [0.85, 0.85], [-0.85, 0.85]]) }];
+    case 'triangle': return ['path', { d: P([[0, -1.1], [1, 0.75], [-1, 0.75]]) }];
+    case 'triangle-down': return ['path', { d: P([[0, 1.1], [1, -0.75], [-1, -0.75]]) }];
+    case 'diamond': return ['path', { d: P([[0, -1.2], [1.05, 0], [0, 1.2], [-1.05, 0]]) }];
+    case 'bowtie': return ['path', { d: P([[-1, -0.9], [1, 0.9], [1, -0.9], [-1, 0.9]]) }];
+    case 'star': { const q = []; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, k = i % 2 ? 0.5 : 1.25; q.push([Math.cos(a) * k, Math.sin(a) * k]); } return ['path', { d: P(q) }]; }
+    case 'plus': return ['path', { d: `M${x - r * 1.1},${y}H${x + r * 1.1}M${x},${y - r * 1.1}V${y + r * 1.1}`, open: true }];
+    default: return ['path', { d: `M${x - r},${y - r}L${x + r},${y + r}M${x - r},${y + r}L${x + r},${y - r}`, open: true }];
   }
+}
+function marker(g, kind, x, y, r, color, filled) {
+  const [tag, a] = markerShape(kind, x, y, r), sw = Math.max(1.2, r / 3);
+  const open = a.open; delete a.open;
+  return el(tag, Object.assign(a, { fill: open ? 'none' : filled ? color : 'var(--plot-bg)', stroke: color, 'stroke-width': open ? sw * 1.3 : sw, 'data-nt': 'marker' }), g);
 }
 let CLIP = 0;
 function prepSvg(svg) {
@@ -220,13 +230,42 @@ function watch(svg, fn, o) {
   });
   svg._ro.observe(svg.parentElement);
 }
-function curveColor(svg, i) { return cssv(svg, '--c' + i, '#000'); }
+// Цвет кривой: токен --curve-i (3.4); у макетов А, Б, В — их собственные --ci.
+function curveColor(svg, i) { return cssv(svg, '--curve-' + i, '') || cssv(svg, '--c' + i, '#000'); }
+// Стиль диаграммы из токенов 3.4 (группа plot); у макетов А, Б, В токенов нет — тогда значения по умолчанию те же.
+function plotStyle(svg) {
+  const n = (k, d) => { const v = parseFloat(cssv(svg, k, '')); return isFinite(v) ? v : d; }, s = (k, d) => cssv(svg, k, '') || d;
+  const lw = n('--plot-lw', 1.7);
+  return { lw, lwCur: n('--plot-lw-current', lw * 1.35), axis: n('--plot-lw-axis', 1.2), grid: n('--plot-lw-grid', 1), gridMinor: n('--plot-lw-grid-minor', 0.6),
+    ann: n('--plot-lw-annotation', 3.7), cur: n('--plot-lw-cursor', 2), mr: n('--plot-marker-r', 4), mrs: n('--plot-marker-r-small', 2.8),
+    step: n('--plot-marker-step', 90), crit: n('--plot-crit-r', 4.5), cdash: s('--plot-cursor-dash', '3 3'), udash: s('--plot-unit-dash', '4 4') };
+}
+// Название оси: обозначение величины курсивом, единица — прямым шрифтом (ГОСТ 8.417), R-3.4-6.
+function axisLabel(g, x, y, name, unit, attrs = {}) {
+  const e = el('text', Object.assign({ x, y }, attrs), g);
+  el('tspan', { 'font-style': 'italic' }, e).textContent = name;
+  if (unit) el('tspan', {}, e).textContent = ', ' + unit;
+  return e;
+}
+// Маркеры-метки вдоль всей кривой (R-3.4-5): через каждые st.step px длины дуги, меньше маркера отметки ω,
+// не ближе трети шага к отметкам ω (avoid) и только внутри поля (box). Начало сдвинуто по номеру кривой, чтобы метки не стояли столбиком.
+function trackMarkers(g, pts, i, col, st, avoid, box) {
+  let acc = st.step * (0.35 + 0.07 * i), prev = null;
+  for (const p of pts) {
+    if (prev) acc += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+    prev = p;
+    if (acc < st.step) continue;
+    if (p[0] < box.l || p[0] > box.r || p[1] < box.t || p[1] > box.b) continue;
+    if (avoid.some(([ax, ay]) => Math.hypot(ax - p[0], ay - p[1]) < Math.max(st.mr * 2.5, st.step / 3))) continue;
+    acc = 0; marker(g, MARK[i], p[0], p[1], st.mrs, col, i === 0);
+  }
+}
 
 // Найквист: равный масштаб осей, единичная окружность, (−1, 0), полукруг запаса по фазе, γ, отметки ω, курсор на ωс.
 function drawNyquist(svg, o = {}) {
   watch(svg, drawNyquist, o);
   const { Wd, Ht, fs, ff } = prepSvg(svg);
-  const lw = parseFloat(cssv(svg, '--plot-lw', '1.6'));
+  const st = plotStyle(svg);
   const m = { l: fs * 3.2, r: fs * 0.8, t: fs * 0.8, b: fs * 2.4 };
   const pw = Wd - m.l - m.r, ph = Ht - m.t - m.b;
   const ws = []; for (let i = 0; i <= 1400; i++) ws.push(Math.pow(10, -2.5 + i * 4.2 / 1400));
@@ -253,11 +292,11 @@ function drawNyquist(svg, o = {}) {
     txt(g, m.l - fs * 0.4, yy + fs * 0.35, fix(v, dec), { 'text-anchor': 'end' });
   }
   const cg = el('g', { 'clip-path': `url(#${id})` }, svg);
-  el('line', { x1: X(x0), y1: Y(0), x2: X(x1), y2: Y(0), stroke: 'var(--plot-axis)', 'stroke-width': 1.2 }, cg);
-  el('line', { x1: X(0), y1: Y(y0), x2: X(0), y2: Y(y1), stroke: 'var(--plot-axis)', 'stroke-width': 1.2 }, cg);
+  el('line', { x1: X(x0), y1: Y(0), x2: X(x1), y2: Y(0), stroke: 'var(--plot-axis)', 'stroke-width': st.axis, 'data-nt': 'axis' }, cg);
+  el('line', { x1: X(0), y1: Y(y0), x2: X(0), y2: Y(y1), stroke: 'var(--plot-axis)', 'stroke-width': st.axis, 'data-nt': 'axis' }, cg);
   txt(g, m.l + pw - fs * 0.3, Y(0) - fs * 0.45, 'Re', { 'text-anchor': 'end', 'font-style': 'italic' });
   txt(g, X(0) + fs * 0.4, m.t + fs * 1.1, 'jIm', { 'font-style': 'italic' });
-  el('circle', { cx: X(0), cy: Y(0), r: s, fill: 'none', stroke: 'var(--plot-unit)', 'stroke-dasharray': '4 4' }, cg);
+  el('circle', { cx: X(0), cy: Y(0), r: s, fill: 'none', stroke: 'var(--plot-unit)', 'stroke-dasharray': st.udash }, cg);
   if (o.pm !== false) {   // полукруг запаса по фазе с делениями через 10° (FR-FRQ-010), рисунок свой
     const pts = []; for (let a = 90; a <= 270; a += 3) pts.push(`${X(Math.cos(a * Math.PI / 180))},${Y(Math.sin(a * Math.PI / 180))}`);
     el('polyline', { points: pts.join(' '), fill: 'none', stroke: 'var(--plot-axis)', 'stroke-width': 1 }, cg);
@@ -271,27 +310,29 @@ function drawNyquist(svg, o = {}) {
   const f0 = FAM[0], arc = [];
   for (let a = 180; a <= 360 + f0.ph + 1e-9; a += 1) arc.push(`${X(Math.cos(a * Math.PI / 180))},${Y(Math.sin(a * Math.PI / 180))}`);
   arc.push(`${X(Math.cos((360 + f0.ph) * Math.PI / 180))},${Y(Math.sin((360 + f0.ph) * Math.PI / 180))}`);
-  el('polyline', { points: arc.join(' '), fill: 'none', stroke: 'var(--plot-accent)', 'stroke-width': lw * 2.2, 'stroke-linecap': 'round' }, cg);
+  el('polyline', { points: arc.join(' '), fill: 'none', stroke: 'var(--plot-accent)', 'stroke-width': st.ann, 'stroke-linecap': 'round', 'data-nt': 'annotation' }, cg);
   const am = (180 + 360 + f0.ph) / 2 * Math.PI / 180;
   txt(cg, X(Math.cos(am) * 1.13), Y(Math.sin(am) * 1.13) + fs * 0.35, 'γ', { 'text-anchor': 'end', 'font-size': fs * 1.15, 'font-weight': 700, fill: 'var(--plot-accent)', 'font-family': ff });
   // кривые: закреплённые сначала, текущая сверху
   const order = [4, 3, 2, 1, 0];
   for (const i of order) {
     const col = curveColor(svg, i), pts = curves[i].map(([re, im]) => `${X(re).toFixed(1)},${Y(im).toFixed(1)}`).join(' ');
-    el('polyline', { points: pts, fill: 'none', stroke: col, 'stroke-width': i === 0 ? lw * 1.35 : lw, 'stroke-dasharray': DASH[i], 'stroke-linejoin': 'round' }, cg);
-    for (const w of MARKS) { const [re, im] = Wj(w, FAM[i].A); marker(cg, MARK[i], X(re), Y(im), fs * 0.32, col, i === 0); }
+    el('polyline', { points: pts, fill: 'none', stroke: col, 'stroke-width': i === 0 ? st.lwCur : st.lw, 'stroke-dasharray': DASH[i], 'stroke-linejoin': 'round', 'data-nt': 'curve' }, cg);
+    const mk = MARKS.map(w => { const [re, im] = Wj(w, FAM[i].A); return [X(re), Y(im)]; });
+    trackMarkers(cg, curves[i].map(([re, im]) => [X(re), Y(im)]), i, col, st, mk, { l: m.l, r: m.l + pw, t: m.t, b: m.t + ph });
+    for (const [mx, my] of mk) marker(cg, MARK[i], mx, my, st.mr, col, i === 0);
   }
   // (−1, 0)
-  el('circle', { cx: X(-1), cy: Y(0), r: Math.max(3.5, fs * 0.36), fill: 'var(--plot-crit)', stroke: 'var(--plot-bg)', 'stroke-width': 1 }, cg);
+  el('circle', { cx: X(-1), cy: Y(0), r: st.crit, fill: 'var(--plot-crit)', stroke: 'var(--plot-bg)', 'stroke-width': 1, 'data-nt': 'crit' }, cg);
   txt(cg, X(-1), Y(0) - fs * 0.7, fix(-1, 0), { 'text-anchor': 'middle', 'font-size': fs, fill: 'var(--plot-crit)', 'font-weight': 700, 'font-family': ff });
   // подписи отметок текущей кривой: первая и ωс
-  { const [re, im] = Wj(MARKS[0], 0), right = X(re) > m.l + pw * 0.7; txt(cg, X(re) + (right ? -fs * 0.6 : fs * 0.6), Y(im) + (right ? -fs * 0.5 : fs * 0.3), 'ω = ' + fmt(MARKS[0]), { 'text-anchor': right ? 'end' : 'start', 'font-size': fs * 0.9, fill: 'var(--plot-text)', 'font-family': ff }); }
+  { const [re, im] = Wj(MARKS[0], 0), right = X(re) > m.l + pw * 0.7; txt(cg, X(re) + (right ? -fs * 0.6 : fs * 0.6), Y(im) + (right ? -fs * 0.5 : fs * 0.3), 'ω = ' + fmt(MARKS[0]), { 'text-anchor': right ? 'end' : 'start', 'font-size': fs, fill: 'var(--plot-text)', 'font-family': ff }); }
   // курсор
   if (o.cursor !== false) {
     const [re, im] = Wj(CUR.w, FAM[CUR.curve].A), cx = X(re), cy = Y(im);
-    el('line', { x1: cx, y1: m.t, x2: cx, y2: m.t + ph, stroke: 'var(--plot-cursor)', 'stroke-dasharray': '3 3' }, cg);
-    el('line', { x1: m.l, y1: cy, x2: m.l + pw, y2: cy, stroke: 'var(--plot-cursor)', 'stroke-dasharray': '3 3' }, cg);
-    el('circle', { cx, cy, r: fs * 0.65, fill: 'none', stroke: 'var(--plot-cursor)', 'stroke-width': 2 }, cg);
+    el('line', { x1: cx, y1: m.t, x2: cx, y2: m.t + ph, stroke: 'var(--plot-cursor)', 'stroke-dasharray': st.cdash }, cg);
+    el('line', { x1: m.l, y1: cy, x2: m.l + pw, y2: cy, stroke: 'var(--plot-cursor)', 'stroke-dasharray': st.cdash }, cg);
+    el('circle', { cx, cy, r: fs * 0.65, fill: 'none', stroke: 'var(--plot-cursor)', 'stroke-width': st.cur, 'data-nt': 'cursor' }, cg);
     txt(cg, cx + fs * 0.8, cy + fs * 1.4, Math.abs(CUR.w - UC.wc) < 1e-9 ? (LANG === 'en' ? 'ωc' : 'ωс') : 'ω', { 'font-size': fs, 'font-weight': 700, fill: 'var(--plot-cursor)', 'font-family': ff });
   }
   if (o.hint) o.hint(svg, X, Y, s, fs, { l: m.l, t: m.t, pw, ph });
@@ -301,7 +342,7 @@ function drawNyquist(svg, o = {}) {
 function drawBode(svg, o = {}) {
   watch(svg, drawBode, o);
   const { Wd, Ht, fs, ff } = prepSvg(svg);
-  const lw = parseFloat(cssv(svg, '--plot-lw', '1.6'));
+  const st = plotStyle(svg);
   const m = { l: fs * 3.6, r: fs * 0.8, t: fs * 0.8, b: fs * 2.4 }, gap = fs * 1.0;
   const pw = Wd - m.l - m.r, hh = (Ht - m.t - m.b - gap), h1 = hh * 0.46, h2 = hh - h1;
   const lo = -1, hi = 1;          // lg ω от −1 до 1
@@ -318,37 +359,39 @@ function drawBode(svg, o = {}) {
   for (let d = lo; d <= hi; d++) for (const k of [1, 2, 5]) {
     const w = k * Math.pow(10, d); if (Math.log10(w) > hi + 1e-9) continue;
     const xx = X(w), major = k === 1;
-    for (const [yt, hgt] of [[m.t, h1], [y2t, h2]]) el('line', { x1: xx, y1: yt, x2: xx, y2: yt + hgt, stroke: 'var(--plot-grid)', 'stroke-width': major ? 1.1 : 0.6 }, g);
+    for (const [yt, hgt] of [[m.t, h1], [y2t, h2]]) el('line', { x1: xx, y1: yt, x2: xx, y2: yt + hgt, stroke: major ? 'var(--plot-grid)' : 'var(--plot-grid-minor, var(--plot-grid))', 'stroke-width': major ? st.grid : st.gridMinor }, g);
     if (major || pw > fs * 30) txt(g, xx, y2t + h2 + fs * 1.2, fmt(w, 1), { 'text-anchor': 'middle', 'font-weight': major ? 600 : 400 });
   }
   const lstep = h1 > fs * 7 ? 10 : 20;
-  for (let L = L0; L <= L1; L += lstep) { const yy = YL(L); el('line', { x1: m.l, y1: yy, x2: m.l + pw, y2: yy, stroke: L === 0 ? 'var(--plot-axis)' : 'var(--plot-grid)', 'stroke-width': L === 0 ? 1.2 : 0.8 }, g); txt(g, m.l - fs * 0.4, yy + fs * 0.35, fix(L, 0), { 'text-anchor': 'end' }); }
+  for (let L = L0; L <= L1; L += lstep) { const yy = YL(L); el('line', { x1: m.l, y1: yy, x2: m.l + pw, y2: yy, stroke: L === 0 ? 'var(--plot-axis)' : 'var(--plot-grid)', 'stroke-width': L === 0 ? st.axis : st.grid }, g); txt(g, m.l - fs * 0.4, yy + fs * 0.35, fix(L, 0), { 'text-anchor': 'end' }); }
   const fstep = h2 > fs * 14 ? 45 : 90;
-  for (let f = F0; f <= F1; f += fstep) { const yy = YF(f); el('line', { x1: m.l, y1: yy, x2: m.l + pw, y2: yy, stroke: f === -180 ? 'var(--plot-axis)' : 'var(--plot-grid)', 'stroke-width': f === -180 ? 1.2 : 0.8 }, g); txt(g, m.l - fs * 0.4, yy + fs * 0.35, fix(f, 0), { 'text-anchor': 'end' }); }
-  txt(g, m.l + pw - fs * 0.4, m.t + fs * 1.2, 'L, ' + t('u.db'), { 'text-anchor': 'end', 'font-style': 'italic' });
-  txt(g, m.l + pw - fs * 0.4, y2t + fs * 1.2, 'φ, °', { 'text-anchor': 'end', 'font-style': 'italic' });
-  txt(g, m.l + pw, y2t + h2 + fs * 2.25, 'ω, ' + t('u.rads'), { 'text-anchor': 'end', 'font-style': 'italic' });
+  for (let f = F0; f <= F1; f += fstep) { const yy = YF(f); el('line', { x1: m.l, y1: yy, x2: m.l + pw, y2: yy, stroke: f === -180 ? 'var(--plot-axis)' : 'var(--plot-grid)', 'stroke-width': f === -180 ? st.axis : st.grid }, g); txt(g, m.l - fs * 0.4, yy + fs * 0.35, fix(f, 0), { 'text-anchor': 'end' }); }
+  axisLabel(g, m.l + pw - fs * 0.4, m.t + fs * 1.2, 'L', t('u.db'), { 'text-anchor': 'end' });
+  axisLabel(g, m.l + pw - fs * 0.4, y2t + fs * 1.2, 'φ', '°', { 'text-anchor': 'end' });
+  axisLabel(g, m.l + pw, y2t + h2 + fs * 2.25, 'ω', t('u.rads'), { 'text-anchor': 'end' });
   const ws = []; for (let i = 0; i <= 600; i++) ws.push(Math.pow(10, lo + i * (hi - lo) / 600));
   const c1 = el('g', { 'clip-path': `url(#${id})` }, svg), c2 = el('g', { 'clip-path': `url(#${id2})` }, svg);
-  el('polyline', { points: ws.map(w => `${X(w).toFixed(1)},${YL(magDb(w)).toFixed(1)}`).join(' '), fill: 'none', stroke: curveColor(svg, 0), 'stroke-width': lw * 1.35 }, c1);
-  for (const w of MARKS) marker(c1, MARK[0], X(w), YL(magDb(w)), fs * 0.3, curveColor(svg, 0), true);
+  el('polyline', { points: ws.map(w => `${X(w).toFixed(1)},${YL(magDb(w)).toFixed(1)}`).join(' '), fill: 'none', stroke: curveColor(svg, 0), 'stroke-width': st.lwCur, 'data-nt': 'curve' }, c1);
+  for (const w of MARKS) marker(c1, MARK[0], X(w), YL(magDb(w)), st.mr, curveColor(svg, 0), true);
   for (const i of [4, 3, 2, 1, 0]) {
     const col = curveColor(svg, i);
-    el('polyline', { points: ws.map(w => `${X(w).toFixed(1)},${YF(phaseDeg(w, FAM[i].A)).toFixed(1)}`).join(' '), fill: 'none', stroke: col, 'stroke-width': i === 0 ? lw * 1.35 : lw, 'stroke-dasharray': DASH[i] }, c2);
-    for (const w of MARKS) marker(c2, MARK[i], X(w), YF(phaseDeg(w, FAM[i].A)), fs * 0.3, col, i === 0);
+    el('polyline', { points: ws.map(w => `${X(w).toFixed(1)},${YF(phaseDeg(w, FAM[i].A)).toFixed(1)}`).join(' '), fill: 'none', stroke: col, 'stroke-width': i === 0 ? st.lwCur : st.lw, 'stroke-dasharray': DASH[i], 'data-nt': 'curve' }, c2);
+    const mk = MARKS.map(w => [X(w), YF(phaseDeg(w, FAM[i].A))]);
+    trackMarkers(c2, ws.map(w => [X(w), YF(phaseDeg(w, FAM[i].A))]), i, col, st, mk, { l: m.l, r: m.l + pw, t: y2t, b: y2t + h2 });
+    for (const [mx, my] of mk) marker(c2, MARK[i], mx, my, st.mr, col, i === 0);
   }
   // Gm на ω180 и γ на ωс для текущей кривой
   const f0 = FAM[0], xa = X(f0.w180), xc = X(UC.wc), xk = X(CUR.w);
-  el('line', { x1: xa, y1: YL(0), x2: xa, y2: YL(-f0.Gm), stroke: 'var(--plot-accent)', 'stroke-width': lw * 1.6 }, c1);
+  el('line', { x1: xa, y1: YL(0), x2: xa, y2: YL(-f0.Gm), stroke: 'var(--plot-accent)', 'stroke-width': st.ann, 'data-nt': 'annotation' }, c1);
   txt(c1, xa + fs * 0.4, YL(-f0.Gm / 2) + fs * 0.35, 'Gm', { 'font-weight': 700, fill: 'var(--plot-accent)', 'font-size': fs, 'font-family': ff });
-  el('line', { x1: xc, y1: YF(-180), x2: xc, y2: YF(f0.ph), stroke: 'var(--plot-accent)', 'stroke-width': lw * 1.6 }, c2);
+  el('line', { x1: xc, y1: YF(-180), x2: xc, y2: YF(f0.ph), stroke: 'var(--plot-accent)', 'stroke-width': st.ann, 'data-nt': 'annotation' }, c2);
   txt(c2, xc - fs * 0.4, YF((f0.ph - 180) / 2) + fs * 0.35, 'γ', { 'text-anchor': 'end', 'font-weight': 700, fill: 'var(--plot-accent)', 'font-size': fs * 1.1, 'font-family': ff });
-  el('line', { x1: xa, y1: YF(-180) - fs * 0.5, x2: xa, y2: YF(-180) + fs * 0.5, stroke: 'var(--plot-accent)', 'stroke-width': 2 }, c2);
-  txt(c2, xa + fs * 0.3, YF(-180) - fs * 0.45, 'ω180', { 'font-size': fs * 0.9, fill: 'var(--plot-text)', 'font-family': ff });
+  el('line', { x1: xa, y1: YF(-180) - fs * 0.5, x2: xa, y2: YF(-180) + fs * 0.5, stroke: 'var(--plot-accent)', 'stroke-width': st.cur }, c2);
+  txt(c2, xa + fs * 0.3, YF(-180) - fs * 0.45, 'ω180', { 'font-size': fs, fill: 'var(--plot-text)', 'font-family': ff });
   if (o.cursor !== false) {
-    for (const [yt, hgt] of [[m.t, h1], [y2t, h2]]) el('line', { x1: xk, y1: yt, x2: xk, y2: yt + hgt, stroke: 'var(--plot-cursor)', 'stroke-dasharray': '3 3', 'stroke-width': 1.2 }, svg);
-    el('circle', { cx: xk, cy: YL(magDb(CUR.w)), r: fs * 0.55, fill: 'none', stroke: 'var(--plot-cursor)', 'stroke-width': 2 }, svg);
-    el('circle', { cx: xk, cy: YF(phaseDeg(CUR.w, FAM[CUR.curve].A)), r: fs * 0.55, fill: 'none', stroke: 'var(--plot-cursor)', 'stroke-width': 2 }, svg);
+    for (const [yt, hgt] of [[m.t, h1], [y2t, h2]]) el('line', { x1: xk, y1: yt, x2: xk, y2: yt + hgt, stroke: 'var(--plot-cursor)', 'stroke-dasharray': st.cdash, 'stroke-width': st.axis }, svg);
+    el('circle', { cx: xk, cy: YL(magDb(CUR.w)), r: fs * 0.55, fill: 'none', stroke: 'var(--plot-cursor)', 'stroke-width': st.cur, 'data-nt': 'cursor' }, svg);
+    el('circle', { cx: xk, cy: YF(phaseDeg(CUR.w, FAM[CUR.curve].A)), r: fs * 0.55, fill: 'none', stroke: 'var(--plot-cursor)', 'stroke-width': st.cur }, svg);
     txt(svg, xk + fs * 0.6, YL(magDb(CUR.w)) - fs * 0.6, Math.abs(CUR.w - UC.wc) < 1e-9 ? (LANG === 'en' ? 'ωc' : 'ωс') : 'ω', { 'font-size': fs, 'font-weight': 700, fill: 'var(--plot-cursor)', 'font-family': ff });
   }
   if (o.hint) o.hint(svg, X, YL, YF, fs, { l: m.l, t: m.t, pw, h1, y2t, h2 });
@@ -368,7 +411,7 @@ function stepResponse(T = 10, dt = 0.002) {
 function drawProcess(svg, o = {}) {
   watch(svg, drawProcess, o);
   const { Wd, Ht, fs, ff } = prepSvg(svg);
-  const lw = parseFloat(cssv(svg, '--plot-lw', '1.6'));
+  const st = plotStyle(svg);
   const m = { l: fs * 3.2, r: fs * 0.8, t: fs * 0.8, b: fs * 2.4 }, pw = Wd - m.l - m.r, ph = Ht - m.t - m.b;
   const X = tt => m.l + tt / 10 * pw, Y = y => m.t + (1.3 - y) / 1.3 * ph;
   const g = el('g', { 'font-size': fs, 'font-family': ff, fill: 'var(--plot-text)' }, svg);
@@ -376,14 +419,14 @@ function drawProcess(svg, o = {}) {
   for (let tt = 0; tt <= 10; tt += 2) { el('line', { x1: X(tt), y1: m.t, x2: X(tt), y2: m.t + ph, stroke: 'var(--plot-grid)' }, g); txt(g, X(tt), m.t + ph + fs * 1.2, fix(tt, 0), { 'text-anchor': 'middle' }); }
   const ys = ph > fs * 12 ? 0.2 : 0.4;
   for (let y = 0; y <= 1.3 + 1e-9; y += ys) { el('line', { x1: m.l, y1: Y(y), x2: m.l + pw, y2: Y(y), stroke: 'var(--plot-grid)' }, g); txt(g, m.l - fs * 0.4, Y(y) + fs * 0.35, fix(y, 1), { 'text-anchor': 'end' }); }
-  txt(g, m.l + pw, m.t + ph + fs * 2.25, 't, ' + t('u.s'), { 'text-anchor': 'end', 'font-style': 'italic' });
+  axisLabel(g, m.l + pw, m.t + ph + fs * 2.25, 't', t('u.s'), { 'text-anchor': 'end' });
   txt(g, m.l + pw - fs * 0.4, m.t + fs * 1.2, 'y', { 'text-anchor': 'end', 'font-style': 'italic' });
-  for (const k of [0.95, 1.05]) el('line', { x1: m.l, y1: Y(PROC.yinf * k), x2: m.l + pw, y2: Y(PROC.yinf * k), stroke: 'var(--plot-unit)', 'stroke-dasharray': '4 3' }, g);
-  const pts = stepResponse(); el('polyline', { points: pts.filter((_, i) => i % 5 === 0).map(([tt, y]) => `${X(tt).toFixed(1)},${Y(y).toFixed(1)}`).join(' '), fill: 'none', stroke: 'var(--c0)', 'stroke-width': lw * 1.35 }, svg);
+  for (const k of [0.95, 1.05]) el('line', { x1: m.l, y1: Y(PROC.yinf * k), x2: m.l + pw, y2: Y(PROC.yinf * k), stroke: 'var(--plot-unit)', 'stroke-dasharray': st.udash }, g);
+  const pts = stepResponse(); el('polyline', { points: pts.filter((_, i) => i % 5 === 0).map(([tt, y]) => `${X(tt).toFixed(1)},${Y(y).toFixed(1)}`).join(' '), fill: 'none', stroke: curveColor(svg, 0), 'stroke-width': st.lwCur, 'data-nt': 'curve' }, svg);
   const ymax = PROC.yinf * (1 + PROC.sigma / 100);
-  el('line', { x1: X(PROC.tmax), y1: Y(PROC.yinf), x2: X(PROC.tmax), y2: Y(ymax), stroke: 'var(--plot-accent)', 'stroke-width': lw * 1.6 }, svg);
+  el('line', { x1: X(PROC.tmax), y1: Y(PROC.yinf), x2: X(PROC.tmax), y2: Y(ymax), stroke: 'var(--plot-accent)', 'stroke-width': st.ann, 'data-nt': 'annotation' }, svg);
   txt(svg, X(PROC.tmax) + fs * 0.4, Y((ymax + PROC.yinf) / 2), 'σ', { 'font-weight': 700, fill: 'var(--plot-accent)', 'font-size': fs * 1.1, 'font-family': ff });
-  el('line', { x1: X(PROC.tr), y1: m.t, x2: X(PROC.tr), y2: m.t + ph, stroke: 'var(--plot-cursor)', 'stroke-dasharray': '3 3' }, svg);
+  el('line', { x1: X(PROC.tr), y1: m.t, x2: X(PROC.tr), y2: m.t + ph, stroke: 'var(--plot-cursor)', 'stroke-dasharray': st.cdash }, svg);
   txt(svg, X(PROC.tr) + fs * 0.4, m.t + fs * 1.2, LANG === 'en' ? 'ts' : 'tр', { 'font-weight': 700, fill: 'var(--plot-cursor)', 'font-size': fs, 'font-family': ff });
 }
 
@@ -396,14 +439,12 @@ function cursorParts() {
 function cursorNyq() { const c = cursorParts(); return `A = ${c.a}  ω = ${c.w} ${t('u.rads')}  Re = ${c.re}  Im = ${c.im}  |${c.wo}| = ${c.mag}  φ = ${c.ph}°`; }
 function cursorBode() { const c = cursorParts(); return `A = ${c.a}  ω = ${c.w} ${t('u.rads')}  L = ${c.L} ${t('u.db')}  φ = ${c.ph}°`; }
 function capFor(id) { return id === 'process' ? t('w.caption.proc') : id === 'roots' ? t('w.caption.roots') : t('w.caption'); }
+// Образец кривой для легенды и таблицы: линия той же толщины, маркер 0,9 радиуса отметки (3,6 px — по высоте образца 12 px).
 function swatch(i, w = 34, h = 12) {
-  const cx = w / 2, cy = h / 2, r = 3.6, k = MARK[i];
-  const mk = k === 'circle' ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${i === 0 ? `var(--c${i})` : 'var(--plot-bg)'}" stroke="var(--c${i})" stroke-width="1.4"/>`
-    : k === 'square' ? `<rect x="${cx - 3.2}" y="${cy - 3.2}" width="6.4" height="6.4" fill="var(--plot-bg)" stroke="var(--c${i})" stroke-width="1.4"/>`
-    : k === 'triangle' ? `<path d="M${cx},${cy - 4}L${cx + 4},${cy + 3}L${cx - 4},${cy + 3}Z" fill="var(--plot-bg)" stroke="var(--c${i})" stroke-width="1.4"/>`
-    : k === 'diamond' ? `<path d="M${cx},${cy - 4.4}L${cx + 4},${cy}L${cx},${cy + 4.4}L${cx - 4},${cy}Z" fill="var(--plot-bg)" stroke="var(--c${i})" stroke-width="1.4"/>`
-    : `<path d="M${cx - 3.5},${cy - 3.5}L${cx + 3.5},${cy + 3.5}M${cx - 3.5},${cy + 3.5}L${cx + 3.5},${cy - 3.5}" stroke="var(--c${i})" stroke-width="1.8"/>`;
-  return `<svg class="sw" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><line x1="1" y1="${cy}" x2="${w - 1}" y2="${cy}" stroke="var(--c${i})" stroke-width="${i === 0 ? 2.4 : 1.8}" stroke-dasharray="${DASH[i]}"/>${mk}</svg>`;
+  const c = `var(--curve-${i}, var(--c${i}))`, [tag, a] = markerShape(MARK[i], w / 2, h / 2, 3.6), open = a.open; delete a.open;
+  const attrs = Object.entries(a).map(([k, v]) => `${k}="${v}"`).join(' ');
+  const mk = `<${tag} ${attrs} fill="${open ? 'none' : i === 0 ? c : 'var(--plot-bg)'}" stroke="${c}" stroke-width="${open ? 1.8 : 1.4}" data-nt="marker"/>`;
+  return `<svg class="sw" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><line x1="1" y1="${h / 2}" x2="${w - 1}" y2="${h / 2}" stroke="${c}" stroke-width="${i === 0 ? 'var(--plot-lw-current, 2.3)' : 'var(--plot-lw, 1.7)'}" stroke-dasharray="${DASH[i]}" data-nt="curve"/>${mk}</svg>`;
 }
 function legendItems() { return FAM.map((f, i) => ({ i, label: `A = ${fmtA(f.A)}`, state: f.cur ? t('lg.cur') : t('lg.held'), g: f.g })); }
 // Вывод по знаку γ (UC-04: устойчивы первые три τ, в том числе γ = 1,0752°). Порога «около границы» нет.
@@ -414,14 +455,16 @@ function stabWord(g) { return g > 0 ? t('ind.stable') : t('ind.unstable'); }
 function schemeSVG(o = {}) {
   const sel = o.sel || 'W';
   const sub = o.sub !== false;
+  const k = o.k || 1;                                   // экранный кегль / кегль рисунка (3.4: подписи схемы не мельче 12 px)
+  const subY = 2 + 11 * k;                             // подпись под блоком — ниже на высоту своего кегля
   const B = (id, x, y, w, h, label, s) => `<g class="blk${sel === id ? ' sel' : ''}" data-blk="${id}" tabindex="${o.focusable ? 0 : -1}" role="button" aria-label="${id}">`
-    + `<rect class="hit" x="${x - 4}" y="${y - 7}" width="${w + 8}" height="${h + 14}" fill="transparent" stroke="none"/><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/><text x="${x + w / 2}" y="${y + h / 2 + 6}" class="bl">${id}</text>`
-    + (sub && s ? `<text x="${x + w / 2}" y="${y + h + 13}" class="bs">${s}</text>` : '') + '</g>';
-  const S = (x, y) => `<circle class="sum" cx="${x}" cy="${y}" r="8"/><path class="ln" d="M${x - 5.6},${y - 5.6}L${x + 5.6},${y + 5.6}M${x - 5.6},${y + 5.6}L${x + 5.6},${y - 5.6}"/>`;
-  const A = (d) => `<path class="ln ar" d="${d}"/>`;
+    + `<rect class="hit" x="${x - 4}" y="${y - 7}" width="${w + 8}" height="${h + 14}" fill="transparent" stroke="none"/><rect data-nt="block" x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/><text x="${x + w / 2}" y="${y + h / 2}" dominant-baseline="central" class="bl">${id}</text>`
+    + (sub && s ? `<text x="${x + w / 2}" y="${y + h + subY}" class="bs">${s}</text>` : '') + '</g>';
+  const S = (x, y) => `<circle data-nt="line" class="sum" cx="${x}" cy="${y}" r="8"/><path data-nt="line" class="ln" d="M${x - 5.6},${y - 5.6}L${x + 5.6},${y + 5.6}M${x - 5.6},${y + 5.6}L${x + 5.6},${y - 5.6}"/>`;
+  const A = (d) => `<path data-nt="line" class="ln ar" d="${d}"/>`;
   const L = (x, y, s, cls = 'lab') => `<text x="${x}" y="${y}" class="${cls}">${s}</text>`;
-  const k = LANG === 'ru' ? ',' : '.';
-  return `<svg class="scheme" viewBox="0 0 475 210" preserveAspectRatio="xMidYMid meet" role="group" aria-label="${t('area.scheme')}">
+  const dsep = LANG === 'ru' ? ',' : '.';
+  return `<svg class="scheme" viewBox="0 0 475 210" preserveAspectRatio="xMidYMid meet" role="group" aria-label="${t('area.scheme')}" style="--scheme-k:${k.toFixed(3)}">
   <defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L8,4L0,8Z" class="ah"/></marker></defs>
   ${L(4, 56, 'f', 'lab in')}${A('M14,60H50')}${S(58, 60)}${A('M66,60H95')}${S(103, 60)}${A('M111,60H128')}
   ${B('R', 128, 44, 56, 32, 'R', sub ? 'K/(Tp+1)' : '')}
@@ -431,8 +474,8 @@ function schemeSVG(o = {}) {
   ${A('M302,60H340')}<circle class="pt" cx="318" cy="60" r="3"/>${L(313, 50, 'u')}
   ${B('W', 340, 44, 56, 32, 'W', sub ? `e⁻ᴬᵖ/(…)` : '')}
   ${A('M396,60H414')}${S(422, 60)}${L(417, 22, 'g', 'lab in')}${A('M422,26V50')}${A('M430,60H470')}${L(458, 50, 'y')}
-  <path class="ln" d="M318,60V118H262"/>${B('G', 206, 104, 56, 28, 'G', '')}${A('M206,118H103V70')}${L(93, 92, '−', 'sg')}
-  <path class="ln" d="M448,60V178H318"/>${S(310, 178)}${L(334, 207, 'z', 'lab in')}${A('M330,203H310V188')}
+  <path data-nt="line" class="ln" d="M318,60V118H262"/>${B('G', 206, 104, 56, 28, 'G', '')}${A('M206,118H103V70')}${L(93, 92, '−', 'sg')}
+  <path data-nt="line" class="ln" d="M448,60V178H318"/>${S(310, 178)}${L(334, 207, 'z', 'lab in')}${A('M330,203H310V188')}
   ${A('M302,178H262')}${B('H', 206, 164, 56, 28, 'H', '')}${A('M206,178H58V70')}<circle class="pt" cx="170" cy="178" r="3"/>${L(165, 170, 'h')}${L(46, 92, '−', 'sg')}
   </svg>`;
 }
@@ -488,6 +531,30 @@ function tabIndicators(id) {   // [подпись, значение] для ка
   }
 }
 
+const MORE_ICON = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>';
+// Полоса настроек — одна строка; что не помещается, уходит в «⋯» (3.2 §2.1). Сначала элементы с data-opt по возрастанию,
+// потом остальные с конца. Имена скрытого — в подсказке «⋯».
+function fitBars(root) {
+  // Строка курсора и легенда тоже в одну строку: сначала уходят второстепенные части (data-opt), числа курсора остаются.
+  for (const bar of root.querySelectorAll('.cbar, .legend')) {
+    const over = () => bar.scrollWidth > bar.clientWidth + 1;
+    for (const e of [...bar.querySelectorAll('[data-opt]')].sort((a, b) => a.dataset.opt - b.dataset.opt)) { if (!over()) break; e.style.display = 'none'; }
+  }
+  for (const bar of root.querySelectorAll('.setbar')) {
+    let more = bar.querySelector('.more');
+    if (!more) { bar.insertAdjacentHTML('beforeend', `<button class="ib more" aria-label="${t('cmd.more')}" title="${t('cmd.more')}">${MORE_ICON}</button>`); more = bar.querySelector('.more'); }
+    const hidden = [], over = () => bar.scrollWidth > bar.clientWidth + 1;
+    const opt = [...bar.querySelectorAll('[data-opt]')].sort((a, b) => a.dataset.opt - b.dataset.opt);
+    for (const e of opt) {
+      if (!over()) break;
+      if (e.dataset.short) { e.title = e.textContent; e.textContent = e.dataset.short; continue; }   // подпись поля остаётся видимой, короче
+      e.style.display = 'none'; hidden.push(e.textContent.trim());
+    }
+    const kids = [...bar.children].filter(e => e !== more && !e.dataset.opt);
+    while (over() && kids.length > 1) { const e = kids.pop(); e.style.display = 'none'; hidden.push(e.textContent.trim() || e.getAttribute('aria-label') || ''); }
+    if (hidden.length) { more.title = t('cmd.more') + ': ' + hidden.filter(Boolean).join(', '); more.setAttribute('aria-label', more.title); }
+  }
+}
 // ---------- общий запуск ----------
 function applyI18n(root = document) {
   document.documentElement.lang = LANG;
@@ -513,33 +580,194 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-lang
 // Для снимка с фокусом: ?focus=<селектор> ставит фокус с клавиатуры на элемент после загрузки.
 window.addEventListener('load', () => { const f = P.get('focus'); if (f) { const e = document.querySelector(f); if (e) e.focus({ focusVisible: true }); } });
 // Рамка фокуса на диаграмме — внутри поля, чтобы её не обрезал overflow.
-document.head.insertAdjacentHTML('beforeend', '<style>svg[tabindex]:focus-visible{outline:3px solid var(--focus);outline-offset:-3px;border-radius:4px}</style>');
-// ?audit=1 — проверка по отрисованному экрану: контраст каждого текстового узла против фактического фона
-// и размеры мишеней (WCAG 2.2: 1.4.3, 2.5.8). Итог пишется в <pre id="audit"> для --dump-dom.
+document.head.insertAdjacentHTML('beforeend', '<style>svg[tabindex]:focus-visible{outline:3px solid var(--color-focus, var(--focus));outline-offset:-3px;border-radius:4px}</style>');
+// ?audit=1 — проверка по отрисованному экрану (WCAG 2.2: 1.4.3, 1.4.11, 2.5.8). Итог — в <pre id="audit"> (читает audit.py).
+// С 3.4 (R-3.3-22): фон под текстом берётся из стопки элементов под точкой (document.elementsFromPoint), с заливками фигур SVG,
+// прозрачностью цвета и opacity элемента и предков; невидимый текст (перекрыт, обрезан, opacity 0) не считается;
+// выключенные элементы (WCAG их не нормирует) считаются отдельно. Нетекстовые элементы: рамки полей и кнопок, дорожка
+// и ползунок переключателя, отметка выбранной вкладки и сегмента, значки без текста, рамка фокуса каждого элемента,
+// кривые, маркеры, оси, курсор и линии схемы (data-nt) — не меньше 3 : 1 к соседнему цвету.
 function auditScreen() {
-  const rgb = c => { const m = (c || '').match(/[\d.]+/g); if (!m) return [0, 0, 0, 0]; const v = m.map(Number); return c.startsWith('color(') ? [v[0] * 255, v[1] * 255, v[2] * 255, v[3] === undefined ? 1 : v[3]] : v; };
-  const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const rgb = c => {
+    const m = (c || '').match(/-?[\d.]+(e-?\d+)?/g); if (!m || c === 'transparent' || c === 'none') return [0, 0, 0, 0];
+    const v = m.map(Number);
+    if (c.startsWith('color(')) return [v[0] * 255, v[1] * 255, v[2] * 255, v[3] === undefined ? 1 : v[3]];
+    return [v[0], v[1], v[2], v[3] === undefined ? 1 : v[3]];
+  };
+  const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
   const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
   const mix = (f, b) => { const a = f[3] === undefined ? 1 : f[3]; return [0, 1, 2].map(i => f[i] * a + b[i] * (1 - a)); };
-  function bgOf(node) {
-    const stack = []; for (let n = node; n && n.nodeType === 1; n = n.parentElement) stack.push(n);
-    let bg = [255, 255, 255];
-    for (const n of stack.reverse()) { const c = rgb(getComputedStyle(n).backgroundColor); if ((c[3] === undefined ? 1 : c[3]) > 0) bg = mix(c, bg); }
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const cs = e => getComputedStyle(e);
+  const opac = e => { let o = 1; for (let n = e; n && n.nodeType === 1; n = n.parentElement) o *= parseFloat(cs(n).opacity); return o; };
+  const isSvgShape = e => e instanceof SVGGeometryElement;
+  // Цвет, которым слой закрашивает точку (x, y), или null.
+  function paint(e, x, y) {
+    const st = cs(e), o = opac(e);
+    if (!(e instanceof SVGElement) || e.tagName.toLowerCase() === 'svg' || e instanceof SVGForeignObjectElement) {
+      const c = rgb(st.backgroundColor); return c[3] > 0 ? [c[0], c[1], c[2], c[3] * o] : null;
+    }
+    if (!isSvgShape(e)) return null;
+    let pt; try { const m = e.getScreenCTM().inverse(); pt = new DOMPoint(x, y).matrixTransform(m); } catch (_) { return null; }
+    if (st.fill !== 'none' && !st.fill.startsWith('url') && e.isPointInFill(pt)) { const c = rgb(st.fill); return [c[0], c[1], c[2], c[3] * parseFloat(st.fillOpacity) * o]; }
+    // Тонкие линии (кривые, сетка) — не фон: текст поверх линии читается по полю вокруг неё.
+    if (st.stroke !== 'none' && parseFloat(st.strokeWidth) >= 3 && e.isPointInStroke(pt)) { const c = rgb(st.stroke); return [c[0], c[1], c[2], c[3] * parseFloat(st.strokeOpacity) * o]; }
+    return null;
+  }
+  function canvasColor() {
+    for (const n of [document.documentElement, document.body]) { const c = rgb(cs(n).backgroundColor); if (c[3] > 0) return c.slice(0, 3); }
+    return matchMedia('(prefers-color-scheme: dark)').matches ? [18, 18, 18] : [255, 255, 255];
+  }
+  // Фон под точкой без самого элемента `self` (и без всего, что над ним); includeSelf — с заливкой самого элемента.
+  function bgAt(x, y, self, includeSelf) {
+    const stack = document.elementsFromPoint(x, y);
+    let i = self ? stack.indexOf(self) : -1;
+    if (self && i < 0 && self instanceof SVGElement && self.ownerSVGElement && !(self instanceof SVGGeometryElement || self instanceof SVGTextContentElement)) {
+      i = stack.indexOf(self.ownerSVGElement); includeSelf = true;   // <g> в стопку не попадает: берём его <svg>
+    }
+    if (self && i < 0) return null;                          // элемента в точке не видно: перекрыт или обрезан
+    const below = stack.slice(i < 0 ? 0 : includeSelf ? i : i + 1).reverse();
+    let bg = canvasColor();
+    for (const l of below) { const c = paint(l, x, y); if (c && c[3] > 0) bg = mix(c, bg); }
     return bg;
   }
-  const res = { text: 0, textFail: [], targets: 0, small: [] };
+  const keep = document.createElement('style'); keep.textContent = '*{pointer-events:auto!important}'; document.head.appendChild(keep);
+  const res = { text: 0, textFail: [], hidden: 0, disabled: 0, nonText: 0, nonTextFail: [], focus: 0, focusFail: [], targets: 0, small: [], smallText: [] };
+  const MIN_FONT = 12;   // 3.4: наименьший кегль на экране — --font-size-sm (R-3.4-1)
+  const isLarge = st => { const size = parseFloat(st.fontSize), bold = parseInt(st.fontWeight, 10) >= 700; return size >= 24 || (bold && size >= 18.66); };
+  // Проверка одного «текста» по точкам: fg — цвет текста, e — элемент, includeSelf — фон самого элемента под текстом.
+  function textCheck(label, fg, e, rects, includeSelf, st, scale = 1) {
+    let worst = Infinity, seen = false;
+    for (const r of rects) for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5]]) {
+      const x = r.left + r.width * fx, y = r.top + r.height * fy;
+      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
+      const bg = bgAt(x, y, e, includeSelf); if (!bg) continue;
+      seen = true; worst = Math.min(worst, ratio(mix(fg, bg), bg));
+    }
+    if (!seen) { res.hidden++; return; }
+    if (disabled(e)) { res.disabled++; return; }
+    res.text++;
+    if (worst < (isLarge(st) ? 3 : 4.5)) res.textFail.push(`${label.slice(0, 30)} ${worst.toFixed(2)}`);
+    const px = parseFloat(st.fontSize) * scale;
+    if (px < MIN_FONT - 0.05) res.smallText.push(`${label.slice(0, 24)} ${px.toFixed(1)}px`);
+  }
+  const disabled = e => !!e.closest(':disabled, [aria-disabled=true]');
+  // --- 1.4.3: текст ---
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const e = n.parentElement; if (!e || !n.textContent.trim() || e.closest('#audit')) continue;
-    const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
-    const st = getComputedStyle(e); if (st.visibility === 'hidden' || st.display === 'none') continue;
-    let fg; if (e.closest('svg')) { const f = st.fill; if (!f || f === 'none' || f.startsWith('url')) continue; fg = rgb(f); } else fg = rgb(st.color);
-    const sv = e.closest('svg'), bg = sv ? (sv.dataset.bg ? rgb(sv.dataset.bg) : bgOf(sv.parentElement)) : bgOf(e);
-    const f2 = mix(fg, bg), L1 = lum(f2), L2 = lum(bg), cr = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
-    const size = parseFloat(st.fontSize), bold = parseInt(st.fontWeight, 10) >= 700, large = size >= 24 || (bold && size >= 18.66);
-    res.text++; if (cr < (large ? 3 : 4.5)) res.textFail.push(`${n.textContent.trim().slice(0, 30)} ${cr.toFixed(2)}`);
+    const e = n.parentElement; if (!e || !n.textContent.trim() || e.closest('#audit, script, style, title')) continue;
+    const st = cs(e); if (st.visibility === 'hidden' || st.display === 'none') continue;
+    const o = opac(e); if (o === 0) { res.hidden++; continue; }
+    const svgText = e instanceof SVGElement;
+    let rects; if (svgText) rects = [e.getBoundingClientRect()]; else { const r = document.createRange(); r.selectNodeContents(n); rects = [...r.getClientRects()]; }
+    rects = rects.filter(r => r.width > 0.5 && r.height > 0.5);
+    let fg; if (svgText) { if (!st.fill || st.fill === 'none' || st.fill.startsWith('url')) continue; fg = rgb(st.fill); fg[3] *= parseFloat(st.fillOpacity); } else fg = rgb(st.color);
+    fg[3] = (fg[3] === undefined ? 1 : fg[3]) * o;
+    // кегль на экране: у SVG — с масштабом рисунка (схема сжимается под колонку)
+    let scale = 1; if (svgText) { const m = e.getScreenCTM(); if (m) scale = Math.hypot(m.a, m.b); }
+    textCheck(n.textContent.trim(), fg, e, rects, !svgText, st, scale);
   }
-  for (const e of document.querySelectorAll('button, input, select, [role=switch], [role=tab], [tabindex="0"]')) {
+  // Значения полей ввода — не текстовые узлы, но это главные числа экрана (R-3.4-3)
+  for (const e of document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea')) {
+    const v = (e.value || e.placeholder || '').trim(); if (!v) continue;
+    const st = cs(e); if (st.visibility === 'hidden' || st.display === 'none') continue;
+    const fg = rgb(e.value ? st.color : getComputedStyle(e, '::placeholder').color); fg[3] = (fg[3] === undefined ? 1 : fg[3]) * opac(e);
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+    textCheck('[поле] ' + v, fg, e, [r], true, st);
+  }
+  // Текст из content: у ::before и ::after (знак «!» ошибки поля и т. п.)
+  for (const e of document.body.querySelectorAll('*')) {
+    if (e.closest('#audit, script, style')) continue;
+    for (const pe of ['::before', '::after']) {
+      const ps = getComputedStyle(e, pe), c = ps.content;
+      if (!c || c === 'none' || c === 'normal' || !/^["'].*\S.*["']$/.test(c)) continue;
+      if (ps.display === 'none' || ps.visibility === 'hidden') continue;
+      const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+      const fg = rgb(ps.color); fg[3] = (fg[3] === undefined ? 1 : fg[3]) * opac(e);
+      const own = rgb(ps.backgroundColor);
+      const pt = [r.left + Math.min(r.width, parseFloat(ps.width) || 8) / 2, r.top + r.height / 2];
+      let bg = bgAt(pt[0], pt[1], e, true); if (!bg) { res.hidden++; continue; }
+      if (own[3] > 0) bg = mix(own, bg);
+      if (disabled(e)) { res.disabled++; continue; }
+      res.text++; const k = ratio(mix(fg, bg), bg);
+      if (k < (isLarge(ps) ? 3 : 4.5)) res.textFail.push(`[${pe} ${c.slice(1, -1)}] ${k.toFixed(2)}`);
+      if (parseFloat(ps.fontSize) < MIN_FONT - 0.05) res.smallText.push(`[${pe}] ${parseFloat(ps.fontSize).toFixed(1)}px`);
+    }
+  }
+  // --- 1.4.11: нетекстовые элементы ---
+  const center = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r]; };
+  const visible = e => { const [x, y, r] = center(e); return r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && cs(e).visibility !== 'hidden'; };
+  function nt(e, what, c, against) {
+    if (!against) return; res.nonText++;
+    const k = ratio(mix(c, against), against);
+    if (k < 3) res.nonTextFail.push(`${what} «${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}» ${k.toFixed(2)}`);
+  }
+  const outerBg = e => { const [x, y] = center(e); return bgAt(x, y, e, false); };
+  const ownBg = e => { const [x, y] = center(e); return bgAt(x, y, e, true); };
+  // рамка обязательна: поля, списки, кнопки с рамкой, сегменты, «i»
+  for (const e of document.querySelectorAll('input:not([type=hidden]):not(.palette input), select, textarea, .tsel, .pill, .seg, .btn, .info, .num, .pal')) {
+    if (!visible(e) || disabled(e)) continue;
+    const st = cs(e), bw = parseFloat(st.borderTopWidth) || parseFloat(st.borderLeftWidth), bc = rgb(st.borderTopColor || st.borderLeftColor);
+    const out = outerBg(e); if (!out) continue;
+    const own = ownBg(e), byBorder = bw >= 1 && ratio(mix(bc, out), out) >= 3, byFill = own && ratio(own, out) >= 3;
+    res.nonText++; if (!byBorder && !byFill) res.nonTextFail.push(`рамка ${e.className || e.tagName} ${bw ? ratio(mix(bc, out), out).toFixed(2) : 'нет'}`);
+  }
+  // переключатель: дорожка к фону и ползунок к дорожке
+  for (const e of document.querySelectorAll('[role=switch]')) {
+    const tr = e.querySelector('.sw2'); if (!tr || !visible(tr) || disabled(e)) continue;
+    const [x, y] = center(tr), out = bgAt(x, y, tr, false), trc = rgb(cs(tr).backgroundColor);
+    const bs = cs(tr).boxShadow, inset = bs.includes('inset') ? bs.match(/rgba?\([^)]*\)|color\([^)]*\)/) : null;
+    nt(e, 'дорожка', inset ? rgb(inset[0]) : trc, out);   // у полой дорожки (контрастная тема) граница — кольцо box-shadow
+    const th = rgb(getComputedStyle(tr, '::after').backgroundColor); nt(e, 'ползунок', th, mix(trc, out || [255, 255, 255]));
+  }
+  // выбранная вкладка — подчёркивание; нажатый сегмент — заливка к соседнему фону
+  for (const e of document.querySelectorAll('[role=tab][aria-selected=true]')) if (visible(e)) nt(e, 'вкладка', rgb(cs(e).borderBottomColor), outerBg(e));
+  for (const e of document.querySelectorAll('.seg [aria-pressed=true]')) if (visible(e)) { const o = outerBg(e.parentElement); const sib = [...e.parentElement.children].find(b => b !== e && b.getAttribute('aria-pressed') !== 'true'); nt(e, 'сегмент', ownBg(e), sib ? ownBg(sib) : o); }
+  // значки без текста
+  for (const e of document.querySelectorAll('button, [role=button]')) {
+    if (!visible(e) || disabled(e) || e.textContent.trim() || !e.querySelector('svg')) continue;
+    nt(e, 'значок', rgb(cs(e).color), ownBg(e));
+  }
+  // графика: кривые, маркеры, оси, курсор, точка (−1; j0), линии схемы
+  for (const e of document.querySelectorAll('[data-nt]')) {
+    const r = e.getBoundingClientRect(); if (!r.width && !r.height) continue;
+    if (r.right < 0 || r.bottom < 0 || r.left > innerWidth || r.top > innerHeight) continue;
+    const st = cs(e), o = opac(e);
+    // Фигура видна по обводке или по заливке: берётся та, что контрастнее к фону (полый маркер — по обводке).
+    const paints = [];
+    if (st.stroke !== 'none' && parseFloat(st.strokeWidth) > 0) { const c = rgb(st.stroke); c[3] *= o * parseFloat(st.strokeOpacity); paints.push(c); }
+    if (st.fill !== 'none' && !st.fill.startsWith('url') && e.tagName.toLowerCase() !== 'line' && e.tagName.toLowerCase() !== 'polyline') { const c = rgb(st.fill); c[3] *= o * parseFloat(st.fillOpacity); paints.push(c); }
+    if (!paints.length) continue;
+    const sv = e.ownerSVGElement; const bgc = sv && sv.dataset.bg ? rgb(sv.dataset.bg) : null;
+    let against = bgc ? bgc.slice(0, 3) : null;
+    if (!against) { const [x, y] = center(sv || e); against = bgAt(x, y, sv || e, false) || bgAt(x, y, null); }   // фон под рисунком, без его собственных фигур
+    if (e.dataset.nt === 'block') { const f = rgb(st.fill); const inner = mix(f, against); against = ratio(paints[0], against) < ratio(paints[0], inner) ? against : inner; paints.length = 1; }
+    const c = paints.reduce((best, p) => ratio(mix(p, against), against) > ratio(mix(best, against), against) ? p : best);
+    nt(e, e.dataset.nt, c, against);
+  }
+  // рамка фокуса: каждый элемент в порядке Tab получает фокус с клавиатуры
+  const was = document.activeElement;
+  for (const e of document.querySelectorAll('button, input, select, a[href], [tabindex="0"], [role=tab][tabindex="0"]')) {
+    if (!visible(e) || disabled(e)) continue;
+    e.focus({ focusVisible: true, preventScroll: true }); if (document.activeElement !== e) continue;
+    const st = cs(e); res.focus++;
+    const ow = parseFloat(st.outlineWidth), oc = rgb(st.outlineColor), on = st.outlineStyle !== 'none' && ow >= 2;
+    let adj = ownBg(e); const ring = st.boxShadow.match(/(rgba?\([^)]*\)|color\([^)]*\)) 0px 0px 0px [3-9]px inset|inset 0px 0px 0px [3-9]px (rgba?\([^)]*\))/);
+    if (ring) adj = rgb(ring[1] || ring[2]).slice(0, 3);
+    let k = on && adj ? ratio(mix(oc, adj), adj) : 0;
+    if (!on && e.parentElement && e.parentElement.matches(':focus-within')) {   // рамка у обёртки (поле палитры команд)
+      const ps = cs(e.parentElement), pa = ownBg(e.parentElement);
+      if (ps.outlineStyle !== 'none' && parseFloat(ps.outlineWidth) >= 2 && pa) k = ratio(mix(rgb(ps.outlineColor), pa), pa);
+    }
+    if (e instanceof SVGElement && e.querySelector && e.querySelector('rect.hit')) {   // блок схемы: рамка — обводка невидимого прямоугольника
+      const h = e.querySelector('rect.hit'); const hs = cs(h); k = hs.stroke !== 'none' ? ratio(rgb(hs.stroke), outerBg(e) || [255, 255, 255]) : 0;
+    }
+    if (k < 3) res.focusFail.push(`${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)} ${k.toFixed(2)}`);
+  }
+  if (was && was.focus) was.focus(); else document.activeElement && document.activeElement.blur();
+  keep.remove();
+  // --- 2.5.8: мишени ---
+  for (const e of document.querySelectorAll('button, input, select, a[href], [role=switch], [role=tab], [tabindex="0"]')) {
     const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue; res.targets++;
     if (r.width < 24 || r.height < 24) res.small.push(`${(e.textContent || e.value || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 24)} ${Math.round(r.width)}×${Math.round(r.height)}`);
   }
@@ -552,6 +780,7 @@ function auditScreen() {
   for (const sel of ['.menubar', '.cmdbar', '.toolbar', '.top', '.status', '.panel', '.left', '.rail', '.task', '.ind', '.right', '.tabs', '.setbar', '.cbar', '.legend', 'svg.scheme']) {
     const e = document.querySelector(sel); if (e) { const r = e.getBoundingClientRect(); res.layout[sel] = Math.round(r.width) + '×' + Math.round(r.height); }
   }
+  res.forced = matchMedia('(forced-colors: active)').matches;
   const pre = document.createElement('pre'); pre.id = 'audit'; pre.hidden = true; pre.textContent = JSON.stringify(res); document.body.appendChild(pre);
 }
 window.addEventListener('load', () => { if (P.get('audit') === '1') setTimeout(auditScreen, 50); });

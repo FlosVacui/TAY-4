@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТАУ-4 · Дизайн-система · витрина 3.4</title>
+<style>
+/*TOKENS*/
+/*COMPONENTS*/
+/* ---- раскладка витрины (не компоненты программы) ---- */
+html { background: var(--color-bg); }
+body { margin: 0; }
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: var(--space-6); padding: 0 var(--space-7); height: 44px;
+  background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+.top h1 { font: var(--typo-heading); font-size: var(--font-size-lg); margin: 0; }
+.top nav { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.top nav a { color: var(--color-text-muted); text-decoration: none; padding: 0 var(--space-3); min-height: var(--size-target-min); display: inline-flex; align-items: center; border-radius: var(--radius-sm); font-size: var(--font-size-sm); }
+.top nav a:hover { background: var(--color-surface-hover); color: var(--color-text); }
+.top .r { margin-left: auto; display: flex; gap: var(--space-4); align-items: center; }
+main { padding: var(--space-7); display: grid; gap: var(--space-7); max-width: 1280px; }
+section { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: var(--space-7); }
+section > h2 { margin: 0 0 var(--space-2); font-size: var(--font-size-xl); font-weight: var(--font-weight-semibold); }
+section > p.note { margin: 0 0 var(--space-6); color: var(--color-text-muted); font-size: var(--font-size-sm); max-width: 900px; }
+h3 { font-size: var(--font-size-md); margin: var(--space-6) 0 var(--space-4); }
+.grid { display: grid; gap: var(--space-4); }
+.sw-tbl { border-collapse: collapse; font-size: var(--font-size-sm); width: 100%; font-variant-numeric: tabular-nums; }
+.sw-tbl th { text-align: left; color: var(--color-text-muted); font-weight: var(--font-weight-semibold); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); }
+.sw-tbl td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border-subtle); vertical-align: middle; }
+.chip { display: inline-block; width: 44px; height: 24px; border-radius: var(--radius-sm); border: 1px solid var(--color-border-control); vertical-align: middle; }
+code { font: var(--font-size-sm) var(--font-family-mono); }
+.pass { color: var(--color-positive); font-weight: var(--font-weight-semibold); } .fail { color: var(--color-negative); font-weight: var(--font-weight-semibold); }
+.states { border-collapse: separate; border-spacing: var(--space-4) var(--space-3); font-size: var(--font-size-sm); }
+.states th { color: var(--color-text-muted); font-weight: var(--font-weight-semibold); text-align: left; }
+.states td:first-child { color: var(--color-text-muted); white-space: nowrap; padding-right: var(--space-4); }
+.row { display: flex; gap: var(--space-6); flex-wrap: wrap; align-items: flex-start; }
+.box { border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); background: var(--color-surface); overflow: hidden; }
+.tlist { display: flex; border-bottom: 1px solid var(--color-border); padding: 0 var(--space-3); }
+.typo div { display: flex; gap: var(--space-7); align-items: baseline; padding: var(--space-2) 0; border-bottom: 1px solid var(--color-border-subtle); }
+.typo .k { width: 210px; color: var(--color-text-muted); font-size: var(--font-size-sm); flex-shrink: 0; }
+.sp-bar { height: 12px; background: var(--color-accent); border-radius: 2px; }
+.rad { width: 64px; height: 40px; border: 2px solid var(--color-border-control); background: var(--color-surface-2); }
+.shadow { width: 160px; height: 64px; border-radius: var(--radius-lg); background: var(--color-surface); border: 1px solid var(--color-border); display: flex; align-items: center; justify-content: center; font-size: var(--font-size-sm); }
+.plotbox { position: relative; width: 720px; height: 340px; background: var(--plot-bg); border: 1px solid var(--color-border-subtle); }
+.plotbox .plot { position: absolute; inset: 0; } .plotbox svg { position: absolute; inset: 0; }
+.plotcol { width: 720px; display: grid; grid-template-columns: minmax(0, 1fr); }
+svg.is-focus { outline: 3px solid var(--color-focus); outline-offset: -3px; border-radius: var(--radius-sm); box-shadow: none; }
+.styles-plot { width: 560px; height: 300px; position: relative; background: var(--plot-bg); border: 1px solid var(--color-border-subtle); }
+.styles-plot svg { position: absolute; inset: 0; }
+.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--space-4); }
+.icon > div:last-child { overflow-wrap: anywhere; }
+.icon { display: grid; grid-template-columns: 64px 1fr; gap: var(--space-4); align-items: center; font-size: var(--font-size-sm); }
+.icon .g { width: 64px; height: 48px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; color: var(--color-text); background: var(--color-surface-2); }
+.icon .g svg { width: 64px; height: 48px; }
+.icon b { display: block; }
+.icon span { color: var(--color-text-muted); }
+.mini { display: flex; gap: var(--space-3); align-items: center; }
+.mini .g2 { width: 32px; height: 24px; color: var(--color-text); }
+.report { background: #FFFFFF; padding: var(--space-4); border: 1px solid var(--color-border); display: inline-block; }
+.report svg { display: block; }
+.loc td, .loc th { padding: var(--space-2) var(--space-4); }
+.toasts { display: grid; gap: var(--space-4); grid-template-columns: repeat(2, minmax(280px, 420px)); }
+.pal-static { position: static; width: 520px; }
+.narrow { width: 380px; border: 1px dashed var(--color-border-control); }
+.wide { width: 760px; border: 1px dashed var(--color-border-control); }
+.focusdemo:focus-visible, .focusdemo.is-focus { outline-offset: -2px; }
+.legend-demo .legend { border: 1px solid var(--color-border-subtle); }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>ТАУ-4 · дизайн-система 3.4</h1>
+  <nav aria-label="Разделы">
+    <a href="#colors">Цвета</a><a href="#type">Шрифты</a><a href="#space">Размеры</a><a href="#comp">Компоненты</a>
+    <a href="#plot">Диаграмма</a><a href="#curves">Кривые</a><a href="#report">Отчёт</a><a href="#icons">Значки</a><a href="#l10n">Язык</a>
+  </nav>
+  <div class="r"><span class="seg" role="group" aria-label="Тема"><button data-th="light">Светлая</button><button data-th="dark">Тёмная</button><button data-th="hc">Высокий контраст</button></span></div>
+</header>
+<main id="main"></main>
+<div hidden><!--ICONS--></div>
+<script>
+/*CORE*/
+// ---------- витрина дизайн-системы 3.4 ----------
+const THEME = ['dark', 'hc'].includes(P.get('theme')) ? P.get('theme') : 'light';
+document.documentElement.dataset.theme = THEME;
+const $ = (s, r = document) => r.querySelector(s);
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function toRgb(c) { const e = document.createElement('i'); e.style.color = c; document.body.appendChild(e); const v = getComputedStyle(e).color; e.remove(); return v.match(/[\d.]+/g).slice(0, 4).map(Number); }
+function contrast(a, b) {
+  const L = c => { const [r, g, bb] = toRgb(c).map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * bb; };
+  const x = L(a), y = L(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+// [токен, роль, фон для проверки, порог]
+const COLORS = [
+  ['--color-bg', 'Фон окна', null, 0], ['--color-surface', 'Фон областей и полей', null, 0], ['--color-surface-2', 'Заголовки областей', null, 0],
+  ['--color-surface-hover', 'Наведение', null, 0], ['--color-surface-pressed', 'Нажатие', null, 0],
+  ['--color-text', 'Текст', '--color-surface', 4.5], ['--color-text-muted', 'Подписи, единицы', '--color-surface-2', 4.5],
+  ['--color-text-disabled', 'Выключено (не нормируется)', '--color-surface', 0],
+  ['--color-border', 'Границы областей', null, 0], ['--color-border-subtle', 'Разделители', null, 0],
+  ['--color-border-control', 'Рамка полей и кнопок', '--color-surface', 3], ['--color-accent', 'Основное действие, выбранное', '--color-surface', 3],
+  ['--color-on-accent', 'Текст на акценте', '--color-accent', 4.5], ['--color-accent-text', 'Акцент как текст', '--color-surface', 4.5], ['--color-accent-subtle', 'Фон выбранного', null, 0],
+  ['--color-focus', 'Рамка фокуса к фону', '--color-surface', 3], ['--color-focus', 'Рамка фокуса к акценту', '--color-accent', 3], ['--color-positive', '«устойчива»', '--color-surface', 4.5],
+  ['--color-negative', '«неустойчива», ошибка', '--color-surface', 4.5], ['--color-warning', 'Предупреждение', '--color-warning-subtle', 4.5],
+  ['--color-row-current', 'Строка текущей кривой', null, 0], ['--plot-bg', 'Поле диаграммы', null, 0], ['--plot-grid', 'Сетка (декоративная)', null, 0],
+  ['--plot-axis', 'Оси', '--plot-bg', 3], ['--plot-text', 'Подписи диаграммы', '--plot-bg', 4.5], ['--plot-unit', 'Опорные линии', '--plot-bg', 3],
+  ['--plot-crit', 'Точка (−1; j0)', '--plot-bg', 3], ['--plot-cursor', 'Курсор', '--plot-bg', 4.5], ['--plot-accent', 'Отметки γ, Gm, σ', '--plot-bg', 4.5],
+];
+const NAMES9 = ['синий', 'оливковый', 'малиновый', 'бирюзовый', 'коричневый', 'фиолетовый', 'красный', 'пурпурный', 'зелёный'];
+const DASH_RU = ['сплошная', 'штриховая', 'пунктирная', 'штрихпунктирная', 'длинный штрих', 'штрихпунктир с двумя точками', 'длинный и короткий', 'редкие точки', 'длинный с тремя точками'];
+const MARK_RU = { circle: 'круг', square: 'квадрат', triangle: 'треугольник', diamond: 'ромб', cross: 'косой крест', plus: 'прямой крест', 'triangle-down': 'треугольник вниз', star: 'звезда', bowtie: 'песочные часы' };
+const fmtc = k => fmt(k, 3) + ' : 1';
+
+function secColors() {
+  const rows = COLORS.map(([n, role, bg, need]) => {
+    const v = cssVar(n), k = bg ? contrast(v, cssVar(bg)) : null;
+    return `<tr><td><span class="chip" style="background:var(${n})"></span></td><td><code>${n}</code></td><td>${role}</td><td><code>${v}</code></td>
+      <td>${bg ? `${fmtc(k)} к <code>${bg}</code>` : '—'}</td><td>${need ? (k >= need ? `<span class="pass">✓ ≥ ${fmt(need, 2)}</span>` : `<span class="fail">✗ &lt; ${fmt(need, 2)}</span>`) : ''}</td></tr>`;
+  }).join('');
+  const curves = [...Array(9).keys()].map(i => {
+    const v = cssVar('--curve-' + i), k = contrast(v, cssVar('--plot-bg'));
+    return `<tr><td>${swatch(i, 44, 14)}</td><td><code>--curve-${i}</code></td><td>${i === 0 ? 'текущая' : 'закреплённая ' + i}, ${NAMES9[i]}</td><td><code>${v}</code></td><td>${fmtc(k)} к <code>--plot-bg</code></td><td>${k >= 3 ? '<span class="pass">✓ ≥ 3</span>' : '<span class="fail">✗</span>'}</td></tr>`;
+  }).join('');
+  return `<section id="colors"><h2>Цвета — тема «${{ light: 'Светлая', dark: 'Тёмная', hc: 'Высокий контраст' }[THEME]}»</h2>
+    <p class="note">Семантические имена: компонент берёт роль, а не значение. Контраст посчитан на этой странице по текущей теме. В контрастной теме Windows (<code>forced-colors: active</code>) значения заменяются системными цветами (Canvas, CanvasText, Highlight, ButtonBorder, GrayText, LinkText).</p>
+    <table class="sw-tbl"><thead><tr><th></th><th>Токен</th><th>Роль</th><th>Значение</th><th>Контраст</th><th>Порог WCAG</th></tr></thead><tbody>${rows}${curves}</tbody></table></section>`;
+}
+function secType() {
+  const r = (k, style, s) => `<div><span class="k">${k}</span><span style="${style}">${s}</span></div>`;
+  return `<section id="type"><h2>Шрифты и кегли</h2>
+    <p class="note">Интерфейс — системный шрифт ОС (Segoe UI Variable / Segoe UI, San Francisco, Cantarell или Ubuntu). Рисунки, SVG и PDF — Noto Sans (OFL 1.1), шрифт будет в поставке; здесь показан запасной шрифт системы, рисунки шрифтом Noto — снимок report-noto.png. Наименьший кегль на экране — 12 px, в том числе у клавиш и подписей схемы. Числа — табличные цифры, минус — U+2212, десятичный знак — по языку.</p>
+    <div class="typo">
+      ${r('--typo-value-large · 24/600', 'font:var(--typo-value-large)', 'γ 34,688°')}
+      ${r('--font-size-xl · 18', 'font-size:var(--font-size-xl)', 'Показатели · Частотные')}
+      ${r('--font-size-lg · 15', 'font-size:var(--font-size-lg)', 'Команда или параметр…')}
+      ${r('--typo-body · 13/400 (основной)', 'font:var(--typo-body)', 'Частота среза ωс = 1,6714 рад/с; φ(ωс) = −145,31°')}
+      ${r('--typo-heading · 12/600', 'font:var(--typo-heading)', 'Свойства звена · W — объект')}
+      ${r('--typo-label · 12/400', 'font:var(--typo-label)', 'Курсор: A = 0  ω = 1,6714 рад/с  |Wраз| = 1,0000')}
+      ${r('Клавиши kbd · 12', '', '<kbd>Ctrl+K</kbd> <kbd>F9</kbd>')}
+      ${r('--font-family-math · формула, 15', 'font:italic var(--font-size-lg) var(--font-family-math)', 'W(p) = K·e<sup>−τp</sup> / ((T<sub>1</sub>p + 1)(T<sub>2</sub>p + 1)); τ<sub>кр</sub> = γ·π / (180·ω<sub>с</sub>)')}
+      ${r('--font-family-figure · рисунок, 15', 'font:var(--font-size-lg) var(--font-family-figure)', 'L, дБ · φ, ° · ω, рад/с · σ = 46,531 % · t<sub>р</sub> = 7,1383 с · ω → ∞, |W| ≤ 1')}
+      ${r('Табличные цифры', 'font-variant-numeric:tabular-nums;display:inline-block;text-align:right', '−0,82226<br>11,111<br>−145,31')}
+    </div></section>`;
+}
+function secSpace() {
+  const sp = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `<div class="mini"><code style="width:80px">--space-${n}</code><span style="width:40px">${cssVar('--space-' + n)}</span><div class="sp-bar" style="width:var(--space-${n})"></div></div>`).join('');
+  const rad = ['sm', 'md', 'lg', 'round'].map(n => `<div class="grid" style="justify-items:center"><div class="rad" style="border-radius:var(--radius-${n})"></div><code>--radius-${n}</code></div>`).join('');
+  const lay = ['menu', 'toolbar', 'status', 'tabbar', 'setbar', 'cursorbar', 'legend', 'left', 'indicators', 'strip', 'task', 'view-min-w', 'view-min-h', 'tabs-min'].map(n => `<tr><td><code>--layout-${n}</code></td><td>${cssVar('--layout-' + n)}</td></tr>`).join('');
+  return `<section id="space"><h2>Отступы, радиусы, тени, мишени</h2>
+    <p class="note">Мишень любого управляющего элемента — не меньше 24×24 px (WCAG 2.5.8, токен <code>--size-target-min</code>). Высота поля — 26, кнопки панели команд — 30. Бюджет окна — 3.2, раздел 2.1.</p>
+    <div class="row"><div class="grid" style="gap:6px">${sp}</div><div class="row">${rad}</div>
+      <div class="grid"><div class="shadow" style="box-shadow:var(--shadow-popover)">--shadow-popover</div><div class="shadow" style="box-shadow:var(--shadow-toast)">--shadow-toast</div></div>
+      <table class="sw-tbl" style="width:auto"><thead><tr><th>Бюджет 3.2</th><th>px</th></tr></thead><tbody>${lay}</tbody></table></div></section>`;
+}
+function secComponents() {
+  const st = (label, cells) => `<tr><td>${label}</td>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  const ib = c => `<button class="ib ${c}">Закрепить</button>`;
+  const pri = c => `<button class="ib pri ${c}">${IC_RECALC}Пересчитать <kbd>F9</kbd></button>`;
+  const btn = c => `<button class="btn ${c}">Копировать таблицу</button>`;
+  const fld = (c, extra = '', val = '0,27857') => `<span class="fld"><span class="lb">шаг</span><input class="num ${c}" value="${val}" aria-label="шаг" ${extra}><span class="u">рад/с</span></span>`;
+  const seg = c => `<span class="seg" role="group" aria-label="Вид"><button aria-pressed="true" class="${c}">Найквист</button><button aria-pressed="false" class="${c}">ЛАЧХ, ЛФЧХ</button></span>`;
+  const sw = (c, on = true, extra = '') => `<button class="swb ${c}" role="switch" aria-checked="${on}" ${extra}><span class="sw2${on ? '' : ' off'}"></span>Запас по фазе</button>`;
+  const info = c => `<button class="info ${c}" aria-label="Объяснение">i</button>`;
+  const pill = c => `<button class="pill ${c}" aria-haspopup="listbox"><span class="k">Размыкание</span><b>h</b> ▾</button>`;
+  const tab = c => `<button class="tab ${c}" role="tab" aria-selected="false" tabindex="-1">Процесс</button>`;
+  const D = 'disabled';
+  const table = `<table class="states"><thead><tr><th></th><th>Обычное</th><th>Наведение</th><th>Фокус</th><th>Нажато / выбрано</th><th>Выключено</th><th>Ошибка</th></tr></thead><tbody>
+    ${st('Кнопка панели', [ib(''), ib('is-hover'), ib('is-focus'), `<button class="ib" aria-pressed="true">Задание</button>`, `<button class="ib" disabled>Закрепить</button>`, '—'])}
+    ${st('Основная', [pri(''), pri('is-hover'), pri('is-focus'), pri('is-active'), `<button class="ib pri" disabled>${IC_RECALC}Пересчитать <kbd>F9</kbd></button>`, '—'])}
+    ${st('С рамкой', [btn(''), btn('is-hover'), btn('is-focus'), btn('is-active'), `<button class="btn" disabled>Копировать таблицу</button>`, '—'])}
+    ${st('Поле числа с единицей', [fld(''), fld('is-hover'), fld('is-focus'), '—', fld('', 'disabled'), fld('', 'aria-invalid="true" aria-describedby="e1"', '0,2,7') + `<div class="ferr" id="e1">Не число: две запятые</div>`])}
+    ${st('Сегмент', [seg(''), `<span class="seg" role="group" aria-label="Вид"><button aria-pressed="true">Найквист</button><button aria-pressed="false" class="is-hover">ЛАЧХ, ЛФЧХ</button></span>`, `<span class="seg" role="group" aria-label="Вид"><button aria-pressed="true">Найквист</button><button aria-pressed="false" class="is-focus">ЛАЧХ, ЛФЧХ</button></span>`, `<span class="seg" role="group" aria-label="Вид"><button aria-pressed="false">Найквист</button><button aria-pressed="true">ЛАЧХ, ЛФЧХ</button></span>`, `<span class="seg" role="group" aria-label="Вид"><button aria-pressed="true">Найквист</button><button aria-pressed="false" disabled>ЛАЧХ, ЛФЧХ</button></span>`, '—'])}
+    ${st('Переключатель', [sw('', true) + sw('', false), sw('is-hover'), sw('is-focus'), '—', sw('', false, D), '—'])}
+    ${st('Список на полосе', [pill(''), pill('is-hover'), pill('is-focus'), '—', `<button class="pill" disabled><span class="k">Размыкание</span><b>h</b> ▾</button>`, '—'])}
+    ${st('Кнопка «i»', [info(''), info('is-hover'), info('is-focus'), '—', `<button class="info" disabled aria-label="Объяснение">i</button>`, '—'])}
+    ${st('Вкладка', [tab(''), tab('is-hover'), tab('is-focus'), `<button class="tab" role="tab" aria-selected="true" tabindex="-1">Частотные</button>`, '—', '—'])}
+  </tbody></table>`;
+  const tabs = `<div class="box"><div class="tlist" role="tablist" aria-label="Вкладки">${TABS.map(x => `<button class="tab" role="tab" aria-selected="${x === 'freq'}" tabindex="${x === 'freq' ? 0 : -1}">${t('tab.' + x)}</button>`).join('')}</div></div>`;
+  const kv = (n, v) => `<div class="kv"><span class="n">${n}</span><span class="v">${v}</span><button class="info" aria-label="Объяснение: ${n}">i</button></div>`;
+  const rows = FAM.map((x, i) => `<tr class="${x.cur ? 'cur' : ''}"><td>${swatch(i, 24, 12)} ${fmtA(x.A)}</td><td>${fmt(x.g)}</td><td>${fmt(x.Gm)}</td><td class="${x.g > 0 ? 'st-ok' : 'st-bad'}">${x.g > 0 ? 'да' : 'нет'}</td></tr>`).join('');
+  const ind = `<div class="box" style="width:260px"><div class="ph2" style="border-top:0">Показатели <span class="sub">· Частотные</span></div>
+    <div style="padding:6px 10px" class="grid">${kv('Частота среза ωс, рад/с', fmt(UC.wc))}${kv('Запас по модулю Gm, дБ', fmt(FAM[0].Gm))}</div>
+    <div class="ph2">Все кривые <span class="sub">· закреплено 4</span></div><div style="padding:2px 10px 8px"><table class="tbl"><thead><tr><th>A</th><th>γ, °</th><th>Gm, дБ</th><th>Устойч.</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  const setbarItems = `<span class="seg" role="group" aria-label="Вид"><button aria-pressed="true">Найквист</button><button aria-pressed="false">ЛАЧХ, ЛФЧХ</button><button aria-pressed="false" data-opt="1">АЧХ</button></span>
+    <button class="pill" aria-haspopup="listbox"><span class="k" data-opt="2">Размыкание</span><b>h</b> ▾</button>
+    <span class="fld"><span class="lb" data-opt="3" data-short="ω:">Отметки ω</span><input value="0,27857" aria-label="Отметки ω от">…<input value="1,6714" aria-label="до"><span class="lb">шаг</span><input value="0,27857" aria-label="шаг"></span>
+    <button class="swb" role="switch" aria-checked="true"><span class="sw2"></span>Запас по фазе</button>`;
+  const toast = (cls, ico, title, d, acts) => `<div class="toast ${cls}" role="${cls === 'err' ? 'alert' : 'status'}"><span class="ico" aria-hidden="true">${ico}</span><div><div class="t">${title}</div><div class="d">${d}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</div><button class="ib" aria-label="Закрыть" title="Закрыть">${IC_CLOSE}</button></div>`;
+  const palette = `<div class="palette pal-static" role="dialog" aria-label="Палитра команд"><div class="in">${IC_SEARCH}<input value="закреп" aria-label="Команда или параметр"></div>
+    <div class="grp">Команды</div><div class="it on" role="option" aria-selected="true"><span>Закрепить кривые</span><span class="p">Правка</span><kbd>Ctrl+Shift+P</kbd></div>
+    <div class="it" role="option" aria-selected="false"><span>Убрать закреплённые</span><span class="p">Правка</span></div><div class="it" role="option" aria-selected="false"><span>Семейство по списку A…</span><span class="p">Исследование</span></div>
+    <div class="ft"><span><kbd>↑</kbd> <kbd>↓</kbd> выбрать</span><span><kbd>Enter</kbd> выполнить</span><span><kbd>Esc</kbd> закрыть</span></div></div>`;
+  return `<section id="comp"><h2>Компоненты и состояния</h2>
+    <p class="note">Каждый управляющий элемент — <code>button</code> или <code>input</code>; переключатель — <code>role="switch"</code>. Выбранное состояние — заливка акцентом (сегмент), подчёркивание (вкладка), рамка акцента (кнопка-переключатель). Ошибка поля — рамка 2 px цвета <code>--color-negative</code> и текст причины со значком «!»: цвет не единственный признак (1.4.1). Выключенные элементы WCAG не нормирует; у них цвет <code>--color-text-disabled</code>.</p>
+    ${table}
+    <h3>Вкладки</h3>${tabs}
+    <h3>Полоса настроек с «⋯»</h3><p class="note">Одна строка. Что не помещается, уходит в «⋯»: сначала второстепенные подписи (подпись поля сокращается до «ω:»), потом поля с конца. Имена скрытого — в подсказке «⋯».</p>
+    <div class="grid"><div class="wide box"><div class="setbar" role="toolbar" aria-label="Полоса настроек, широкая">${setbarItems}</div></div>
+      <div class="narrow box"><div class="setbar" role="toolbar" aria-label="Полоса настроек, узкая">${setbarItems}</div></div></div>
+    <h3>Таблица показателей</h3><div class="row">${ind}<div class="grid" style="align-content:start;max-width:520px"><p class="note" style="margin:0">Строка на кривую; метка кривой (тип линии и маркер) служит легендой. Строка текущей кривой — фон <code>--color-row-current</code>, полоса акцента слева и полужирный текст. Устойчивость — словом.</p></div></div>
+    <h3>Уведомления</h3><div class="toasts">
+      ${toast('', 'i', 'A = 0,351 передано в W: τ', 'Значения → A. Пересчитаны видимые вкладки.', '<button class="btn">Отменить</button>')}
+      ${toast('ok', '✓', 'Рисунок сохранён', 'page03.png и page03.svg в папке вывода', '<button class="btn">Открыть папку</button><button class="btn">Печать…</button>')}
+      ${toast('warn', '!', 'Показатели устарели', 'Схема изменена, автопересчёт выключен — F9', '<button class="btn">Пересчитать</button>')}
+      ${toast('err', '×', 'Таблица не записана', 'Нет прав на запись в папку вывода', '<button class="btn">Выбрать папку…</button>')}
+    </div>
+    <h3>Палитра команд</h3>${palette}
+  </section>`;
+}
+function secPlot() {
+  return `<section id="plot"><h2>Диаграмма: оси, сетка, курсор, отметки, легенда, фокус</h2>
+    <p class="note">Подписи делений — <code>--plot-text</code>, оси через ноль — <code>--plot-axis</code>, сетка — <code>--plot-grid</code> (декоративная). Курсор — пунктирный крест и кружок <code>--plot-cursor</code>, подпись «ωс» у точки; строка курсора объявляется диктору. Отметки показателей (γ) — <code>--plot-accent</code>. Фокус клавиатуры — рамка 3 px внутри поля. Клавиши: ← → курсор по кривой, ↑ ↓ другая кривая, C — на ωс, Home, Backspace.</p>
+    <div class="plotcol"><div class="plotbox"><div class="plot"><svg id="demo-nyq" role="img" aria-label="Найквист" class="is-focus"></svg></div></div>
+      <div class="cbar box" style="border-radius:0" aria-live="polite"></div>
+      <div class="legend-demo"><div class="legend">${legendItems().map(l => `<span class="${l.i === 0 ? 'cur' : ''}">${swatch(l.i, 30, 12)} ${l.label}${l.i === 0 ? ' · текущая' : ''}</span>`).join('')}<button class="btn">Убрать закреплённые</button></div></div></div>
+  </section>`;
+}
+function secCurves() {
+  const rows = [...Array(9).keys()].map(i => `<tr><td>${swatch(i, 52, 14)}</td><td>${i === 0 ? 'текущая' : i}</td><td>${NAMES9[i]}</td><td>${DASH_RU[i]} <code>${DASH[i] || '—'}</code></td><td>${MARK_RU[MARK[i]]}${i === 0 ? ', залит' : ', светлый внутри'}</td><td>${i === 0 ? '2,3 px' : '1,7 px'}</td></tr>`).join('');
+  return `<section id="curves"><h2>Кривые: текущая и до 8 закреплённых</h2>
+    <p class="note">Каждая кривая отличается тремя признаками: цвет, тип линии, маркер (NFR-A11Y-001, WCAG 1.4.1). Цвета проверены скриптом cvd.py: все пары первых пяти кривых (на экране UC-04 их пять) и соседние пары — ΔE при дальтонизме ≥ 8, без дальтонизма ≥ 15, контраст ≥ 3 : 1 к полю. Все девять сразу при дальтонизме различить нельзя — поэтому тип линии и маркер обязательны. Крупные маркеры — отметки ω, мелкие — метки кривой через каждые 90 px. При печати и в контрастной теме кривые различаются только линией и маркером. Кривые 10…12 (М-H-019) повторяют стили 1…3, в легенде и таблице у кривой своё «A = …».</p>
+    <div class="row"><div class="styles-plot"><svg id="demo-styles" role="img" aria-label="Образцы девяти кривых"></svg></div>
+    <table class="sw-tbl" style="width:auto;flex:1"><thead><tr><th>Образец</th><th>№</th><th>Цвет</th><th>Линия</th><th>Маркер</th><th>Толщина</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+function secReport() {
+  return `<section id="report"><h2>Рисунок для отчёта: чёрно-белый, в миллиметрах</h2>
+    <p class="note">Размер рисунка — в мм (165×100 во всю ширину текста A4, 80×60 — половина), кегли — в pt: числа 9, названия осей 10, подписи 9, не меньше 8. Линии по ГОСТ 2.303: текущая — сплошная основная 0,5 мм, закреплённые — 0,35 мм со штрихами, оси 0,35, рамка 0,25, сетка 0,18 мм серым 50 %. Маркеры 1,8 мм. Подпись «Рисунок N — …» ставит отчёт, не программа. Рисунок показан в натуральную величину (при 96 точках на дюйм).</p>
+    <div class="grid"><div class="report"><!--REPORT:report-nyquist--></div><div class="row"><div class="report"><!--REPORT:report-bode--></div><div class="report"><!--REPORT:report-process--></div></div></div></section>`;
+}
+function secIcons() {
+  const tpl = n => { const e = document.querySelector(`template[data-icon="${n}"]`); return e ? e.innerHTML : ''; };
+  const title = n => { const m = tpl(n).match(/<title>([^<]*)<\/title>/); return m ? m[1] : n; };
+  const roles = ['W', 'R', 'N', 'G', 'H'].map(r => `<div class="icon"><div class="g">${tpl('role-' + r)}</div><div><b>${r}</b><span>${title('role-' + r).split(' — ')[1]}</span></div></div>`).join('');
+  const types = [...Array(21).keys()].map(i => { const n = 'type-' + String(i + 1).padStart(2, '0'), tt = title(n); return `<div class="icon"><div class="g">${tpl(n)}</div><div><b>Тип ${i + 1}</b><span>${tt.replace(/^Тип \d+\. /, '')}</span></div></div>`; }).join('');
+  const inList = [3, 5, 15, 21].map(i => { const n = 'type-' + String(i).padStart(2, '0'); return `<div class="mini"><span class="g2">${tpl(n)}</span><span>${i} · ${title(n).replace(/^Тип \d+\. /, '')}</span></div>`; }).join('');
+  return `<section id="icons"><h2>Значки звеньев</h2>
+    <p class="note">Своя графика, не из ТАУ-3. Позиция схемы — миниатюра контура с закрашенным блоком (буква остаётся главной подписью, П-7). Тип звена — переходная характеристика в миниатюре, посчитанная по формуле типа (FR-SCH-009…015); у единичных звеньев (10, 11) пунктиром уровень 1; тип 12 — коэффициенты многочленов, тип 21 — «f(p)». Размер 32×24, цвет — <code>currentColor</code>. Здесь увеличены вдвое; ниже — в натуральную величину, как в списке типов.</p>
+    <h3>Позиции схемы</h3><div class="icons">${roles}</div>
+    <h3>Типы 1…21 (W, R, H, G)</h3><div class="icons">${types}</div>
+    <h3>В списке типов, 32×24</h3><div class="grid">${inList}</div></section>`;
+}
+function secL10n() {
+  const r = (what, ru, en) => `<tr><td>${what}</td><td>${ru}</td><td>${en}</td></tr>`;
+  return `<section id="l10n"><h2>Язык, числа, единицы</h2>
+    <p class="note">Правила 3.2, раздел 10, и глоссарий. Десятичный знак — по языку интерфейса на всех элементах экрана и на рисунках; файлы — с точкой. Ширина рассчитывается на русский текст.</p>
+    <table class="sw-tbl loc"><thead><tr><th>Что</th><th>Русский</th><th>English</th></tr></thead><tbody>
+      ${r('Десятичный знак', '−0,82226', '−0.82226')}${r('Минус', '−145,31° (U+2212)', '−145.31°')}${r('Значащих цифр', '5: 1,6714; 0,14119', '5: 1.6714; 0.14119')}
+      ${r('Индексы', 'ωс, tр, Kкр, τкр, Wраз', 'ωc, ts, Kcr, τcr, Wopen')}${r('Обозначения', 'W, R, H, G, N, A–D, σ, ω — не переводятся', 'same')}
+      ${r('Единицы', 'рад/с, дБ, с, °', 'rad/s, dB, s, °')}${r('Число и единица', '1,6714 рад/с (неразрывный пробел)', '1.6714 rad/s')}
+      ${r('Проценты', '46,531 %', '46.531 %')}${r('Кавычки', '«Показатели»', '“Performance”')}${r('Диапазон', '0,1…10', '0.1…10')}
+      ${r('Файлы .vrt, JSON, Control.tab, CLI', '0.82226 (точка)', '0.82226')}${r('CSV из окна (FR-OUT-020)', 'по настройкам ОС', 'by OS settings')}
+    </tbody></table></section>`;
+}
+const IC_RECALC = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5V5h-2.5"/></svg>';
+const IC_CLOSE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+const IC_SEARCH = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" width="15" height="15" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>';
+// Девять кривых: одна и та же затухающая синусоида со сдвигом — образец стилей
+function drawStyles(svg) {
+  const { Wd, Ht, fs, ff } = prepSvg(svg), lw = parseFloat(cssv(svg, '--plot-lw', '1.7'));
+  const m = { l: 12, r: 70, t: 10, b: 10 }, pw = Wd - m.l - m.r, rowH = (Ht - m.t - m.b) / 9;
+  el('rect', { x: 0, y: 0, width: Wd, height: Ht, fill: 'var(--plot-bg)' }, svg);
+  for (let i = 0; i < 9; i++) {
+    const y0 = m.t + rowH * (i + 0.5), col = curveColor(svg, i), pts = [];
+    for (let k = 0; k <= 200; k++) { const x = k / 200; pts.push(`${(m.l + x * pw).toFixed(1)},${(y0 - Math.sin(x * 9 + i * 0.6) * rowH * 0.28 * Math.exp(-x)).toFixed(1)}`); }
+    el('polyline', { points: pts.join(' '), fill: 'none', stroke: col, 'stroke-width': i === 0 ? plotStyle(svg).lwCur : lw, 'stroke-dasharray': DASH[i], 'data-nt': 'curve' }, svg);
+    for (const x of [0.12, 0.37, 0.62, 0.87]) marker(svg, MARK[i], m.l + x * pw, y0 - Math.sin(x * 9 + i * 0.6) * rowH * 0.28 * Math.exp(-x), plotStyle(svg).mr, col, i === 0);
+    txt(svg, Wd - m.r + 8, y0 + fs * 0.35, i === 0 ? 'текущая' : 'закр. ' + i, { 'font-size': fs, 'font-family': ff, fill: 'var(--plot-text)' });
+  }
+}
+function render() {
+  $('#main').innerHTML = secColors() + secType() + secSpace() + secComponents() + secPlot() + secCurves() + secReport() + secIcons() + secL10n();
+  document.querySelectorAll('[data-th]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.th === THEME)); b.onclick = () => { const u = new URL(location.href); u.searchParams.set('theme', b.dataset.th); location.href = u.href; }; });
+  fitBars(document);
+  drawNyquist($('#demo-nyq'));
+  const cb = $('.cbar[aria-live]'); const c = cursorParts();
+  cb.innerHTML = `<span class="lab">Курсор:</span><span>A = <b>${c.a}</b></span><span>ω = <b>${c.w}</b> рад/с</span><span>Re = <b>${c.re}</b></span><span>Im = <b>${c.im}</b></span><span>|Wраз| = <b>${c.mag}</b></span><span>φ = <b>${c.ph}°</b></span>`;
+  drawStyles($('#demo-styles'));
+}
+function onCursor() {}
+render();
+</script>
+</body>
+</html>
