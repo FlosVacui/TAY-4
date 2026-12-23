@@ -30,7 +30,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[3]
 PREC = 260
 WIDE_POW = "pow, y больше 2^31"
-ALL = ["atan2", "sin", "cos", "tan", "exp", "ln", "log10", "exp10", "hypot", "pow"]
+ALL = ["atan2", "sin", "cos", "tan", "exp", "expm1", "ln", "log10", "exp10", "hypot", "pow"]
 
 
 def log_uniform(r, n, e):
@@ -108,6 +108,9 @@ def points(name, n):
         return np.where(x > 0, x, 1.0)[:, None]
     if name == "exp10":
         return np.concatenate([r.uniform(-300, 300, n - 601), np.arange(-300, 301)])[:, None]
+    if name == "expm1":
+        x = np.concatenate([r.uniform(-40, 700, n // 2), log_uniform(r, n - n // 2, 60)])
+        return np.minimum(x, 700)[:, None]
     if name == "exp":
         return r.uniform(-700, 700, n)[:, None]
     near = r.integers(-2_000_000, 2_000_000, k) * (math.pi / 2)
@@ -122,6 +125,7 @@ def reference(mp, name, a):
         "cos": lambda: mp.cos(x[0]),
         "tan": lambda: mp.tan(x[0]),
         "exp": lambda: mp.exp(x[0]),
+        "expm1": lambda: mp.expm1(x[0]),
         "ln": lambda: mp.log(x[0]),
         "log10": lambda: mp.log10(x[0]),
         "exp10": lambda: mp.power(10, x[0]),

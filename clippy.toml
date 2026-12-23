@@ -216,6 +216,14 @@ disallowed-methods = [
   { path = "std::fs::copy", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
   { path = "std::fs::rename", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
   { path = "std::fs::metadata", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::fs::exists", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::fs::canonicalize", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::path::Path::exists", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::path::Path::is_file", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::path::Path::is_dir", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::path::Path::metadata", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::path::Path::canonicalize", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
+  { path = "std::path::Path::read_dir", reason = "ядро не работает с файлами: ADR-0002, правило 4" },
 ]
 
 disallowed-types = [

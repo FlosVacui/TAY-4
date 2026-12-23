@@ -1,0 +1,122 @@
+use super::*;
+use crate::signal::Side;
+use crate::testing::{Cell, bad_positions, f, letters, process, variant};
+use Position::{G, H, InF, InG, InV, InZ, N, R, W};
+
+const LAG: Cell<'static> = (W, 3, &["1", "1"]);
+
+fn refusal(cells: &[Cell<'_>]) -> BuildError {
+    process(cells).unwrap_err()
+}
+
+#[test]
+fn m_b_034_with_nonlinearity() {
+    let relay: Cell<'_> = (N, 3, &["1", "0.1"]);
+    let loop_n = BuildError::DirectLoop(LoopReason::NonlinearLoop);
+    // N — реле, G = 0,5 без задержки: отказ; с τ_G = 0,1 — нет
+    assert_eq!(refusal(&[LAG, relay, (G, 20, &["0.5", "0"])]), loop_n);
+    assert!(process(&[LAG, relay, (G, 20, &["0.5", "0.1"])]).is_ok());
+    // Без N та же петля допустима
+    assert!(process(&[LAG, (G, 20, &["0.5", "0"])]).is_ok());
+    // |K| ≤ η — допустимо
+    assert!(process(&[LAG, relay, (G, 1, &["5e-11"])]).is_ok());
+    assert!(process(&[LAG, relay, (G, 1, &["1e-10"])]).is_ok());
+    assert_eq!(refusal(&[LAG, relay, (G, 1, &["1.01e-10"])]), loop_n);
+    // K далеко ниже диапазона — это ноль
+    let m = process(&[LAG, relay, (R, 1, &["1e-200"]), (G, 1, &["1e-200"])]).unwrap();
+    assert_eq!(m.loop_gain(), Dd::ZERO);
+    // 1 + K = 0: D не строится, причина — без него
+    let links = BuildError::DirectLoop(LoopReason::DegenerateLoopLinks);
+    assert_eq!(refusal(&[LAG, relay, (G, 1, &["-1"])]), links);
+    assert_eq!(refusal(&[LAG, (R, 1, &["-1"]), (G, 20, &["1", "0.1"])]), links);
+    assert_eq!(refusal(&[LAG, (G, 21, &["-(p+2)/(p+1)"])]), links);
+}
+
+#[test]
+fn m_b_031_n_joins_the_list() {
+    assert_eq!(bad_positions(&refusal(&[LAG, (N, 2, &["1", "0.1", "0.5", "90"])])), [N]);
+    let cells: [Cell<'_>; 5] = [
+        (G, 12, &["1"]),
+        (N, 3, &["0", "1"]),
+        (InF, 8, &["1", "0"]),
+        (InV, 5, &["0", "1"]),
+        (InZ, 9, &["1", "0", "0"]),
+    ];
+    assert_eq!(bad_positions(&refusal(&cells)), [W, G, N, InF, InV, InZ]);
+    assert_eq!(bad_positions(&refusal(&cells[2..3])), [W, InF]);
+    assert_eq!(bad_positions(&refusal(&[LAG, cells[2]])), [InF]);
+    // Номера параметров: c у N, период, длительности
+    let params: Vec<_> = refusal(&cells).elements().iter().map(|e| e.param).collect();
+    assert_eq!(params, [None, Some(19), Some(0), Some(1), Some(0), Some(1)]);
+    // В линейной сборке N и воздействия не проверяются
+    let bad: [Cell<'_>; 3] = [LAG, cells[1], cells[2]];
+    assert!(crate::testing::linear(&bad, tay4_core::pade::PadeOrder::P4).is_ok());
+}
+
+#[test]
+fn m_b_014_letters_everywhere() {
+    let mut v = variant(&[
+        (W, 3, &["C", "1"]),
+        (H, 1, &["A"]),
+        (N, 3, &["-D", "0.1"][..0]),
+        (InG, 1, &["B"]),
+        (InZ, 6, &["D", "C"]),
+    ]);
+    v.select(N, 3).unwrap();
+    v.set_param(N, 3, 0, crate::Letter::D.into()).unwrap();
+    let x = letters(["2", "3", "5", "7"]);
+    let m = ProcessModel::build(&v, &x, BlockOrder::RN).unwrap();
+    assert_eq!(f(m.links()[0].num().coeffs()), [5.0]);
+    assert_eq!(f(m.links()[2].num().coeffs()), [2.0]);
+    assert_eq!(m.nonlinearity().params()[0], 7.0);
+    // Параметры воздействия — после подстановки букв; тип 3 даёт частоты
+    let z = m.signal(InZ).unwrap();
+    assert_eq!((z.kind(), z.params()[0].value(), z.params()[1].value()), (6, 7.0, 5.0));
+    assert_eq!(m.signal(InG).unwrap().params()[0].value(), 3.0);
+    assert!(m.signal(N).is_none());
+    let mut s = m.signals();
+    let mut at = |p, t| s.value(p, t, Side::At).unwrap();
+    assert_eq!((at(InF, 1.0), at(InG, 1.0), at(InV, 1.0)), (1.0, 3.0, 0.0));
+    assert_eq!((at(InZ, 4.9), at(InZ, 5.0)), (0.0, 7.0));
+}
+
+#[test]
+fn m_b_033_direct_and_order() {
+    let m = process(&[
+        (W, 5, &["1", "0.5", "1", "2"]),
+        (R, 21, &["-(p+1)/(0.5p+1)"]),
+        (H, 7, &["1", "0.5", "2", "0.3"]),
+        (G, 3, &["0.5", "0.2"]),
+    ])
+    .unwrap();
+    crate::testing::close(&f(m.direct()), &[0.0, -2.0, 1.2, 0.0]);
+    // Без Паде: 2 + 1 + 2 + 1
+    assert_eq!((m.order(), m.links()[0].delay()), (6, 0.5));
+    let m = process(&[LAG, (R, 1, &["3"]), (G, 1, &["0.5"])]).unwrap();
+    assert_eq!(m.loop_gain(), 1.5.into());
+    // Тип 2 с шумом в n₀: K∞ = 0
+    let m = process(&[LAG, (R, 2, &["3", "1", "-0.3", "0.1"])]).unwrap();
+    assert_eq!(m.direct()[1], Dd::ZERO);
+}
+
+#[test]
+fn block_order_and_seed() {
+    let mut v = variant(&[LAG, (InF, 5, &["1", "2"])]);
+    let build = |v: &Variant, order| ProcessModel::build(v, &LetterValues::default(), order);
+    // Порядок варианта старше настройки
+    assert_eq!(build(&v, BlockOrder::NR).unwrap().block_order(), BlockOrder::NR);
+    v.set_order(Some(BlockOrder::RN));
+    assert_eq!(build(&v, BlockOrder::NR).unwrap().block_order(), BlockOrder::RN);
+    // «Повторить» — с того же зерна, зерно по умолчанию 0
+    let m = build(&v, BlockOrder::RN).unwrap();
+    for _ in 0..2 {
+        let mut s = m.signals();
+        assert_eq!(s.value(InF, 0.0, Side::At), Ok(2.0));
+        assert_eq!(s.value(InF, 0.05, Side::At), Ok(-1.44));
+    }
+    v.random_seed = Some(1);
+    let mut s = build(&v, BlockOrder::RN).unwrap().signals();
+    assert_ne!(s.value(InF, 0.0, Side::At), Ok(2.0));
+    assert!(m.nonlinearity().is_linear());
+    assert_eq!(m.links()[usize::from(H.letter() == 'H') * 2].order(), 0);
+}
