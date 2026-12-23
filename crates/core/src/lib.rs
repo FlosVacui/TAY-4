@@ -15,10 +15,12 @@ pub mod cancel;
 pub mod complex;
 pub mod dd;
 pub mod error;
+pub mod grid;
 pub mod math;
 pub mod nonlin;
 pub mod pade;
 pub mod poly;
+pub mod routh;
 pub mod spline;
 pub mod tf;
 

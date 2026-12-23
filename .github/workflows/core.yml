@@ -59,6 +59,7 @@ jobs:
       - run: rustup toolchain install && rustc -vV
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked -p tay4-core --all-targets --features parallel -- -D warnings
       - name: Документация без битых ссылок
         run: cargo doc --locked --workspace --no-deps
         env:
@@ -86,6 +87,9 @@ jobs:
 
       - name: Тесты
         run: cargo test --locked --workspace
+
+      - name: Тесты с признаком parallel
+        run: cargo test --locked -p tay4-core --features parallel
 
       - name: Хеши — релиз, отладка, WASM в Node
         run: |
@@ -155,6 +159,10 @@ jobs:
         run: cargo test --locked --release -p tay4-control --test fuzz_formula
         env:
           FUZZ_ITER: 1000000
+      - name: Раус, определители Гурвица, узлы сеток
+        run: |
+          cargo build --locked --release --example routh_eval
+          python crates/core/scripts/routh_check.py target/release/examples/routh_eval | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Ошибка функций не больше 1 ULP (выборка)
         run: |
           python crates/core/scripts/ulp_check.py --points 200000 --other 50000 --hard 10000 --jobs 4 | tee -a "$GITHUB_STEP_SUMMARY"
