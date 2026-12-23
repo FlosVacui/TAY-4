@@ -15,9 +15,11 @@ pub mod cancel;
 pub mod complex;
 pub mod dd;
 pub mod error;
+pub mod grid;
 pub mod math;
 pub mod pade;
 pub mod poly;
+pub mod routh;
 pub mod spline;
 
 /// Закрывает типажи ядра от внешних реализаций: новый метод не сломает чужой код.

@@ -338,18 +338,18 @@ impl Poly<RBig> {
 }
 
 /// Точная дробь из конечного f64.
-fn exact(x: f64) -> RBig {
+pub(crate) fn exact(x: f64) -> RBig {
     // отказ возможен только у NaN и бесконечности, а Poly их не хранит
     RBig::try_from(x).unwrap_or(RBig::ZERO)
 }
 
-fn nearest(x: &RBig) -> f64 {
+pub(crate) fn nearest(x: &RBig) -> f64 {
     match x.to_f64() {
         Approximation::Exact(v) | Approximation::Inexact(v, _) => v,
     }
 }
 
-fn round_dd(x: &RBig) -> Result<Dd> {
+pub(crate) fn round_dd(x: &RBig) -> Result<Dd> {
     let hi = nearest(x);
     if !hi.is_finite() {
         return Err(Error::RangeHigh);

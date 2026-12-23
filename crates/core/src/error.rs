@@ -37,6 +37,15 @@ pub enum Error {
     AxisTooNarrow,
     /// Степень многочлена больше предела [`crate::poly::MAX_DEGREE`].
     DegreeTooHigh,
+    /// Счёт прерван по просьбе вызывающей стороны ([`crate::cancel`]).
+    Cancelled,
+    /// Текст — не десятичное число по грамматике М-V-001 (узлы сетки, М-D-001).
+    DecimalSyntax,
+    /// Все коэффициенты многочлена неотличимы от нуля: D ≡ 0 (М-D-003; в
+    /// CONTROL — MSG-011).
+    ZeroPolynomial,
+    /// Нарушен инвариант счёта корней (М-D-008, шаг 6): ошибка реализации.
+    RootCountInvariant,
 }
 
 impl Error {
@@ -57,6 +66,10 @@ impl Error {
             Self::AxisStep => "CORE-011",
             Self::AxisTooNarrow => "CORE-012",
             Self::DegreeTooHigh => "CORE-013",
+            Self::Cancelled => "CORE-014",
+            Self::DecimalSyntax => "CORE-030",
+            Self::ZeroPolynomial => "CORE-031",
+            Self::RootCountInvariant => "CORE-032",
         }
     }
 }
@@ -92,10 +105,19 @@ mod tests {
             Error::AxisStep,
             Error::AxisTooNarrow,
             Error::DegreeTooHigh,
+            Error::Cancelled,
         ];
         for (i, e) in all.iter().enumerate() {
             assert_eq!(e.code(), format!("CORE-{:03}", i + 1));
             assert_eq!(e.to_string(), e.code());
+        }
+    }
+
+    #[test]
+    fn routh_codes_start_at_30() {
+        let all = [Error::DecimalSyntax, Error::ZeroPolynomial, Error::RootCountInvariant];
+        for (i, e) in all.iter().enumerate() {
+            assert_eq!(e.code(), format!("CORE-{:03}", i + 30));
         }
     }
 }
