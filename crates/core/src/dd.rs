@@ -14,6 +14,11 @@ use crate::math::{exponent, ldexp};
 /// `TwoProd` ещё точно: 2⁻⁹⁶⁹ (М-B-040, п. 4).
 const MIN_PRODUCT_EXPONENT: i32 = -969;
 
+/// Границы середины диапазона, 2⁻⁴⁰⁰ и 2⁴⁰⁰: произведение таких чисел и все его
+/// части далеки от обоих краёв, масштаб операндов ничего не меняет.
+const SAFE_LOW: f64 = f64::from_bits((1023 - 400) << 52);
+const SAFE_HIGH: f64 = f64::from_bits((1023 + 400) << 52);
+
 /// Множитель разбиения Вельткампа 2²⁷ + 1.
 const SPLITTER: f64 = 134_217_729.0;
 
@@ -193,6 +198,10 @@ impl Dd {
     /// # Errors
     /// Как у [`two_prod_scaled`].
     pub fn checked_mul(self, b: Self) -> Result<Self> {
+        // Частый случай без масштаба; биты те же
+        if self.is_mid_range() && b.is_mid_range() {
+            return Ok(self * b);
+        }
         self.checked_scaled(b, |x, y| x * y, 1)
     }
 
@@ -205,6 +214,13 @@ impl Dd {
             return Err(Error::DivisionByZero);
         }
         self.checked_scaled(b, |x, y| x / y, -1)
+    }
+
+    /// Оба слова внутри [2⁻⁴⁰⁰; 2⁴⁰⁰] по модулю; младшее может быть нулём.
+    #[inline]
+    fn is_mid_range(self) -> bool {
+        let lo = self.lo.abs();
+        (SAFE_LOW..=SAFE_HIGH).contains(&self.hi.abs()) && (lo == 0.0 || lo >= SAFE_LOW)
     }
 
     /// Операция над мантиссами с порядком `k_a + sign·k_b`.
@@ -364,6 +380,43 @@ mod tests {
         assert_eq!(Dd::ZERO.checked_div(max), Ok(Dd::ZERO));
         assert_eq!(Dd::from(1e-200).checked_div(Dd::from(1e200)), Err(Error::RangeLow));
         assert_eq!(max.checked_div(max), Ok(Dd::ONE));
+    }
+
+    #[test]
+    fn checked_mul_shortcut_keeps_bits() {
+        // Короткий путь и путь с масштабом — одни и те же биты, у краёв тоже
+        let mut s = 1_u64;
+        let mut next = || {
+            s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            s ^ (s >> 29)
+        };
+        let bits = |x: Result<Dd>| x.map(|x| (x.hi.to_bits(), x.lo.to_bits()));
+        let (mut short, mut long) = (0, 0);
+        for i in 0..200_000_u64 {
+            let mut number = || {
+                let m = f64::from_bits((next() >> 12) | (1023 << 52));
+                let span = if i % 2 == 0 { 820 } else { 60 };
+                let hi = ldexp(
+                    if next() & 1 == 0 { m } else { -m },
+                    (next() % span) as i32 - (span / 2) as i32,
+                );
+                let lo = if next() % 4 == 0 { 0.0 } else { hi * 1e-17 * (m - 1.5) };
+                Dd::from_sum(hi, lo)
+            };
+            let (a, b) = (number(), number());
+            let scaled = a.checked_scaled(b, |x, y| x * y, 1);
+            assert_eq!(bits(a.checked_mul(b)), bits(scaled), "{a:?} · {b:?}");
+            if a.is_mid_range() && b.is_mid_range() { short += 1 } else { long += 1 }
+        }
+        assert!(short > 100_000 && long > 1000, "{short}, {long}");
+        // Сами границы и нули
+        for x in [SAFE_LOW, SAFE_LOW.next_down(), SAFE_HIGH, SAFE_HIGH.next_up(), 0.0, -0.0] {
+            for y in [1.0, -3.0, SAFE_LOW, SAFE_HIGH] {
+                let (a, b) = (Dd::from(x), Dd::from(y));
+                let scaled = a.checked_scaled(b, |x, y| x * y, 1);
+                assert_eq!(bits(a.checked_mul(b)), bits(scaled), "{x:e} · {y:e}");
+            }
+        }
     }
 
     #[test]
