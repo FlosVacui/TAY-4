@@ -24,6 +24,20 @@ const MAX_PARTS: usize = 4096;
 /// Наименьшая доля пробы, до которой делится участок истории.
 const MIN_PART: f64 = 1.0 / 1_048_576.0;
 
+/// Столько пересечений подряд, между которыми почти ничего не произошло, — уже
+/// скольжение: функция события не ушла дальше [`CROWD_NOISE`] порогов шума, время
+/// — дальше [`CROWD_TIME`]·max(1, |t|).
+const MAX_CROWDED: u32 = 1000;
+const CROWD_NOISE: f64 = 10.0;
+const CROWD_TIME: f64 = 1e-6;
+/// Пустой размах.
+const NOTHING: (f64, f64) = (f64::INFINITY, f64::NEG_INFINITY);
+/// Доля величины функции события, меньше которой скрытый шумом выход за границу
+/// не проверяется.
+const HIDDEN: f64 = 1e-6;
+/// Сдвиг координаты в допусках для чувствительности функции события.
+const SHIFT: f64 = 1e6;
+
 /// Ширина принятой скобки события относительно max(1, |t|): вчетверо меньше
 /// предела 10⁻¹² из М-F-016, чтобы сдвиги многих событий не копились.
 const LOCATE: f64 = 2.5e-13;
@@ -96,6 +110,10 @@ struct Buffers {
     /// Значения функций событий в одной точке.
     row: Vec<f64>,
     trackers: Vec<Tracker>,
+    /// Наименьшее и наибольшее значения функций событий на пробе.
+    span: Vec<(f64, f64)>,
+    /// Выход за границу ветви, который порог шума скрыл.
+    hidden: Vec<f64>,
     out: Vec<f64>,
     joints: Vec<f64>,
     signals: Vec<f64>,
@@ -127,6 +145,8 @@ pub struct Dopri5<S: System> {
     k: Vec<f64>,
     fresh: bool,
     started: bool,
+    /// Шаг после начала или события ещё не принят.
+    unverified: bool,
     /// Предложенный шаг; 0 — ещё не выбран.
     h: f64,
     readers: Vec<Reader>,
@@ -140,6 +160,12 @@ pub struct Dopri5<S: System> {
     /// Поверхность уже сработала, режим не изменился: до возврата молчит.
     muted: Vec<bool>,
     switches: u32,
+    /// Пересечений подряд, между которыми почти ничего не произошло.
+    crowded: u32,
+    crossed_at: f64,
+    /// Наименьшее и наибольшее значения функций событий после прошлого
+    /// пересечения.
+    span: Vec<(f64, f64)>,
     /// Режимы, пройденные без продвижения времени.
     visited: Vec<S::Mode>,
     stats: Stats,
@@ -147,8 +173,17 @@ pub struct Dopri5<S: System> {
     buf: Buffers,
 }
 
-/// Наименьший обычный шаг; ближе него времена считаются одновременными.
-fn resolution(t: f64) -> f64 {
+/// Разрешение по времени около `t`, с: 16u·max(1, |t|) ≈ 1,8·10⁻¹⁵·max(1, |t|).
+/// Наименьший обычный шаг; события не дальше него считаются одновременными.
+/// М-F-013.
+///
+/// Импульс короче разрешения пропал бы без следа вместе с площадью: оба фронта
+/// применились бы сразу. Система обязана отказать раньше. Площадь более широкого
+/// считается по разности фронтов в f64 — ею интегратор и шагает; соседнее событие
+/// или узел ближе разрешения сдвигают фронт, и площадь меняется не больше чем на
+/// долю разрешения в ширине.
+#[must_use]
+pub fn resolution(t: f64) -> f64 {
     16.0 * U * t.abs().max(1.0)
 }
 
@@ -236,6 +271,7 @@ impl<S: System> Dopri5<S> {
             k: vec![0.0; STAGES * n],
             fresh: false,
             started: false,
+            unverified: true,
             h: 0.0,
             tau_min,
             history: History::new(signals, options.max_bytes),
@@ -244,6 +280,9 @@ impl<S: System> Dopri5<S> {
             surfaces: Vec::new(),
             muted: Vec::new(),
             switches: 0,
+            crowded: 0,
+            crossed_at: f64::NEG_INFINITY,
+            span: vec![NOTHING; guards],
             visited: Vec::new(),
             stats: Stats::default(),
             unfinished: Unfinished::default(),
@@ -257,6 +296,8 @@ impl<S: System> Dopri5<S> {
                 edges: vec![0.0; 2 * readers.len()],
                 row: vec![0.0; guards],
                 trackers: Vec::new(),
+                span: vec![NOTHING; guards],
+                hidden: Vec::new(),
                 out: vec![0.0; system.outputs()],
                 joints: Vec::new(),
                 signals: vec![0.0; signals],
@@ -321,6 +362,9 @@ impl<S: System> Dopri5<S> {
             size_of_val(&b.segments[..]),
             size_of_val(&b.stack[..]),
             size_of_val(&b.trackers[..]),
+            size_of_val(&b.span[..]),
+            size_of_val(&b.hidden[..]),
+            size_of_val(&self.span[..]),
             size_of_val(&self.readers[..]),
             size_of_val(&self.surfaces[..]),
             size_of_val(&self.muted[..]),
@@ -334,8 +378,8 @@ impl<S: System> Dopri5<S> {
     /// Вести расчёт до последнего из времён `nodes` и дописать узлы и события в
     /// `out`. М-F-013, М-F-019.
     ///
-    /// Первый шаг — десятая часть первого интервала, но не больше сотой доли
-    /// времени, за которое заметно меняются состояние и правая часть.
+    /// Первый шаг — десятая часть первого интервала. Он и первый шаг после
+    /// каждого события проверяются дважды: на половине длины и на всей.
     ///
     /// Узел, равный текущему времени, выдаётся без шага: свежий расчёт начинают
     /// с `nodes[0] = t`, продолжение — со следующего узла. В узле, совпавшем с
@@ -375,7 +419,6 @@ impl<S: System> Dopri5<S> {
             self.transition(Cause::Start { until }, None, out)?;
             self.started = true;
             self.settle(out)?;
-            self.limit_first_step()?;
         }
         let mut done = 0;
         let end = self.walk(nodes, &mut budget, &mut done, cancel, out);
@@ -384,42 +427,6 @@ impl<S: System> Dopri5<S> {
             self.unfinished.0.extend_from_slice(&nodes[done..]);
         }
         end
-    }
-
-    /// Первый шаг — не длиннее сотой доли времени, за которое заметно меняются
-    /// состояние, max|Y|/max|Ẏ|, и сама правая часть, max|F|/max|JF|. Оценка
-    /// ошибки на слишком длинном шаге может случайно оказаться нулём, а сравнить
-    /// её ещё не с чем.
-    fn limit_first_step(&mut self) -> Result<()> {
-        self.refresh()?;
-        let n = self.y.len();
-        let top = |v: &[f64]| v.iter().fold(0.0, |a: f64, x| a.max(x.abs()));
-        let (y, dy) = (top(&self.y), top(&self.k[..n]));
-        if dy == 0.0 {
-            return Ok(());
-        }
-        // JF — разность правых частей вдоль F в тот же момент. Она нужна и при
-        // Y = 0, когда состояние масштаба не задаёт.
-        let dt = 1e-4 * self.h;
-        for i in 0..n {
-            self.buf.y[i] = self.y[i] + dt * self.k[i];
-        }
-        let at = Point { t: self.t, y: &self.buf.y, delayed: &self.buf.delayed, mode: &self.mode };
-        self.system.rhs(&at, &mut self.buf.inc);
-        for (x, k) in self.buf.inc.iter_mut().zip(&self.k) {
-            *x -= k;
-        }
-        let bend = top(&self.buf.inc) / dt;
-        let mut limit = f64::INFINITY;
-        if y > 0.0 {
-            limit = 0.01 * y / dy;
-        }
-        if bend > 0.0 {
-            limit = limit.min(0.01 * dy / bend);
-        }
-        // Почти нулевое состояние масштаба не задаёт.
-        self.h = self.h.min(limit.max(1e-6 * self.h));
-        Ok(())
     }
 
     /// Узлы по порядку; `done` — сколько выдано.
@@ -541,6 +548,9 @@ impl<S: System> Dopri5<S> {
         crossed: Option<usize>,
         out: &mut impl Sink,
     ) -> Result<()> {
+        // Запаздывания слева: приход разрыва сдвигает чтение истории вправо.
+        let mut before = vec![0.0; self.readers.len()];
+        read_all(&self.history, &self.readers, self.t, &mut before);
         let left_signals =
             if self.started { self.signals()? } else { vec![0.0; self.buf.signals.len()] };
         self.outputs()?;
@@ -565,11 +575,13 @@ impl<S: System> Dopri5<S> {
             read_all(&self.history, &self.readers, self.t, &mut self.buf.delayed);
             let mut next = self.mode.clone();
             let at = Point { t: self.t, y: &self.y, delayed: &self.buf.delayed, mode: &self.mode };
-            counted = self.system.switch(&at, &cause, &mut next);
+            let left = Point { delayed: &before, ..at };
+            counted = self.system.switch(&left, &at, &cause, &mut next);
             self.commit_mode(next, crossed)?;
             levels.fill(1);
         }
         self.fresh = false;
+        self.unverified = true;
         let right_signals = self.signals()?;
         for (i, level) in levels.into_iter().enumerate() {
             let jumped = left_signals[i] != right_signals[i];
@@ -635,7 +647,7 @@ impl<S: System> Dopri5<S> {
                 return Err(reason);
             }
             self.refresh()?;
-            let error = match self.probe(t1, h) {
+            let error = match self.check(t1, h) {
                 Ok(e) => e,
                 Err(e) => {
                     reason = e;
@@ -702,7 +714,36 @@ impl<S: System> Dopri5<S> {
     }
 
     fn cross(&mut self, index: usize, out: &mut impl Sink) -> Result<()> {
+        // Скольжение, у которого счётчик дребезга снят ответом `false`.
+        let guard = self.surfaces[index].guard;
+        let (low, high) = self.span[guard];
+        let still = high - low <= CROWD_NOISE * (self.buf.noise[guard] + self.options.atol);
+        let soon = self.t - self.crossed_at <= CROWD_TIME * self.t.abs().max(1.0);
+        self.crowded = if still && soon { self.crowded + 1 } else { 0 };
+        if self.crowded > MAX_CROWDED {
+            return Err(Error::EventFailure);
+        }
+        self.crossed_at = self.t;
+        self.span.fill(NOTHING);
         self.transition(Cause::Cross(self.surfaces[index]), Some(index), out)
+    }
+
+    /// Норма ошибки пробы. У первого шага и у шага после события — ещё и пробы
+    /// половинной длины. М-F-013.
+    ///
+    /// Оценка ошибки пары как функция hλ имеет корни (39 ± j√419)/10: там она
+    /// равна нулю при ошибке шага в десятки процентов. Обычный шаг растёт не
+    /// больше чем в 5 раз от проверенного, а здесь сравнить её ещё не с чем:
+    /// событие возбуждает моду, которая до него стояла. Обе длины в корень одной
+    /// моды попасть не могут.
+    fn check(&mut self, t1: f64, h: f64) -> Result<f64> {
+        if self.unverified && 0.5 * h > resolution(self.t) {
+            let half = self.probe(self.t + 0.5 * h, 0.5 * h)?;
+            if half > 1.0 {
+                return Ok(half);
+            }
+        }
+        self.probe(t1, h)
     }
 
     /// Стадии пробы и норма ошибки. М-F-013.
@@ -761,7 +802,10 @@ impl<S: System> Dopri5<S> {
         skip_cuts: bool,
         confirm: bool,
     ) -> Result<Scan> {
-        let Some(events) = self.system.events().filter(|_| !self.surfaces.is_empty()) else {
+        // Без поверхностей функции не считаются: что с ними было, неизвестно.
+        let unseen = self.surfaces.is_empty();
+        self.buf.span.fill(if unseen { (f64::NEG_INFINITY, f64::INFINITY) } else { NOTHING });
+        let Some(events) = self.system.events().filter(|_| !unseen) else {
             return Ok(Scan::Clear);
         };
         let (first, last) = self.buf.edges.split_at_mut(self.readers.len());
@@ -790,6 +834,9 @@ impl<S: System> Dopri5<S> {
         for s in &self.surfaces {
             trackers.push(Tracker::new(s.direction == Direction::Cut, self.buf.noise[s.guard]));
         }
+        let mut hidden = core::mem::take(&mut self.buf.hidden);
+        hidden.clear();
+        hidden.resize(self.surfaces.len(), 0.0);
         let mut samples = core::mem::take(&mut self.buf.guards);
         let mut row = core::mem::take(&mut self.buf.row);
         let result = (|| {
@@ -814,6 +861,8 @@ impl<S: System> Dopri5<S> {
                     events.guard(&point.at(theta), &mut row);
                     for (g, &v) in row.iter().enumerate() {
                         samples[5 * g + i] = v;
+                        let (low, high) = &mut self.buf.span[g];
+                        (*low, *high) = (low.min(v), high.max(v));
                     }
                 }
                 let (ta, tb) = (point.dense.time(a), point.dense.time(b));
@@ -843,6 +892,9 @@ impl<S: System> Dopri5<S> {
                     }
                     if a == 0.0 && !cut && v[0] > 0.0 && !self.muted[index] {
                         tracker.pending = Some((0.0, 0.0));
+                    }
+                    if !cut && !self.muted[index] {
+                        hidden[index] = v.iter().fold(hidden[index], |a, x| a.max(*x));
                     }
                     let fifth = model.fifth(s.guard)?;
                     // Быстрый отсев: ветвь заведомо не покинута.
@@ -882,7 +934,59 @@ impl<S: System> Dopri5<S> {
         self.buf.guards = samples;
         self.buf.row = row;
         self.buf.trackers = trackers;
+        let result = match result {
+            Ok(Scan::Clear) => self.excused(t1, &hidden).map(|()| Scan::Clear),
+            other => other,
+        };
+        self.buf.hidden = hidden;
         result
+    }
+
+    /// Отказ, если порог шума скрыл выход за границу ветви, который погрешностью
+    /// интегратора не объясняется. М-F-015.
+    ///
+    /// Порог задаёт система, и завышенный молча отменял бы события. Поэтому
+    /// скрытый выход сверяется с настоящей чувствительностью g: допуски координат
+    /// переносятся на неё разностями. Запас 1000 и доля 10⁻⁶ — чтобы верный порог,
+    /// в том числе с округлением больших слагаемых, под отказ не попал.
+    fn excused(&mut self, t1: f64, hidden: &[f64]) -> Result<()> {
+        let Options { rtol, atol, .. } = self.options;
+        let Some(events) = self.system.events() else { return Ok(()) };
+        for (s, &over) in self.surfaces.iter().zip(hidden) {
+            let (low, high) = self.buf.span[s.guard];
+            let size = s.level.abs() + low.abs().max(high.abs());
+            let rest = HIDDEN * (atol / 1e-12 + size);
+            if over <= rest {
+                continue;
+            }
+            let (n, last) = (self.y1.len(), self.readers.len());
+            let mut inputs = [&self.y1[..], &self.buf.edges[last..]].concat();
+            let mut row = vec![0.0; self.buf.row.len()];
+            let mut value = |v: &[f64]| {
+                let (y, delayed) = v.split_at(n);
+                events.guard(&Point { t: t1, y, delayed, mode: &self.mode }, &mut row);
+                row[s.guard]
+            };
+            let base = value(&inputs);
+            let mut moved = 0.0;
+            for i in 0..inputs.len() {
+                let x = inputs[i];
+                // Не прямое запаздывание: в g не входит.
+                if x.is_nan() {
+                    continue;
+                }
+                // Сдвиг много больше допуска, чтобы разность не утонула в
+                // округлении g.
+                let unit = atol + rtol * x.abs();
+                inputs[i] = x + SHIFT * unit;
+                moved += (value(&inputs) - base).abs() / SHIFT;
+                inputs[i] = x;
+            }
+            if over > 1e3 * moved + rest || moved.is_nan() {
+                return Err(Error::EventFailure);
+            }
+        }
+        Ok(())
     }
 
     /// Записать сигналы на принятой пробе. `false` — сигнал не описывается
@@ -984,6 +1088,10 @@ impl<S: System> Dopri5<S> {
         core::mem::swap(&mut self.carry, &mut self.carry1);
         self.t = t1;
         self.visited.clear();
+        self.unverified = false;
+        for (all, new) in self.span.iter_mut().zip(&self.buf.span) {
+            *all = (all.0.min(new.0), all.1.max(new.1));
+        }
         let grow = if error == 0.0 { 5.0 } else { (0.9 * math::pow(error, -0.2)).clamp(0.2, 5.0) };
         self.h = h * if after_reject { grow.min(1.0) } else { grow };
         self.stats.accepted += 1;

@@ -23,6 +23,7 @@ macro_rules! none {
         fn switch(
             &self,
             _: &tay4_core::ode::Point<'_, Self::Mode>,
+            _: &tay4_core::ode::Point<'_, Self::Mode>,
             _: &tay4_core::ode::Cause,
             _: &mut Self::Mode,
         ) -> bool {
@@ -322,7 +323,13 @@ impl System for RelayLoop {
         self.f.get(mode.1 + 1).map(|j| j.0)
     }
 
-    fn switch(&self, at: &Point<'_, RelayMode>, cause: &Cause, next: &mut RelayMode) -> bool {
+    fn switch(
+        &self,
+        _: &Point<'_, RelayMode>,
+        at: &Point<'_, RelayMode>,
+        cause: &Cause,
+        next: &mut RelayMode,
+    ) -> bool {
         let RelayLaw { on, off, .. } = self.law;
         let two = off < 0.0;
         let old = at.mode.0;
@@ -432,7 +439,7 @@ impl SampledRelay {
         // Закон без запаздываний: x по текущему y.
         let at = Point { t: 0.0, y, delayed: &[y0(&self.0, y); 2], mode: &(s, 0) };
         let mut next = (s, 0);
-        self.0.switch(&at, &Cause::Jump { until: 0.0 }, &mut next);
+        self.0.switch(&at, &at, &Cause::Jump { until: 0.0 }, &mut next);
         next.0
     }
 }

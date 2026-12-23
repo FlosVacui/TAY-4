@@ -102,8 +102,14 @@ impl<S: ErrorSignal> System for WithIntegrals<S> {
         self.inner.next_known(mode)
     }
 
-    fn switch(&self, at: &Point<'_, S::Mode>, cause: &Cause, next: &mut S::Mode) -> bool {
-        self.inner.switch(&self.inner_point(at), cause, next)
+    fn switch(
+        &self,
+        before: &Point<'_, S::Mode>,
+        at: &Point<'_, S::Mode>,
+        cause: &Cause,
+        next: &mut S::Mode,
+    ) -> bool {
+        self.inner.switch(&self.inner_point(before), &self.inner_point(at), cause, next)
     }
 
     fn delays(&self) -> Option<&dyn Delays<S::Mode>> {

@@ -6,6 +6,7 @@
 //! вычисляет дробь N(p)/D(p)·e^(−τp). Поэтому ошибка записи всегда старше
 //! ошибки, которая возникает при текущих A и B.
 
+mod exact;
 mod ratio;
 mod syntax;
 #[cfg(test)]
@@ -14,6 +15,7 @@ mod tests;
 pub use ratio::FormulaValue;
 
 use crate::value::{Letter, Scalar};
+use tay4_core::poly::RBig;
 
 /// Наибольшая длина формулы, знаков. FR-INP-026.
 pub const MAX_FORMULA_LEN: usize = 400;
@@ -128,6 +130,8 @@ enum Op {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Formula {
     ops: Vec<Op>,
+    /// Точные значения чисел в порядке записи.
+    numbers: Vec<RBig>,
 }
 
 impl Formula {
@@ -136,7 +140,7 @@ impl Formula {
     /// # Errors
     /// Ошибка записи — первая по тексту.
     pub fn parse(text: &str) -> Result<Self, FormulaError> {
-        syntax::parse(text).map(|ops| Self { ops })
+        syntax::parse(text).map(|(ops, numbers)| Self { ops, numbers })
     }
 
     /// Дробь N(p)/D(p)·e^(−τp) при данных A и B. М-B-015.
@@ -145,6 +149,16 @@ impl Formula {
     /// Ошибка вычисления: деление на нуль, запаздывание, степень, диапазон.
     pub fn eval(&self, a: Scalar, b: Scalar) -> Result<FormulaValue, FormulaError> {
         ratio::eval(&self.ops, a, b)
+    }
+
+    /// Запаздывание τ точно, по десятичным записям чисел и букв. М-F-012.
+    ///
+    /// Имеет смысл, только если [`Formula::eval`] при тех же A и B не отказала.
+    /// `None` — точного значения нет: аргумент exp сводится к −a·p лишь через
+    /// степени выше восьмой.
+    #[must_use]
+    pub fn exact_delay(&self, a: Scalar, b: Scalar) -> Option<RBig> {
+        exact::delay(&self.ops, &self.numbers, &a.exact(), &b.exact())
     }
 
     /// Встречается ли буква в формуле.

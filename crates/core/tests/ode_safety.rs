@@ -1,4 +1,5 @@
-//! Молча неверного ответа быть не должно: контрпримеры ревью RV-5.6a-1.
+//! Молча неверного ответа быть не должно: контрпримеры ревью RV-5.6a-1 и
+//! RV-5.6a-2.
 #![allow(
     clippy::unwrap_used,
     clippy::type_complexity,
@@ -18,7 +19,7 @@ use tay4_core::math::{cos, exp, ln, sin};
 use tay4_core::ode::compat::{Node, Rk4, Sampled, Side};
 use tay4_core::ode::{
     Cause, Delay, Delays, Direction, Dopri5, ErrorSignal, Events, Kind, Options, Point, Probe,
-    Surface, System, TimeLaw, Trajectory, WithIntegrals,
+    Surface, System, TimeLaw, Trajectory, WithIntegrals, resolution,
 };
 
 type Mode = (i64, i64);
@@ -37,7 +38,8 @@ struct Sys {
     noise: Box<dyn Fn(&Probe<'_, Mode>) -> f64>,
     surfaces: Box<dyn Fn(&Mode) -> Vec<Surface>>,
     known: Box<dyn Fn(&Mode) -> Option<f64>>,
-    switch: Box<dyn Fn(&At, &Cause, &mut Mode) -> bool>,
+    /// Точка слева, точка справа, причина, новый режим.
+    switch: Box<dyn Fn(&At, &At, &Cause, &mut Mode) -> bool>,
     scale: f64,
 }
 
@@ -55,7 +57,7 @@ impl Sys {
             noise: Box::new(|_| 0.0),
             surfaces: Box::new(|_| vec![]),
             known: Box::new(|_| None),
-            switch: Box::new(|_, _, _| false),
+            switch: Box::new(|_, _, _, _| false),
             scale: 1.0,
         }
     }
@@ -82,8 +84,8 @@ impl System for Sys {
     fn next_known(&self, mode: &Mode) -> Option<f64> {
         (self.known)(mode)
     }
-    fn switch(&self, at: &At, cause: &Cause, next: &mut Mode) -> bool {
-        (self.switch)(at, cause, next)
+    fn switch(&self, before: &At, at: &At, cause: &Cause, next: &mut Mode) -> bool {
+        (self.switch)(before, at, cause, next)
     }
     fn delays(&self) -> Option<&dyn Delays<Mode>> {
         (!self.delays.is_empty()).then_some(self)
@@ -225,7 +227,7 @@ fn r_1_declared_pulse_and_bell_are_integrated() {
             d[0] = if p.mode.0 == 1 { 150.0 } else { 0.0 };
         });
         s.known = Box::new(|m| [Some(0.31), Some(0.33), None][usize::try_from(m.0).unwrap()]);
-        s.switch = Box::new(|_, cause, next| {
+        s.switch = Box::new(|_, _, cause, next| {
             if let Cause::Jump { .. } = cause {
                 next.0 += 1;
             }
@@ -317,7 +319,7 @@ fn saturated(f: f64, k: f64, c: f64) -> Sys {
         let direction = if m.0 == 1 { Direction::Down } else { Direction::Up };
         vec![surface(0, c, direction)]
     });
-    s.switch = Box::new(|_, cause, next| {
+    s.switch = Box::new(|_, _, cause, next| {
         next.0 = match cause {
             Cause::Start { .. } => 1,
             Cause::Cross(_) => 1 - next.0,
@@ -363,7 +365,7 @@ fn r_2_backlash_settles_without_chatter() {
         1 => vec![surface(3, 0.0, Direction::Down)],
         _ => vec![surface(4, 0.0, Direction::Up)],
     });
-    s.switch = Box::new(move |p, cause, next| {
+    s.switch = Box::new(move |_, p, cause, next| {
         let Cause::Cross(at) = cause else { return false };
         *next = match at.id {
             1 => (1, 0),
@@ -396,7 +398,7 @@ fn full() -> Sys {
     s.surfaces =
         Box::new(|m| if m.0 == 0 { vec![surface(0, 0.55, Direction::Up)] } else { vec![] });
     s.known = Box::new(|m| (m.1 == 0).then_some(0.7));
-    s.switch = Box::new(|p, cause, next| {
+    s.switch = Box::new(|_, p, cause, next| {
         match cause {
             Cause::Cross(_) => next.0 = 1,
             Cause::Jump { .. } if p.t > 0.69 => next.1 = 1,
@@ -563,7 +565,7 @@ fn r_6_indistinguishable_crossings_follow_the_list() {
                 list.retain(|s| m.0 & s.id as i64 == 0);
                 list
             });
-            s.switch = Box::new(|_, cause, next| {
+            s.switch = Box::new(|_, _, cause, next| {
                 if let Cause::Cross(s) = cause {
                     next.0 |= s.id as i64;
                 }
@@ -680,5 +682,359 @@ fn r_5_tolerance_counts_periods() {
             }
             assert!(worst < 0.5, "{w} {n}: {worst}");
         }
+    }
+}
+
+// ------------------------------------------------------- R-5.6a-13: левая точка
+
+/// W = 1/(p + 1), G = 0,5e^(−0,5p), люфт (k = 1; a = 0,2), f = t, v — ступень 1
+/// в t = 1: ξ = t + v − 0,5u(t − 0,5), u = N(ξ). Сигналы истории — u и u̇:
+/// скорость нужна, чтобы заметить разворот входа.
+struct Lash([Delay; 2]);
+
+/// Применена ли ступень v; сторона контакта; удержанный выход.
+type LashMode = (bool, i8, f64);
+
+const GAP: f64 = 0.2;
+
+impl Lash {
+    fn new() -> Self {
+        Self([0, 1].map(|signal| Delay { signal, tau: 0.5, direct: true }))
+    }
+    /// ξ, u, ξ̇, u̇.
+    fn values(p: &Point<'_, LashMode>) -> [f64; 4] {
+        let &(v, contact, held) = p.mode;
+        let x = p.t + f64::from(u8::from(v)) - 0.5 * p.delayed[0];
+        let dx = 1.0 - 0.5 * p.delayed[1];
+        if contact == 0 { [x, held, dx, 0.0] } else { [x, x - GAP * f64::from(contact), dx, dx] }
+    }
+}
+
+impl System for Lash {
+    type Mode = LashMode;
+    none!(polynomial);
+    fn dim(&self) -> usize {
+        1
+    }
+    fn rhs(&self, p: &Point<'_, LashMode>, dy: &mut [f64]) {
+        dy[0] = Self::values(p)[1] - p.y[0];
+    }
+    fn next_known(&self, mode: &LashMode) -> Option<f64> {
+        (!mode.0).then_some(1.0)
+    }
+    fn switch(
+        &self,
+        before: &Point<'_, LashMode>,
+        at: &Point<'_, LashMode>,
+        cause: &Cause,
+        next: &mut LashMode,
+    ) -> bool {
+        let held = Self::values(before)[1];
+        match cause {
+            Cause::Start { until } | Cause::Jump { until } => {
+                next.0 |= *until >= 1.0;
+                let x = Self::values(&Point { mode: next, ..*at })[0];
+                next.1 = i8::from(x - GAP >= held) - i8::from(x + GAP <= held);
+            }
+            Cause::Cross(s) => next.1 = [1, -1, 0, 0][s.id],
+        }
+        next.2 = held;
+        false
+    }
+    fn delays(&self) -> Option<&dyn Delays<LashMode>> {
+        Some(self)
+    }
+    fn events(&self) -> Option<&dyn Events<LashMode>> {
+        Some(self)
+    }
+    fn outputs(&self) -> usize {
+        1
+    }
+    fn output(&self, p: &Point<'_, LashMode>, _: &[f64], out: &mut [f64]) {
+        out[0] = Self::values(p)[1];
+    }
+}
+
+impl Delays<LashMode> for Lash {
+    fn inputs(&self) -> &[Delay] {
+        &self.0
+    }
+    fn signals(&self) -> usize {
+        2
+    }
+    fn record(&self, p: &Point<'_, LashMode>, out: &mut [f64]) {
+        let [_, u, _, du] = Self::values(p);
+        out.copy_from_slice(&[u, du]);
+    }
+}
+
+impl Events<LashMode> for Lash {
+    fn guards(&self) -> usize {
+        2
+    }
+    fn guard(&self, p: &Point<'_, LashMode>, out: &mut [f64]) {
+        let [x, _, dx, _] = Self::values(p);
+        out.copy_from_slice(&[x, dx]);
+    }
+    fn guard_fifth(&self, _: usize, _: f64, _: f64, _: &LashMode) -> f64 {
+        0.0
+    }
+    fn noise(&self, guard: usize, probe: &Probe<'_, LashMode>) -> f64 {
+        0.5 * probe.delayed(guard)
+    }
+    fn surfaces(&self, &(_, contact, held): &LashMode, out: &mut Vec<Surface>) {
+        let mut add = |id, guard, level, direction| {
+            out.push(Surface { id, guard, level, direction });
+        };
+        match contact {
+            0 => {
+                add(0, 0, held + GAP, Direction::Up);
+                add(1, 0, held - GAP, Direction::Down);
+            }
+            1 => add(2, 1, 0.0, Direction::Down),
+            _ => add(3, 1, 0.0, Direction::Up),
+        }
+    }
+}
+
+#[test]
+fn r_13_lash_remembers_the_output_before_a_delayed_jump() {
+    // u кусочно-линейна: (начало, наклон, сдвиг). В 1,5 через G приходит скачок
+    // u, вход падает на 0,5, и люфт упирается с другой стороны: 1,975 → 1,875.
+    let pieces = [
+        (0.0, 0.0, 0.0),
+        (0.2, 1.0, -0.2),
+        (0.7, 0.5, 0.15),
+        (1.0, 0.5, 1.15),
+        (1.2, 0.75, 0.85),
+        (1.5, 0.0, 1.875),
+        (2.0, 0.0, 0.0),
+    ];
+    // y(2) = Σ ∫e^(s−2)(ks + b)ds.
+    let y: f64 = pieces
+        .windows(2)
+        .map(|w| {
+            let ((a, k, b), (end, ..)) = (w[0], w[1]);
+            let part = |s: f64| exp(s - 2.0) * (k * s + b - k);
+            part(end) - part(a)
+        })
+        .sum();
+    assert!((y - 1.254_2).abs() < 5e-5);
+    for n in [1, 20, 200] {
+        let mut out = Trajectory::new();
+        let mode = (false, 0, 0.0);
+        let mut s = Dopri5::new(Lash::new(), 0.0, &[0.0], mode, Options::default()).unwrap();
+        s.run(&grid(0.0, 2.0, n), &(), &mut out).unwrap();
+        assert!((s.state()[0] - y).abs() < 1e-9, "{n}: {}", s.state()[0]);
+        // Стороны непрерывных переключений отличаются на ошибку момента.
+        let jumps: Vec<_> = out.jumps(0).filter(|j| (j.1 - j.2).abs() > 1e-6).collect();
+        assert_eq!(jumps.len(), 2, "{jumps:?}");
+        for (got, want) in jumps.iter().zip([(1.0, 0.65, 1.65), (1.5, 1.975, 1.875)]) {
+            let off = (got.0 - want.0).abs() + (got.1 - want.1).abs() + (got.2 - want.2).abs();
+            assert!(off < 1e-9, "{got:?}");
+        }
+    }
+}
+
+// ------------------------------------------------------- R-5.6a-15: первый шаг
+
+/// Мода 3,9 ± j√419/10: на шаге 1 с оценка ошибки пары — ноль.
+const ROOT: (f64, f64) = (3.9, 2.046_948_949_045_872_4);
+
+fn mode(a: f64, b: f64) -> [f64; 2] {
+    [ROOT.0 * a - ROOT.1 * b, ROOT.1 * a + ROOT.0 * b]
+}
+
+/// e^(Λt)·(1; 0).
+fn growth(t: f64) -> [f64; 2] {
+    let e = exp(ROOT.0 * t);
+    [e * cos(ROOT.1 * t), e * sin(ROOT.1 * t)]
+}
+
+fn relative(got: &[f64], want: [f64; 2]) -> f64 {
+    let size = (want[0] * want[0] + want[1] * want[1]).sqrt();
+    let (a, b) = (got[0] - want[0], got[1] - want[1]);
+    (a * a + b * b).sqrt() / size
+}
+
+/// ẏ = Λy + (t; 0) из нуля: Λ⁻²(e^(Λt) − 1 − Λt)·(1; 0).
+fn ramp(t: f64) -> [f64; 2] {
+    let m = ROOT.0 * ROOT.0 + ROOT.1 * ROOT.1;
+    let back = |[a, b]: [f64; 2]| [(ROOT.0 * a + ROOT.1 * b) / m, (-ROOT.1 * a + ROOT.0 * b) / m];
+    let [a, b] = growth(t);
+    let i = back([1.0, 0.0]);
+    let i2 = back(back([a - 1.0, b]));
+    [i2[0] - t * i[0], i2[1] - t * i[1]]
+}
+
+#[test]
+fn r_15_first_step_is_checked_twice() {
+    // F(0) = 0: масштаба нет ни у состояния, ни у правой части.
+    let s = Sys::new(2, TimeLaw::Polynomial, |p, d| {
+        let [a, b] = mode(p.y[0], p.y[1]);
+        d.copy_from_slice(&[a + p.t, b]);
+    });
+    let (s, _, end) = solve(s, &[0.0; 2], (0, 0), &[0.0, 10.0]);
+    assert_eq!(end, Ok(()));
+    assert!(relative(s.state(), ramp(10.0)) < 1e-6, "{:?}", s.stats());
+    // Рядом большая медленная координата.
+    for amplitude in [1.0, 1e-2, 1e-4, 1e-6] {
+        let s = Sys::new(3, TimeLaw::Polynomial, |p, d| {
+            d[..2].copy_from_slice(&mode(p.y[0], p.y[1]));
+            d[2] = 1.0;
+        });
+        let (s, _, end) = solve(s, &[amplitude, 0.0, 1e3], (0, 0), &[0.0, 10.0]);
+        assert_eq!(end, Ok(()));
+        let want = growth(10.0).map(|x| x * amplitude);
+        assert!(relative(s.state(), want) < 1e-6, "{amplitude:e}: {:?}", s.state());
+    }
+}
+
+#[test]
+fn r_15_step_after_an_event_is_checked_twice() {
+    // До скачка в t = 1 система в покое, и шаг дорос до интервала. Первый шаг
+    // после скачка — тоже 1 с: сравнить его оценку не с чем.
+    for n in [2, 4] {
+        let mut s = Sys::new(2, TimeLaw::Polynomial, |p, d| {
+            let [a, b] = mode(p.y[0], p.y[1]);
+            d.copy_from_slice(&[a + p.mode.0 as f64, b]);
+        });
+        s.known = Box::new(|m| (m.0 == 0).then_some(1.0));
+        s.switch = Box::new(|_, _, cause, next| {
+            next.0 = i64::from(matches!(cause, Cause::Jump { .. }));
+            false
+        });
+        let (s, _, end) = solve(s, &[0.0; 2], (0, 0), &grid(0.0, n as f64, n));
+        assert_eq!(end, Ok(()));
+        // ∫e^(Λs)ds·(1; 0) = Λ⁻¹(e^(Λt) − 1).
+        let [a, b] = growth(n as f64 - 1.0);
+        let m = ROOT.0 * ROOT.0 + ROOT.1 * ROOT.1;
+        let (a, b) = (a - 1.0, b);
+        let want = [(ROOT.0 * a + ROOT.1 * b) / m, (-ROOT.1 * a + ROOT.0 * b) / m];
+        assert!(relative(s.state(), want) < 1e-6, "{n}: {:?} {want:?}", s.state());
+    }
+}
+
+// ------------------------------------------------------- R-5.6a-16…18
+
+#[test]
+fn r_16_noise_includes_the_rounding_of_large_terms() {
+    // ξ = f − (y + z), f = B + a, z = B, ẏ = 1: нуль ξ — в t = a.
+    for big in [1e4, 1e6, 1e8] {
+        for a in [0.5, 1e-3] {
+            let mut s = Sys::new(1, TimeLaw::Polynomial, |_, d| d[0] = 1.0)
+                .watch(0.0, move |p| (p.y[0] + big) - (big + a));
+            s.noise = Box::new(move |p| p.state(0) + p.rounding(2.0 * big));
+            let (_, out, end) = solve(s, &[0.0], (0, 0), &grid(0.0, 1.0, 1000));
+            assert_eq!(end, Ok(()), "{big:e} {a}");
+            let t = crossings(&out)[0].1;
+            assert!((t - a).abs() < 4e-16 * big + 1e-12, "{big:e} {a}: {t}");
+        }
+    }
+}
+
+/// Импульс площади 1 с началом `a` и шириной `d`: высота — по фронтам f64.
+fn narrow_pulse(a: f64, d: f64) -> (Result<(), Error>, f64, usize) {
+    let b = a + d;
+    let level = 1.0 / (b - a);
+    let mut s = Sys::new(1, TimeLaw::Polynomial, move |p, y| {
+        y[0] = if p.mode.0 == 1 { level } else { 0.0 };
+    });
+    s.known = Box::new(move |m| [Some(a), Some(b), None][m.0 as usize]);
+    s.switch = Box::new(move |_, _, cause, next| {
+        if let Cause::Jump { until } = cause {
+            next.0 = i64::from(a <= *until) + i64::from(b <= *until);
+        }
+        false
+    });
+    let (s, out, end) = solve(s, &[0.0], (0, 0), &grid(0.0, 2.0 * a, 100));
+    (end, s.state()[0], out.events.len())
+}
+
+#[test]
+fn r_17_pulse_wider_than_the_resolution_keeps_its_area() {
+    assert_eq!((resolution(0.0), resolution(-1.0)), (resolution(1.0), resolution(1.0)));
+    assert!((resolution(3.0) / 3.0 - 1.776e-15).abs() < 1e-18);
+    for a in [1.0, 37.5] {
+        for d in [1e-3, 1e-6, 1e-9, 1e-12, 1.3 * resolution(a)] {
+            let (end, area, events) = narrow_pulse(a, d);
+            assert_eq!((end, events), (Ok(()), 3), "{a} {d:e}");
+            assert!((area - 1.0).abs() < 1e-14, "{a} {d:e}: {area}");
+        }
+        // Уже разрешения фронты сливаются — это граница, которую обязана
+        // проверить система.
+        assert_eq!(narrow_pulse(a, 0.7 * resolution(a)), (Ok(()), 0.0, 2));
+    }
+}
+
+/// Реле ±1 с полосой ±0,1, ẏ = u, x = 0,5 − y(t − 0,2).
+fn delayed_loop(noise: impl Fn(&Probe<'_, Mode>) -> f64 + 'static) -> Sys {
+    let mut s = Sys::new(1, TimeLaw::Polynomial, |p, d| d[0] = p.mode.0 as f64);
+    s.delays = vec![Delay { signal: 0, tau: 0.2, direct: true }];
+    s.record = Box::new(|p| p.y[0]);
+    s.guard = Some(Box::new(|p| 0.5 - p.delayed[0]));
+    s.noise = Box::new(noise);
+    s.surfaces = Box::new(|m| {
+        let down = m.0 > 0;
+        vec![if down { surface(0, -0.1, Direction::Down) } else { surface(1, 0.1, Direction::Up) }]
+    });
+    s.switch = Box::new(|_, _, cause, next| {
+        next.0 = match cause {
+            Cause::Start { .. } => 1,
+            Cause::Cross(s) => [-1, 1][s.id],
+            Cause::Jump { .. } => next.0,
+        };
+        matches!(cause, Cause::Cross(_))
+    });
+    s
+}
+
+#[test]
+fn r_18_noise_that_hides_events_is_refused() {
+    // Верный порог: цикл между 0,2 и 0,8 с периодом 1,2. Пересечения — в узлах
+    // сетки, поэтому каждое опаздывает на время выхода из шума.
+    let (s, out, end) =
+        solve(delayed_loop(|p| p.delayed(0)), &[0.0], (0, 0), &grid(0.0, 10.0, 100));
+    assert_eq!(end, Ok(()));
+    assert_eq!(crossings(&out).len(), 16);
+    assert!((s.state()[0] - 0.4).abs() < 1e-7, "{}", s.state()[0]);
+    for noise in [0.02, 0.3, 10.0] {
+        for n in [1, 100] {
+            let s = delayed_loop(move |_| noise);
+            let (s, _, end) = solve(s, &[0.0], (0, 0), &grid(0.0, 10.0, n));
+            assert_eq!(end, Err(Error::EventFailure), "{noise} {n}: {}", s.state()[0]);
+            assert!(s.time() < 2.5, "{}", s.time());
+        }
+    }
+    // Порог с большим запасом, но без пропусков, — не ошибка.
+    let (s, _, end) = solve(delayed_loop(|_| 1e-7), &[0.0], (0, 0), &grid(0.0, 10.0, 100));
+    assert_eq!(end, Ok(()));
+    assert!((s.state()[0] - 0.4).abs() < 1e-6);
+}
+
+#[test]
+fn r_18_uncounted_sliding_is_refused() {
+    // ẏ₀ = y₁ − u, u = sign y₀ без полосы: после нуля — скольжение. Система
+    // по ошибке отвечает «в счётчик не входит».
+    for (level, limit) in [(0.0, 1), (1.0, 1), (1.0, 200)] {
+        let mut s = Sys::new(2, TimeLaw::Polynomial, move |p, d| {
+            d[0] = p.y[1] - p.mode.0 as f64;
+            d[1] = -p.y[1];
+        });
+        s.guard = Some(Box::new(|p| p.y[0]));
+        s.noise = Box::new(|p| p.state(0));
+        s.surfaces = Box::new(move |m| {
+            vec![surface(0, level, if m.0 > 0 { Direction::Down } else { Direction::Up })]
+        });
+        s.switch = Box::new(|_, _, cause, next| {
+            if matches!(cause, Cause::Cross(_)) {
+                next.0 = -next.0;
+            }
+            false
+        });
+        let (s, _, end) = solve(s, &[level + 0.2, 0.1], (1, 0), &grid(0.0, 1.0, limit));
+        assert_eq!(end, Err(Error::EventFailure));
+        assert!(s.stats().accepted < 5000, "{:?}", s.stats());
+        assert!((s.time() - 0.2).abs() < 0.05, "{}", s.time());
     }
 }

@@ -76,14 +76,25 @@ fn m_f_013_first_step() {
     near(first(1.0, 0.0, 0.0, 5.0, &[5.0, 7.0]), 0.2);
     near(first(1.0, 0.0, 0.0, 5.0, &[7.0]), 0.2);
     near(first(-1.0, 0.0, 0.0, -5.0, &[-3.0, 0.0]), 0.2);
-    // Масштаб состояния: 0,01·|Y|/|Ẏ|; почти нулевое состояние его не задаёт.
-    near(first(4.0, 0.0, -2.0, 0.0, &[0.0, 2.0]), 0.005);
-    near(first(1.0, 0.0, 1e-20, 0.0, &[0.0, 2.0]), 0.2e-6);
-    // Масштаб правой части: 0,01·|F|/|JF|, при Y = 0 он один.
-    near(first(3.0, -8.0, 0.0, 0.0, &[0.0, 2.0]), 0.01 / 8.0);
-    near(first(100.0, -8.0, 50.0, 0.0, &[0.0, 2.0]), 0.01 / 8.0);
-    // В покое ограничивать нечего.
+    // Ни состояние, ни правая часть масштаба не задают.
+    near(first(4.0, 0.0, -2.0, 0.0, &[0.0, 2.0]), 0.2);
     near(first(0.0, -1.0, 0.0, 0.0, &[0.0, 2.0]), 0.2);
+    // Правая часть меняется быстро: шаг делится пополам, пока не примут оба.
+    near(first(3.0, -8.0, 0.0, 0.0, &[0.0, 2.0]), 0.2 / 64.0);
+    // Проба h₀/2, проба h₀, дальше — по одной: 6 + 6 и ещё 6. Правая часть в
+    // начале считается дважды: до события начала и после него.
+    let calls = |max_steps| {
+        let count = core::cell::Cell::new(0);
+        let f = |_: f64, _: &[f64], d: &mut [f64]| {
+            count.set(count.get() + 1);
+            d[0] = 1.0;
+        };
+        let options = Options { max_steps, ..Options::default() };
+        let mut s = Dopri5::new(Smooth(1, f), 0.0, &[0.0], (), options).unwrap();
+        assert_eq!(s.run(&[0.0, 1e3], &(), &mut ()), Err(Error::StepBudget));
+        count.get()
+    };
+    assert_eq!((calls(1), calls(2)), (14, 20));
     let grow = |_: f64, y: &[f64], d: &mut [f64]| d[0] = y[0] + 1.0;
     let (s, _) = run(Smooth(1, grow), &[0.0], (), &[0.0, 10.0]);
     assert!((s.state()[0] / (exp(10.0) - 1.0) - 1.0).abs() < 1e-7);
@@ -296,7 +307,13 @@ impl System for Schedule {
     fn next_known(&self, mode: &usize) -> Option<f64> {
         self.0.get(*mode).copied()
     }
-    fn switch(&self, _: &Point<'_, usize>, cause: &Cause, next: &mut usize) -> bool {
+    fn switch(
+        &self,
+        _: &Point<'_, usize>,
+        _: &Point<'_, usize>,
+        cause: &Cause,
+        next: &mut usize,
+    ) -> bool {
         if let Cause::Start { until } | Cause::Jump { until } = *cause {
             *next = self.0.iter().take_while(|&&t| t <= until).count();
         }
@@ -475,7 +492,13 @@ impl System for Replay {
     fn next_known(&self, mode: &bool) -> Option<f64> {
         (!mode).then_some(1.0)
     }
-    fn switch(&self, at: &Point<'_, bool>, cause: &Cause, next: &mut bool) -> bool {
+    fn switch(
+        &self,
+        _: &Point<'_, bool>,
+        at: &Point<'_, bool>,
+        cause: &Cause,
+        next: &mut bool,
+    ) -> bool {
         *next |= matches!(cause, Cause::Jump { .. }) && at.t >= 1.0;
         false
     }
@@ -558,7 +581,13 @@ impl System for Bump {
     fn next_known(&self, mode: &bool) -> Option<f64> {
         (!mode).then_some(1.0)
     }
-    fn switch(&self, at: &Point<'_, bool>, cause: &Cause, next: &mut bool) -> bool {
+    fn switch(
+        &self,
+        _: &Point<'_, bool>,
+        at: &Point<'_, bool>,
+        cause: &Cause,
+        next: &mut bool,
+    ) -> bool {
         *next |= matches!(cause, Cause::Jump { .. }) && at.t >= 1.0;
         false
     }
@@ -731,7 +760,13 @@ impl System for Ladder {
     fn rhs(&self, _: &Point<'_, u32>, dy: &mut [f64]) {
         dy[0] = 1.0;
     }
-    fn switch(&self, _: &Point<'_, u32>, cause: &Cause, next: &mut u32) -> bool {
+    fn switch(
+        &self,
+        _: &Point<'_, u32>,
+        _: &Point<'_, u32>,
+        cause: &Cause,
+        next: &mut u32,
+    ) -> bool {
         let crossed = matches!(cause, Cause::Cross(_));
         if crossed && self.changes {
             *next += 1;
@@ -786,11 +821,17 @@ fn m_f_016_processed_surface_stays_silent() {
     assert!((switches(&out)[0] - 0.5).abs() < 1e-12);
 }
 
+/// Допуск, при котором шум 0,1 правдоподобен.
+fn coarse() -> Options {
+    Options { atol: 1e-7, ..Options::default() }
+}
+
 #[test]
 fn m_f_016_noise_delays_the_verdict_not_the_moment() {
     // Пересечение подтверждается уходом за шум; момент — всё равно нуль ψ.
     let mut out = Trajectory::new();
-    let mut s = start(Ladder { n: 4.0, changes: true, noise: 1e-3 }, &[0.0], 0);
+    let noisy = Ladder { n: 4.0, changes: true, noise: 1e-3 };
+    let mut s = Dopri5::new(noisy, 0.0, &[0.0], 0, coarse()).unwrap();
     s.run(&grid(0.0, 1.0, 20), &(), &mut out).unwrap();
     let t = switches(&out);
     assert_eq!(t.len(), 4);
@@ -798,7 +839,8 @@ fn m_f_016_noise_delays_the_verdict_not_the_moment() {
         assert!((t - (k as f64 + 0.5) / 4.0).abs() < 1e-12, "{k}: {t}");
     }
     // Конец окна раньше, чем ψ вышла из шума: переключения ещё нет.
-    let mut s = start(Ladder { n: 4.0, changes: true, noise: 1e-3 }, &[0.0], 0);
+    let noisy = Ladder { n: 4.0, changes: true, noise: 1e-3 };
+    let mut s = Dopri5::new(noisy, 0.0, &[0.0], 0, coarse()).unwrap();
     s.run(&[0.0, 0.1255], &(), &mut ()).unwrap();
     assert_eq!(*s.mode(), 0);
     // Дальше оно происходит с опозданием не больше шума.
@@ -903,15 +945,21 @@ fn m_f_015_every_guard_has_its_own_noise() {
         let id = |k| if let Kind::Cross(s) = k { Some(s.id) } else { None };
         out.events.iter().filter_map(|e| id(e.kind)).collect()
     };
+    let seen = |system: Noises, nodes: &[f64]| {
+        let mut out = Trajectory::new();
+        let mut s = Dopri5::new(system, 0.0, &[0.0], (), coarse()).unwrap();
+        s.run(nodes, &(), &mut out).unwrap();
+        out
+    };
     // x доходит до 0,55: порог 0,5 пройден на 0,05, шум 0,1 больше.
     for (noise, want) in [([0.0, 0.1], &[0, 2][..]), ([0.1, 0.0], &[1])] {
-        let (_, out) = run(Noises(noise, [0.5; 3]), &[0.0], (), &[0.0, 0.55]);
+        let out = seen(Noises(noise, [0.5; 3]), &[0.0, 0.55]);
         assert_eq!(ids(&out), want);
     }
     // Поверхность 0 сработала и молчит. Поверхность 1 к узлу 0,52 пройдена, но
     // ещё в шуме: молчать она не должна, событие будет в начале следующей пробы.
     let system = Noises([0.0, 0.05], [0.2, 0.5, 9.0]);
-    let (_, out) = run(system, &[0.0], (), &[0.0, 0.52, 1.0]);
+    let out = seen(system, &[0.0, 0.52, 1.0]);
     assert_eq!(ids(&out), [0, 1]);
     assert!((switches(&out)[1] - 0.52).abs() < 1e-12);
 }
@@ -928,7 +976,7 @@ impl System for Sliding {
     fn rhs(&self, at: &Point<'_, i8>, dy: &mut [f64]) {
         dy[0] = -f64::from(*at.mode);
     }
-    fn switch(&self, _: &Point<'_, i8>, cause: &Cause, next: &mut i8) -> bool {
+    fn switch(&self, _: &Point<'_, i8>, _: &Point<'_, i8>, cause: &Cause, next: &mut i8) -> bool {
         if matches!(cause, Cause::Cross(_)) {
             *next = -*next;
             return true;
@@ -982,7 +1030,7 @@ impl System for Wave {
         0
     }
     fn rhs(&self, _: &Point<'_, i8>, _: &mut [f64]) {}
-    fn switch(&self, at: &Point<'_, i8>, _: &Cause, next: &mut i8) -> bool {
+    fn switch(&self, _: &Point<'_, i8>, at: &Point<'_, i8>, _: &Cause, next: &mut i8) -> bool {
         if at.t > 0.0 {
             *next = -*next;
         }
@@ -1051,7 +1099,13 @@ impl System for Clocked {
     fn next_known(&self, mode: &(u32, f64)) -> Option<f64> {
         Some(f64::from(mode.0) * self.0)
     }
-    fn switch(&self, at: &Point<'_, (u32, f64)>, _: &Cause, next: &mut (u32, f64)) -> bool {
+    fn switch(
+        &self,
+        _: &Point<'_, (u32, f64)>,
+        at: &Point<'_, (u32, f64)>,
+        _: &Cause,
+        next: &mut (u32, f64),
+    ) -> bool {
         *next = (next.0 + 1, 1.0 - at.y[0]);
         false
     }
