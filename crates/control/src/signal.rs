@@ -2,8 +2,9 @@
 //! FR-SCH-025).
 
 use tay4_core::ETA;
-use tay4_core::math::{expm1, sin};
+use tay4_core::math::{cos, exp, expm1, sin};
 use tay4_core::nonlin::InvalidParams;
+use tay4_core::ode::resolution;
 use tay4_core::poly::RBig;
 
 use crate::error::BadElement;
@@ -26,9 +27,10 @@ pub enum Side {
 ///
 /// Точная дробь нужна счёту узлов (М-F-002), f64 — сравнению с временем шага.
 ///
-/// Длину участка между фронтами надо брать разностью **точных** моментов. У f64
-/// она теряет цифры: у импульса с d = 10⁻⁹ на t₁ = 1 ширина вышла бы
-/// 1,0000000827·10⁻⁹, и площадь ошиблась бы на 8·10⁻⁸.
+/// Разность моментов в f64 теряет цифры: у импульса с d = 10⁻⁹ на t₁ = 1 ширина
+/// выходит 1,0000000827·10⁻⁹. Интегратор шагает именно по ним, поэтому высота
+/// импульса берётся по той же разности, и площадь остаётся S. Кому нужна длина
+/// участка точно, берёт разность `exact`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edge {
     /// Момент точно: по десятичному тексту параметров.
@@ -96,7 +98,7 @@ enum Law {
     Ramp { start: Edge, slope: f64 },
     /// Тип 8: ±a по полупериодам.
     Square { half: Lattice, level: f64 },
-    /// Тип 9: S/d на [t₁; t₁ + d).
+    /// Тип 9: импульс площади S на [t₁; t₁ + d).
     Pulse { start: Edge, end: Edge, level: f64 },
     /// Тип 10: псевдослучайные ±a.
     Prbs { step: Lattice, level: f64, seed: i64 },
@@ -118,9 +120,9 @@ fn prbs_seed(x: f64) -> i64 {
 
 impl Signal {
     /// Воздействие типа `kind` с параметрами по порядку ввода. У типов 5, 8, 9,
-    /// 10 длительность должна быть больше нуля, а высота импульса S/d —
-    /// конечной. Импульс, у которого оба фронта — одно f64, недопустим: он
-    /// пропал бы без следа. М-F-006.
+    /// 10 длительность должна быть больше нуля, а высота импульса — конечной.
+    /// Импульс не шире разрешения интегратора по времени
+    /// ([`resolution`]) недопустим: он пропал бы без следа. М-F-006.
     ///
     /// # Errors
     /// [`InvalidParams`] с номером параметра.
@@ -136,13 +138,16 @@ impl Signal {
             8 if x2 > 0.0 => {
                 Law::Square { half: Lattice::new(p[1].exact() / RBig::from(2)), level: x1 }
             }
-            9 if x2 > 0.0 && (x1 / x2).is_finite() => {
+            9 if x2 > 0.0 => {
                 let end = Edge::new(p[2].exact() + p[1].exact());
                 let start = edge(2);
-                if end.time <= start.time {
+                // Площадь — S при той ширине, которую видит счёт
+                let width = end.time - start.time;
+                let level = x1 / width;
+                if width <= resolution(start.time) || !level.is_finite() {
                     return Err(InvalidParams { param: Some(1) });
                 }
-                Law::Pulse { start, end, level: x1 / x2 }
+                Law::Pulse { start, end, level }
             }
             10 if x2 > 0.0 => {
                 Law::Prbs { step: Lattice::new(p[1].exact()), level: x1, seed: prbs_seed(x3) }
@@ -227,6 +232,31 @@ impl Signal {
                 }
             }
         })
+    }
+
+    /// Производная в момент t ≥ 0 с той стороны, что нужна; в самой точке —
+    /// справа. `limits` — [`Signal::limit_edges`]. У ступеней — ноль. М-F-018.
+    fn slope(&self, t: f64, side: Side, limits: &[f64]) -> f64 {
+        let before = side == Side::Left;
+        match &self.law {
+            Law::Smooth { kind: 1, p } => {
+                let [a0, a1, a2, limit, ..] = *p;
+                // Участок между включениями ограничения: у самой границы модуль
+                // от округления может оказаться по любую сторону уровня
+                let i = limits.partition_point(|&e| if before { e < t } else { e <= t });
+                let from = if i > 0 { limits[i - 1] } else { 0.0 };
+                let inside = limits.get(i).map_or(2.0 * from + 1.0, |to| 0.5 * (from + to));
+                let x = (a2 * inside + a1) * inside + a0;
+                if limit.abs() > ETA && x.abs() > limit.abs() { 0.0 } else { 2.0 * a2 * t + a1 }
+            }
+            Law::Smooth { kind: 2, p } => p[0] * p[1] * exp(-p[1] * t),
+            Law::Smooth { p, .. } => {
+                let wave = |i: usize| p[i] * p[i + 1] * cos(p[i + 1] * t + p[i + 2]);
+                wave(0) + wave(3) + wave(6)
+            }
+            Law::Ramp { start, slope } if t > start.time || (t == start.time && !before) => *slope,
+            _ => 0.0,
+        }
     }
 
     /// Первая граница строго после `t`, заданная параметрами; у типа 5 —
@@ -335,12 +365,7 @@ impl Signals {
     /// # Errors
     /// [`TooManySteps`] — у типа 5 слишком короткие ступени.
     pub fn value(&mut self, input: Position, t: f64, side: Side) -> Result<f64, TooManySteps> {
-        let Some(i) = Self::index(input) else { return Ok(0.0) };
-        // при NaN — тоже ноль
-        let started = t > 0.0 || (t == 0.0 && side != Side::Left);
-        if !started {
-            return Ok(0.0);
-        }
+        let Some(i) = Self::index(input).filter(|_| started(t, side)) else { return Ok(0.0) };
         match self.signals[i].value(t, side) {
             Some(x) => Ok(x),
             None => self.steps.level(i, t, side == Side::Left),
@@ -381,6 +406,92 @@ impl Signals {
         } else {
             Ok(self.signals[i].next_edge(t))
         }
+    }
+
+    /// Воздействия на окне [0; `until`] с заранее разыгранным календарём: читать их
+    /// можно по общей ссылке, в том числе из нескольких потоков. М-F-007.
+    ///
+    /// # Errors
+    /// Как у [`Signals::value`].
+    pub fn timeline(mut self, until: f64) -> Result<Timeline, TooManySteps> {
+        self.steps.extend(until)?;
+        let limits = [0, 1, 2, 3].map(|i: usize| self.signals[i].limit_edges());
+        Ok(Timeline { signals: self, limits, until })
+    }
+}
+
+/// Идёт ли опыт: до нуля и слева от него — покой. При NaN — тоже.
+fn started(t: f64, side: Side) -> bool {
+    t > 0.0 || (t == 0.0 && side != Side::Left)
+}
+
+/// Воздействия на готовом окне: чтение ничего не меняет.
+///
+/// За концом окна у типа 5 ступеней ещё нет: там чтение даёт нечисло, и счёт
+/// отказывает, а не продолжается с нулём.
+#[derive(Clone, Debug)]
+pub struct Timeline {
+    signals: Signals,
+    /// Моменты ограничения типа 1 каждого входа.
+    limits: [Vec<f64>; 4],
+    until: f64,
+}
+
+impl Timeline {
+    /// Конец окна.
+    #[must_use]
+    pub fn until(&self) -> f64 {
+        self.until
+    }
+
+    /// Удлинить окно; что уже разыграно, не меняется («Продолжить», О-8).
+    ///
+    /// # Errors
+    /// Как у [`Signals::value`].
+    pub fn extend(&mut self, until: f64) -> Result<(), TooManySteps> {
+        self.signals.steps.extend(until)?;
+        self.until = self.until.max(until);
+        Ok(())
+    }
+
+    /// То же, что [`Signals::value`]. М-F-006, М-F-007.
+    #[must_use]
+    pub fn value(&self, input: Position, t: f64, side: Side) -> f64 {
+        let Some(i) = Signals::index(input).filter(|_| started(t, side)) else { return 0.0 };
+        let Signals { signals, steps } = &self.signals;
+        let random = || steps.drawn_level(i, t, side == Side::Left).unwrap_or(f64::NAN);
+        signals[i].value(t, side).unwrap_or_else(random)
+    }
+
+    /// Производная воздействия, 1/с: слева или справа от `t`, в самой точке —
+    /// справа. Скачки в неё не входят, у ступеней она ноль. Для ẏ (М-F-018) и
+    /// разворота люфта.
+    #[must_use]
+    pub fn slope(&self, input: Position, t: f64, side: Side) -> f64 {
+        let index = Signals::index(input).filter(|_| started(t, side));
+        index.map_or(0.0, |i| self.signals.signals[i].slope(t, side, &self.limits[i]))
+    }
+
+    /// Первый скачок или излом любого из входов строго после `t` ≥ 0, вместе с
+    /// моментами ограничения типа 1. `None` — их больше нет.
+    ///
+    /// Это готовый ответ для `tay4_core::ode::System::next_known`, если `t` —
+    /// граница последних применённых событий.
+    #[must_use]
+    pub fn next_edge(&self, t: f64) -> Option<f64> {
+        let Signals { signals, steps } = &self.signals;
+        let one = |i: usize| {
+            let signal = &signals[i];
+            if signal.random().is_some() {
+                return Some(steps.drawn_end(i, t).unwrap_or(f64::NAN));
+            }
+            let limits = &self.limits[i];
+            let limit = limits.get(limits.partition_point(|&e| e <= t)).copied();
+            signal.next_edge(t).map(|e| e.time).into_iter().chain(limit).reduce(f64::min)
+        };
+        let all = (0..4).filter_map(one);
+        // нечисло не теряется: `f64::min` его пропустил бы
+        all.reduce(|a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) })
     }
 }
 
@@ -471,11 +582,13 @@ mod tests {
     fn m_f_006_pulse() {
         // (S, d, t₁) = (3; 0,02; 0,31): высота 150, в 0,33 ровно 0
         let mut s = signals(9, &["3", "0.02", "0.31"]).unwrap();
-        assert_eq!(sides(&mut s, 0.31), [0.0, 150.0, 150.0]);
-        assert_eq!(sides(&mut s, 0.33), [150.0, 0.0, 0.0]);
+        let top: f64 = 3.0 / (0.33 - 0.31);
+        assert!((top - 150.0).abs() < 1e-12);
+        assert_eq!(sides(&mut s, 0.31), [0.0, top, top]);
+        assert_eq!(sides(&mut s, 0.33), [top, 0.0, 0.0]);
         // fl(0,31) + fl(0,02) в f64 и точная граница — одно число не всегда
         assert_eq!(edges(&mut s, 9.0), [0.31, 0.33]);
-        assert_eq!((at(&mut s, 0.32), at(&mut s, 0.3)), (150.0, 0.0));
+        assert_eq!((at(&mut s, 0.32), at(&mut s, 0.3)), (top, 0.0));
         let mut s = signals(9, &["1", "0.2", "0.1"]).unwrap();
         assert_ne!(0.1 + 0.2, 0.3);
         assert_eq!(edges(&mut s, 9.0), [0.1, 0.3]);
@@ -495,12 +608,30 @@ mod tests {
     fn m_f_006_pulse_narrower_than_f64() {
         // Оба фронта в f64 — единица: импульс пропал бы молча (R-5.2-9)
         assert_eq!(signal(9, &["1", "1e-17", "1"]), Err(InvalidParams { param: Some(1) }));
-        assert!(signal(9, &["1", "1e-17", "0"]).is_ok());
+        // Уже разрешения интегратора оба фронта применились бы сразу (R-5.6a-17)
+        for (width, start, good) in [
+            ("1e-17", "0", false),
+            ("1.7e-15", "0", false),
+            ("1.9e-15", "0", true),
+            ("1.5e-15", "1", false),
+            ("2e-15", "1", true),
+            ("1e-13", "100", false),
+            ("2e-13", "100", true),
+        ] {
+            assert_eq!(signal(9, &["1", width, start]).is_ok(), good, "{width} {start}");
+        }
         // Узкий импульс: точная длина — d, у f64 она другая
         let edges = signals(9, &["1", "1e-9", "1"]).unwrap().edges(F, 9.0).unwrap();
         let [a, b] = &edges[..] else { panic!("{edges:?}") };
         assert_eq!(&b.exact - &a.exact, number("1e-9").exact());
         assert!(((b.time - a.time) / 1e-9 - 1.0).abs() > 8e-8);
+        // Высота — по ширине в f64: площадь точна
+        for width in ["1e-9", "1e-12", "2e-15"] {
+            let mut s = signals(9, &["3", width, "1"]).unwrap();
+            let edges = s.edges(F, 9.0).unwrap();
+            let area = at(&mut s, 1.0) * (edges[1].time - edges[0].time);
+            assert!((area - 3.0).abs() < 1e-15, "{width}: {area}");
+        }
     }
 
     #[test]
@@ -637,5 +768,119 @@ mod tests {
         // Не вход схемы
         assert_eq!(s.value(Position::W, 1.0, Side::At), Ok(0.0));
         assert_eq!(s.next_edge(Position::N, 1.0), Ok(None));
+    }
+
+    #[test]
+    fn m_f_007_timeline_reads_the_same_values() {
+        fn shared<T: Send + Sync>(_: &T) {}
+        for (kind, p) in [
+            (1, &["1", "-4", "1", "2"][..]),
+            (2, &["2", "3"]),
+            (3, &["1", "2", "0.5"]),
+            (4, &["1.5", "2"]),
+            (5, &["1", "2"]),
+            (6, &["2", "0.3"]),
+            (7, &["2", "0.3"]),
+            (8, &["2", "0.2"]),
+            (9, &["3", "0.02", "0.31"]),
+            (10, &["2", "0.1", "7"]),
+        ] {
+            let mut s = signals(kind, p).unwrap();
+            let line = s.clone().timeline(3.0).unwrap();
+            shared(&line);
+            let own = s.edges(F, 3.0).unwrap().into_iter().map(|e| e.time);
+            let mut own: Vec<f64> = own.chain(s.signals[0].limit_edges()).collect();
+            own.sort_by(f64::total_cmp);
+            // Фронты: каждый по одному разу и по порядку
+            let next = |t: &f64| line.next_edge(*t).filter(|t| *t <= 3.0);
+            let mut at = next(&0.0);
+            let mut seen = Vec::new();
+            while let Some(t) = at {
+                seen.push(t);
+                at = next(&t);
+            }
+            assert_eq!(seen, own.into_iter().filter(|t| *t <= 3.0).collect::<Vec<_>>());
+            for t in seen.iter().copied().chain((0..300).map(|i| f64::from(i) * 0.01)) {
+                for side in [Side::Left, Side::At, Side::Right] {
+                    assert_eq!(line.value(F, t, side), s.value(F, t, side).unwrap(), "{kind} {t}");
+                }
+            }
+            assert_eq!((line.value(F, -1.0, Side::At), line.slope(F, 0.0, Side::Left)), (0.0, 0.0));
+            assert_eq!(line.value(Position::W, 1.0, Side::At), 0.0);
+        }
+    }
+
+    #[test]
+    fn m_f_007_timeline_does_not_read_past_its_end() {
+        let mut line = signals(5, &["1", "2"]).unwrap().timeline(0.1).unwrap();
+        let far = 50.0;
+        assert_eq!(line.until(), 0.1);
+        assert!(line.value(F, far, Side::At).is_nan() && line.next_edge(far).unwrap().is_nan());
+        line.extend(far).unwrap();
+        // Продолжение — тот же поток, что при одном окне
+        let mut s = signals(5, &["1", "2"]).unwrap();
+        assert_eq!(line.value(F, far, Side::At), s.value(F, far, Side::At).unwrap());
+        assert_eq!(line.until(), far);
+        line.extend(1.0).unwrap();
+        assert_eq!(line.until(), far);
+        let tiny = signals(5, &["1e-9", "2"]).unwrap().timeline(far);
+        let element = BadElement { position: F, kind: 5, param: Some(0) };
+        assert_eq!(tiny.unwrap_err(), TooManySteps { element });
+        // Нечисло одного входа фронтом другого не заслоняется
+        let zero = Signal::new(1, &[Scalar::ZERO; 9]).unwrap();
+        let random = signal(5, &["1", "2"]).unwrap();
+        let step = signal(6, &["1", "60"]).unwrap();
+        for all in [[&random, &step, &zero, &zero], [&step, &random, &zero, &zero]] {
+            let line = Signals::new(&all.map(Clone::clone), 0).timeline(0.1).unwrap();
+            assert!(line.next_edge(far).unwrap().is_nan());
+            assert!(line.next_edge(0.0).unwrap() < 1.0);
+        }
+    }
+
+    #[test]
+    fn m_f_018_slopes() {
+        let slope = |kind, p: &[&str], t| {
+            let line = signals(kind, p).unwrap().timeline(9.0).unwrap();
+            [Side::Left, Side::At, Side::Right].map(|side| line.slope(F, t, side))
+        };
+        // Гладкие законы: разность значений
+        for (kind, p) in [
+            (1, &["1", "2", "0.5"][..]),
+            (2, &["2", "3"]),
+            (3, &["1", "2", "0.5", "3", "4", "0", "0.5", "6", "1"]),
+        ] {
+            let line = signals(kind, p).unwrap().timeline(9.0).unwrap();
+            for t in [0.1, 0.7, 2.5] {
+                let (a, b) = (line.value(F, t - 1e-5, Side::At), line.value(F, t + 1e-5, Side::At));
+                let got = slope(kind, p, t);
+                assert!((got[0] - (b - a) / 2e-5).abs() < 1e-8, "{kind} {t}");
+                assert_eq!(got, [got[0]; 3]);
+            }
+            assert_eq!(slope(kind, p, 0.0)[0], 0.0);
+        }
+        assert_eq!(slope(2, &["2", "3"], 0.0), [0.0, 6.0, 6.0]);
+        // Ограничение ±2 у t² − 4t + 1 включается в 1, выключается в 3 и снова
+        // включается в 2 + √5; наклон у излома — со своей стороны
+        let p = ["1", "-4", "1", "2"];
+        assert_eq!(slope(1, &p, 1.0), [-2.0, 0.0, 0.0]);
+        assert_eq!(slope(1, &p, 2.0), [0.0; 3]);
+        assert_eq!(slope(1, &p, 3.0), [0.0, 2.0, 2.0]);
+        let last = signal(1, &p).unwrap().limit_edges()[2];
+        let [left, at, right] = slope(1, &p, last);
+        assert!((left - 2.0 * 5.0_f64.sqrt()).abs() < 1e-14 && at == 0.0 && right == 0.0);
+        // Граница, у которой f64 даёт модуль не с той стороны: наклон — по участку
+        let p = ["0.3", "-1.7", "0.45", "1"];
+        for (i, t) in signal(1, &p).unwrap().limit_edges().into_iter().enumerate() {
+            let [left, _, right] = slope(1, &p, t);
+            assert_eq!((left == 0.0, right == 0.0), (i % 2 == 1, i % 2 == 0), "{t}");
+        }
+        // Ограничение не больше η не действует
+        assert_eq!(slope(1, &["5", "1", "0", "1e-10"], 1.0), [1.0; 3]);
+        // Излом типа 7 и ступени
+        assert_eq!(slope(7, &["2", "1"], 1.0), [0.0, 2.0, 2.0]);
+        assert_eq!((slope(7, &["2", "1"], 0.9), slope(7, &["2", "1"], 1.1)), ([0.0; 3], [2.0; 3]));
+        for (kind, p) in [(4, ["1.5", "2"]), (6, ["2", "1.5"]), (8, ["2", "3"])] {
+            assert_eq!(slope(kind, &p, 1.5), [0.0; 3]);
+        }
     }
 }

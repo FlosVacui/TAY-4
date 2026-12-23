@@ -1,0 +1,6 @@
+{
+  // Окно: компоненты Svelte, точки входа, стенд.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["svelte", "vite/client"] },
+  "include": ["ui", "dev", "shell/renderer", "types/window.d.ts", "tests/e2e", "tests/visual"]
+}

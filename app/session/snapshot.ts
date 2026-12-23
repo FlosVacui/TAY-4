@@ -1,0 +1,231 @@
+// Состояние сеанса, как его видят окна (ADR-0005, раздел 1).
+import type {
+  Band,
+  BlockOrder,
+  CalcMode,
+  DecimalSign,
+  FieldRule,
+  Lang,
+  Letter,
+  OpenAt,
+  Position,
+  Problem,
+  RootsOf,
+  Signal,
+  StepGrid,
+} from '../contract';
+
+/** Девять позиций схемы в порядке обхода. */
+export const POSITIONS: readonly Position[] = ['W', 'R', 'H', 'G', 'N', 'f', 'g', 'v', 'z'];
+export const LETTERS: readonly Letter[] = ['A', 'B', 'C', 'D'];
+
+/** Запись звена: одна на пару «позиция, тип» (variant-v3, раздел 3). */
+export interface ElementRecord {
+  readonly position: Position;
+  readonly type: number;
+  readonly selected: boolean;
+  /** Параметры текстом, с точкой; недостающие пусты. */
+  readonly params: readonly string[];
+  readonly formula?: string;
+}
+
+/** Вариант: то, что меняет систему и лежит в файле. */
+export interface Variant {
+  readonly title: string;
+  readonly order: BlockOrder;
+  readonly randomSeed: number;
+  readonly letters: Readonly<Partial<Record<Letter, string>>>;
+  readonly elements: readonly ElementRecord[];
+}
+
+/** Параметры сеанса: помнятся до выхода, в файл не пишутся. */
+export interface SessionParams {
+  readonly mode: CalcMode;
+  readonly pade: number;
+  readonly step: string;
+  readonly digits: number;
+  readonly openNyquist: OpenAt;
+  readonly openBode: OpenAt;
+  readonly openSystem: OpenAt;
+  /** Отметки ω; пустые поля — без отметок. */
+  readonly marks: StepGrid;
+  readonly marginArc: boolean;
+  readonly popov: boolean;
+  readonly bodeShift: 'auto' | '1' | '2' | '3';
+  readonly magnitudeLog: boolean;
+  readonly rootsOf: RootsOf;
+  readonly locusA: StepGrid;
+  readonly routhA: StepGrid;
+  readonly routhB: StepGrid;
+  readonly minimumA: StepGrid;
+  readonly minimumB: StepGrid;
+  /** t_рег поиска минимума; пусто — не задано. */
+  readonly settling: string;
+  readonly second: Signal | 'none';
+  /** Длительность процесса; пусто — подбирает ядро. */
+  readonly timeTo: string;
+  readonly band: Band;
+  readonly partitionLetter: Letter;
+  /** Защита от правки. */
+  readonly locked: boolean;
+}
+
+/** Настройки программы: одни на все сеансы. */
+export interface Settings {
+  readonly lang: Lang;
+  readonly theme: 'light' | 'dark' | 'hc' | 'system';
+  readonly autoRecalc: boolean;
+  readonly grid: boolean;
+  readonly thickLines: boolean;
+  readonly indicatorMarks: boolean;
+  readonly csvSign: DecimalSign;
+}
+
+/** Что отменяет запись истории. Слова подбирает `view`. */
+export type HistoryLabel =
+  | { readonly t: 'param'; readonly position: Position; readonly type: number; readonly index: number }
+  | { readonly t: 'formula'; readonly position: Position }
+  | { readonly t: 'type'; readonly position: Position }
+  | { readonly t: 'order' | 'title' | 'seed' }
+  | { readonly t: 'letter'; readonly letter: Letter }
+  | { readonly t: 'accept'; readonly letters: readonly Letter[] }
+  | { readonly t: 'slider'; readonly target: SliderTarget };
+
+/** Что двигает ползунок. */
+export type SliderTarget =
+  | { readonly by: 'letter'; readonly letter: Letter }
+  | { readonly by: 'param'; readonly position: Position; readonly type: number; readonly index: number };
+
+/** Файл варианта. Полный путь — только для показа: обратно он не принимается. */
+export interface FileState {
+  /** `null` — «без имени». */
+  readonly name: string | null;
+  readonly path?: string;
+  /** Есть незаписанные изменения. */
+  readonly dirty: boolean;
+  /** Почему запись не идёт. */
+  readonly problem?: Problem;
+}
+
+/** Состояние расчётного ядра. */
+export type CoreState =
+  | { readonly t: 'starting' }
+  | { readonly t: 'ready' }
+  | { readonly t: 'lost'; readonly problem: Problem };
+
+/** Неизменяемый снимок сеанса. */
+export interface Snapshot {
+  readonly session: number;
+  /** Растёт с каждым изменением. */
+  readonly version: number;
+  /** Растёт, когда в сеансе открыт другой вариант: вид начинает заново. */
+  readonly opened: number;
+  readonly variant: Variant;
+  readonly params: SessionParams;
+  readonly settings: Settings;
+  readonly file: FileState;
+  readonly undo: HistoryLabel | null;
+  readonly redo: HistoryLabel | null;
+  /** Номер жеста, пока ползунок движется: его выдаёт сеанс, видят все его окна. */
+  readonly sliding: number | null;
+  /** Последние принятые буквы: поле коротко выделяется. */
+  readonly accepted: { readonly version: number; readonly letters: readonly Letter[] } | null;
+}
+
+/** Правило поля параметра: A и B — везде, C и D — только у воздействий. */
+export function paramRule(position: Position): FieldRule {
+  const signal = 'fgvz'.includes(position);
+  return { letters: signal ? 'abcd' : 'ab', number: { kind: 'any' }, empty: true };
+}
+
+/** Правило поля значения буквы: число или пусто. */
+export const LETTER_RULE: FieldRule = { letters: 'none', number: { kind: 'any' }, empty: true };
+
+const REQUIRED: FieldRule = { letters: 'none', number: { kind: 'any' }, empty: false };
+const POSITIVE: FieldRule = { ...REQUIRED, number: { kind: 'positive' } };
+
+/** Правила числовых параметров сеанса: одни для полей окна и для сеанса. */
+export const NUMBER_RULES = {
+  step: POSITIVE,
+  digits: { ...REQUIRED, number: { kind: 'integer', min: 1, max: 12 } },
+  timeTo: { ...POSITIVE, empty: true },
+  settling: { ...REQUIRED, number: { kind: 'nonNegative' }, empty: true },
+} as const satisfies Partial<Record<keyof SessionParams, FieldRule>>;
+
+const RANGE: Record<keyof StepGrid, FieldRule> = { from: REQUIRED, to: REQUIRED, step: POSITIVE };
+/** Отметки необязательны: пустые поля их убирают. */
+const MARKS: FieldRule = { ...REQUIRED, empty: true };
+
+export const GRID_RULES = {
+  marks: { from: MARKS, to: MARKS, step: MARKS },
+  locusA: RANGE,
+  routhA: RANGE,
+  routhB: RANGE,
+  minimumA: RANGE,
+  minimumB: RANGE,
+} as const satisfies Partial<Record<keyof SessionParams, Record<keyof StepGrid, FieldRule>>>;
+
+/** Выбранное звено позиции. */
+export function selected(variant: Variant, position: Position): ElementRecord {
+  return (
+    variant.elements.find((e) => e.position === position && e.selected) ?? {
+      position,
+      type: 1,
+      selected: true,
+      params: [],
+    }
+  );
+}
+
+/** Вариант по умолчанию (FR-SCH-008): H = 1, f — единичная ступенька. */
+export const DEFAULT_VARIANT: Variant = {
+  title: '',
+  order: 'R',
+  randomSeed: 0,
+  letters: {},
+  elements: POSITIONS.map((position) => ({
+    position,
+    type: 1,
+    selected: true,
+    params: position === 'H' || position === 'f' ? ['1'] : [],
+  })),
+};
+
+const EMPTY_GRID: StepGrid = { from: '', to: '', step: '' };
+
+export const DEFAULT_PARAMS: SessionParams = {
+  mode: 'main',
+  pade: 4,
+  step: '0.01',
+  digits: 5,
+  openNyquist: 'h',
+  openBode: 'h',
+  openSystem: 'h',
+  marks: EMPTY_GRID,
+  marginArc: false,
+  popov: false,
+  bodeShift: 'auto',
+  magnitudeLog: false,
+  rootsOf: 'closed',
+  locusA: { from: '0', to: '10', step: '1' },
+  routhA: { from: '0', to: '10', step: '1' },
+  routhB: { from: '0', to: '0', step: '1' },
+  minimumA: { from: '0', to: '10', step: '1' },
+  minimumB: { from: '0', to: '0', step: '1' },
+  settling: '',
+  second: 'none',
+  timeTo: '',
+  band: 'five',
+  partitionLetter: 'A',
+  locked: false,
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  lang: 'ru',
+  theme: 'system',
+  autoRecalc: true,
+  grid: true,
+  thickLines: false,
+  indicatorMarks: true,
+  csvSign: 'comma',
+};

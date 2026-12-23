@@ -1,0 +1,28 @@
+[package]
+name = "tay4-api"
+description = "Контракт ТАУ-4: CONTROL между ядром и интерфейсом (ADR-0004)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Описание типов для TypeScript. В поставку не входит (ADR-0004, раздел 9).
+ts = ["dep:ts-rs"]
+
+[dependencies]
+tay4-core = { path = "../core" }
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+ts-rs = { version = "=12.0.1", optional = true, features = ["no-serde-warnings"] }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "contract"
+required-features = ["ts"]

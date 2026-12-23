@@ -4,12 +4,20 @@
 //! их `crates/core/scripts/compare_hashes.py`.
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
+#[path = "support/ode_systems.rs"]
+mod systems;
+
 use sha2::{Digest, Sha256};
+use systems::{Feedback, Plant, RelayLaw, RelayLoop, SampledRelay, grid};
 use tay4_core::axis::compat::{AxisGrid, finish_axes, str2};
 use tay4_core::axis::{nice_axis, nice_ticks};
+use tay4_core::grid::{Grid, GridNumber};
 use tay4_core::math::{self, ldexp};
+use tay4_core::ode::compat::Rk4;
+use tay4_core::ode::{Dopri5, Options, System, Trajectory, WithIntegrals};
 use tay4_core::pade::{PadeOrder, pade_fraction, phase_error};
 use tay4_core::poly::JwPoly;
+use tay4_core::routh::{NodePoly, RootGroup, hurwitz, partition_2d, routh, routh_table};
 use tay4_core::spline::{decade_table, decade_table_single};
 use tay4_core::{Bounded, Complex, ComplexDd, Dd, Error, Poly};
 
@@ -209,12 +217,90 @@ fn axes(o: &mut Bytes) {
     }
 }
 
+fn trajectory<S: System>(o: &mut Bytes, system: S, y: &[f64], mode: S::Mode, nodes: &[f64]) {
+    let mut out = Trajectory::new();
+    let mut s = Dopri5::new(system, 0.0, y, mode, Options::default()).unwrap();
+    if let Err(e) = s.run(nodes, &(), &mut out) {
+        o.error(e);
+    }
+    s.state().iter().for_each(|&v| o.f(v));
+    (0..4).for_each(|j| out.column(j).for_each(|v| o.f(v)));
+    for e in &out.events {
+        o.f(e.t);
+        e.left.iter().chain(&e.right).for_each(|&v| o.f(v));
+    }
+}
+
+/// Случайные релейные и линейные системы с запаздываниями, интегралы, РК4.
+fn ode(o: &mut Bytes) {
+    let mut r = Rng(6);
+    for i in 0..60 {
+        let mut u = |a, b| r.uniform(a, b);
+        let plant = Plant::new(&[u(0.1, 2.0), u(0.5, 2.0)], &[1.0, u(0.2, 2.0), u(0.5, 3.0)]);
+        let on = u(0.05, 0.4);
+        let law = RelayLaw { on, off: on * u(-1.0, 0.95), b: u(0.5, 2.0) };
+        let (w, h) = (if i % 3 == 0 { 0.0 } else { u(0.05, 0.6) }, u(-0.3, 0.3));
+        let relay = RelayLoop::new(plant.clone(), law, u(-1.0, 1.0), w, h)
+            .with_jump(u(0.5, 6.0), u(-1.0, 1.0));
+        trajectory(o, relay.clone(), &[0.0; 2], (0, 0), &grid(0.0, 10.0, 100));
+        let feedback = WithIntegrals::new(Feedback::new(plant, w));
+        trajectory(o, feedback, &[0.0; 4], (), &grid(0.0, 10.0, 50));
+        let mut out = Trajectory::new();
+        let mut s = Rk4::new(SampledRelay(relay), 0.0, 0.02, &[0.0; 2], 0).unwrap();
+        s.run(&grid(0.0, 10.0, 500), &(), &mut out).unwrap();
+        out.column(0).for_each(|v| o.f(v));
+    }
+}
+
+/// Раус, определители, сетка и D-разбиение.
+fn stability(o: &mut Bytes) {
+    let mut r = Rng(6);
+    let count = |o: &mut Bytes, d: &Bounded| match routh(d, &()) {
+        Ok(x) => {
+            let recheck = x.recheck.map(|r| (r.row, r.cause));
+            o.text(&format!("{} {} {} {recheck:?}", x.count.right, x.count.axis, x.zero_roots));
+            for m in hurwitz(d, &()).unwrap().minors() {
+                let (m, k) = m.parts();
+                o.dd(m);
+                o.f(k as f64);
+            }
+        }
+        Err(e) => o.error(e),
+    };
+    for i in 0..3000 {
+        let e = [3, 40, 1000][i % 3];
+        let c = (0..2 + i % 9).map(|_| r.wide(e)).collect();
+        count(o, &(&Poly::new(c).unwrap()).into());
+    }
+    for k in 1..=40 {
+        let lags: Vec<_> =
+            (0..k).map(|_| Poly::new(vec![r.uniform(0.05, 3.0), 1.0]).unwrap()).collect();
+        let delay = pade_fraction(PadeOrder::ALL[k % 5], r.uniform(0.01, 2.0)).unwrap();
+        let den = lags.iter().fold(delay.den.into(), |p: Bounded, l| p.mul(&l.into()).unwrap());
+        count(o, &den.add(&delay.num.into()).unwrap());
+    }
+
+    let number = |s: &str| s.parse::<GridNumber>().unwrap();
+    let node = |a: f64, b: f64| {
+        let c = vec![b.into(), Dd::from_sum(b, 1.0), Dd::ONE, a.into()];
+        Ok::<_, Error>(NodePoly::Poly(Poly::new(c)?.into()))
+    };
+    let a = Grid::by_step(&number("0.21"), &number("3"), &number("0.15"), 19);
+    let b = Grid::by_count(&number("0.55"), &number("2.05"), 20).unwrap();
+    let none = |_: &Bounded, _: u32| None::<Vec<RootGroup>>;
+    let t = routh_table(&a, &b, node, none, &()).unwrap();
+    t.a.iter().chain(&t.b).for_each(|&x| o.f(x));
+    t.rows.iter().flatten().for_each(|x| o.text(&x.cell().to_string()));
+    let p = partition_2d(&a, &b, node, |_| None, &()).unwrap();
+    p.segments.iter().flatten().flat_map(|p| [p.0, p.1]).for_each(|x| o.f(x));
+}
+
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn main() {
-    let groups: [Group; 7] = [
+    let groups: [Group; 9] = [
         ("math", elementary),
         ("atan2", atan2),
         ("dd", double_double),
@@ -222,6 +308,8 @@ fn main() {
         ("pade", pade),
         ("spline", splines),
         ("axis", axes),
+        ("routh", stability),
+        ("ode", ode),
     ];
     let mut all = String::new();
     for (name, fill) in groups {

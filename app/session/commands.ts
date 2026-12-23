@@ -1,0 +1,54 @@
+import type { Letter, Position, Problem } from '../contract';
+import type { SessionParams, Settings, SliderTarget, Variant } from './snapshot';
+
+/**
+ * Команды сеанса: другого способа изменить состояние у окна нет. Команда правки
+ * параметра называет и тип звена: запоздалая правка не попадёт в новый тип.
+ */
+export type SessionCommand =
+  | { t: 'edit.param'; position: Position; type: number; index: number; text: string }
+  | { t: 'edit.formula'; position: Position; text: string }
+  | { t: 'edit.type'; position: Position; type: number }
+  | { t: 'edit.swap' }
+  | { t: 'edit.title'; text: string }
+  | { t: 'edit.seed'; seed: number }
+  | { t: 'letters.set'; letter: Letter; text: string }
+  /** «Принять» с годографа, из Рауса или из таблицы минимума. */
+  | { t: 'letters.accept'; values: { letter: Letter; text: string }[] }
+  | { t: 'slider.start'; gesture: number; target: SliderTarget }
+  | { t: 'slider.move'; gesture: number; text: string }
+  | { t: 'slider.end'; gesture: number }
+  /** Вид не посчитался по новому значению: вернуть прежнее (М-K-137).
+   * `sliding` — номер жеста из снимка: он у сеанса свой. */
+  | { t: 'slider.rollback'; sliding: number }
+  | { t: 'params.set'; patch: Partial<SessionParams> }
+  | { t: 'settings.set'; patch: Partial<Settings> }
+  | { t: 'history.undo' }
+  | { t: 'history.redo' };
+
+export type CommandReply = { ok: true; version: number } | { ok: false; problem: Problem };
+
+/** Действия с файлами: выполняет главный процесс, путь окно не называет. */
+export type FileCommand =
+  | { t: 'file.new' }
+  | { t: 'file.open'; window: 'same' | 'new' }
+  | { t: 'file.save' }
+  | { t: 'file.saveAs' }
+  | { t: 'file.recent'; id: number }
+  | { t: 'file.example'; id: string }
+  | { t: 'file.draft'; id: string; action: 'open' | 'remove' };
+
+/** Прочее, что умеет только оболочка. */
+export type ShellCommand =
+  | { t: 'shell.quit' }
+  | { t: 'shell.restartCore' }
+  | { t: 'shell.saveLog' }
+  | { t: 'shell.window' };
+
+export type AnyCommand = SessionCommand | FileCommand | ShellCommand;
+
+/** Открыть вариант: только внутри главного процесса. */
+export interface Load {
+  variant: Variant;
+  file: { name: string | null; path?: string };
+}

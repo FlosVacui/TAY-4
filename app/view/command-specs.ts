@@ -1,0 +1,269 @@
+import type { Key } from '../i18n';
+import type { Settings } from '../session';
+import type { AppView, ViewDeps } from './app-view';
+import type { CommandId } from './command-ids';
+import type { CommandSpec } from './registry';
+import { TABS } from './studies';
+
+/** Клавиши — 3.2, раздел 6. */
+export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
+  const settings = () => view.snapshot.settings;
+  const params = () => view.snapshot.params;
+  const setting = (patch: Partial<Settings>) => () => view.send({ t: 'settings.set', patch });
+  const hasPlot = () => view.tab.plot.source !== null;
+  const formulas = () => view.tab.model.value.formulas;
+  const file = (t: 'file.new' | 'file.save' | 'file.saveAs') => () => view.send({ t });
+
+  const theme = (id: Settings['theme'], label: Key): CommandSpec => ({
+    id: `theme.${id}`,
+    label,
+    checked: () => settings().theme === id,
+    run: setting({ theme: id }),
+  });
+  const lang = (id: Settings['lang'], label: Key): CommandSpec => ({
+    id: `lang.${id}`,
+    label,
+    checked: () => settings().lang === id,
+    run: setting({ lang: id }),
+  });
+  const flag = (
+    id: CommandId,
+    label: Key,
+    name: 'grid' | 'thickLines' | 'indicatorMarks' | 'autoRecalc',
+  ): CommandSpec => ({
+    id,
+    label,
+    checked: () => settings()[name],
+    run: () => setting({ [name]: !settings()[name] })(),
+  });
+  /** Текст формул отдаёт владелец буфера обмена. */
+  const copy = (style: 'text' | 'latex') => () => {
+    const lines = (formulas() ?? []).map((f) => f[style]);
+    view.outputs.deliver({
+      kind: 'table',
+      format: 'clipboard',
+      bytes: new TextEncoder().encode(lines.join('\n')),
+    });
+  };
+
+  return [
+    { id: 'file.new', label: 'cmd.new', keys: ['Mod+KeyN'], run: file('file.new') },
+    {
+      id: 'file.open',
+      label: 'cmd.open',
+      keys: ['Mod+KeyO'],
+      run: () => view.send({ t: 'file.open', window: 'same' }),
+    },
+    {
+      id: 'file.openWindow',
+      label: 'cmd.openWindow',
+      run: () => view.send({ t: 'file.open', window: 'new' }),
+    },
+    { id: 'file.save', label: 'cmd.save', keys: ['Mod+KeyS'], run: file('file.save') },
+    { id: 'file.saveAs', label: 'cmd.saveAs', keys: ['Mod+Shift+KeyS'], run: file('file.saveAs') },
+    {
+      id: 'file.quit',
+      label: 'cmd.quit',
+      keys: mac ? ['Mod+KeyQ', 'F10'] : ['F10'],
+      run: () => view.send({ t: 'shell.quit' }),
+    },
+    {
+      id: 'output.picture',
+      label: 'cmd.picture',
+      keys: ['F7'],
+      enabled: hasPlot,
+      run: () => view.outputs.figure(view.tab),
+    },
+    {
+      id: 'output.export',
+      label: 'cmd.export',
+      keys: ['Shift+F7'],
+      enabled: hasPlot,
+      run: () => view.outputs.figure(view.tab, ['svg', 'pdf', 'png']),
+    },
+    {
+      id: 'output.print',
+      label: 'cmd.print',
+      keys: ['Mod+KeyP'],
+      enabled: hasPlot,
+      run: () => view.outputs.figure(view.tab, ['svg']),
+    },
+    { id: 'output.csv', label: 'cmd.csv', enabled: hasPlot, run: () => view.outputs.csv(view.tab) },
+    {
+      id: 'output.table',
+      label: 'cmd.tableOut',
+      enabled: () => view.tab.model.value.table !== undefined,
+      run: () => view.outputs.table(view.tab),
+    },
+    {
+      id: 'edit.undo',
+      label: 'cmd.undo',
+      keys: ['Mod+KeyZ'],
+      tail: () => (view.snapshot.undo ? view.words.history(view.snapshot.undo) : ''),
+      enabled: () => view.snapshot.undo !== null,
+      run: () => view.send({ t: 'history.undo' }),
+    },
+    {
+      id: 'edit.redo',
+      label: 'cmd.redo',
+      keys: mac ? ['Mod+Shift+KeyZ'] : ['Mod+KeyY', 'Mod+Shift+KeyZ'],
+      tail: () => (view.snapshot.redo ? view.words.history(view.snapshot.redo) : ''),
+      enabled: () => view.snapshot.redo !== null,
+      run: () => view.send({ t: 'history.redo' }),
+    },
+    { id: 'edit.copyText', label: 'cmd.copyText', enabled: () => !!formulas(), run: copy('text') },
+    { id: 'edit.copyLatex', label: 'cmd.copyLatex', enabled: () => !!formulas(), run: copy('latex') },
+    {
+      id: 'curves.hold',
+      label: 'cmd.hold',
+      keys: ['Mod+Shift+KeyP'],
+      enabled: hasPlot,
+      run: () => {
+        view.tab.hold();
+        view.refresh();
+      },
+    },
+    {
+      id: 'curves.clear',
+      label: 'cmd.unhold',
+      enabled: () => view.tab.pins.length > 0,
+      run: () => {
+        view.tab.clearHeld();
+        view.refresh();
+      },
+    },
+    {
+      id: 'scheme.swap',
+      label: 'cmd.swap',
+      enabled: () => !params().locked,
+      run: () => view.send({ t: 'edit.swap' }),
+    },
+    { id: 'scheme.tf', label: 'cmd.tf', run: () => view.selectTab('system') },
+    {
+      id: 'scheme.lock',
+      label: 'cmd.lock',
+      checked: () => params().locked,
+      run: () => view.send({ t: 'params.set', patch: { locked: !params().locked } }),
+    },
+    ...TABS.map(
+      ({ id, label }, i): CommandSpec => ({
+        id: `tab.${id}`,
+        label: 'cmd.tab',
+        args: (words) => ({ name: words.t(label) }),
+        keys: [`Mod+Digit${i + 1}`],
+        run: () => view.selectTab(id),
+      }),
+    ),
+    { id: 'tab.next', label: 'cmd.nextTab', keys: ['Mod+Tab'], run: () => view.turnTab(1) },
+    { id: 'tab.prev', label: 'cmd.prevTab', keys: ['Mod+Shift+Tab'], run: () => view.turnTab(-1) },
+    {
+      id: 'view.next',
+      label: 'cmd.nextView',
+      keys: ['Mod+PageDown'],
+      run: () => {
+        view.tab.turn(1);
+        view.refresh();
+      },
+    },
+    {
+      id: 'view.prev',
+      label: 'cmd.prevView',
+      keys: ['Mod+PageUp'],
+      run: () => {
+        view.tab.turn(-1);
+        view.refresh();
+      },
+    },
+    {
+      id: 'study.rootTable',
+      label: 'cmd.rootTable',
+      run: () => {
+        view.selectView('roots', 'rootTable');
+        view.selectTab('roots');
+      },
+    },
+    { id: 'study.family', label: 'cmd.family', enabled: hasPlot, run: () => view.open('family') },
+    {
+      id: 'study.limits',
+      label: 'cmd.limits',
+      enabled: () => hasPlot() && view.tab.plot.source?.diagram.zoom !== 'none',
+      run: () => view.open('limits'),
+    },
+    { id: 'calc.recalc', label: 'cmd.recalc', keys: ['F9', 'Mod+KeyR'], run: () => view.recalc() },
+    {
+      id: 'calc.stop',
+      label: 'cmd.stop',
+      enabled: () => view.tab.runner.running !== null,
+      run: () => view.tab.runner.stop(),
+    },
+    { id: 'calc.stopAll', label: 'cmd.stopAll', keys: ['Shift+Escape'], run: () => view.stopAll() },
+    {
+      id: 'calc.restart',
+      label: 'cmd.restart',
+      enabled: () => view.coreState.t === 'lost',
+      run: () => view.send({ t: 'shell.restartCore' }),
+    },
+    flag('calc.auto', 'cmd.auto', 'autoRecalc'),
+    { id: 'calc.params', label: 'cmd.calcParams', run: () => view.open('calc') },
+    {
+      id: 'calc.compat',
+      label: 'cmd.compat',
+      checked: () => params().mode === 'compat11',
+      run: () => {
+        const mode = params().mode === 'main' ? 'compat11' : 'main';
+        view.send({ t: 'params.set', patch: { mode } });
+      },
+    },
+    {
+      id: 'plot.back',
+      label: 'cmd.zoomBack',
+      keys: ['Backspace'],
+      areas: ['plot'],
+      enabled: hasPlot,
+      run: () => view.tab.plot.back(),
+    },
+    {
+      id: 'plot.home',
+      label: 'cmd.zoomHome',
+      keys: ['Home'],
+      areas: ['plot'],
+      enabled: hasPlot,
+      run: () => view.tab.plot.home(),
+    },
+    {
+      id: 'plot.crossover',
+      label: 'cmd.cursorCrossover',
+      keys: ['KeyC'],
+      areas: ['plot'],
+      enabled: () => crossover(view) !== undefined,
+      run: () => {
+        const at = crossover(view);
+        if (at) view.tab.plot.point(at.x, at.y);
+      },
+    },
+    {
+      id: 'show.keep',
+      label: 'cmd.keepInView',
+      checked: () => view.tab.kept,
+      run: () => {
+        view.tab.kept = !view.tab.kept;
+        view.refresh();
+      },
+    },
+    flag('show.grid', 'cmd.grid', 'grid'),
+    flag('show.thick', 'cmd.thick', 'thickLines'),
+    flag('show.marks', 'cmd.marks', 'indicatorMarks'),
+    theme('light', 'cmd.themeLight'),
+    theme('dark', 'cmd.themeDark'),
+    theme('hc', 'cmd.themeHc'),
+    theme('system', 'cmd.themeSystem'),
+    lang('ru', 'cmd.langRu'),
+    lang('en', 'cmd.langEn'),
+    { id: 'help.keys', label: 'cmd.keys', keys: ['F2'], run: () => view.open('keys') },
+    { id: 'help.log', label: 'cmd.saveLog', run: () => view.send({ t: 'shell.saveLog' }) },
+    { id: 'help.about', label: 'cmd.about', run: () => view.open('about') },
+  ];
+}
+
+const crossover = (view: AppView) =>
+  view.tab.plot.source?.diagram.marks.find((m) => m.kind === 'gainCrossover' && m.axis === 0);
