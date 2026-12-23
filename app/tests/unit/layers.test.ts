@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
-import { badStyles } from '../../scripts/styles.mjs';
+import { badMarkup, badStyles } from '../../scripts/styles.mjs';
 
 const app = fileURLToPath(new URL('../..', import.meta.url));
 const SEES: Record<string, string[]> = {
@@ -73,6 +73,22 @@ describe('слои', () => {
       ['ui/bad.ts', "export const a = import.meta.glob('../session/*.ts');"],
       ['ui/bad.ts', "export type { Problem } from '../contract';"],
       ['ui/bad.ts', "export const a = '#ff0000';"],
+      ['ui/bad.ts', "export const a = (n: HTMLElement) => (n.style.color = 'red');"],
+      ['ui/bad.ts', "export const a = (dark: boolean) => (dark ? 'Crimson' : 'inherit');"],
+      ['ui/bad.ts', 'export const a = `rebeccapurple`;'],
+      ['ui/bad.ts', "export const a = 'https://example.com/font.woff2';"],
+      ['ui/bad.ts', "export const a = '--no-such-token';"],
+      ['ui/bad.ts', 'export const a = (n: number) => `--no-such-${n}`;'],
+      ['ui/bad.ts', '/* eslint-disable */\nexport const a = (n: number) => n.toFixed(2);'],
+      ['ui/bad.ts', 'export const a = (n: number) => n.toFixed(2); // eslint-disable-line'],
+      ['ui/plot/bad.ts', "export const a = (c: CanvasRenderingContext2D) => (c.fillStyle = 'red');"],
+      ['ui/Bad.svelte', '<svg><path fill="#e00" d="M0 0" /></svg>'],
+      ['ui/Bad.svelte', "<svg><path stroke='red' d='M0 0' /></svg>"],
+      ['ui/Bad.svelte', '<img src="https://example.com/a.png" alt="" />'],
+      ['ui/Bad.svelte', '<!-- eslint-disable -->\n<p style="color: #f00">x</p>'],
+      ['ui/Bad.svelte', '<!-- eslint-disable -->\n<p>x</p>'],
+      ['ui/Bad.svelte', '<p style:color="var(--no-such)">x</p>'],
+      ['ui/Bad.svelte', '<p style:color="var(--no-such-{1})">x</p>'],
       ['ui/plot/bad.ts', "export const a = (c: CanvasRenderingContext2D) => (c.fillStyle = 'rgb(1 2 3)');"],
       ['ui/plot/bad.ts', "export const a = parseFloat('1');"],
       ['view/bad.ts', "export const a = () => import('electron');"],
@@ -96,6 +112,11 @@ describe('слои', () => {
       filePath: join(app, 'ui/good.ts'),
     });
     expect(good?.messages).toEqual([]);
+    const fine = `<svg><path fill="none" stroke="currentColor" d="M0 0" /><path fill="var(--color-accent)" /></svg>
+<svg xmlns="http://www.w3.org/2000/svg"><use fill="url(#g)" /></svg>
+<p style:background="var(--curve-{2})" title="red">x</p>`;
+    const [plain] = await eslint.lintText(fine, { filePath: join(app, 'ui/Good.svelte') });
+    expect(plain?.messages.filter((m) => m.ruleId === 'tay4/tokens-only')).toEqual([]);
   }, 60_000);
 
   it('стили: цвет и размер — только токеном', () => {
@@ -104,15 +125,21 @@ describe('слои', () => {
       'a { color: #f00 }',
       'a { background: rgb(1 2 3) }',
       'a { border: 1px solid var(--color-border) }',
-      'a { box-shadow: 0 0 .5rem var(--color-shadow) }',
+      'a { box-shadow: 0 0 .5rem var(--color-border) }',
       'a { transition: color 100ms }',
       'a { border-color: darkGray; }',
       'a { width: calc(var(--space-1) + 3px) }',
       'a { font-weight: 600 }',
+      'a { color: var(--no-such-token) }',
+      "@import url('https://fonts.example.com/css2');",
+      '@import "//fonts.example.com/css2";',
+      '@font-face { font-family: X; src: url("https://x/y.woff2") }',
     ])
       expect(bad(css), css).toBe(1);
+    expect(badMarkup('<svg><path fill="#123"/></svg>')).toHaveLength(1);
     for (const css of [
-      'a { color: var(--color-red); margin: 0 }',
+      'a { color: var(--color-text); margin: 0 }',
+      'a { --own: var(--space-1); padding: var(--own) }',
       'a { width: 100%; padding: 0px; flex: 1; font-size: 0.75em }',
       '/* #fff, 12px */ a { background: none; border-color: transparent }',
       '@media (max-width: 1100px) { a { inset: 0 } }',
@@ -120,5 +147,33 @@ describe('слои', () => {
       'a { background: url("x-12px.svg"); }',
     ])
       expect(badStyles(css), css).toEqual([]);
+  });
+});
+
+describe('тесты вида', () => {
+  it('держатся за роли и data-*, а не за классы и теги разметки', () => {
+    const wrong: string[] = [];
+    for (const folder of ['e2e', 'electron', 'visual']) {
+      for (const name of readdirSync(join(app, 'tests', folder)).filter((n) => n.endsWith('.ts'))) {
+        const source = readFileSync(join(app, 'tests', folder, name), 'utf8');
+        for (const [, , selector = ''] of source.matchAll(/locator\((['"`])(.*?)\1\)/g)) {
+          // canvas — сам рисунок, html — страница, b — чужая разметка, details — витрина
+          if (!/^(\[data-[\w-]+(=.*)?\])+$|^(canvas|html|b|details)$/.test(selector)) wrong.push(`${name}: ${selector}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('названное в ui-boundary есть в разметке', () => {
+    const text = readFileSync(join(app, '../docs/architecture/ui-boundary.md'), 'utf8');
+    const section = text.slice(text.indexOf('### 2.6'), text.indexOf('## 3.'));
+    const markup = readdirSync(join(app, 'ui'), { recursive: true, encoding: 'utf8' })
+      .filter((n) => n.endsWith('.svelte'))
+      .map((n) => readFileSync(join(app, 'ui', n), 'utf8'))
+      .join('\n');
+    const named = [...section.matchAll(/`(data-[\w-]+(?:="[\w-]+")?)`/g)].map(([, name = '']) => name);
+    expect(named.length).toBeGreaterThanOrEqual(15);
+    expect(named.filter((name) => !markup.includes(name))).toEqual([]);
   });
 });

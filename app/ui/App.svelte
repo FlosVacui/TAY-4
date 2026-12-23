@@ -40,7 +40,7 @@
 
 <!-- Подписи компонентов читают словарь: при смене языка окно строится заново -->
 {#key $options.lang}
-  <div class="window">
+  <div class="window" data-part="window">
     {#if menu}<MenuBar />{/if}
     <Toolbar />
     <main>
@@ -52,7 +52,7 @@
       {#if $start}
         <StartScreen start={$start} />
       {:else}
-        <div class="center">
+        <div class="center" data-part="center">
           <div class="tabs" data-area="tabs" role="tablist" aria-label={t('area.tabs')}>
             {#each $tabs.items as item (item.id)}
               <button

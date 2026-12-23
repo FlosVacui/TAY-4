@@ -535,5 +535,11 @@
     "args": [
       "name"
     ]
+  },
+  "MSG-072": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-072",
+    "args": []
   }
 }

@@ -44,7 +44,7 @@
   }
 </script>
 
-<div class={['field', { wide: field.kind === 'formula' }]} title={field.hint}>
+<div class={['field', { wide: field.kind === 'formula' }]} data-field={field.id} title={field.hint}>
   <label for={uid}><RichText value={field.label} /></label>
   {#if field.kind === 'choice'}
     <select

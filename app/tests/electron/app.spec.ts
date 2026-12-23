@@ -9,9 +9,13 @@ import { fileURLToPath } from 'node:url';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { requireShell } from '../../scripts/shell-ready.mjs';
+import { area, input, part } from '../e2e/tools';
 
 // Без косой черты в конце: на Windows она экранировала бы кавычку пути с пробелом
 const app = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]$/, '');
+
+/** K звена W: у нового варианта W — тип 1. */
+const FIRST = 'W.1.0';
 
 let program: ElectronApplication;
 let page: Page;
@@ -61,7 +65,7 @@ test.beforeEach(async () => {
   errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(e.message));
-  await expect(page.locator('.window')).toBeAttached();
+  await expect(part(page, 'window')).toBeAttached();
 });
 
 test.afterEach(async () => {
@@ -73,14 +77,14 @@ test.afterEach(async () => {
   }
 });
 
-const status = () => page.locator('footer');
+const status = () => part(page, 'status');
 /** Номер служебного процесса; 0 — его нет. */
 const corePid = () =>
   program.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.name === 'tay4-core')?.pid ?? 0);
 
 test('окно, сеанс и ядро соединены; окно не показано', async () => {
   // Модели ещё нет: ядро отвечает честным отказом, а не молчит
-  await expect(page.locator('.tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   const visible = await program.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().some((w) => w.isVisible()),
@@ -90,16 +94,16 @@ test('окно, сеанс и ядро соединены; окно не пок�
 });
 
 test('правка идёт через главный процесс и возвращается снимком', async () => {
-  const k = page.locator('[data-area="properties"] input').first();
+  const k = input(page, FIRST);
   await k.fill('2,50');
   await k.press('Enter');
   await expect(k).toHaveValue(/2[,.]5$/);
-  await page.locator('.plot').focus();
+  await area(page, 'plot').focus();
   await page.keyboard.press('Control+Z');
   await expect(k).toHaveValue('');
 });
 
-test('песочница: в окне нет Node, моста хватает только на пять вызовов', async () => {
+test('песочница: в окне нет Node, моста хватает только на шесть вызовов', async () => {
   const inside = await page.evaluate(() => ({
     require: typeof (globalThis as Record<string, unknown>).require,
     process: typeof (globalThis as Record<string, unknown>).process,
@@ -108,7 +112,7 @@ test('песочница: в окне нет Node, моста хватает т�
   expect(inside).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['fault', 'hello', 'onCore', 'onSnapshot', 'send'],
+    bridge: ['fault', 'hello', 'onCore', 'onNotice', 'onSnapshot', 'send'],
   });
   const prefs = await program.evaluate(({ webContents }) => {
     const [contents] = webContents.getAllWebContents();
@@ -185,12 +189,24 @@ test('исключение в окне: запись в журнал без те
     });
     void Promise.reject(new TypeError('секрет'));
   });
-  await expect(page.locator('.notices')).toContainText(/Внутренняя ошибка|Internal error/);
+  await expect(part(page, 'notices')).toContainText(/Внутренняя ошибка|Internal error/);
   await expect.poll(journal).toContain('"name":"RangeError"');
   expect(journal()).toContain('{"');
   expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
   expect(journal()).not.toMatch(/ivanov|секрет/);
-  await expect(page.locator('.window')).toBeAttached();
+  await expect(part(page, 'window')).toBeAttached();
+});
+
+test('исключение в главном процессе после запуска: журнал и MSG-067 в окне', async () => {
+  await program.evaluate(() => {
+    setTimeout(() => {
+      throw new RangeError('путь C:\\Users\\ivanov');
+    });
+  });
+  await expect(part(page, 'notices')).toContainText(/Внутренняя ошибка|Internal error/);
+  await expect.poll(journal).toMatch(/"e":"fault","where":"main","name":"RangeError"/);
+  expect(journal()).not.toContain('ivanov');
+  await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
 });
 
 test('живое ядро команда «Перезапустить расчёт» не трогает', async () => {
@@ -217,7 +233,7 @@ test('негодная команда окна отклоняется', async ()
 });
 
 test('служебный процесс убит: перезапуск, новый порт, вариант цел', async () => {
-  const k = page.locator('[data-area="properties"] input').first();
+  const k = input(page, FIRST);
   await k.fill('3');
   await k.press('Enter');
   await expect.poll(corePid).toBeGreaterThan(0);
@@ -226,9 +242,9 @@ test('служебный процесс убит: перезапуск, новы
   await expect.poll(corePid, { timeout: 15_000 }).not.toBe(first);
   await expect.poll(corePid, { timeout: 15_000 }).toBeGreaterThan(0);
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
-  await page.locator('.plot').focus();
+  await area(page, 'plot').focus();
   await page.keyboard.press('F9');
-  await expect(page.locator('.tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
   await expect(k).toHaveValue('3');
 });
 
@@ -246,16 +262,24 @@ test('три остановки за минуту: расчёты выключе
   }
   await expect(status()).toContainText(/Расчёты остановлены|Calculations stopped/);
   expect(await corePid()).toBe(0);
+  // Правка при выключенных расчётах: новый запрос получает отказ, до ядра он не доходит
+  const k = input(page, FIRST);
+  await k.fill('7');
+  await k.press('Enter');
+  await expect(part(page, 'tab')).toContainText(/Перезапустить расчёт|Restart/);
   await page.evaluate(() =>
     (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({
       t: 'shell.restartCore',
     }),
   );
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+  // Сообщение о выключенных расчётах снято, вкладка спросила новое ядро сама
+  await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(part(page, 'tab')).not.toContainText(/Перезапустить расчёт|Restart/);
 });
 
 test('окно упало: открывается заново с тем же вариантом', async () => {
-  const k = page.locator('[data-area="properties"] input').first();
+  const k = input(page, FIRST);
   await k.fill('4');
   await k.press('Enter');
   await expect(k).toHaveValue('4');
@@ -273,8 +297,8 @@ test('окно упало: открывается заново с тем же в
     webContents.getAllWebContents()[0]?.forcefullyCrashRenderer();
   });
   page = await next;
-  await expect(page.locator('[data-area="properties"] input').first()).toHaveValue('4');
-  await expect(page.locator('.notices')).toContainText(/Окно восстановлено|Window restored/);
+  await expect(input(page, FIRST)).toHaveValue('4');
+  await expect(part(page, 'notices')).toContainText(/Окно восстановлено|Window restored/);
   expect(await sliding()).toBeNull();
 });
 
@@ -284,7 +308,7 @@ test('два сеанса независимы', async () => {
     (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'shell.window' }),
   );
   const other = await next;
-  const field = (p: Page) => p.locator('[data-area="properties"] input').first();
+  const field = (p: Page) => input(p, FIRST);
   await field(page).fill('5');
   await field(page).press('Enter');
   await expect(field(page)).toHaveValue('5');
@@ -311,7 +335,7 @@ test.describe('запуск', () => {
       program = await launch({ TAY4_NATIVE: slow });
       page = await program.firstWindow();
       await expect(status(), `задержка ${ms} мс`).toContainText(/Счёт: готово|Calculation: done/);
-      await expect(page.locator('.tab')).toContainText(/ещё не подключён|not available yet/);
+      await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
       await program.close();
     }
   });

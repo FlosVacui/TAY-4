@@ -15,7 +15,7 @@
   const SIGNS = { empty: '○', computing: '…', ready: '', stale: '↻', partial: '◐', error: '!' };
 </script>
 
-<div class="tab" data-status={$tab.status}>
+<div class="tab" data-part="tab" data-status={$tab.status}>
   <div class="views" role="tablist" aria-label={$tab.views.find((v) => v.id === $tab.activeView)?.label}>
     {#each $tab.views as item (item.id)}
       <button
@@ -60,7 +60,7 @@
     {/if}
   </div>
   {#if $tab.plot}
-    <div class="cursor" aria-label={t('area.cursor')} role="status">
+    <div class="cursor" data-part="cursor" aria-label={t('area.cursor')} role="status">
       {#each $tab.plot.cursors as cursor, i (i)}<span>{cursor.text}</span>{/each}
     </div>
     <ul class="legend" aria-label={t('area.legend')}>

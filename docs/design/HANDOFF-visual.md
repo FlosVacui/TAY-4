@@ -4,10 +4,10 @@
 
 ## С чего начать
 1. [ui-boundary.md](../architecture/ui-boundary.md) — чьи файлы, какие данные приходят, чего менять нельзя. Главный документ, читать целиком.
-2. [dev-setup.md](../architecture/dev-setup.md), разделы 1 и 2 — установка стенда. Хватит Node: Rust и Electron не нужны.
-3. В папке `app`: `npm ci`, затем `npm run ui:states` — витрина всех состояний, `npm run ui` — страница программы на образцах UC-01…UC-09.
+2. [dev-setup.md](../architecture/dev-setup.md), разделы 1 и 2 — установка стенда. Для компонентов хватит Node: Rust и Electron не нужны. Токены и аудит макетов — на Python; что и где нужно — [ui-boundary, раздел 4](../architecture/ui-boundary.md#4-начало-работы).
+3. В папке `app`: `npm ci`, затем `npm run ui` — один сервер на обе страницы. Открыть `http://localhost:5174/`: оттуда ссылки на витрину всех состояний и на страницу программы с образцами UC-01…UC-09.
 4. До первой правки — `npm run lint`, `npm run types`, `npm test`: всё должно быть зелёным.
-5. Код вида — `app/ui`. Образец компонента с данными — `app/ui/TabArea.svelte`, модели — `app/view/models.ts`, рисование — `app/ui/plot/draw.ts`.
+5. Код вида — `app/ui`. Теги и классы свободны; что беречь для клавиш и тестов — ui-boundary, раздел 2.6. Образец компонента с данными — `app/ui/TabArea.svelte`, модели — `app/view/models.ts`, рисование — `app/ui/plot/draw.ts`.
 6. Первая работа — эталоны снимков (`npm run test:visual -- --update-snapshots`) до смены вида, потом токены и компоненты по порядку из ui-boundary, раздел 6.
 
 Чего не хватает в данных — не обходить, а записать в список просьб (ui-boundary, раздел 1).
@@ -35,4 +35,4 @@
 ## Проверки
 Вид: в папке `app` — команды [dev-setup.md](../architecture/dev-setup.md), раздел 2; пороги — ui-boundary, раздел 5.
 
-Дизайн-документы: запускать из корня репозитория: `docs/design/tokens/build_tokens.py`; в `docs/design/mockups/src/` — `build.py`, `audit.py --selftest`, `audit.py --md`, `contrast.py --tokens`, `cvd.py`; `tools/check_fr_map.py`; `tools/check_links.py`.
+Дизайн-документы — на Python, пакеты по скриптам — ui-boundary, раздел 4. Запускать из корня репозитория: `docs/design/tokens/build_tokens.py`; в `docs/design/mockups/src/` — `build.py`, `audit.py --selftest`, `audit.py --md`, `contrast.py --tokens`, `cvd.py`; `tools/check_fr_map.py`; `tools/check_links.py`.

@@ -36,6 +36,8 @@ export const forbidden = (packages) => packages.filter((p) => !SHIPPED.includes(
  */
 export function bundledLicenses(file, extra = []) {
   let root = '';
+  // В замыкании: `this` у двух хуков разный
+  let found = [];
   return {
     name: 'tay4-licenses',
     configResolved(config) {
@@ -45,15 +47,14 @@ export function bundledLicenses(file, extra = []) {
       const ids = Object.values(bundle).flatMap((chunk) =>
         chunk.type === 'chunk' ? chunk.moduleIds : (chunk.originalFileNames ?? []).map((name) => resolve(root, name)),
       );
-      const found = [...packagesOf([...ids, ...this.getModuleIds()]), ...packagesOf(extra)];
+      found = [...packagesOf([...ids, ...this.getModuleIds()]), ...packagesOf(extra)];
       const bad = forbidden(found);
       if (bad.length > 0) this.error(`лицензия не для поставки: ${bad.map((p) => `${p.name} (${p.license})`).join(', ')}`);
-      this.found = found;
     },
     closeBundle() {
       if (!existsSync(dirname(file))) return;
       const before = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [];
-      const all = new Map([...before, ...(this.found ?? [])].map((p) => [`${p.name}@${p.version}`, p]));
+      const all = new Map([...before, ...found].map((p) => [`${p.name}@${p.version}`, p]));
       const list = [...all.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
       writeFileSync(file, `${JSON.stringify(list, null, 2)}\n`);
     },

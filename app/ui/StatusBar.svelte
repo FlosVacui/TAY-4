@@ -4,7 +4,7 @@
   const { status } = useView();
 </script>
 
-<footer data-area="other" aria-label={t('area.status')}>
+<footer data-area="other" data-part="status" aria-label={t('area.status')}>
   <span title={$status.file.path}>
     {$status.file.name}{#if $status.file.dirty}<span class="muted"> · {t('status.unsaved')}</span>{/if}
     {#if $status.file.problem}<span class="negative">{$status.file.problem}</span>{/if}

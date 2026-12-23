@@ -5,6 +5,7 @@ import type {
   JobRequest,
   Priority,
   Problem,
+  ReasonCode,
   StudyResult,
   TaskEvent,
 } from '../contract';
@@ -13,6 +14,9 @@ import type {
 export const PERIOD_MS = 100;
 /** Счёт дольше этого — «медленный вид»: до конца жеста ждёт (М-K-136). */
 export const SLOW_MS = 150;
+
+/** Отказы выключенного ядра, а не самой задачи. */
+const OFF: ReadonlySet<ReasonCode | undefined> = new Set<ReasonCode>(['coreDisabled', 'startTimeout']);
 
 /** Ответ и запрос, по которому он посчитан. */
 export interface Answer {
@@ -87,6 +91,14 @@ export class Runner {
   stop(): void {
     this.#clock.clearTimeout(this.#timer);
     this.#client.stop(this.place);
+  }
+
+  /**
+   * Ядро снова работает. Отказ «расчёты выключены» к нему не относится: до ядра
+   * задача не дошла, и сделать с этим сообщением уже нечего.
+   */
+  revive(): void {
+    if (this.failure && OFF.has(this.failure.problem.reason)) this.failure = null;
   }
 
   /** Другой вариант или режим стенда: прежние ответы больше не нужны. */

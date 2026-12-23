@@ -5,7 +5,7 @@
   const SIGNS = { info: 'i', ok: '✓', warn: '!', error: '✕' };
 </script>
 
-<div class="notices" role="log" aria-live="polite" aria-label={t('area.notices')}>
+<div class="notices" data-part="notices" role="log" aria-live="polite" aria-label={t('area.notices')}>
   {#each $notices as notice (notice.id)}
     <div class={['notice', notice.kind]}>
       <span aria-hidden="true">{SIGNS[notice.kind]}</span>

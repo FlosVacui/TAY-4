@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openState, watch } from './tools';
+import { area as zone, openState, part, watch } from './tools';
 
 const TABS = ['system', 'roots', 'routh', 'freq', 'process', 'minimum', 'analysis'];
 const STATUSES = ['empty', 'computing', 'ready', 'stale', 'partial', 'error'];
@@ -17,7 +17,7 @@ test('каждая вкладка доходит до каждого состо�
     for (const status of STATUSES) {
       const [lang, theme] = looks[n++ % looks.length] ?? looks[0];
       await openState(page, `${tab}-${status}`, lang, theme);
-      const area = page.locator('.tab');
+      const area = part(page, 'tab');
       await expect(area, `${tab}-${status}`).toHaveAttribute('data-status', status);
       // Состояние названо словом, а не одним цветом
       await expect(area.getByRole('status').first()).not.toBeEmpty();
@@ -40,7 +40,7 @@ test('вся витрина открывается без ошибок и нар
     if (/^(dialog|message)-/.test(id)) {
       await expect(page.getByRole('dialog'), id).toBeVisible();
     }
-    const text = await page.locator('.app').innerText();
+    const text = await page.locator('[data-state]').innerText();
     expect(text, id).not.toMatch(/undefined|NaN|\[object|\{\w+\}/);
   }
   expect(errors).toEqual([]);
@@ -55,7 +55,7 @@ test('чужой текст в сообщении остаётся тексто�
 
 test('100 000 точек: рисуется не больше четырёх на точку ширины', async ({ page }) => {
   await openState(page, 'special-stress');
-  const plot = page.locator('.plot');
+  const plot = zone(page, 'plot');
   const drawn = Number(await plot.getAttribute('data-points'));
   const width = (await plot.boundingBox())?.width ?? 0;
   expect(drawn).toBeGreaterThan(width / 2);
@@ -65,7 +65,7 @@ test('100 000 точек: рисуется не больше четырёх на
 test('диаграмма действительно нарисована во всех темах', async ({ page }) => {
   for (const theme of ['light', 'dark', 'hc']) {
     await openState(page, 'view-uc-04-nyquist', 'ru', theme);
-    const colors = await page.locator('.plot canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const colors = await zone(page, 'plot').locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
       const c = canvas.getContext('2d');
       const { data } = c?.getImageData(0, 0, canvas.width, canvas.height) ?? { data: [] };
       const seen = new Set<number>();
@@ -80,9 +80,18 @@ test('диаграмма действительно нарисована во в
 
 test('раскладка держится на 1280×640: схема видна, вкладкам не меньше 560', async ({ page }) => {
   await openState(page, 'freq-ready');
-  const center = await page.locator('.center').boundingBox();
+  const center = await part(page, 'center').boundingBox();
   expect(center?.width).toBeGreaterThanOrEqual(560);
-  await expect(page.locator('[data-area="scheme"]')).toBeInViewport({ ratio: 1 });
+  await expect(zone(page, 'scheme')).toBeInViewport({ ratio: 1 });
   const wide = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   expect(wide).toBe(true);
+});
+
+test('стенд: одна команда и один сервер, с первой страницы открываются обе', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Страница программы' }).click();
+  await expect(part(page, 'tab')).toHaveAttribute('data-status', 'ready');
+  await page.goBack();
+  await page.getByRole('link', { name: 'Витрина состояний' }).click();
+  await expect(page.locator('[data-state]').first()).toBeVisible();
 });

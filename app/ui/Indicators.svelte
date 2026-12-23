@@ -26,7 +26,7 @@
         {#each section.columns as column, i (column.id)}
           {#each row.cells.slice(i, i + 1) as cell, only (only)}
             <dt title={column.info}><RichText value={column.label} /></dt>
-            <dd title={cell.reason ?? sourceOf(cell.source)}>
+            <dd data-indicator={column.id} title={cell.reason ?? sourceOf(cell.source)}>
               {#if cell.text === null}
                 <span class="muted">{cell.reason ?? ''}</span>
               {:else if cell.goTo}

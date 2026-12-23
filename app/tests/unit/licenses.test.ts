@@ -1,9 +1,11 @@
 // Лицензии пакетов npm (NFR-MNT-002). Что вошло в программу, проверяет ещё и сама
 // сборка (scripts/licenses.mjs). Полная проверка вместе с Rust — 4.4.
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { SHIPPED, forbidden, packageFolder, packagesOf } from '../../scripts/licenses.mjs';
+import { SHIPPED, bundledLicenses, forbidden, packageFolder, packagesOf } from '../../scripts/licenses.mjs';
 
 interface Locked {
   license?: string;
@@ -39,4 +41,29 @@ it('сборка узнаёт пакет по модулю и не пропус�
   expect(found.map((p) => [p.name, p.license])).toEqual([['electron', 'MIT'], ['svelte', 'MIT']]);
   expect(forbidden(found)).toEqual([]);
   expect(forbidden([{ name: 'x', version: '1', license: 'GPL-3.0' }])).toHaveLength(1);
+});
+
+it('список вошедшего пишется в файл и копится от трёх сборок', () => {
+  const app = fileURLToPath(new URL('../..', import.meta.url));
+  const folder = mkdtempSync(join(tmpdir(), 'tay4-licenses-'));
+  const file = join(folder, 'licenses.json');
+  type Hook = (this: unknown, ...args: unknown[]) => void;
+  const build = (ids: string[], assets: string[]) => {
+    const plugin = bundledLicenses(file, [join(app, 'node_modules/electron/package.json')]);
+    const hook = (name: 'configResolved' | 'generateBundle' | 'closeBundle') => plugin[name] as unknown as Hook;
+    hook('configResolved').call({}, { root: join(app, 'shell/renderer') });
+    const context = { getModuleIds: () => ids, error: (text: string) => { throw new Error(text); } };
+    const font = { type: 'asset', originalFileNames: assets };
+    hook('generateBundle').call(context, {}, { main: { type: 'chunk', moduleIds: ids }, font });
+    // У закрытия сборки контекст свой
+    hook('closeBundle').call({});
+  };
+  try {
+    build([join(app, 'node_modules/svelte/src/index.js')], ['../../node_modules/katex/dist/fonts/a.woff2']);
+    build([join(app, 'node_modules/intl-messageformat/index.js')], []);
+    const names = (JSON.parse(readFileSync(file, 'utf8')) as { name: string }[]).map((p) => p.name);
+    expect(names).toEqual(['electron', 'intl-messageformat', 'katex', 'svelte']);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });

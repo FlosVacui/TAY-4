@@ -20,3 +20,16 @@ export async function openState(page: Page, id: string, lang = 'ru', theme = 'li
   await page.goto(`/states.html?bare&id=${id}&lang=${lang}&theme=${theme}`);
   await expect(page.locator(`[data-state="${id}"][data-ready="true"]`)).toBeVisible();
 }
+
+// Тесты держатся за роли, подписи и data-*, а не за классы и теги: вид меняет
+// Astra 6.3 (docs/architecture/ui-boundary.md, раздел 2.6).
+
+/** Часть окна: `tab`, `cursor`, `notices`, `status`, `center`, `window`. */
+export const part = (page: Page, name: string) => page.locator(`[data-part="${name}"]`);
+/** Область клавиш: `plot`, `scheme`, `values`… */
+export const area = (page: Page, name: string) => page.locator(`[data-area="${name}"]`);
+/** Поле ввода по имени: `W.5.2` — третий параметр типа 5 у W, `letter.A`. */
+export const input = (page: Page, id: string) =>
+  page.locator(`[data-field="${id}"]`).getByRole('textbox');
+/** Клетка показателя: `phaseMargin`. */
+export const indicator = (page: Page, id: string) => page.locator(`[data-indicator="${id}"]`);

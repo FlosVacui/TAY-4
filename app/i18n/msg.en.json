@@ -354,6 +354,11 @@
       "title": "This file is open in another window",
       "text": "{name}",
       "todo": ""
+    },
+    "MSG-072": {
+      "title": "The delay in G is no more than half a step",
+      "text": "",
+      "todo": "Reduce the calculation step or switch to the main mode."
     }
   },
   "reasons": {

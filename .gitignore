@@ -44,4 +44,6 @@ mutants.out*/
 # 4.3: собранный модуль ядра и отчёты Playwright
 app/native/
 app/dist.new/
+app/dist.old/
+app/dist.lock
 app/test-results/

@@ -12,7 +12,6 @@
   },
   "scripts": {
     "ui": "vite --config vite.dev.ts",
-    "ui:states": "vite --config vite.dev.ts --port 5176",
     "build:dev": "vite build --config vite.dev.ts",
     "preview:dev": "vite preview --config vite.dev.ts",
     "lint": "eslint . --max-warnings 0 && node scripts/check-styles.mjs",

@@ -36,6 +36,17 @@ fn near(got: f64, want: f64, limit: f64, what: &str) {
     assert!((got - want).abs() <= limit, "{what}: в ответе {got}, по кривой {want}");
 }
 
+/// Частота установившихся колебаний: по переходам через ноль вверх после 30 с.
+fn cycle_frequency(t: &[f64], y: &[f64]) -> f64 {
+    let ups: Vec<f64> = (1..t.len())
+        .filter(|&k| t[k - 1] >= 30.0 && y[k - 1] < 0.0 && y[k] >= 0.0)
+        .map(|k| t[k - 1] + (t[k] - t[k - 1]) * y[k - 1] / (y[k - 1] - y[k]))
+        .collect();
+    assert!(ups.len() >= 2, "меньше одного периода после 30 с");
+    let period = (ups[ups.len() - 1] - ups[0]) / (ups.len() - 1) as f64;
+    2.0 * std::f64::consts::PI / period
+}
+
 /// σ, y∞, максимум и tр — об одной и той же кривой с одной опорой.
 fn process(r: &Reply, d: &Diagram, name: &str) {
     let (t, y, _) = curve(r, d, "y");
@@ -82,6 +93,8 @@ fn process(r: &Reply, d: &Diagram, name: &str) {
         let late =
             t.iter().zip(y).filter(|(t, _)| **t >= 40.0).map(|(_, y)| *y).fold(f64::MIN, f64::max);
         near(a, late, 0.01 * a, &format!("{name}: амплитуда"));
+        let omega = value(r, I::CycleFrequency).unwrap();
+        near(omega, cycle_frequency(t, y), 0.005 * omega, &format!("{name}: частота цикла"));
     }
     // Одна опора на ответ
     let sources: Vec<_> = r.meta.indicators[0].items.iter().filter_map(|i| i.source).collect();
@@ -97,7 +110,7 @@ fn bode(r: &Reply, d: &Diagram, name: &str) {
     let on = |y: &[f64], w: f64| at((&lg, y), tay4_core::math::log10(w));
     if let Some(c) = value(r, I::GainCrossover) {
         near(on(l, c), 0.0, 0.1, &format!("{name}: L(ωс)"));
-        near(value(r, I::PhaseMargin).unwrap(), 180.0 + on(p, c), 0.5, &format!("{name}: γ"));
+        near(value(r, I::PhaseMargin).unwrap(), 180.0 + on(p, c), 0.05, &format!("{name}: γ"));
     } else {
         assert!(l.iter().all(|v| *v < 0.0), "{name}: срез есть, а показателя нет");
     }

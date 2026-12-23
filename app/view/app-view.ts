@@ -240,6 +240,7 @@ export class AppView {
   /** Состояние ядра: сообщает владелец порта. */
   setCore(state: CoreState): void {
     this.#coreState = state;
+    if (state.t === 'ready') for (const tab of this.#tabs.values()) tab.revive();
     // Сводку прервало падение: новое ядро считает её заново, но один раз на
     // систему — вдруг падает именно на ней. Вкладку повторяет пользователь (F9).
     const { failure } = this.#summary;

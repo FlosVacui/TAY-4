@@ -71,7 +71,7 @@ codes! {
     M056 = "MSG-056", M057 = "MSG-057", M058 = "MSG-058", M059 = "MSG-059", M060 = "MSG-060",
     M061 = "MSG-061", M062 = "MSG-062", M063 = "MSG-063", M064 = "MSG-064", M065 = "MSG-065",
     M066 = "MSG-066", M067 = "MSG-067", M068 = "MSG-068", M069 = "MSG-069", M070 = "MSG-070",
-    M071 = "MSG-071",
+    M071 = "MSG-071", M072 = "MSG-072",
 }
 
 macro_rules! reasons {
@@ -330,6 +330,8 @@ pub fn from_core(error: tay4_core::Error) -> Problem {
         None if error == E::Cancelled => {
             Problem::new(MsgCode::M034).because(ReasonCode::Interrupted).severity(Severity::Info)
         }
+        // D ≡ 0: в CONTROL это своё сообщение, а не «ошибка расчёта» (М-D-003)
+        None if error == E::ZeroPolynomial => Problem::new(MsgCode::M011),
         None => Problem::internal(),
     }
 }
@@ -337,7 +339,7 @@ pub fn from_core(error: tay4_core::Error) -> Problem {
 fn reason_of(error: tay4_core::Error) -> Option<ReasonCode> {
     use tay4_core::Error as E;
     Some(match error {
-        E::NotFinite => ReasonCode::NotANumber,
+        E::NotFinite | E::DecimalSyntax => ReasonCode::NotANumber,
         E::RangeLow => ReasonCode::CoefficientRange,
         E::RangeHigh => ReasonCode::Overflow,
         E::DivisionByZero => ReasonCode::DivisionByZero,
@@ -346,7 +348,8 @@ fn reason_of(error: tay4_core::Error) -> Option<ReasonCode> {
         E::AxisStep => ReasonCode::BadStep,
         E::AxisTooNarrow => ReasonCode::AxisTooNarrow,
         E::DegreeTooHigh => ReasonCode::DegreeTooHigh,
-        // EmptyPolynomial, LengthMismatch, SplineNodes — ошибки вызывающего кода
+        // EmptyPolynomial, LengthMismatch, SplineNodes — ошибки вызывающего кода,
+        // RootCountInvariant — самого ядра
         _ => return None,
     })
 }
@@ -358,7 +361,7 @@ mod tests {
 
     #[test]
     fn codes_are_consecutive() {
-        assert_eq!(MsgCode::ALL.len(), 71);
+        assert_eq!(MsgCode::ALL.len(), 72);
         for (i, code) in MsgCode::ALL.iter().enumerate() {
             assert_eq!(code.text(), format!("MSG-{:03}", i + 1));
             assert_eq!(serde_json::to_value(code).unwrap(), code.text());
@@ -368,7 +371,8 @@ mod tests {
     /// Каждый код ядра либо переведён, либо назван внутренней ошибкой осознанно.
     #[test]
     fn every_core_error_is_decided() {
-        let internal = [E::EmptyPolynomial, E::LengthMismatch, E::SplineNodes];
+        let internal =
+            [E::EmptyPolynomial, E::LengthMismatch, E::SplineNodes, E::RootCountInvariant];
         let known = [
             E::NotFinite,
             E::RangeLow,
@@ -384,12 +388,17 @@ mod tests {
             E::AxisTooNarrow,
             E::DegreeTooHigh,
             E::Cancelled,
+            E::DecimalSyntax,
+            E::ZeroPolynomial,
+            E::RootCountInvariant,
         ];
-        // Новый код в crates/core обязан попасть и сюда: коды идут подряд.
+        // Новый код в crates/core обязан попасть и сюда. Номера идут блоками.
+        let decided: Vec<_> = known.iter().map(|e| format!("\"{}\"", e.code())).collect();
         let source = include_str!("../../core/src/error.rs");
         for n in 1..=99 {
             let code = format!("\"CORE-{n:03}\"");
-            assert_eq!(source.contains(&code), n <= known.len(), "{code}: дополните таблицу");
+            let known = decided.contains(&code);
+            assert_eq!(source.contains(&code), known, "{code}: дополните таблицу");
         }
         for error in known {
             let problem = from_core(error);
@@ -397,5 +406,7 @@ mod tests {
             let text = serde_json::to_string(&problem).unwrap();
             assert!(!text.contains("CORE"), "код ядра вышел наружу: {text}");
         }
+        assert_eq!(from_core(E::ZeroPolynomial).msg, Some(MsgCode::M011));
+        assert_eq!(from_core(E::DecimalSyntax).reason, Some(ReasonCode::NotANumber));
     }
 }

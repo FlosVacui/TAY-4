@@ -830,8 +830,9 @@ pub(crate) fn process_delayed(fx: &Fixture, s: &Linear) -> Envelope<StudyResult>
         let share = (at - t[k - 1]) / (t[k] - t[k - 1]);
         worst = worst.max((y[k - 1] + share * (y[k] - y[k - 1]) - want).abs());
     }
-    // Стадии РК4 Delphi берут запаздывающий вход с ошибкой порядка шага (О-1):
-    // это сдвиг τ на доли 0,01 с, у неустойчивой системы он растёт с временем
+    // Узлы Delphi здесь не эталон. У них две ошибки разного знака: τ округлено до
+    // целого шага 0,01 с, и стадии РК4 берут запаздывающий вход со сдвигом (О-1).
+    // У неустойчивой системы расхождение растёт со временем (RV-4.3-2, R-4.3-29)
     assert!(worst < 0.06, "{}: расхождение с узлами cls {worst}", fx.id);
     let shown = t.partition_point(|&t| t <= end);
     let high = (0..shown).max_by(|&a, &b| y[a].total_cmp(&y[b])).unwrap();

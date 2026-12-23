@@ -1,15 +1,15 @@
 import { expect, test } from '@playwright/test';
-import { watch } from './tools';
+import { area, indicator, input, part, watch } from './tools';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/ui.html?scenario=uc-05&tab=freq');
-  await expect(page.locator('.tab')).toHaveAttribute('data-status', 'ready');
+  await expect(part(page, 'tab')).toHaveAttribute('data-status', 'ready');
 });
 
 test('UC-05: значения A подряд с клавиатуры, показатели обновляются', async ({ page }) => {
   const errors = await watch(page);
-  const a = page.locator('[data-area="values"] input').first();
-  const margin = page.locator('[data-area="indicators"] dd').nth(1);
+  const a = input(page, 'letter.A');
+  const margin = indicator(page, 'phaseMargin');
   const before = await margin.textContent();
   await a.focus();
   await page.keyboard.press('Control+A');
@@ -21,12 +21,12 @@ test('UC-05: значения A подряд с клавиатуры, показ
   // UC-05, K = 0,4·Kкр: γ = 34,7°
   await expect(margin).toHaveText('34,7°');
   await page.keyboard.press('Control+Digit5');
-  await expect(page.locator('[data-area="indicators"]')).toContainText('46,5\u00a0%');
+  await expect(indicator(page, 'overshoot')).toHaveText('46,5\u00a0%');
   expect(errors).toEqual([]);
 });
 
 test('ошибка в поле: знак выделен, первый Esc возвращает значение', async ({ page }) => {
-  const k = page.locator('[data-area="properties"] input').nth(2);
+  const k = input(page, 'W.5.2');
   await k.focus();
   await page.keyboard.press('Control+A');
   await page.keyboard.type('12ABC');
@@ -40,19 +40,19 @@ test('ошибка в поле: знак выделен, первый Esc воз
 });
 
 test('Ctrl+Z отменяет правку варианта, в черновике — правку текста', async ({ page }) => {
-  const k = page.locator('[data-area="properties"] input').nth(2);
+  const k = input(page, 'W.5.2');
   await k.fill('0,9');
   await page.keyboard.press('Enter');
   await expect(k).toHaveValue('0,9');
-  await page.locator('[data-area="plot"]').focus();
+  await area(page, 'plot').focus();
   await page.keyboard.press('Control+Z');
   await expect(k).toHaveValue('0,73');
 });
 
 test('буква в фокусе схемы выбирает позицию, F2 открывает клавиши, Esc закрывает', async ({ page }) => {
-  await page.locator('[data-area="scheme"] button').first().focus();
+  await area(page, 'scheme').getByRole('button').first().focus();
   await page.keyboard.press('KeyR');
-  await expect(page.locator('[data-area="properties"] h2')).toContainText('R — регулятор');
+  await expect(area(page, 'properties').getByRole('heading').first()).toContainText('R — регулятор');
   await page.keyboard.press('F2');
   await expect(page.getByRole('dialog')).toContainText('F9');
   await page.keyboard.press('Escape');
@@ -60,14 +60,14 @@ test('буква в фокусе схемы выбирает позицию, F2 
 });
 
 test('диаграмма: колесо, курсор стрелками, Backspace', async ({ page }) => {
-  const plot = page.locator('.plot');
+  const plot = area(page, 'plot');
   await plot.focus();
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('.cursor')).toContainText('ω = ');
+  await expect(part(page, 'cursor')).toContainText('ω = ');
   await page.keyboard.press('Escape');
-  await expect(page.locator('.cursor')).toBeEmpty();
+  await expect(part(page, 'cursor')).toBeEmpty();
   await page.keyboard.press('KeyC');
-  await expect(page.locator('.cursor')).toContainText('Re = ');
+  await expect(part(page, 'cursor')).toContainText('Re = ');
   const shot = () => plot.locator('canvas').evaluate((c: HTMLCanvasElement) => c.toDataURL());
   await page.keyboard.press('Escape');
   const before = await shot();
@@ -80,15 +80,15 @@ test('диаграмма: колесо, курсор стрелками, Backspa
 
 test('ядро упало: сообщение на вкладке, F9 считает снова', async ({ page }) => {
   await page.getByLabel('Счёт').selectOption('slow');
-  await page.locator('.plot').focus();
+  await area(page, 'plot').focus();
   await page.keyboard.press('F9');
-  await expect(page.locator('.tab')).toHaveAttribute('data-status', 'computing');
+  await expect(part(page, 'tab')).toHaveAttribute('data-status', 'computing');
   await page.getByRole('button', { name: 'Уронить ядро' }).click();
-  await expect(page.locator('.tab')).toContainText('Расчёт остановился');
+  await expect(part(page, 'tab')).toContainText('Расчёт остановился');
   await page.getByLabel('Счёт').selectOption('normal');
-  await page.locator('.plot').focus();
+  await area(page, 'plot').focus();
   await page.keyboard.press('F9');
-  await expect(page.locator('.tab')).toHaveAttribute('data-status', 'ready');
+  await expect(part(page, 'tab')).toHaveAttribute('data-status', 'ready');
 });
 
 test('язык меняется без перезапуска', async ({ page }) => {

@@ -1,4 +1,5 @@
 // Мост окна: имена каналов и типы. Путей и обращений к Node в нём нет.
+import type { Problem } from '../contract';
 import type { CommandReply, CoreState, Snapshot, AnyCommand } from '../session';
 
 /** Адрес окна: одно имя узла. */
@@ -15,6 +16,8 @@ export const CHANNELS = {
   /** Главный → окно. */
   snapshot: 'tay4:snapshot',
   core: 'tay4:core',
+  /** Уведомление: сбой в главном процессе. */
+  notice: 'tay4:notice',
   /** Порт к ядру; им же помечено сообщение внутри окна. */
   port: 'tay4:port',
 } as const;
@@ -48,5 +51,6 @@ export interface Bridge {
   send(command: AnyCommand): Promise<CommandReply>;
   onSnapshot(run: (snapshot: Snapshot) => void): void;
   onCore(run: (news: CoreNews) => void): void;
+  onNotice(run: (reason: Problem) => void): void;
   fault(fault: Fault): void;
 }

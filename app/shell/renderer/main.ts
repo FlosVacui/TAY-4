@@ -1,6 +1,6 @@
 // Точка входа окна: соединяет ui, сеанс через мост и ядро через порт.
 import { mount } from 'svelte';
-import type { FromCore, PortLike, ToCore } from '../../contract';
+import type { FromCore, PortLike, Problem, ToCore } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
 import type { CommandReply, SessionClient, Snapshot } from '../../session';
@@ -50,6 +50,8 @@ const wrap = (port: MessagePort): PortLike<ToCore, FromCore> => ({
 });
 
 let view: AppView | null = null;
+/** Уведомления, которые пришли раньше вида. */
+const early: Problem[] = [];
 let faults = 0;
 /** Непойманное исключение: журнал и MSG-067; до открытия вида окно закрывает главный процесс. */
 function fault(error: unknown): void {
@@ -71,6 +73,10 @@ const snapshots = new Latest<Snapshot>((snapshot) => snapshot.version);
 const news = new Latest<CoreNews>(({ n }) => n);
 window.tay4.onSnapshot(snapshots.offer);
 window.tay4.onCore(news.offer);
+window.tay4.onNotice((reason) => {
+  if (view) view.notify(reason, 'error');
+  else early.push(reason);
+});
 // Порт может прийти раньше, чем готов вид: задачи подождут в CoreClient
 window.addEventListener('message', (event) => {
   const [port] = event.ports;
@@ -108,6 +114,7 @@ async function start(): Promise<void> {
   provideView(opened);
   mount(App, { target: document.getElementById('app') as HTMLElement });
   view = opened;
+  for (const reason of early.splice(0)) view.notify(reason, 'error');
 }
 
 void start().catch(fault);

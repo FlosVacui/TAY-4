@@ -99,14 +99,9 @@ jobs:
         working-directory: app
         run: |
           npm run core:probe
-          node scripts/build-core.mjs wasm "$PWD/native/fresh.wasm"
-          echo "TAY4_WASM=$PWD/native/fresh.wasm" >> "$GITHUB_ENV"
-
-      # Байты сверяются на одной ОС: на ней файл и собирает тот, кто сливает
-      - name: WASM в репозитории собран из этих исходников
-        if: matrix.os == 'windows-latest'
-        working-directory: app
-        run: cmp contract/tay4.wasm native/fresh.wasm
+          # Ветка WASM не коммитит: проверки идут на свежем, прежний — для сверки
+          mv contract/tay4.wasm native/stored.wasm
+          npm run core:wasm
 
       - name: Линтер и типы
         working-directory: app
@@ -133,6 +128,12 @@ jobs:
           else
             npm run test:electron
           fi
+
+      # Последним и на одной ОС: ветка с правкой ядра не должна терять остальные шаги
+      - name: WASM в репозитории собран из этих исходников
+        if: matrix.os == 'windows-latest'
+        working-directory: app
+        run: node scripts/check-wasm.mjs native/stored.wasm contract/tay4.wasm
 
       - uses: actions/upload-artifact@v4
         if: failure()

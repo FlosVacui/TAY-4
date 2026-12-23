@@ -149,6 +149,11 @@ export class Tab {
     this.#pins.clear();
   }
 
+  /** Ядро перезапущено: см. `Runner.revive`. */
+  revive(): void {
+    for (const runner of this.#runners.values()) runner.revive();
+  }
+
   hold(): boolean {
     const { answer } = this.runner;
     const source = answer && plotted(answer.data);

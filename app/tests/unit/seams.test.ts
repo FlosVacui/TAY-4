@@ -388,6 +388,34 @@ describe('сводка', () => {
   });
 });
 
+describe('«Перезапустить расчёт»', () => {
+  it('отказ выключенного ядра снимается, вкладка считается сама', async () => {
+    const s = await open();
+    const off = problem('MSG-063', 'coreDisabled');
+    s.client.lose(off, true);
+    s.view.setCore({ t: 'lost', problem: off });
+    s.session.run({ t: 'letters.set', letter: 'A', text: '4.07396' });
+    await s.live(100);
+    expect(read(s.view.model('freq'))).toMatchObject({ status: 'error', problem: { actions: ['calc.restart'] } });
+    s.view.run('calc.restart');
+    await s.live(300);
+    const tab = read(s.view.model('freq'));
+    expect([tab.status, tab.problem]).toEqual(['ready', undefined]);
+    expect(read(s.view.status).problem).toBeUndefined();
+  });
+
+  it('отказ самой задачи остаётся: её повторяет пользователь', async () => {
+    const s = await open();
+    s.engine.behaviour = { ...NORMAL, failure: problem('MSG-007') };
+    s.session.run({ t: 'letters.set', letter: 'A', text: '4.07396' });
+    await s.live(200);
+    s.engine.behaviour = NORMAL;
+    s.view.setCore({ t: 'ready' });
+    await s.live(200);
+    expect(read(s.view.model('freq')).problem?.problem.msg).toBe('MSG-007');
+  });
+});
+
 describe('откат ползунка (М-K-137)', () => {
   const drag = (session: Session, text: string) => session.run({ t: 'slider.move', gesture: 1, text });
 

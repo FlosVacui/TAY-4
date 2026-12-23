@@ -44,6 +44,7 @@ const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journ
 /** Хоть одно окно открылось: до этого сбой запуска заканчивает программу. */
 let started = false;
 let failing = false;
+let faults = 0;
 
 /**
  * Программа не открылась: сообщение и выход с кодом 1. Без этого остался бы
@@ -68,7 +69,13 @@ function caught(error: unknown): void {
   journal.write({ e: 'fault', where: 'main', name: faultName(error) });
   // В журнале только имя: на разработке нужен и весь стек
   if (hidden) writeSync(2, `${error instanceof Error ? error.stack : String(error)}\n`);
-  if (!started) fail();
+  if (!started) return fail();
+  faults += 1;
+  // Сбой в таймере повторялся бы без конца
+  if (faults > 20) return;
+  for (const { window, greeted } of windows.values()) {
+    if (greeted && !window.isDestroyed()) window.webContents.send(CHANNELS.notice, problem('MSG-067'));
+  }
 }
 
 /** Модуль собран: дальше сбои ловит он, а не `main.ts`. */

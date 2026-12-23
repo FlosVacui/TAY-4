@@ -124,12 +124,16 @@ export default ts.config(
   },
   {
     files: ['ui/**/*.{ts,svelte}'],
+    // Правило неудобно — просьба в список, а не eslint-disable
+    linterOptions: { noInlineConfig: true },
     plugins: { tay4: { rules: { 'tokens-only': tokensOnly } } },
     rules: {
       'no-restricted-syntax': [
         'error', ...DYNAMIC, ...NUMBER_CALLS, ...NUMBER_READS, ROUNDING, ...MARKUP, ...WINDOW,
       ],
       'no-restricted-globals': ['error', ...ENVIRONMENT, ...NUMBERS],
+      // Иначе `<!-- eslint-disable -->` в разметке действовал бы
+      'svelte/comment-directive': 'off',
       'tay4/tokens-only': 'error',
     },
   },

@@ -1,5 +1,5 @@
-// Стенд: страница программы и витрина состояний на подставном ядре. В поставку
-// не входит.
+// Стенд: страница программы и витрина состояний на подставном ядре. Сервер один
+// на обе: второй в той же папке Vite не запускает. В поставку не входит.
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
@@ -32,7 +32,7 @@ export default defineConfig({
     target: 'es2023',
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 4000,
-    rolldownOptions: { input: [path('dev/ui.html'), path('dev/states.html')] },
+    rolldownOptions: { input: [path('dev/index.html'), path('dev/ui.html'), path('dev/states.html')] },
   },
   clearScreen: false,
 });
