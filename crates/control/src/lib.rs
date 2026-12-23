@@ -1,0 +1,55 @@
+//! Модель CONTROL: из варианта собирается система, с которой работают расчёты.
+//!
+//! Порядок работы:
+//! 1. [`Variant`] — вариант: девять позиций схемы, параметры каждого типа,
+//!    буквы A–D, порядок блоков R и N. Состав — `docs/architecture/variant-v3.md`.
+//! 2. [`LinearModel`] — сборка «многочлены»: корни, Раус, годограф, частотные
+//!    расчёты. Запаздывание в многочленах заменено дробью Паде.
+//! 3. [`ProcessModel`] — сборка «звенья»: процесс и поиск минимума.
+//!    Запаздывание точное, есть нелинейность N и воздействия f, g, v, z.
+//! 4. [`Response`] — значения каналов в jω с точным запаздыванием или, для
+//!    совместимости 1.1, по многочленам с Паде.
+//! 5. Отдельно и быстро: [`link::view`] — приведённый вид одного звена,
+//!    [`Variant::preview`] — копия с пробным значением. Пробная сборка — те же
+//!    [`LinearModel::build`] и [`ProcessModel::build`]: ответ «принять ли
+//!    значение» не расходится с настоящим счётом.
+//!
+//! Формулы — `docs/math/b_scheme.md`, `f_process.md`, `k_input_vrt.md`. Каждая
+//! публичная функция ссылается на свой блок М-x. Сборка — чистая функция входов
+//! (FR-SCH-028): вариант она не меняет. Отказ — [`BuildError`] с номером MSG,
+//! текст выбирает интерфейс.
+
+pub mod calc;
+pub mod error;
+pub mod formula;
+pub mod linear;
+pub mod link;
+pub mod process;
+pub mod random;
+pub mod response;
+pub mod scheme;
+pub mod signal;
+pub mod value;
+pub mod variant;
+
+#[cfg(test)]
+mod testing;
+
+pub use calc::{CalcParams, Mode};
+pub use error::{BadElement, BuildError, LoopReason, RangeReason};
+pub use formula::{Formula, FormulaError, FormulaReason};
+pub use linear::{Channel, ChannelFraction, LinearModel, Opening};
+pub use link::LinkView;
+pub use process::ProcessModel;
+pub use random::{DelphiRandom, TooManySteps};
+// Типы ядра, из которых состоят модели.
+pub use response::{ChannelPoint, JwTerms, Response};
+pub use scheme::{BlockOrder, Position};
+pub use signal::{Edge, Side, Signal, Signals};
+pub use tay4_core::nonlin::{Memory, Nonlinearity};
+pub use tay4_core::tf::{Tf, Trust};
+pub use value::{EntryError, EntryReason, Letter, NumberText, Scalar, Value};
+pub use variant::{LetterUse, LetterValues, Letters, Record, Variant};
+
+/// Предел порядка системы L = 60 (`b_scheme.md`, раздел 2; FR-SCH-020).
+pub const MAX_ORDER: usize = 60;

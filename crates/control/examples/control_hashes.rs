@@ -1,0 +1,212 @@
+//! Хеши модели CONTROL: одинаковые биты на трёх ОС и в WASM (NFR-ACC-002).
+//!
+//! Печатает SHA-256 групп в том же виде, что `hashes` ядра. Имена групп
+//! начинаются с `control-`: вывод дописывается к хешам ядра и сравнивается
+//! вместе с ними (`crates/core/scripts/compare_hashes.py`).
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
+
+use sha2::{Digest, Sha256};
+use tay4_control::{
+    BlockOrder, Channel, Formula, LetterValues, LinearModel, NumberText, Position, ProcessModel,
+    Side, Value, Variant, link,
+};
+use tay4_core::nonlin::Nonlinearity;
+use tay4_core::pade::PadeOrder;
+use tay4_core::{Bounded, Dd};
+
+/// `SplitMix64`.
+struct Rng(u64);
+
+impl Rng {
+    fn bits(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.bits() % n
+    }
+
+    /// Число с тремя знаками после точки из [lo; hi).
+    fn number(&mut self, lo: i32, hi: i32) -> f64 {
+        let span = u64::try_from((hi - lo) * 1000).unwrap();
+        (i64::from(lo) * 1000 + self.below(span).cast_signed()) as f64 / 1000.0
+    }
+
+    fn value(&mut self, lo: i32, hi: i32) -> Value {
+        Value::parse(&self.number(lo, hi).to_string()).unwrap()
+    }
+}
+
+#[derive(Default)]
+struct Bytes(Vec<u8>);
+
+impl Bytes {
+    fn f(&mut self, x: f64) {
+        self.0.extend(x.to_bits().to_le_bytes());
+    }
+    fn dd(&mut self, x: Dd) {
+        self.f(x.hi());
+        self.f(x.lo());
+    }
+    fn text(&mut self, s: &str) {
+        self.0.extend(s.as_bytes());
+        self.0.push(0);
+    }
+    fn bounded(&mut self, b: &Bounded) {
+        b.poly().coeffs().iter().for_each(|&x| self.dd(x));
+        b.majorant().iter().for_each(|&x| self.f(x));
+    }
+}
+
+fn random_variant(r: &mut Rng) -> Variant {
+    let mut v = Variant::default();
+    for p in Position::LINKS {
+        let kind = 1 + r.below(20) as u8;
+        v.select(p, kind).unwrap();
+        for i in 0..p.param_count(kind).unwrap() {
+            v.set_param(p, kind, i, r.value(0, 3)).unwrap();
+        }
+    }
+    // W чаще всего должно быть строго правильным, а R — без запаздывания
+    let kind = [3, 4, 5, 8, 9, 13, 15, 16][r.below(8) as usize];
+    v.select(Position::W, kind).unwrap();
+    for i in 0..Position::W.param_count(kind).unwrap() {
+        v.set_param(Position::W, kind, i, r.value(0, 3)).unwrap();
+    }
+    let kind = [1, 2, 3, 6, 7, 10, 14, 17, 18, 19][r.below(10) as usize];
+    v.select(Position::R, kind).unwrap();
+    for i in 0..Position::R.param_count(kind).unwrap() {
+        v.set_param(Position::R, kind, i, r.value(0, 3)).unwrap();
+    }
+    v
+}
+
+fn systems(o: &mut Bytes) {
+    let mut r = Rng(1);
+    let letters = LetterValues::default();
+    for i in 0..3000 {
+        let v = random_variant(&mut r);
+        for p in Position::LINKS {
+            match link::view(&v, p, &letters) {
+                Ok(x) => o.f(x.map_or(-1.0, |x| x.tf.delay())),
+                Err(e) => o.text(&format!("{e:?}")),
+            }
+        }
+        match LinearModel::build(&v, &letters, PadeOrder::ALL[i % 5]) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(m) => {
+                m.parts().into_iter().for_each(|p| o.bounded(p));
+                o.bounded(m.characteristic());
+                for resp in [m.response(), m.response_pade()] {
+                    for omega in [0.01, 0.3, 1.7, 44.0] {
+                        let t = resp.at(omega).unwrap();
+                        for c in Channel::ALL {
+                            let z = t.channel(c).unwrap().value().unwrap();
+                            o.f(z.map_or(0.0, |z| z.log10_abs()));
+                            o.f(z.map_or(0.0, |z| z.arg()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn formulas(o: &mut Bytes) {
+    let mut r = Rng(2);
+    for _ in 0..3000 {
+        let mut n = || r.number(0, 5);
+        let text = format!(
+            "{}*({}p+{})^3/((p^2+{}p+{})*({}p+1)^2)*exp(-{}p)+{}/p*exp(-{}p)",
+            n(),
+            n(),
+            n(),
+            n(),
+            n(),
+            n(),
+            1.5,
+            n(),
+            1.5
+        );
+        let zero = NumberText::default().number();
+        match Formula::parse(&text).and_then(|f| f.eval(zero, zero)) {
+            Ok(v) => {
+                v.num.coeffs().iter().chain(v.den.coeffs()).for_each(|&x| o.dd(x));
+                o.f(v.tau);
+            }
+            Err(e) => o.text(&format!("{e:?}")),
+        }
+    }
+}
+
+fn nonlinearities(o: &mut Bytes) {
+    let mut r = Rng(3);
+    for i in 0..4000 {
+        let mut p = [0.0; 20];
+        p.iter_mut().for_each(|x| *x = r.number(-1, 5));
+        let Ok(n) = Nonlinearity::new(1 + (i % 12) as u8, p) else { continue };
+        let mut m = n.initial_memory();
+        for _ in 0..50 {
+            let x = r.number(-6, 6);
+            let y = n.output(x, &m);
+            o.f(y);
+            o.f(n.output_sampled(x, &m));
+            n.thresholds(x, &m).into_iter().flatten().for_each(|t| o.f(t));
+            m = n.remember(x, y, &m);
+        }
+    }
+}
+
+fn signals(o: &mut Bytes) {
+    let mut r = Rng(4);
+    let mut v = Variant::default();
+    v.select(Position::W, 13).unwrap();
+    for i in 0..1200 {
+        for p in Position::SIGNALS {
+            let kind = 1 + r.below(10) as u8;
+            v.select(p, kind).unwrap();
+            for k in 0..p.param_count(kind).unwrap() {
+                v.set_param(p, kind, k, r.value(0, 3)).unwrap();
+            }
+        }
+        v.random_seed = Some(i);
+        match ProcessModel::build(&v, &LetterValues::default(), BlockOrder::RN) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(m) => {
+                let mut s = m.signals();
+                for k in 0..60 {
+                    let t = f64::from(k) * 0.1;
+                    for p in Position::SIGNALS {
+                        o.f(s.value(p, t, Side::Left).unwrap());
+                        o.f(s.value(p, t, Side::Right).unwrap());
+                        o.f(s.next_edge(p, t).unwrap().map_or(-1.0, |e| e.time));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Имя группы и заполнение её байтов.
+type Group = (&'static str, fn(&mut Bytes));
+
+fn main() {
+    let groups: [Group; 4] = [
+        ("control-systems", systems),
+        ("control-formula", formulas),
+        ("control-nonlin", nonlinearities),
+        ("control-signals", signals),
+    ];
+    for (name, fill) in groups {
+        let mut out = Bytes::default();
+        fill(&mut out);
+        println!("{name:<16} {} {}", hex(&out.0), out.0.len());
+    }
+}

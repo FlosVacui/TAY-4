@@ -24,6 +24,7 @@ fn main() {
         "cos" => one(math::cos),
         "tan" => one(math::tan),
         "exp" => one(math::exp),
+        "expm1" => one(math::expm1),
         "ln" => one(math::ln),
         "log10" => one(math::log10),
         "exp10" => one(math::exp10),

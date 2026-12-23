@@ -1,0 +1,363 @@
+use super::*;
+
+fn law(kind: u8, p: &[f64]) -> Option<Nonlinearity> {
+    let mut all = [0.0; MAX_PARAMS];
+    all[..p.len()].copy_from_slice(p);
+    Nonlinearity::new(kind, all).ok()
+}
+
+/// Номер неверного параметра.
+fn broken(kind: u8, p: &[f64]) -> Option<usize> {
+    let mut all = [0.0; MAX_PARAMS];
+    all[..p.len()].copy_from_slice(p);
+    Nonlinearity::new(kind, all).unwrap_err().param
+}
+
+#[test]
+fn m_b_031_names_the_parameter() {
+    assert_eq!(broken(2, &[0.0, -1.0, -5.0, 90.0]), Some(3));
+    assert_eq!(broken(2, &[0.0, -1.0, -5.0]), Some(0));
+    assert_eq!(broken(4, &[1.0, -1.0]), Some(1));
+    for kind in [2, 5, 6] {
+        assert_eq!(broken(kind, &[1.0, 0.6, 0.5]), Some(2));
+    }
+    assert_eq!((broken(8, &[1.0]), broken(9, &[1.0, -1.0])), (Some(1), Some(1)));
+    assert_eq!((broken(10, &[]), broken(12, &[])), (Some(0), Some(2)));
+    assert_eq!((broken(11, &[]), broken(11, &[1.0, -1.0])), (Some(0), Some(1)));
+    assert_eq!(broken(7, &[1.0, 2.0, f64::INFINITY]), Some(2));
+    assert_eq!((broken(0, &[]), broken(13, &[])), (None, None));
+}
+
+/// Выходы на последовательности входов от начальной памяти.
+fn run(n: &Nonlinearity, xs: &[f64], sampled: bool) -> Vec<f64> {
+    let mut m = n.initial_memory();
+    xs.iter()
+        .map(|&x| {
+            let y = if sampled { n.output_sampled(x, &m) } else { n.output(x, &m) };
+            m = n.remember(x, y, &m);
+            y
+        })
+        .collect()
+}
+
+fn at(n: &Nonlinearity, x: f64) -> f64 {
+    n.output(x, &n.initial_memory())
+}
+
+#[test]
+fn m_b_031_validity() {
+    let relay = |kind, p: &[f64]| law(kind, p).map(|n| n.is_relay());
+    // Тип 2 (c, a, b, α)
+    assert_eq!(relay(2, &[1.0, 0.1, 0.5, 30.0]), Some(false));
+    assert_eq!(relay(2, &[1.0, 0.5, 0.5, 0.0]), Some(true));
+    assert_eq!(relay(2, &[1.0, 0.6, 0.5, 0.0]), None);
+    assert_eq!(relay(2, &[1.0, 0.1, 0.5, 90.0]), None);
+    assert_eq!(relay(2, &[1.0, 0.1, 0.5, -0.1]), None);
+    assert_eq!(relay(2, &[1.0, 0.1, 0.5, MAX_ALPHA]), Some(false));
+    // Граница η: b = a + η — ещё реле, b = a − η — ещё допустимо
+    assert_eq!(relay(2, &[1.0, 0.5, 0.5 + 1e-10, 0.0]), Some(true));
+    assert_eq!(relay(2, &[1.0, 0.5, 0.5 + 3e-10, 0.0]), Some(false));
+    assert_eq!(relay(5, &[1.0, 0.5, 0.5 - 0.9e-10]), Some(true));
+    for kind in 2..=6 {
+        assert!(law(kind, &[1e-10, 0.0, 0.0]).is_some(), "тип {kind}");
+        assert_eq!(law(kind, &[0.9e-10, 0.0, 0.0]), None, "тип {kind}");
+        assert_eq!(law(kind, &[1.0, -1e-300, 1.0]), None, "тип {kind}");
+    }
+    for kind in [5, 6] {
+        assert_eq!(law(kind, &[1.0, 0.6, 0.5]), None);
+    }
+    for kind in [3, 4] {
+        assert_eq!(relay(kind, &[-1.0, 0.6]), Some(true));
+    }
+    assert_eq!(law(8, &[1.0, 0.0]), None);
+    assert_eq!(relay(8, &[1.0, 1e-300]), Some(false));
+    assert_eq!(law(9, &[1.0, -0.1]), None);
+    assert_eq!(relay(9, &[1.0, 0.0]), Some(false));
+    assert_eq!(law(10, &[0.0]), None);
+    assert_eq!(relay(10, &[1e-12]), Some(false));
+    assert_eq!(law(11, &[0.9e-10, 0.0]), None);
+    assert_eq!(law(11, &[-1.0, -0.1]), None);
+    assert_eq!(relay(11, &[-1e-10, 0.0]), Some(false));
+    assert_eq!(law(12, &[0.0, 1.0, 0.0, 2.0]), None);
+    assert_eq!(relay(12, &[-1.0, 1.0, 0.0, 2.0]), Some(false));
+    assert!(law(1, &[]).is_some_and(|n| n.is_linear() && n.kind() == 1));
+    assert!(law(7, &[]).is_some_and(|n| !n.is_linear() && n.params() == &[0.0; MAX_PARAMS]));
+    assert_eq!(law(0, &[]), None);
+    assert_eq!(law(13, &[1.0; MAX_PARAMS]), None);
+    assert_eq!(law(7, &[f64::NAN]), None);
+}
+
+#[test]
+fn m_f_003_initial_memory() {
+    let output = |kind, p: &[f64]| law(kind, p).unwrap().initial_memory().output;
+    assert_eq!(output(3, &[-2.0, 1.0]), -2.0);
+    assert_eq!(output(2, &[-2.1, 1.8, 1.8 + 1e-10]), -2.1);
+    assert_eq!(output(2, &[-2.1, 1.8, 1.9]), 0.0);
+    assert_eq!(output(11, &[2.0, 1.0, 0.7]), 0.7);
+    assert_eq!(output(8, &[2.0, 1.0]), 0.0);
+    // Тип 3, c = −2, a = 1, вход 0 → −2
+    assert_eq!(at(&law(3, &[-2.0, 1.0]).unwrap(), 0.0), -2.0);
+    let memory = |kind, p: &[f64]| law(kind, p).unwrap().has_memory();
+    assert!(memory(3, &[1.0]) && memory(11, &[1.0]) && memory(2, &[1.0]));
+    assert!(!memory(1, &[]) && !memory(2, &[1.0, 0.0, 1.0]) && !memory(10, &[1.0]));
+}
+
+#[test]
+fn m_f_008_relays_with_zone() {
+    let xs = [0.0, 1.5, 3.0, 1.5, 0.0];
+    for sampled in [false, true] {
+        let t5 = law(5, &[2.0, 1.0, 2.0]).unwrap();
+        assert_eq!(run(&t5, &xs, sampled), [0.0, 0.0, 2.0, 2.0, 0.0]);
+        let t6 = law(6, &[2.0, 1.0, 2.0]).unwrap();
+        assert_eq!(run(&t6, &xs, sampled), [0.0, 2.0, 2.0, 0.0, 0.0]);
+        let mirror: Vec<f64> = xs.iter().map(|x| -x).collect();
+        assert_eq!(run(&t6, &mirror, sampled), [0.0, -2.0, -2.0, 0.0, 0.0]);
+    }
+    // Тип 5, c = −2, память −2: в полосе |c|·sign x
+    let t5 = law(5, &[-2.0, 1.0, 2.0]).unwrap();
+    assert_eq!((at(&t5, 1.5), at(&t5, -1.5)), (2.0, -2.0));
+    // Тип 6 внутри полосы удерживает то, что решил вход в неё
+    let t6 = law(6, &[2.0, 1.0, 2.0]).unwrap();
+    let y = run(&t6, &[0.0, 1.5, 1.6, 3.0, 1.9, 1.2], false);
+    assert_eq!(y, [0.0, 2.0, 2.0, 2.0, 0.0, 0.0]);
+}
+
+#[test]
+fn m_f_008_hysteresis() {
+    let t3 = law(3, &[2.0, 1.0]).unwrap();
+    assert_eq!(run(&t3, &[0.0, 1.5, -0.5, -1.5, 0.5], false), [2.0, 2.0, 2.0, -2.0, -2.0]);
+    // Тип 3, c = −2: за a + δ выход +2
+    assert_eq!(at(&law(3, &[-2.0, 1.0]).unwrap(), 1.5), 2.0);
+    // Полоса: |x| ≤ a + δ — ещё удержание
+    assert_eq!(at(&t3, -1.000_09), 2.0);
+    assert_eq!(at(&t3, -1.000_11), -2.0);
+    // Тип 4: внутри после внешней области знак меняется один раз
+    let t4 = law(4, &[1.0, 1.0]).unwrap();
+    let y = run(&t4, &[0.0, 1.5, 0.5, 0.2, 1.5, 0.0], false);
+    assert_eq!(y, [1.0, 1.0, -1.0, -1.0, 1.0, -1.0]);
+    // Полоса сохраняет признак только в основном режиме (`f_process.md`, раздел 6)
+    assert_eq!(run(&t4, &[1.1, 1.0, 0.9], false), [1.0, 1.0, -1.0]);
+    assert_eq!(run(&t4, &[1.1, 1.0, 0.9], true), [1.0, 1.0, 1.0]);
+    assert_eq!(run(&t4, &[1.1, 0.9, 0.8], true), [1.0, -1.0, -1.0]);
+    // Вход во внутреннюю область признак потребляет, полоса его не ставит
+    assert_eq!(run(&t4, &[0.5, 1.0, 0.5], false), [1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn m_f_008_type_2() {
+    // Гладкая ветвь: 0 до a, линейно до b, наклон α за b
+    let n = law(2, &[1.0, 0.1, 0.5, 45.0]).unwrap();
+    assert_eq!((at(&n, 0.0), at(&n, 0.099)), (0.0, 0.0));
+    assert!((at(&n, 0.3) - 0.5).abs() < 1e-15);
+    assert_eq!((at(&n, 0.5), at(&n, -0.5)), (1.0, -1.0));
+    assert!((at(&n, 1.5) - 2.0).abs() < 1e-15 && (at(&n, -1.5) + 2.0).abs() < 1e-15);
+    let flat = law(2, &[-3.0, 0.1, 0.5, 0.0]).unwrap();
+    assert_eq!((at(&flat, 9.0), at(&flat, -9.0)), (3.0, -3.0));
+    // a = 0 и вход ниже η: знак — ноль, выход — тоже
+    assert_eq!(at(&law(2, &[1.0, 0.0, 1.0]).unwrap(), 0.0), 0.0);
+    // πα/180 < η считается нулём, чуть больше — уже нет
+    assert_eq!(at(&law(2, &[1.0, 0.0, 1.0, 5e-9]).unwrap(), 1e12), 1.0);
+    assert!(at(&law(2, &[1.0, 0.0, 1.0, 7e-9]).unwrap(), 1e12) > 100.0);
+
+    // Реле: a = 1,8, c = ±2,1, b = a + η и b = a − η
+    for (c, b) in [(2.1, 1.8 + 1e-10), (2.1, 1.8 - 0.9e-10), (-2.1, 1.8)] {
+        let n = law(2, &[c, 1.8, b, 0.0]).unwrap();
+        assert_eq!(n.initial_memory().output, c);
+        for x in [1.8 - 0.99e-4, 1.8, 1.8 + 0.99e-4] {
+            assert_eq!((at(&n, x), at(&n, -x)), (2.1, -2.1), "c = {c}, x = {x}");
+        }
+        assert_eq!((at(&n, 1.79), at(&n, 1.81)), (0.0, 2.1));
+    }
+    // b = a + 2η — гладкая: на входе a ещё ноль
+    assert_eq!(at(&law(2, &[2.1, 1.8, 1.8 + 2e-10, 0.0]).unwrap(), 1.8), 0.0);
+    // После внутренней области память — ноль, и в полосе он удерживается
+    let n = law(2, &[2.1, 1.8, 1.8, 30.0]).unwrap();
+    let tan30 = 0.577_350_269_189_625_8;
+    let y = run(&n, &[0.0, 1.8, 2.8, 1.8], false);
+    assert_eq!((y[0], y[1], y[3]), (0.0, 0.0, 2.1));
+    assert!((y[2] - (2.1 + tan30)).abs() < 1e-15);
+    // a = 0: внутренней области нет, в полосе — память
+    let ideal = law(2, &[2.0, 0.0, 0.0, 0.0]).unwrap();
+    assert_eq!(run(&ideal, &[0.0, -1.0, 0.0, 5e-5], false), [2.0, -2.0, -2.0, -2.0]);
+}
+
+#[test]
+fn m_f_008_edge_of_the_band() {
+    // |x| = a + δ точно — ещё полоса, внешней области нет
+    let n = law(4, &[1.0, 1.0]).unwrap();
+    let edge = 1.0 + RELAY_BAND;
+    let m = Memory { output: 1.0, input: edge, outside: false };
+    assert_eq!(n.output_sampled(0.0, &m), 1.0);
+    assert_eq!(n.output_sampled(0.0, &Memory { input: edge.next_up(), ..m }), -1.0);
+    assert!(!n.remember(edge, 1.0, &m).outside && n.remember(edge.next_up(), 1.0, &m).outside);
+    // Нижний край полосы признак ещё сохраняет
+    let m = Memory { outside: true, ..m };
+    let low = 1.0 - RELAY_BAND;
+    assert!(n.remember(low, 1.0, &m).outside && !n.remember(low.next_down(), 1.0, &m).outside);
+    // Оба края принадлежат полосе: там — прежний выход
+    assert_eq!(at(&law(3, &[2.0, 1.0]).unwrap(), -edge), 2.0);
+    let n = law(5, &[2.0, 1.0, 2.0]).unwrap();
+    assert_eq!((at(&n, low), at(&n, low.next_down())), (2.0, 0.0));
+    // Тип 6: вход в промежуток решает область, а не полоса у её края
+    let n = law(6, &[2.0, 1.0, 2.0]).unwrap();
+    let held = |output, input| n.output(1.5, &Memory { output, input, outside: false });
+    assert_eq!([1.0, low, low.next_down()].map(|j| held(0.0, j)), [0.0, 0.0, 2.0]);
+    let high = 2.0 + RELAY_BAND;
+    assert_eq!([1.95, 2.0, high, high.next_up()].map(|j| held(2.0, j)), [2.0, 2.0, 2.0, 0.0]);
+    // Память и порог, равные η, знака входа не берут: выход прежний
+    assert_eq!(at(&law(5, &[ETA, 1.0, 2.0]).unwrap(), -1.5), ETA);
+    assert_eq!(at(&law(5, &[2.0, ETA, 2.0]).unwrap(), -1.5), 2.0);
+    let n = law(8, &[2.0, 3.0]).unwrap();
+    assert_eq!((n.kind(), &n.params()[..3]), (8, &[2.0, 3.0, 0.0][..]));
+}
+
+#[test]
+fn m_f_008_sign_threshold() {
+    // 0 < a < δ, память 2: в полосе выход |c|·s, а s = 0 при |x| < η
+    let n = law(5, &[2.0, 5e-5, 1.0]).unwrap();
+    let y = [0.0, 0.99e-10, ETA, -ETA].map(|x| at(&n, x));
+    assert_eq!(y, [0.0, 0.0, 2.0, -2.0]);
+}
+
+#[test]
+fn m_f_008_polynomial() {
+    let n = law(7, &[1.0, 2.0]).unwrap();
+    assert_eq!(at(&n, -2.0), 6.0);
+    let n = law(7, &[1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
+    assert_eq!(at(&n, 2.0), 2.0 + 8.0 + 24.0 + 64.0 + 160.0);
+    assert_eq!(at(&law(1, &[]).unwrap(), -7.25), -7.25);
+}
+
+#[test]
+fn m_f_009_static_types() {
+    let n = law(8, &[-2.0, 3.0]).unwrap();
+    assert_eq!([1.0, 1.5, 2.0, -2.0].map(|x| at(&n, x)), [-2.0, -3.0, -3.0, 3.0]);
+    let n = law(9, &[2.0, 1.0]).unwrap();
+    assert_eq!([1.0, -1.0, 0.0, 1.5, -3.0].map(|x| at(&n, x)), [0.0, 0.0, 0.0, 1.0, -4.0]);
+    let n = law(12, &[-1.0, -1.0, 1.0, 1.0]).unwrap();
+    assert_eq!([-5.0, -1.0, 0.25, 1.0, 5.0].map(|x| at(&n, x)), [-1.0, -1.0, 0.25, 1.0, 1.0]);
+    let n = law(12, &[-1.0, 4.0, 0.0, 2.0, 2.0, 8.0, 3.0, 0.0]).unwrap();
+    assert_eq!(
+        [-2.0, -0.5, 0.0, 1.0, 2.0, 2.5, 3.0, 9.0].map(|x| at(&n, x)),
+        [4.0, 3.0, 2.0, 5.0, 8.0, 4.0, 0.0, 0.0]
+    );
+    // Десять точек — таблица без хвоста
+    let full: Vec<f64> = (0..10).flat_map(|i| [f64::from(i), f64::from(i * i)]).collect();
+    let n = law(12, &full).unwrap();
+    assert_eq!([8.5, 9.0, 10.0].map(|x| at(&n, x)), [72.5, 81.0, 81.0]);
+}
+
+#[test]
+fn m_f_009_quantizer() {
+    let n = law(10, &[2.0]).unwrap();
+    let y = [-1.0, 1.0, 0.99, -0.99, 3.0, 5.1].map(|x| at(&n, x));
+    assert_eq!(y, [-2.0, 2.0, 0.0, 0.0, 4.0, 6.0]);
+    let q = |x: f64, q: f64| at(&law(10, &[q]).unwrap(), x);
+    // В f64 0,49999999999999994 + 0,5 = 1: без точного остатка вышел бы 1
+    assert_eq!(q(0.499_999_999_999_999_94, 1.0), 0.0);
+    // Точное сравнение на битах: 2·fl(0,15) < 3·fl(0,1), 2·fl(0,35) < 7·fl(0,1),
+    // 2·fl(0,45) < 9·fl(0,1)
+    assert_eq!(q(0.15, 0.1), 0.1);
+    assert_eq!(q(0.35, 0.1), 0.1 * 3.0);
+    assert_eq!(q(0.45, 0.1), 0.4);
+    // Края диапазона
+    assert_eq!(q(1e300, 1e-300), 1e300);
+    assert_eq!(q(1e-310, 1e-310), 1e-310);
+    assert_eq!(q(0.6e300, 1e300), 1e300);
+    assert_eq!(q(-1e-320, 1e300), 0.0);
+    assert_eq!(q(9_007_199_254_740_991.0, 1.0), 9_007_199_254_740_991.0);
+}
+
+#[test]
+fn m_f_009_backlash() {
+    let n = law(11, &[-2.0, 1.0, 0.0]).unwrap();
+    for sampled in [false, true] {
+        assert_eq!(run(&n, &[0.0, 3.0, 2.0, 0.0], sampled), [0.0, -4.0, -4.0, -2.0]);
+    }
+    // Обе стороны зоны: |x − P/k| ≤ a — выход прежний
+    assert_eq!(run(&n, &[0.5, 1.0, -0.5, -1.0, -1.5], false), [0.0, 0.0, 0.0, 0.0, 1.0]);
+    // Удержание — тот же выход до бита, хотя k·(P/k) дал бы другой
+    let n = law(11, &[3.0, 1.0, 0.1]).unwrap();
+    assert_eq!(at(&n, 0.0), 0.1);
+    // a = 0 — просто усиление
+    let n = law(11, &[3.0, 0.0, 0.0]).unwrap();
+    assert_eq!(run(&n, &[1.0, -2.0, 0.5], false), [3.0, -6.0, 1.5]);
+}
+
+#[test]
+fn thresholds_by_type() {
+    let near = |kind, p: &[f64], x: f64| {
+        let n = law(kind, p).unwrap();
+        n.thresholds(x, &n.initial_memory())
+    };
+    let d = RELAY_BAND;
+    assert_eq!(near(1, &[], 0.0), [None, None]);
+    assert_eq!(near(7, &[1.0], 0.0), [None, None]);
+    // 2, гладкая: ±a, ±b
+    assert_eq!(near(2, &[1.0, 0.1, 0.5], 0.0), [Some(-0.1), Some(0.1)]);
+    assert_eq!(near(2, &[1.0, 0.1, 0.5], 0.1), [Some(-0.1), Some(0.5)]);
+    assert_eq!(near(2, &[1.0, 0.1, 0.5], -0.7), [None, Some(-0.5)]);
+    // 2, реле, и 4: ±(a ± δ); 3 — только внешний край
+    for kind in [2, 4] {
+        assert_eq!(near(kind, &[1.0, 1.0, 1.0], 1.0), [Some(1.0 - d), Some(1.0 + d)]);
+        assert_eq!(near(kind, &[1.0, 1.0, 1.0], 0.0), [Some(d - 1.0), Some(1.0 - d)]);
+    }
+    assert_eq!(near(3, &[1.0, 1.0], 1.0), [Some(-1.0 - d), Some(1.0 + d)]);
+    // 5, 6: ±(a − δ), ±(b + δ)
+    for kind in [5, 6] {
+        assert_eq!(near(kind, &[1.0, 1.0, 2.0], 1.5), [Some(1.0 - d), Some(2.0 + d)]);
+        // 0 < a < δ: внутренней области нет, но знак в полосе важен
+        assert_eq!(near(kind, &[1.0, 5e-5, 2.0], 0.0), [Some(-ETA), Some(ETA)]);
+        for a in [0.0, ETA] {
+            assert_eq!(near(kind, &[1.0, a, 2.0], 0.0), [Some(-2.0 - d), Some(2.0 + d)]);
+        }
+        // a = δ: внутренней области тоже нет, порога в нуле нет
+        assert_eq!(near(kind, &[1.0, d, 2.0], ETA / 2.0), [Some(-ETA), Some(ETA)]);
+    }
+    assert_eq!(near(4, &[1.0, 5e-5], 0.0), [Some(-5e-5 - d), Some(5e-5 + d)]);
+    assert_eq!(near(8, &[-2.0, 3.0], 0.0), [Some(-1.5), Some(1.5)]);
+    assert_eq!(near(8, &[0.0, 3.0], 0.0), [None, None]);
+    assert_eq!(near(9, &[2.0, 1.0], 5.0), [Some(1.0), None]);
+    // 10: середины квантов
+    assert_eq!(near(10, &[2.0], 0.5), [Some(-1.0), Some(1.0)]);
+    assert_eq!(near(10, &[2.0], 1.0), [Some(-1.0), Some(3.0)]);
+    assert_eq!(near(10, &[2.0], 2.2), [Some(1.0), Some(3.0)]);
+    assert_eq!(near(10, &[2.0], -7.5), [Some(-9.0), Some(-7.0)]);
+    assert_eq!(near(10, &[1e-300], 1.0), [None, None]);
+    // 11: зона удержания вокруг P/k
+    let n = law(11, &[-2.0, 1.0, 4.0]).unwrap();
+    assert_eq!(n.thresholds(-2.5, &n.initial_memory()), [Some(-3.0), Some(-1.0)]);
+    // 12: узлы таблицы
+    let table = [-1.0, 4.0, 0.0, 2.0, 2.0, 8.0];
+    assert_eq!(near(12, &table, 0.0), [Some(-1.0), Some(2.0)]);
+    assert_eq!(near(12, &table, 3.0), [Some(2.0), None]);
+}
+
+/// Между соседними порогами закон гладкий: у кусочно-линейных типов середина
+/// отрезка даёт среднее концов.
+#[test]
+fn law_is_smooth_between_thresholds() {
+    let cases: [(u8, &[f64]); 9] = [
+        (2, &[1.0, 0.3, 0.9, 20.0]),
+        (2, &[1.0, 0.3, 0.3, 20.0]),
+        (3, &[1.0, 0.4]),
+        (4, &[-1.0, 0.4]),
+        (5, &[1.0, 0.4, 0.8]),
+        (6, &[1.0, 0.4, 0.8]),
+        (8, &[-3.0, 1.1]),
+        (10, &[0.37]),
+        (12, &[-1.0, 4.0, 0.0, 2.0, 2.0, 8.0]),
+    ];
+    for (kind, p) in cases {
+        let n = law(kind, p).unwrap();
+        let m = n.initial_memory();
+        for i in -300..300 {
+            let x = f64::from(i) * 0.01 + 0.0037;
+            let [lo, hi] = n.thresholds(x, &m).map(|t| t.unwrap_or(x));
+            let (lo, hi) = (x + (lo - x) * 0.999, x + (hi - x) * 0.999);
+            let middle = n.output(lo + (hi - lo) / 2.0, &m);
+            let mean = f64::midpoint(n.output(lo, &m), n.output(hi, &m));
+            assert!((middle - mean).abs() < 1e-12, "тип {kind}, x = {x}: {middle} ≠ {mean}");
+        }
+    }
+}
