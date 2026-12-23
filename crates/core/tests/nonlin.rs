@@ -27,6 +27,7 @@ proptest! {
             let m = Memory { output: f64::from_bits(y), input: x.abs(), outside: y & 1 == 0 };
             let y = n.output(x, &m);
             let _ = (n.output_sampled(x, &m), n.remember(x, y, &m), n.thresholds(x, &m));
+            let _ = n.branch(x, &m).line.map(|l| l.output(x));
         }
     }
 
@@ -118,6 +119,60 @@ proptest! {
             let same = n.output(y, &m) == n.output(x, &m);
             let crosses_zero = x * y <= 0.0;
             prop_assert!(same || crosses_zero, "x = {x}, порог {t}, y = {y}");
+        }
+    }
+
+    /// Ветвь: внутри краёв кусок равен закону, на самом входе — тоже, а соседняя
+    /// ветвь начинается ровно с того же края.
+    #[test]
+    fn branch_is_the_law_between_its_edges(
+        kind in 1_u8..=12,
+        p in prop::array::uniform4(value(-2, 3)),
+        x in value(-4, 4),
+        output in prop::sample::select(vec![-1.0, 0.0, 0.5, 1.0]),
+        input in value(0, 4),
+        outside: bool,
+        parts in prop::array::uniform4(0.001..0.999_f64),
+    ) {
+        let mut all = [0.0; MAX_PARAMS];
+        all[..4].copy_from_slice(&p);
+        if kind == 2 { all[3] = p[3].abs() * 20.0; }
+        // ломаная с возрастающими x
+        if kind == 12 {
+            for (i, v) in all.iter_mut().enumerate().take(10) {
+                *v = if i % 2 == 0 { p[0] + i as f64 * 0.5 } else { p[i % 4] };
+            }
+        }
+        let Ok(n) = Nonlinearity::new(kind, all) else { return Ok(()) };
+        // память реле — один из его уровней
+        let output = if n.is_relay() { output * p[0].abs() } else { output };
+        let m = Memory { output, input, outside };
+        // и сами пороги, и их соседи
+        let near = n.thresholds(x, &m);
+        for x in near.into_iter().flatten().chain([x]) {
+            for x in [x, x.next_up(), x.next_down()] {
+                let b = n.branch(x, &m);
+                prop_assert!(b.low <= x && x <= b.high && b.low < b.high, "{b:?} {x}");
+                let Some(line) = b.line else {
+                    prop_assert_eq!(kind, 7);
+                    continue;
+                };
+                let close = |x: f64| (line.output(x) - n.output(x, &m)).abs() <= 1e-12;
+                prop_assert!(close(x), "{kind} {x}: {b:?}");
+                let (from, to) = (b.low.max(-9.0), b.high.min(9.0));
+                for part in parts {
+                    let x = from + (to - from) * part;
+                    if b.low < x && x < b.high {
+                        prop_assert!(close(x), "{kind} {x}: {b:?}");
+                    }
+                }
+                if b.high.is_finite() {
+                    prop_assert_eq!(n.branch(b.high.next_up(), &m).low, b.high);
+                }
+                if b.low.is_finite() {
+                    prop_assert_eq!(n.branch(b.low.next_down(), &m).high, b.low);
+                }
+            }
         }
     }
 }
