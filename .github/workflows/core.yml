@@ -85,7 +85,9 @@ jobs:
           python-version: '3.13'
 
       - name: Тесты
-        run: cargo test --locked --workspace
+        run: |
+          cargo test --locked --workspace
+          cargo test --locked -p tay4-core --features parallel --test freq
 
       - name: Хеши — релиз, отладка, WASM в Node
         run: |
@@ -93,11 +95,12 @@ jobs:
           LABEL=$(echo '${{ runner.os }}-${{ runner.arch }}' | tr '[:upper:]' '[:lower:]')
           for e in hashes control_hashes; do
             cargo run --locked --release --example $e >> "out/hashes-$LABEL-native.txt"
+            cargo run --locked --release --features tay4-core/parallel --example $e >> "out/hashes-$LABEL-parallel.txt"
             cargo run --locked --example $e >> "out/hashes-$LABEL-debug.txt"
             cargo build --locked --release --example $e --target wasm32-wasip1
             node crates/core/scripts/run_wasi.mjs target/wasm32-wasip1/release/examples/$e.wasm >> "out/hashes-$LABEL-wasm.txt"
           done
-          python crates/core/scripts/compare_hashes.py out --min-runs 3
+          python crates/core/scripts/compare_hashes.py out --min-runs 4
 
       - name: Нет FMA; контроль с -fp-contract=fast обязан её найти
         run: |
@@ -129,12 +132,12 @@ jobs:
           pattern: core-hashes-*
           path: all
       - run: |
-          python crates/core/scripts/compare_hashes.py all --min-runs 9 | tee -a "$GITHUB_STEP_SUMMARY"
+          python crates/core/scripts/compare_hashes.py all --min-runs 12 | tee -a "$GITHUB_STEP_SUMMARY"
 
   oracle:
     name: оракул mpmath и ULP
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -151,6 +154,13 @@ jobs:
       - name: Сборка системы — fixtures, случайные системы, значения в jω
         run: |
           python crates/control/scripts/scheme_check.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Частотные характеристики — fixtures, случайные системы, полнота поиска
+        run: |
+          python crates/control/scripts/freq_check.py --random 60 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Свойства частотного поиска на большом числе систем
+        run: cargo test --locked --release -p tay4-core --test freq
+        env:
+          PROPTEST_CASES: 1000
       - name: Фаззинг разбора формулы
         run: cargo test --locked --release -p tay4-control --test fuzz_formula
         env:
