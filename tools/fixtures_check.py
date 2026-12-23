@@ -1,7 +1,7 @@
 """Сверка эталонов Delphi (fixtures/delphi) с оракулом mpmath 1.5 (подэтап 1.4).
 
   python tools/fixtures_check.py [--dir fixtures/delphi] [--only ID,ID] [--jobs N] [--subprocess] [--report ФАЙЛ.json]
-  python tools/fixtures_check.py --selftest      # классы допуска и мутации M1–M6, N1–N11, P1–P16: каждая обязана дать «сверх допуска»
+  python tools/fixtures_check.py --selftest      # классы допуска и мутации M1–M6, N1–N11, P1–P16, Q1–Q27: каждая обязана дать «сверх допуска»
 
 Для каждого варианта строится точная модель метода 1.1 (пара В, tolerances.md §3.2): звенья — точные дроби
 из десятичного текста параметров (звено-формула — тот же разбор, что TFParse), запаздывание — точной дробью Паде
@@ -17,6 +17,7 @@ quirk в fixtures, отклонение совпало с описанным), �
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -32,6 +33,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import mpmath as mp  # noqa: E402
 mp.mp.dps = 40          # печать разностей с 21 знаком (числа Delphi переводятся в mpf без потерь)
 from fixtures_gen import hex80_to_fraction  # noqa: E402
+import process_model as pm  # noqa: E402
 
 U = 2.0 ** -53          # f64
 UE = 2.0 ** -64         # Extended
@@ -452,6 +454,7 @@ class Rep:
         self.vid = vid
         self.rows = []
         self.skips = []
+        self.near = []               # почти равные решения процесса (ПД-23): окно, шаг, решение, g, T(g), ветвь
 
     def add(self, win, q, arg, delphi, ref, tol, ok, reason='', quirk=None, extra=None, known=False):
         """ok — в допуске (возможно, с E_м метода); known — вне допуска, но это причуда или известное отличие Delphi
@@ -876,6 +879,8 @@ def const_input(v):
 # ------------------------------------------------------------------------------------ сверка варианта
 
 QUIRK = {}     # (окно, величина) → пометка quirk текущего варианта
+PROCESS_WINDOWS = ('cls', 'weight', 'min', 'stepq')
+PROC_REASON = {}     # окно или (окно, величина) → почему не сверено (текущий вариант)
 
 
 def has_mark(key, part):
@@ -887,6 +892,7 @@ def has_mark(key, part):
 def check_variant(path):
     global QUIRK
     fx = json.load(open(path, encoding='utf-8'))
+    PROC_REASON.clear()
     QUIRK = {(e['window'], e['quantity']): e.get('quirk') for e in fx['values']}
     v = dict(fx['input'])
     v['id'] = fx['id']
@@ -894,6 +900,7 @@ def check_variant(path):
     phase_stats = {}
     V = vals(fx)
     try:
+        check_inventory(rep, fx, V, v)
         _check(fx, v, V, rep, phase_stats)
     except Exception as exc:  # отказ сверки — тоже запись
         import traceback
@@ -907,8 +914,14 @@ def check_variant(path):
         if ('lah11', q2) in done:
             done |= {('lah11', q) for q in qs}
     skipped = {sk['window'] for sk in rep.skips}
+    have = {(r['window'], r['quantity'], r['arg']) for r in rep.rows}
     for e in fx['values']:
         w, q = e['window'], e['quantity']
+        if w in PROCESS_WINDOWS:              # здесь учёт по каждому значению, включая t
+            n = sum((w, q, a) not in have for a in e['args'])
+            if n:
+                rep.skip(w, q, n, PROC_REASON.get((w, q)) or PROC_REASON.get(w) or 'значение не сверялось')
+            continue
         if w == 'input' or q in ('x', 't', 'code', 'npoints') or w in skipped:
             continue
         if (w, q) in done:
@@ -918,7 +931,7 @@ def check_variant(path):
                      'М-C-017; сверка r̂/r «по порядку» (ПД-20) отложена')
             continue
         rep.skip(w, q, len(e['args']), 'нет эталона: величину не даёт оракул 1.5 и модель метода в скрипте')
-    return {'id': fx['id'], 'class': fx['class'], 'rows': rep.rows, 'skips': rep.skips,
+    return {'id': fx['id'], 'class': fx['class'], 'rows': rep.rows, 'skips': rep.skips, 'near': rep.near,
             'phase': {f'{w}:{k}': n for (w, k), n in phase_stats.items()}}
 
 
@@ -927,6 +940,7 @@ def _check(fx, v, V, rep, phase_stats):
     model = build_model(v, pade=True)
     nl = V.get(('input', 'NL'), {}).get('-', 0)
     if err != 0 or model is None:
+        check_process(rep, V, v, nl, fx.get('messages', []))        # код ошибки сборки процесса
         rep.skip('scheme', '*', 1, 'сборка Delphi — ошибка (сообщение сверяется по Д-Т в 4.x)' if err else 'модель не собрана')
         return
     N = model['order']
@@ -1033,7 +1047,7 @@ def _check(fx, v, V, rep, phase_stats):
         dT = float(V[('weight', 'tend')]['-'])
         near = abs(g) < 1e-9 or abs(mx + 0.6) < 1e-12
         rep.add('weight', 'tend', '-', dT, Tref, 0, abs(dT - Tref) < 1e-12 or near, 'почти равный случай (ПД-26)' if near else '')
-    check_process(rep, V, v, nl)
+    check_process(rep, V, v, nl, fx.get('messages', []))
     check_god(rep, V, v)
     check_rthgrid(rep, V, v)
     check_nodes(rep, V, v)
@@ -1420,110 +1434,361 @@ def solve_level(absphi, target, w0):
         return mp.exp(x1)
 
 
-def check_process(rep, V, v, nl):
-    """Процесс и весовая функция линейной системы без запаздывания против модели метода РК4 (пара В)."""
-    if ('cls', 'y') not in V and ('weight', 'h') not in V:
+def mpq(x):
+    return mp.mpf(x.numerator) / x.denominator if isinstance(x, Fraction) else mp.mpf(x)
+
+
+def put(rep, V, win, q, arg, ref, T, reason='', quirk=None, scale=None):
+    """Строка сверки числа Delphi с эталоном ref (mpf) при допуске T; нет такого значения — ничего."""
+    dv = V.get((win, q), {}).get(arg)
+    if dv is None:
         return
-    model0 = build_model(v, pade=False, cls=True)
-    if model0 is None:
+    with mp.workdps(40):
+        d = mpq(dv)
+        rep.add(win, q, arg, d, ref, T, abs(d - ref) <= T, reason, quirk)
+
+
+def put_int(rep, V, win, q, arg, ref, near=False, reason='почти равный случай (ПД-23)'):
+    dv = V.get((win, q), {}).get(arg)
+    if dv is None:
         return
+    rep.add(win, q, arg, dv, int(ref), 0, dv == int(ref) or bool(near), reason if dv != int(ref) and near else '')
+
+
+def near_half(dv, x, rel):
+    """Почти равный случай округления Round(x): x у половины и ответ — один из двух соседей (⌊x⌋ или ⌊x⌋ + 1)."""
+    lo = math.floor(x)
+    return abs(float(x - lo - Fraction(1, 2))) <= rel * abs(float(x)) and dv in (lo, lo + 1)
+
+
+def expected_process(V, v):
+    """Состав окон процесса по коду OracleDump (DumpProcess, DumpWeight, DumpMin): {(окно, величина): аргументы}."""
+    if V.get(('cls', 'err'), {}).get('-') != 0:
+        return None
+    one = {'-'}
+    E = {('cls', q): one for q in ('err', 'order', 'TauW', 'TauH', 'TauG', 'NLok', 'NLpar', 'T', 'ax.X0', 'ax.dX', 'ax.xmax',
+                                   'ax.Y0', 'ax.dY', 'ax.cell', 'Hs', 'DlyW', 'DlyH', 'DlyG', 'nsteps')}
+    ns = V.get(('cls', 'nsteps'), {}).get('-', 0)
+    e = {str(k) for k in range(100, ns + 1, 100)}
+    E.update({('cls', 'e'): e, **{('cls', q): e | {str(ns)} for q in ('t', 'y', 'u')}})
+    E['stepq', 'valid'] = one
+    if V.get(('stepq', 'valid'), {}).get('-'):
+        E.update({('stepq', q): one for q in ('yinf', 'ymax', 'tpeak', 'sigma', 'hasrise', 'settled', 'tsettle', 'nosc')})
+        if V.get(('stepq', 'hasrise'), {}).get('-'):
+            E['stepq', 'trise'] = one
+    if V.get(('scheme', 'err'), {}).get('-') == 0:
+        E.update({('weight', q): one for q in ('tend', 'hend', 'wmax', 'twmax', 'area')})
+        E.update({('weight', q): {str(k) for k in range(0, 2001, 100)} for q in ('t', 'h', 'w')})
+    used, G = V[('input', 'LetAB')]['-'], v.get('grid', {})
+    by_roots = dec(v.get('treg', '0')) < EPS10
+    if used and all(q in G for q, bit in (('A', 1), ('B', 2)) if used & bit) and not (by_roots and V[('input', 'NL')]['-']):
+        E.update({('min', q): one for q in ('ncrit', 'na', 'nb', 'count')})
+        na, nb = (V.get(('min', q), {}).get('-', 0) for q in ('na', 'nb'))
+        node = {f'{i},{j}' for i in range(na + 1) for j in range(nb + 1)}
+        skip = set(V.get(('min', 'skip'), {}))
+        if by_roots:
+            E['min', 'maxRe'] = node
+            if skip:
+                E['min', 'skip'] = skip
+        E.update({('min', q): node - skip for q in ('A', 'B', 'tr', 'T', 'Hs', 'nsteps', 'tend', 'I1', 'I2') if node - skip})
+        if node - skip:
+            crit = {str(k) for k in range(1, V.get(('min', 'ncrit'), {}).get('-', 0) + 1)}
+            E.update({('min', 'best.' + q): crit for q in ('I1', 'I2', 'tr', 'A', 'B')})
+    return E
+
+
+def check_inventory(rep, fx, V, v):
+    """Состав выгрузки: поле count всего файла и величины окон процесса. Пропавшее или лишнее значение — «сверх допуска»."""
+    n = sum(len(e['args']) for e in fx['values'])
+    if n != fx['count']:
+        rep.add('*', 'состав', 'count', n, fx['count'], 0, False, 'число значений в файле не равно count')
+    if '-' not in V.get(('cls', 'err'), {}):       # пишется всегда; без него сверка окон процесса отключилась бы молча
+        rep.add('cls', 'состав', 'err', 0, 1, 0, False, 'нет кода сборки процесса cls.err')
+        return
+    E = expected_process(V, v)
+    if E is None:
+        return
+    for key in sorted(set(E) | {k for k in V if k[0] in PROCESS_WINDOWS}):
+        want, got = E.get(key, set()), set(V.get(key, {}))
+        if want != got:
+            a = sorted(want ^ got)
+            rep.add(key[0], 'состав', key[1], len(got), len(want), 0, False, 'нет значений или есть лишние: ' + ', '.join(a[:5]))
+
+
+def note_branch(rep, win, curve, arg='-'):
+    """Записывает почти равные решения прогона (ПД-23) и возвращает номер шага, с которого ветвь программы отличается от
+    ветви модели (None — нигде). Решение, принятое программой иначе при |g| > T(g), — строка «сверх допуска»."""
+    d = curve.dec
+    other = {(k, what) for k, what, _, _ in d.diff}
+    for k, what, g, T in d.near:
+        rep.near.append({'id': rep.vid, 'window': win, 'arg': arg, 'step': k, 'what': what, 'g': g, 'T': T,
+                         'branch': 'программы другая' if (k, what) in other else 'та же'})
+    for k, what, g, T in d.diff:
+        if abs(g) > T:
+            rep.add(win, 'ветвь', f'{arg}:{k}', str(what), 'модель', None, False, f'решение вне допуска: g = {g:.3g}, T(g) = {T:.3g}')
+    return min((k for k, *_ in d.diff), default=None)
+
+
+NEAR_TEXT = 'почти равный случай (ПД-23): дальше — ветвь программы'
+
+
+def check_grid(rep, V, win, arg, tmax, v):
+    """Оси, шаг, моменты, число шагов и запаздывания в шагах (М-H-001, М-F-012, Q-006). tmax — T программы (Double).
+    Оси — Д-Т: выражения NiceAxis повторены в Extended с записью в Double. Шаг и t_k — точные Step·dX/4 и k·h."""
+    ax = pm.Axes(tmax, v['cell'])
+    if win == 'cls':
+        for q, ref in (('ax.X0', ax.X0), ('ax.dX', ax.dX), ('ax.xmax', ax.xmax), ('ax.Y0', ax.Y0), ('ax.dY', ax.dY)):
+            put(rep, V, win, q, arg, ref, 0)
+        put_int(rep, V, win, 'ax.cell', arg, v['cell'])
+    else:
+        put(rep, V, win, 'T', arg, ax.xmax, 0)
+    h = V[(win, 'Hs')][arg]
+    exact = dec(v['step']) * pm.to_fraction(ax.dX) / 4
+    put(rep, V, win, 'Hs', arg, mpq(exact), 4 * U * float(exact))
+    # число шагов: первый узел, столбец которого Round((t − X0)·cell/dX) не меньше 5·cell; X0 = 0
+    lim, per = 5 * ax.cell, h * ax.cell / pm.to_fraction(ax.dX)
+    k = math.floor((lim - Fraction(1, 2)) / per)
+    while not (k * per > lim - Fraction(1, 2) or (k * per == lim - Fraction(1, 2) and lim % 2 == 0)):
+        k += 1
+    ns = V[(win, 'nsteps')][arg]
+    near = False
+    if ns != k:
+        g = max(abs(float(j * per - (lim - Fraction(1, 2)))) for j in range(min(ns, k), max(ns, k)))
+        T = 4 * U * lim + 2 * k * UE * lim
+        near = g <= T and len(pm.delphi_times(pm.from_fraction_exact(h), axes=ax)) - 1 == ns
+        rep.near.append({'id': rep.vid, 'window': win, 'arg': arg, 'step': k, 'what': 'останов по пикселю', 'g': g, 'T': T,
+                         'branch': 'программы другая'})
+    put_int(rep, V, win, 'nsteps', arg, k, near, 'почти равный случай (ПД-23): столбец пикселя у половины (Q-006)')
+    if win == 'cls':
+        for a in V.get(('cls', 't'), {}):
+            t = float(int(a) * h)
+            put(rep, V, 'cls', 't', a, mpq(int(a) * h), 4 * U * t + 2 * int(a) * UE * t)
+    else:
+        t = float(ns * h)
+        put(rep, V, 'min', 'tend', arg, mpq(ns * h), 4 * U * t + 2 * ns * UE * t, quirk='Q-006')
+    return ax
+
+
+@functools.lru_cache(maxsize=1)
+def variants_list():
+    return pm.load_variants()
+
+
+def check_build(rep, V, s):
+    """Сборка процесса: порядок, запаздывания, NLok, NLpar (память N от прошлых сборок — pm.stale_nlpar)."""
+    put_int(rep, V, 'cls', 'err', '-', 0)
+    put_int(rep, V, 'cls', 'order', '-', s.order)
+    for k in 'WHG':
+        t = s.links[k].tau
+        put(rep, V, 'cls', 'Tau' + k, '-', t, (4 * U + RHO) * float(t))
+    put_int(rep, V, 'cls', 'NLok', '-', s.relay)
+    p = s.nlpar
+    rsn = ''
+    if p is None:
+        p = pm.stale_nlpar(variants_list(), rep.vid)
+        rsn = 'NLpar не ставится сборкой: значение прошлого варианта с реле или люфтом' if p != 0 else ''
+    put(rep, V, 'cls', 'NLpar', '-', p, (4 * U + RHO) * abs(float(p)), rsn)
+
+
+def check_process(rep, V, v, nl, messages):
+    """Процесс, весовая функция и показатели переходной против модели метода РК4 (пара В, шаг и число шагов Delphi).
+
+    Линейная система без запаздывания при постоянном f — `rk4_model` (каноническая форма, от реализации не зависит).
+    Остальное — `process_model`: N типов 1…12, воздействия 1…10, запаздывания со стадиями Delphi (причуда О-1)."""
+    if ('cls', 'err') not in V:
+        return
+    try:
+        s = pm.System(v, pm.Arith())
+    except pm.ModelError as exc:
+        put_int(rep, V, 'cls', 'err', '-', 27)
+        for w in PROCESS_WINDOWS:
+            PROC_REASON[w] = f'сборка отклонена: {exc}'
+        return
+    check_build(rep, V, s)
     if nl:
-        rep.skip('cls', 'y', len(V.get(('cls', 'y'), {})), 'нелинейность N: модели метода в оракуле нет (реле — relay_process, справка)')
-        rep.skip('weight', 'h', len(V.get(('weight', 'h'), {})), 'нелинейность N')
-        return
-    if model0['delay']:
-        rep.skip('cls', 'y', len(V.get(('cls', 'y'), {})), 'запаздывание: стадии Delphi по причуде О-1, модели метода нет')
-        rep.skip('weight', 'h', len(V.get(('weight', 'h'), {})), 'запаздывание: О-1')
-        return
-    Nc, Dc = trim(model0['P1658']), trim(model0['P1584'])
-    if Dc[0] == 0 or len(Dc) < 2:
-        return
-    fval = const_input(v)
+        put(rep, V, 'cls', 'T', '-', mp.mpf(10), 0)
+        put(rep, V, 'weight', 'tend', '-', mp.mpf(10), 0)
+    model0 = build_model(v, pade=False, cls=True)
+    linear = not nl and not model0['delay']
+    if linear:
+        Nc, Dc = trim(model0['P1658']), trim(model0['P1584'])
+        if Dc[0] == 0 or len(Dc) < 2:
+            return
     if ('cls', 'y') in V and ('cls', 'Hs') in V:
-        if fval is None:
-            rep.skip('cls', 'y', len(V[('cls', 'y')]), 'воздействие не постоянное: модель метода не построена')
-        else:
-            h = V[('cls', 'Hs')]['-']
-            ns = V[('cls', 'nsteps')]['-']
-            need = {int(a) for a in V[('cls', 'y')]}
-            fm = mp.mpf(fval.numerator) / fval.denominator
+        check_grid(rep, V, 'cls', '-', V[('cls', 'T')]['-'], v)
+        h, ns = V[('cls', 'Hs')]['-'], V[('cls', 'nsteps')]['-']
+        for k in 'GHW':
+            tau = pm.to_fraction(s.links[k].tau) / h
+            d = pm.round_even(mpq(tau))
+            put_int(rep, V, 'cls', 'Dly' + k, '-', d, near_half(V.get(('cls', 'Dly' + k), {}).get('-'), tau, 4 * U + 2 * RHO))
+        fval = const_input(v)
+        kdiff = None
+        if linear and fval is not None:
+            fm = mpq(fval)
             ys = rk4_model(Nc, Dc, h, ns, f=fm, need=None)
-            Y = 0.0
-            for k in range(1, ns + 1):
-                Y = max(Y, abs(float(ys[k])))
-                if k not in need:
-                    continue
-                y = ys[k]
-                T = 4 * U * abs(float(y)) + (2 * k + MPAR) * RHO * Y
-                dv = V[('cls', 'y')][str(k)]
-                rep.add('cls', 'y', str(k), mp.mpf(dv.numerator) / dv.denominator, y, T, abs(float(dv) - float(y)) <= T)
-                de = V.get(('cls', 'e'), {}).get(str(k))
-                if de is not None:
-                    # e = f − y (Sig[1] − Sig[0]); f — постоянное воздействие варианта
-                    er = fm - y
-                    Te = 4 * U * abs(float(er)) + T + 4 * U * abs(float(fm))
-                    rep.add('cls', 'e', str(k), mp.mpf(de.numerator) / de.denominator, er, Te, abs(float(de) - float(er)) <= Te)
-            if ('cls', 'u') in V:
-                # u — вход W (выход R с учётом G): Φ_u = R/(1 + RG + RWH), числитель Rn·Gd·Wd·Hd
-                Pd = model0['padded']
-                Nu = pmul(pmul(pmul(Pd['R'][0], Pd['G'][1]), Pd['W'][1]), Pd['H'][1])
-                Nu = Nu[len(Nu) - len(Dc):] if len(Nu) > len(Dc) and all(x == 0 for x in Nu[:len(Nu) - len(Dc)]) else Nu
-                us = rk4_model(Nu, Dc, h, ns, f=fm, need=None)
-                Yu = 0.0
-                for k in range(1, ns + 1):
-                    Yu = max(Yu, abs(float(us[k])))
-                    du = V[('cls', 'u')].get(str(k))
-                    if du is None:
-                        continue
-                    T = 4 * U * abs(float(us[k])) + (2 * k + MPAR) * RHO * Yu
-                    rep.add('cls', 'u', str(k), mp.mpf(du.numerator) / du.denominator, us[k], T,
-                            abs(float(du) - float(us[k])) <= T)
+            y = [None] + [ys[k] for k in range(1, ns + 1)]
+            e = [None] + [fm - x for x in y[1:]]
+            f = [fm] * (ns + 1)
+            # u — вход W (выход R с учётом G): Φ_u = R/(1 + RG + RWH), числитель Rn·Gd·Wd·Hd
+            Pd = model0['padded']
+            Nu = pmul(pmul(pmul(Pd['R'][0], Pd['G'][1]), Pd['W'][1]), Pd['H'][1])
+            Nu = Nu[len(Nu) - len(Dc):] if len(Nu) > len(Dc) and all(x == 0 for x in Nu[:len(Nu) - len(Dc)]) else Nu
+            us = rk4_model(Nu, Dc, h, ns, f=fm, need=None)
+            u = [None] + [us[k] for k in range(1, ns + 1)]
+        else:
+            c, _ = pm.run_as_program(v, pm.from_fraction_exact(h), ns, seed=int(v.get('randseed', 0)))
+            kdiff = note_branch(rep, 'cls', c)
+            y, u, f = c.col('y'), c.col('u'), c.col('f')
+            with mp.workprec(pm.MP_PREC):
+                e = [a - b for a, b in zip(f, y)]
+        Y = Yu = F = 0.0
+        Ty = [0.0] * (ns + 1)
+        for k in range(1, ns + 1):
+            Y, Yu, F = max(Y, abs(float(y[k]))), max(Yu, abs(float(u[k]))), max(F, abs(float(f[k])))
+            rnd = (2 * k + MPAR) * RHO
+            Ty[k] = 4 * U * abs(float(y[k])) + rnd * Y
+            rsn = NEAR_TEXT if kdiff is not None and k >= kdiff else ''
+            a = str(k)
+            put(rep, V, 'cls', 'y', a, y[k], Ty[k], rsn)
+            Tf = 4 * U * abs(float(f[k])) + (0 if fval is not None else rnd * F)
+            put(rep, V, 'cls', 'e', a, e[k], 4 * U * abs(float(e[k])) + Ty[k] + Tf, rsn)
+            put(rep, V, 'cls', 'u', a, u[k], 4 * U * abs(float(u[k])) + rnd * Yu, rsn)
+        check_stepq(rep, V, v, h, y, Ty, messages, NEAR_TEXT if kdiff is not None else '')
     if ('weight', 'h') in V and ('weight', 'tend') in V:
-        tend = V[('weight', 'tend')]['-']
-        h = tend / 2000
-        need = {int(a) for a in V[('weight', 'h')] if a != '0'}
-        ys = rk4_model(Nc, Dc, h, 2000, f=1, need=None, deriv=True)
-        # нулевой узел: h = 0, w = C·B (правая часть Deriv в нулевом состоянии)
-        w0 = rk4_model(Nc, Dc, h, 1, f=1, need={1}, deriv=True, w0=True)
-        Y = 0.0
-        Tw = {}
-        for k in range(1, 2001):
-            y, w = ys[k]
-            Y = max(Y, abs(float(y)), abs(float(w)))
-            Tw[k] = 4 * U * abs(float(w)) + (2 * k + MPAR) * RHO * Y
-            if k not in need:
-                continue
-            for q, ref in (('h', y), ('w', w)):
-                dv = V[('weight', q)].get(str(k))
-                if dv is None:
-                    continue
-                T = 4 * U * abs(float(ref)) + (2 * k + MPAR) * RHO * Y
-                rep.add('weight', q, str(k), mp.mpf(dv.numerator) / dv.denominator, ref, T, abs(float(dv) - float(ref)) <= T)
-        # итоги StepWeight: h в конце, наибольшее |w| и момент, площадь трапециями
-        ws = [w0] + [ys[k][1] for k in range(1, 2001)]
-        Tw[0] = 4 * U * abs(float(w0)) + MPAR * RHO * abs(float(w0))
-        hh = mp.mpf(h.numerator) / h.denominator
-        if ('weight', 'hend') in V:
-            ref = ys[2000][0]
-            T = 4 * U * abs(float(ref)) + (4000 + MPAR) * RHO * Y
-            dv = V[('weight', 'hend')]['-']
-            rep.add('weight', 'hend', '-', mp.mpf(dv.numerator) / dv.denominator, ref, T, abs(float(dv) - float(ref)) <= T)
-        if ('weight', 'wmax') in V:
-            kmax = max(range(2001), key=lambda k: abs(ws[k]))
-            ref = abs(ws[kmax])
-            dv = V[('weight', 'wmax')]['-']
-            rep.add('weight', 'wmax', '-', mp.mpf(dv.numerator) / dv.denominator, ref, Tw[kmax], abs(float(dv) - float(ref)) <= Tw[kmax])
-            # момент наибольшего |w|: узел Delphi допустим, если |w| в нём отличается от максимума не больше суммы допусков
-            dt = float(V[('weight', 'twmax')]['-'])
-            kd = round(dt / float(hh))
-            ok = 0 <= kd <= 2000 and abs(float(ref) - abs(float(ws[kd]))) <= Tw[kmax] + Tw[kd]
-            rep.add('weight', 'twmax', '-', dt, kmax * float(hh), float(hh) / 2, ok,
-                    '' if kd == kmax else 'почти равный случай (ПД-23): узел с |w| в пределах допуска от максимума')
-        if ('weight', 'area') in V:
-            ref = sum((ws[k] + ws[k - 1]) * hh / 2 for k in range(1, 2001))
-            T = 4 * U * abs(float(ref)) + float(hh) * sum(Tw.values()) + 2000 * U * sum(abs(float(w)) for w in ws) * float(hh)
-            dv = V[('weight', 'area')]['-']
-            rep.add('weight', 'area', '-', mp.mpf(dv.numerator) / dv.denominator, ref, T, abs(float(dv) - float(ref)) <= T)
+        h = V[('weight', 'tend')]['-'] / 2000
+        kdiff = None
+        if linear:
+            ys = rk4_model(Nc, Dc, h, 2000, f=1, need=None, deriv=True)
+            # нулевой узел: h = 0, w = C·B (правая часть Deriv в нулевом состоянии)
+            w0 = rk4_model(Nc, Dc, h, 1, f=1, need={1}, deriv=True, w0=True)
+            y = [mp.mpf(0)] + [ys[k][0] for k in range(1, 2001)]
+            w = [w0] + [ys[k][1] for k in range(1, 2001)]
+        else:
+            c, _ = pm.run_as_program(v, pm.from_fraction_exact(V[('weight', 'tend')]['-']) / 2000, 2000, unit=True, weight=True)
+            kdiff = note_branch(rep, 'weight', c)
+            y, w = c.col('y'), c.w
+        check_weight(rep, V, h, y, w, kdiff)
+
+
+def check_weight(rep, V, h, y, w, kdiff):
+    """h, w в узлах и итоги StepWeight: h в конце, наибольшее |w| и момент, площадь трапециями."""
+    hh = mpq(h)
+    Y = 0.0
+    Tw = []
+    for k in range(2001):
+        a = str(k)
+        rsn = NEAR_TEXT if kdiff is not None and k >= kdiff else ''
+        Y = max(Y, abs(float(y[k])), abs(float(w[k])))
+        rnd = (2 * k + MPAR) * RHO * Y
+        Tw.append(4 * U * abs(float(w[k])) + rnd)
+        put(rep, V, 'weight', 'h', a, y[k], 4 * U * abs(float(y[k])) + rnd, rsn)
+        put(rep, V, 'weight', 'w', a, w[k], Tw[k], rsn)
+        t = k * float(h)
+        put(rep, V, 'weight', 't', a, k * hh, 4 * U * t + 2 * k * UE * t)
+    rsn = NEAR_TEXT if kdiff is not None else ''
+    put(rep, V, 'weight', 'hend', '-', y[2000], 4 * U * abs(float(y[2000])) + (4000 + MPAR) * RHO * Y, rsn)
+    if ('weight', 'wmax') in V:
+        kmax = max(range(2001), key=lambda k: abs(w[k]))
+        ref = abs(w[kmax])
+        put(rep, V, 'weight', 'wmax', '-', ref, Tw[kmax], rsn)
+        # момент наибольшего |w|: узел Delphi допустим, если |w| в нём отличается от максимума не больше суммы допусков
+        dt = float(V[('weight', 'twmax')]['-'])
+        kd = round(dt / float(hh))
+        ok = 0 <= kd <= 2000 and abs(dt - kd * float(hh)) <= 1e-9 * float(hh) and \
+            abs(float(ref - abs(w[kd]))) <= Tw[kmax] + Tw[kd]
+        rep.add('weight', 'twmax', '-', dt, kmax * float(hh), float(hh) / 2, ok,
+                rsn if kd == kmax else 'почти равный случай (ПД-23): узел с |w| в пределах допуска от максимума')
+    with mp.workdps(40):
+        ref = sum((w[k] + w[k - 1]) * hh / 2 for k in range(1, 2001))
+    T = 4 * U * abs(float(ref)) + float(hh) * sum(Tw) + 2000 * U * sum(abs(float(x)) for x in w) * float(hh)
+    put(rep, V, 'weight', 'area', '-', ref, T, rsn)
+
+
+def check_stepq(rep, V, v, h, y, Ty, messages, rsn):
+    """Показатели Quality.StepQuality по кривой модели на тех же узлах. Допуск — перенос (ПД-3) от T(y_k); сетка,
+    парабола и линейная интерполяция у сторон общие, поэтому E_м = 0. Решения у порога — ПД-29: `peak_near` и др."""
+    if ('stepq', 'valid') not in V:
+        return
+    ns = len(y) - 1
+    hh = mpq(h)
+    with mp.workprec(pm.MP_PREC):
+        t = [k * hh for k in range(1, ns + 1)]
+    Tn = Ty[1:]
+    q = pm.step_quality(t, y[1:], pm.Arith())
+    yinf = float(q['yinf'])
+    nt = q['ntail']
+    Tinf = 4 * U * abs(yinf) + sum(Tn[-nt:]) / nt
+    put_int(rep, V, 'stepq', 'valid', '-', q['valid'], abs(abs(yinf) - 1e-9) <= Tinf)
+    note = '; '.join(q['notes'])
+    got = next((m['text'] for m in messages if m['window'] == 'stepq' and m['name'] == 'note'), '')
+    if q['valid'] and not V[('stepq', 'valid')]['-'] or not q['valid']:
+        rep.add('stepq', 'note', '-', got, note, None, got == note)
+        return
+    u = q['u']
+    n = len(u)
+    a = abs(yinf)
+    Tu = [Tn[i] / a + abs(float(u[i])) * Tinf / a + 4 * U * abs(float(u[i])) for i in range(n)]
+    hf = float(hh)
+    tT = lambda i: (4 * U + 2 * i * UE) * float(t[i])  # noqa: E731   — t_k с накоплением Extended
+    put(rep, V, 'stepq', 'yinf', '-', q['yinf'], Tinf, rsn)
+    im = q['i_max']
+    put(rep, V, 'stepq', 'ymax', '-', q['ymax'], Tn[im] + 4 * U * abs(float(q['ymax'])), rsn)
+    put(rep, V, 'stepq', 'sigma', '-', q['sigma'], 100 * Tu[im] + 4 * U * float(q['sigma']), rsn)
+
+    # --- t_м: номер вершины — решение (ПД-29), момент — вершина параболы
+    def tpeak_tol(i):
+        d2 = abs(float(u[i - 1] - 2 * u[i] + u[i + 1]))
+        d1 = abs(float(u[i - 1] - u[i + 1]))
+        s = max(Tu[i - 1:i + 2])
+        return tT(i) + (hf * (2 * s / (2 * d2) + d1 * 4 * s / (2 * d2 * d2)) if d2 > 8 * s else hf)
+
+    def is_top(i, m, level):          # локальный максимум выше level с запасом m·T: m = +1 — уверенно, −1 — возможно
+        s = Tu[i - 1] + Tu[i]
+        return float(u[i] - u[i - 1]) > m * s and float(u[i] - u[i + 1]) >= m * (Tu[i] + Tu[i + 1]) and \
+            float(u[i] - level) > m * Tu[i]
+
+    dt = V[('stepq', 'tpeak')]['-']
+    ip = q['i_peak']
+    T = tpeak_tol(ip) if ip is not None else tT(im)
+    r = ''
+    ref = q['tpeak']
+    if abs(float(mpq(dt) - ref)) > T:
+        lvl = 1 + mp.mpf(10) ** -12
+        sure = next((i for i in range(1, n - 1) if is_top(i, 1, lvl)), n - 1)
+        cand = [i for i in range(1, min(sure, n - 2) + 1) if is_top(i, -1, lvl)]
+        hit = next((i for i in cand if abs(float(mpq(dt) - pm.parabola_peak(t, u, i))) <= tpeak_tol(i)), None)
+        if hit is None and sure == n - 1:  # вершины может не быть вовсе: тогда момент наибольшего узла
+            hit = next((i for i in range(n) if abs(float(mpq(dt) - t[i])) <= tT(i) and float(u[im] - u[i]) <= Tu[im] + Tu[i]), None)
+            ref = t[hit] if hit is not None else ref
+        elif hit is not None:
+            ref, T = pm.parabola_peak(t, u, hit), tpeak_tol(hit)
+        if hit is not None:
+            r = f'почти равный случай (ПД-29): {"вершина" if ip is not None else "наибольшее u"} в узле {hit + 1}, ' \
+                f'у модели — {(ip if ip is not None else im) + 1}'
+    put(rep, V, 'stepq', 'tpeak', '-', ref, T, r or rsn)
+
+    # --- уровни 10, 90 % и полоса
+    def level_tol(i, extra=0.0):      # пересечение на отрезке [i − 1, i]
+        sl = abs(float(u[i] - u[i - 1])) / hf
+        return tT(i) + ((max(Tu[i - 1], Tu[i]) + extra) / sl if sl else hf)
+
+    um = max(range(n), key=lambda i: u[i])
+    put_int(rep, V, 'stepq', 'hasrise', '-', q['hasrise'], abs(float(u[um]) - 0.9) <= Tu[um])
+    if q['hasrise']:
+        T = 4 * U * float(q['trise']) + sum(level_tol(i) if i else 0 for i in (q['i10'], q['i90']))
+        put(rep, V, 'stepq', 'trise', '-', q['trise'], T, rsn)
+    il = q['i_last']
+    T = level_tol(il + 1) if 0 <= il < n - 1 else (tT(n - 1) if il >= 0 else 0.0)
+    put(rep, V, 'stepq', 'tsettle', '-', q['tsettle'], T, rsn)
+    dr = q['drift']
+    near = dr is not None and abs(float(dr) - 0.01) <= sum(Tu[-2 * nt:-nt]) / nt
+    put_int(rep, V, 'stepq', 'settled', '-', q['settled'], near)
+    ts = float(q['tsettle'])
+    lo = sum(is_top(i, 1, mp.mpf('1.05')) and float(t[i]) < ts - T for i in range(1, n - 1))
+    hi = sum(is_top(i, -1, mp.mpf('1.05')) and float(t[i]) < ts + T for i in range(1, n - 1))
+    dn = V[('stepq', 'nosc')]['-']
+    put_int(rep, V, 'stepq', 'nosc', '-', q['nosc'], lo <= dn <= hi)
+    rep.add('stepq', 'note', '-', got, note, None, got == note or near)
 
 
 def check_god(rep, V, v):
@@ -1875,70 +2140,105 @@ def check_roottab(rep, V, model):
 
 
 def check_min(rep, V, v, nl):
-    """Поиск минимума: tр по корням (Д-Р), I₁ и I₂ — правые прямоугольники на РК4 модели метода (пара Б, Q-006)."""
-    I1 = V.get(('min', 'I1'))
-    if not I1:
+    """Поиск минимума: сетка, tр по корням (Д-Р), I₁ и I₂ — правые прямоугольники на РК4 модели метода (пара Б, Q-006)."""
+    I1 = V.get(('min', 'I1'), {})
+    if ('min', 'ncrit') not in V:
         return
+    G = v.get('grid', {})
+    treg = min(dec(v.get('treg', '0')), Fraction(50))
+    by_roots = not nl and treg < EPS10
+    put_int(rep, V, 'min', 'ncrit', '-', 3 if by_roots else 2)
+    used = V[('input', 'LetAB')]['-']                   # 1 — A, 2 — B, 3 — обе
+    for q, bit, name in (('A', 1, 'na'), ('B', 2, 'nb')):
+        n = 0
+        if used & bit:
+            a0, a1, st = (dec(t) for t in G[q])
+            n = max(0, min(10000, pm.round_even(mpq((a1 - a0) / st)))) if abs(st) > EPS10 else 0
+            r = (a1 - a0) / st if st else Fraction(0)
+            put_int(rep, V, 'min', name, '-', n, near_half(V.get(('min', name), {}).get('-'), r, 8 * U))
+        else:
+            put_int(rep, V, 'min', name, '-', 0)
+            for key in V.get(('min', q), {}):           # буквы нет в сетке: ValB := j·0 + 0
+                put(rep, V, 'min', q, key, mp.mpf(0), 0)
     fval = const_input(v)
     nodeT = {}
+    seed = int(v.get('randseed', 0))
     for key in I1:
-        a, b = V[('min', 'A')][key], V[('min', 'B')][key]
-        m0 = build_model(v, letters={'A': a, 'B': b}, pade=False, cls=True)
+        lt = {'A': V[('min', 'A')][key], 'B': V[('min', 'B')][key]}
+        m0 = build_model(v, letters=lt, pade=False, cls=True)
         if m0 is None:
             continue
-        if nl or m0['delay'] or fval is None:
-            rep.skip('min', 'I1/I2', 1, 'нелинейность' if nl else ('запаздывание (О-1)' if m0['delay'] else 'воздействие не постоянное'))
-            continue
-        Nc, Dc = trim(m0['P1658']), trim(m0['P1584'])
+        if not by_roots:
+            put(rep, V, 'min', 'tr', key, mpq(treg), 2 * U * float(treg))
+        check_grid(rep, V, 'min', key, V[('min', 'tr')][key], v)
         h = V[('min', 'Hs')][key]
         ns = V[('min', 'nsteps')][key]
-        f = mp.mpf(fval.numerator) / fval.denominator
-        ys = rk4_model(Nc, Dc, h, ns, f=f, need=None, dps=25)
-        hh = mp.mpf(h.numerator) / h.denominator
+        kdiff = None
+        if nl or m0['delay'] or fval is None:
+            c, _ = pm.run_as_program(v, pm.from_fraction_exact(h), ns, letters=lt, seed=seed)
+            kdiff = note_branch(rep, 'min', c, key)
+            ys, fs_ = c.col('y'), c.col('f')
+        else:
+            Nc, Dc = trim(m0['P1658']), trim(m0['P1584'])
+            f = mpq(fval)
+            y_ = rk4_model(Nc, Dc, h, ns, f=f, need=None, dps=25)
+            ys, fs_ = [None] + [y_[k] for k in range(1, ns + 1)], [f] * (ns + 1)
+        hh = mpq(h)
         s1 = s2 = mp.mpf(0)
         sabs1 = sabs2 = 0.0
         tsum1 = tsum2 = 0.0
-        Y = 0.0
+        Y = F = 0.0
         for k in range(1, ns + 1):
-            e = f - ys[k]
+            e = fs_[k] - ys[k]
             s1 += abs(e) * hh
             s2 += e * e * hh
             Y = max(Y, abs(float(ys[k])))
-            Ty = (2 * k + MPAR) * RHO * Y
+            F = max(F, abs(float(fs_[k])))
+            Ty = (2 * k + MPAR) * RHO * (Y if fval is not None else Y + F)
             sabs1 += abs(float(e)) * float(hh)
             sabs2 += float(e) ** 2 * float(hh)
             tsum1 += float(hh) * Ty
             tsum2 += 2 * float(hh) * abs(float(e)) * Ty
         T1 = ns * (U + UE) * sabs1 + tsum1
         T2 = ns * (U + UE) * sabs2 + tsum2
-        d1, d2 = V[('min', 'I1')][key], V[('min', 'I2')][key]
-        rep.add('min', 'I1', key, mp.mpf(d1.numerator) / d1.denominator, s1, T1, abs(float(d1) - float(s1)) <= T1, quirk='Q-006')
-        rep.add('min', 'I2', key, mp.mpf(d2.numerator) / d2.denominator, s2, T2, abs(float(d2) - float(s2)) <= T2, quirk='Q-006')
+        rsn = NEAR_TEXT if kdiff is not None else ''
+        put(rep, V, 'min', 'I1', key, s1, T1, rsn, 'Q-006')
+        put(rep, V, 'min', 'I2', key, s2, T2, rsn, 'Q-006')
         nodeT[key] = (T1, T2)
-    # tр по корням: Round(−3/maxRe·10)/10 при maxRe < −0.06
+    # tр по корням: Round(−3/maxRe·10)/10 при maxRe < −0.06; пропуск варианта при maxRe > −0.03 (ПД-26)
     MR = V.get(('min', 'maxRe'), {})
+    skip = V.get(('min', 'skip'), {})
     for key, mr in MR.items():
-        if ('min', 'tr') not in V or key not in V[('min', 'tr')]:
-            continue
-        a, b = V[('min', 'A')][key], V[('min', 'B')][key]
-        m = build_model(v, letters={'A': a, 'B': b}, pade=True)
+        lt = {}
+        for q, i in zip('AB', key.split(',')):
+            lt[q] = V[('min', q)][key] if key in V.get(('min', q), {}) else \
+                (dec(G[q][0]) + int(i) * dec(G[q][2]) if q in G else Fraction(0))
+        m = build_model(v, letters=lt, pade=True)
         poly = trim(m['P1584'])
         r = oracle('roots', {'poly': [fs(c) for c in poly], 'dps': 25})
         if 'error' in r:
             continue
         mx = max(float(num(z['z']).real) for z in r['roots'])
-        tr = 50.0 if mx >= -0.06 else min(50.0, round(-3.0 / mx * 10) / 10)
-        dtr = float(V[('min', 'tr')][key])
-        g = 30 / abs(mx) - (math.floor(30 / abs(mx)) + 0.5) if mx < 0 else 1
-        near = abs(g) < 1e-9
-        rep.add('min', 'tr', key, dtr, tr, 0, abs(dtr - tr) < 1e-12 or near, 'почти равный случай (ПД-26)' if near else '')
         # max Re корней (Д-К): допуск корня с наибольшей Re
         sub = Rep(rep.vid)
         Mx = m['M1584'][len(m['P1584']) - len(poly):]
         _, tl = check_roots(sub, 'min', {}, {}, poly, Mx)
         zt = max(tl, key=lambda t: t[0].real) if tl else None
         T = zt[1] if zt else 1e-12
-        rep.add('min', 'maxRe', key, mp.mpf(mr.numerator) / mr.denominator, mx, T, abs(float(mr) - mx) <= T)
+        rep.add('min', 'maxRe', key, mpq(mr), mx, T, abs(float(mr) - mx) <= T)
+        near = abs(mx + 0.03) <= T
+        sk = key in skip
+        if sk:
+            put_int(rep, V, 'min', 'skip', key, mx > -0.03, near, 'почти равный случай (ПД-26)')
+        elif not mx <= -0.03 and not near:
+            rep.add('min', 'skip', key, 0, 1, 0, False, 'вариант должен быть пропущен')
+        if key not in V.get(('min', 'tr'), {}):
+            continue
+        tr = 50.0 if mx >= -0.06 else min(50.0, round(-3.0 / mx * 10) / 10)
+        dtr = float(V[('min', 'tr')][key])
+        g = 30 / abs(mx) - (math.floor(30 / abs(mx)) + 0.5) if mx < 0 else 1
+        near = abs(g) < 1e-9
+        rep.add('min', 'tr', key, dtr, tr, 0, abs(dtr - tr) < 1e-12 or near, 'почти равный случай (ПД-26)' if near else '')
     check_min_best(rep, V, nodeT)
 
 
@@ -2047,6 +2347,38 @@ MUTATIONS = [
     ('P15', 'CORE03', [('mul', 'freqqa', 'wband', '-', Fraction(1000001, 1000000))]),
     ('P16', 'R094', [('mul', 'freqqa', 'wres', '-', Fraction(1001, 1000))]),
 ]
+_E9 = Fraction(1, 10 ** 9)
+MUTATIONS += [
+    # 5.6, модель process_model: N, запаздывание, переменные воздействия, показатели stepq, оси и сетка
+    ('Q1', 'R133', [('add', 'cls', 'y', '1000', _E9)]),                 # реле типа 3
+    ('Q2', 'R136', [('add', 'cls', 'u', '1000', _E9)]),                 # реле типа 6, порядок N
+    ('Q3', 'R094', [('add', 'cls', 'y', '1000', _E9)]),                 # запаздывания W и H
+    ('Q4', 'R286', [('add', 'weight', 'w', '1000', _E9)]),              # запаздывание G
+    ('Q5', 'R219', [('add', 'cls', 'e', '1000', _E9)]),                 # ПСП в f, экспонента в z
+    ('Q6', 'R141', [('mul', 'weight', 'area', '-', 1 + _E9)]),          # люфт
+    ('Q7', 'UC07', [('mul', 'min', 'I1', '2,0', 1 + _E9)]),
+    ('Q8', 'R174', [('mul', 'min', 'I2', '1,1', 1 + _E9)]),
+    ('Q9', 'R091', [('mul', 'stepq', 'tsettle', '-', 1 + _E9)]),
+    ('Q10', 'R091', [('mul', 'stepq', 'trise', '-', 1 + _E9)]),
+    ('Q11', 'R213', [('mul', 'stepq', 'tpeak', '-', 1 + 1000 * _E9)]),
+    ('Q12', 'R133', [('mul', 'stepq', 'sigma', '-', 1 + _E9)]),
+    ('Q13', 'R213', [('inc', 'stepq', 'nosc', '-', 1)]),
+    ('Q14', 'R091', [('flip', 'stepq', 'settled', '-')]),
+    ('Q15', 'R091', [('mul', 'stepq', 'yinf', '-', 1 + _E9)]),
+    ('Q16', 'R091', [('inc', 'cls', 'nsteps', '-', -1)]),
+    ('Q17', 'R091', [('inc', 'cls', 'DlyW', '-', 1)]),
+    ('Q18', 'R131', [('mul', 'cls', 'NLpar', '-', 1 + _E9)]),           # память от прошлой сборки
+    ('Q19', 'R091', [('mul', 'cls', 'ax.dX', '-', 1 + Fraction(1, 2 ** 52))]),
+    ('Q20', 'R091', [('mul', 'cls', 't', '1000', 1 + Fraction(1, 10 ** 14))]),
+    ('Q21', 'R174', [('inc', 'min', 'nsteps', '1,1', 1)]),
+    ('Q22', 'R272', [('int', 'cls', 'err', '-', 0)]),
+    # RV-5.6m-1: пропавшие значения (R-5.6m-11) и чужое целое у d (R-5.6m-10)
+    ('Q23', 'R157', [('del', 'stepq', 'sigma', '-')]),
+    ('Q24', 'R157', [('count', 1)]),
+    ('Q25', 'R174', [('del', 'min', 'I2', '1,1')]),
+    ('Q26', 'R094', [('inc', 'cls', 'DlyH', '-', 2)]),
+    ('Q27', 'R091', [('del', 'cls', 'err', '-')]),                      # R-5.6m-21
+]
 CLASS_TEST = [('ach', 'A', 'Д-Н'), ('frqtab', 'ncut', 'Д-Р'), ('cls', 'T', 'Д-Р'), ('lah', 'PhaseOff', 'Д-Т'),
               ('min', 'maxRe', 'Д-К'), ('god', 'A', 'Д-Н'), ('rthgrid', 'B', 'Д-Н'), ('freqq', 'hascut', 'Д-Р'),
               ('roottab', 'cden.re', 'Д-К'), ('roottab', 'onum.c', 'Д-Н'), ('scheme', 'P1584', 'Д-Н'), ('lah', 'phi', 'Д-Ф'),
@@ -2063,9 +2395,10 @@ def _mutate(d, ops):
         e['dec'][i] = frac_to_dec(x)
 
     for op in ops:
-        if op[0] == 'int':
+        if op[0] in ('int', 'inc', 'flip'):
             e = rec(op[1], op[2])
-            e['int'][e['args'].index(op[3])] = op[4]
+            i = e['args'].index(op[3])
+            e['int'][i] = op[4] if op[0] == 'int' else (e['int'][i] + op[4] if op[0] == 'inc' else 1 - e['int'][i])
         elif op[0] in ('add', 'mul'):
             e = rec(op[1], op[2])
             i = e['args'].index(op[3])
@@ -2077,6 +2410,9 @@ def _mutate(d, ops):
             for f in ('args', 'hex80', 'dec', 'int'):
                 if f in e:
                     e[f].pop(i)
+            d['count'] -= 1                      # иначе мутацию поймал бы один счётчик, а не проверка окна
+        elif op[0] == 'count':
+            d['count'] += op[1]
         elif op[0] == 'addall':
             e = rec(op[1], op[2])
             for i, h in enumerate(e['hex80']):
@@ -2095,7 +2431,7 @@ def _mutate(d, ops):
 
 
 def selftest(fixdir):
-    """Самопроверка: классы допуска и мутации M1–M6, N1–N11, P1–P16. Мутация поймана, если в изменённой копии есть строка
+    """Самопроверка: классы допуска и мутации M1–M6, N1–N11, P1–P16, Q1–Q27. Мутация поймана, если в изменённой копии есть строка
     «сверх допуска», а в исходном варианте таких строк нет."""
     import tempfile
     from fixtures_gen import tol_class
@@ -2107,6 +2443,8 @@ def selftest(fixdir):
             bad += 1
     tmp = tempfile.mkdtemp(prefix='fixcheck_')
     base = {}
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(line_buffering=True)
     for name, vid, ops in MUTATIONS:
         if vid not in base:
             res0 = check_variant(os.path.join(fixdir, vid + '.json'))
@@ -2114,7 +2452,6 @@ def selftest(fixdir):
                 sum(1 for sk in res0['skips'] if sk['reason'].startswith('исключение'))
         d = json.load(open(os.path.join(fixdir, vid + '.json'), encoding='utf-8'))
         _mutate(d, ops)
-        d['id'] = name
         path = os.path.join(tmp, name + '.json')
         json.dump(d, open(path, 'w', encoding='utf-8'), ensure_ascii=False)
         res = check_variant(path)
@@ -2136,7 +2473,7 @@ def main():
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument('--subprocess', action='store_true')
     ap.add_argument('--report', default='', help='полный отчёт JSON (по умолчанию не пишется)')
-    ap.add_argument('--selftest', action='store_true', help="классы допуска и мутации M1–M6, N1–N11, P1–P16")
+    ap.add_argument('--selftest', action='store_true', help="классы допуска и мутации M1–M6, N1–N11, P1–P16, Q1–Q27")
     ap.add_argument('--show', type=int, default=40, help='сколько расхождений напечатать')
     a = ap.parse_args()
     USE_SUBPROCESS = a.subprocess
@@ -2158,6 +2495,7 @@ def main():
     bad = [r for r in rows if not r['ok'] and not r.get('known')]
     known = [r for r in rows if r.get('known')]
     notes = [r for r in rows if r['ok'] and r['reason']]
+    near = [r for x in res for r in x['near']]
     phase = {}
     for x in res:
         for k, n in x['phase'].items():
@@ -2166,7 +2504,7 @@ def main():
         os.makedirs(os.path.dirname(os.path.abspath(a.report)), exist_ok=True)
         with open(a.report, 'w', encoding='utf-8') as fh:
             json.dump({'variants': len(res), 'checked': len(rows), 'over': bad, 'known': known,
-                       'accepted_with_reason': notes, 'skips': skips, 'phase_branches': phase}, fh, ensure_ascii=False, indent=1)
+                       'accepted_with_reason': notes, 'near': near, 'skips': skips, 'phase_branches': phase}, fh, ensure_ascii=False, indent=1)
     nexc = sum(1 for s_ in skips if s_['reason'].startswith('исключение'))
     print(f'исключений сверки: {nexc}' + ('' if not nexc else ' — ' + ', '.join(s_['id'] for s_ in skips if s_['reason'].startswith('исключение'))))
     print(f'вариантов {len(res)}, сверено значений {len(rows)}, сверх допуска {len(bad)}, '
@@ -2203,6 +2541,17 @@ def main():
     print('\nне сверено:')
     for (w, rsn), n in sorted(sk.items()):
         print(f'  {w}: {rsn} — {n}')
+    if near:
+        grp = {}
+        for r in near:
+            k = (r['window'], r['what'], r['branch'])
+            c = grp.setdefault(k, [0, set(), 0.0])
+            c[0] += 1
+            c[1].add(r['id'])
+            c[2] = max(c[2], abs(r['g']) / r['T'] if r['T'] else 0.0)
+        print('\nпочти равные решения процесса (ПД-23), наибольшее |g|/T(g):')
+        for (w, what, br), (n, ids, m) in sorted(grp.items()):
+            print(f'  {w} {what}, ветвь {br} — {n}, до {m:.2g}: ' + ', '.join(sorted(ids)))
     print('\nветви фазы (Delphi − оракул, ° : точек):', phase)
     print(f'\nпервые {a.show} расхождений:')
     for r in bad[:a.show]:
