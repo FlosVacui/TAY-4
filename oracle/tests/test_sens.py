@@ -566,6 +566,55 @@ def test_freq_delay_in_loop():
         _close(p["sp"]["L"], mpf(p["sp"]["A"]) / mpf(p["A"]) * 20 / mp.ln(10))
 
 
+def _nyquist_stable(k, t1, t2, tau):
+    """Запас по фазе L = k e^{−τp}/((t1 p + 1)(t2 p + 1)) больше нуля (срез один)."""
+    w = mp.findroot(lambda x: (1 + (t1 * x) ** 2) * (1 + (t2 * x) ** 2) - k * k, (0.1, 5), solver="anderson")
+    return mp.atan(t1 * w) + mp.atan(t2 * w) + tau * w < mp.pi
+
+
+@pytest.mark.parametrize("K,end", [("1.1", -180), ("2.3", 180)])
+def test_freq_delay_large_omega(K, end):
+    """R-1.5-28: при больших ωτ возмущённые прогоны не ходят по фазе от нуля —
+    хватает одного шага работы, а S_p(A) и S_p(φ) верны."""
+    args = ("1000.3", K, "0.9", "0.4", "1.1")
+    sch = {"W": {"num": [K], "den_factors": [["0.9", 1], ["0.4", 1]], "tau": "1.1"}}
+    p = _run("freq", scheme=sch, channel="phi", omega=[args[0]], sp_steps=1)["points"][0]
+    with mp.workdps(60):
+        at = _phi_loop(*map(mpf, args))
+        h = mpf("1e-18")
+        _close(p["sp"]["A"], _fd(lambda *x: abs(_phi_loop(*x)), *args, h=h))
+        _close(p["sp"]["phi_deg"], _fd(lambda *x: mp.arg(_phi_loop(*x) / at), *args, h=h) * 180 / mp.pi)
+    # Φ = N/D: arg D растёт на (2 − 2r)·90°, r — число корней справа. При
+    # K = 1,1 контур устойчив (r = 0), при 2,3 φ(ωс) < −180°, r = 2
+    assert _nyquist_stable(*map(mpf, args[1:])) == (end < 0)
+    assert abs(mpf(p["phi_deg"]) - end + mpf("1000.3") * mpf("1.1") * 180 / mp.pi) < 1
+
+
+def test_freq_no_steps_message(monkeypatch):
+    """R-1.5-29: кончился предел шагов — это не нуль на мнимой оси."""
+    from oracle import freq
+    sch = {"W": {"num": ["2.3"], "den_factors": [["0.9", 1], ["0.4", 1]], "tau": "1.1"}}
+    monkeypatch.setattr(freq, "GRID_CAP", 300)
+    a, b = _run("freq", scheme=sch, channel="phi", omega=["0.5", "500"])["points"]
+    assert a["phi_deg"] is not None and "message" not in a
+    assert b["phi_deg"] is None and "не хватило шагов" in b["message"] and "оси" not in b["message"]
+    assert mpf(b["sp"]["A"]) > 0
+    # настоящий нуль на оси: E = 1/(1 + W), W = 0,6e^{−0,3p}/(p² + 1)
+    sch = {"W": {"num": ["0.6"], "den": [1, 0, 1], "tau": "0.3"}}
+    p = _run("freq", scheme=sch, channel="err", omega=["1.5"], sp=False)["points"][0]
+    assert p["phi_deg"] is None and "на мнимой оси" in p["message"]
+
+
+def test_freq_zero_function():
+    """R-1.5-31: W = 0 с запаздываниями в G и H — нули, как у рационального канала."""
+    sch = {"W": {"num": [0], "den": [1, 1]}, "G": {"num": ["0.4"], "tau": "0.2"}, "H": {"tau": "0.1"}}
+    p = _run("freq", scheme=sch, channel="h", omega=["1.1"])["points"][0]
+    q = _run("freq", num=[0], den=[1, 1], omega=["1.1"])["points"][0]
+    for k in ("U", "V", "A", "L"):
+        assert p[k] == q[k]
+    assert mpf(p["A"]) == 0 and p["L"] == "-inf" and p["phi_deg"] is None and p["message"]
+
+
 def test_freq_delay_conventions():
     """Без запаздываний и с ними соглашение о фазе одно: интегратор даёт −90°
     при ω → 0, отрицательный коэффициент — ещё −180°. В ω = 0 ответ точный."""
@@ -634,3 +683,14 @@ def test_cli():
                        capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
     assert p.returncode == 0, p.stdout + p.stderr
     _close(json.loads(p.stdout)["roots"][0]["sp"], 1 / mpf("0.7"))
+
+
+@pytest.mark.parametrize("w_tau,h_tau", [(None, None), ("0.3", None), ("0.3", "0.2")])
+def test_zero_transfer_function_has_no_phase(w_tau, h_tau):
+    w, h = {"num": ["0"], "den": ["1", "1"]}, {"num": ["1"], "den": ["1"]}
+    if w_tau:
+        w["tau"] = w_tau
+    if h_tau:
+        h["tau"] = h_tau
+    got = run("freq", {"scheme": {"W": w, "H": h}, "channel": "phi", "omega": ["1"], "sp": True})["points"][0]
+    assert float(got["A"]) == 0 and got["phi_deg"] is None and "message" in got

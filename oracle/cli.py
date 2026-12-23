@@ -247,7 +247,7 @@ def cmd_critical_gain(req, dps):
     return r
 
 
-def cmd_freq(req, dps):
+def cmd_freq(req, dps, near=None):
     tf = _channel(req)
     several = isinstance(tf, QuasiRational) and not tf.is_rational_delay()
     ws = _list(_need(req, "omega", "список частот"), "omega")
@@ -256,7 +256,7 @@ def cmd_freq(req, dps):
         if q < 0:
             raise ValueError(f"частота ω = {w!r} отрицательна")
     if several:                       # запаздывание внутри контура
-        return {"points": Fq.points_quasi(tf, wq, dps)}
+        return {"points": Fq.points_quasi(tf, wq, dps, near)}
     W = Fq.RationalDelay(*_rat(tf))
     return {"points": [Fq.point(W, q, dps) for q in wq]}
 
@@ -449,8 +449,15 @@ COMMANDS = {
 }
 
 
-# что считать ради S_p, если это меньше, чем вся команда
-SP_COMPUTE = {"routh": lambda req, dps: {"hurwitz": Ro.hurwitz(_poly(req))}}
+def _sp_compute(command, res):
+    """Что считать ради S_p: вся команда или меньшая работа с тем же итогом."""
+    if command == "routh":
+        return lambda req, dps: {"hurwitz": Ro.hurwitz(_poly(req))}
+    if command == "freq":
+        # возмущение 10^-20 ветвь фазы не меняет: она берётся из ответа res
+        near = [None if p["phi_deg"] is None else p["phi_deg"] * mp.pi / 180 for p in res["points"]]
+        return lambda req, dps: cmd_freq(req, dps, near)
+    return COMMANDS[command]
 
 
 def run(command, req):
@@ -464,7 +471,7 @@ def run(command, req):
     try:
         res = COMMANDS[command](req, dps)
         if sp:
-            res = Sn.attach(SP_COMPUTE.get(command, COMMANDS[command]), command, req, res, sp)
+            res = Sn.attach(_sp_compute(command, res), command, req, res, sp)
     except KeyError as exc:
         raise ValueError(f"команда {command}: в запросе (или в его части: схема, звено, реле) "
                          f"нет поля {exc.args[0]!r}") from None

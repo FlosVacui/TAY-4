@@ -140,6 +140,12 @@ def point(W, w, dps=50):
     # строка, дробь, целое или число JSON (float — по кратчайшей записи)
     w = w if isinstance(w, mpf) else to_frac(w)
     r, d = twice(_point, dps, W, w)
+    if P.is_zero(W.num):
+        # у тождественного нуля фазы нет: раньше здесь печаталась фаза знаменателя
+        r["phi_deg"] = None
+        r["message"] = "передаточная функция тождественно равна нулю: фазы нет"
+        r["err"] = {k: floor_err(r[k], mpf(0), dps) for k in ("U", "V", "A", "L")}
+        return r
     err = {}
     for k in ("U", "V", "A", "L", "phi_deg"):
         e = d[k] if d and d.get(k) is not None else mpf(0)
@@ -168,11 +174,12 @@ def _quasi_branch(q, ws):
     """Развёрнутая фаза в точках ws (дроби), рад, при SCAN_DPS знаках: нужна,
     чтобы выбрать ветвь. φ(0+) — то же соглашение, что у RationalDelay.phase;
     дальше φ = φ(0+) + Δarg N − Δarg D, приращения — строгим шагом (_ArgPath).
-    None — до точки не дойти: нуль N или D на мнимой оси или рядом."""
+    Возвращает (фазы, причины): фаза None — до точки не дойти, причина —
+    почему (ON_AXIS, NO_STEPS, …)."""
     ends = [_start_phase(q.num), _start_phase(q.den)]
     (_n, bn, kn, cn), (_d, bd, kd, cd) = ends
     k = kd - kn
-    out = {}
+    out, why = {}, {}
     with mp.workdps(SCAN_DPS):
         phi0 = -k * mp.pi / 2 - (mp.pi if (cn > 0) != (cd > 0) else 0)
         stops = sorted({w for w in ws if w > 0})
@@ -186,20 +193,31 @@ def _quasi_branch(q, ws):
                 h0 /= 2
             top = 1 / (8 * path.tau) if path.tau else mp.inf
             inc.append(path.walk(xs, lambda a: min(top, max(h0, a / 4)),
-                                 mpf(10) ** -20 * xs[-1])[0])
+                                 mpf(10) ** -20 * xs[-1]))
         for i, w in enumerate(stops):
-            if all(len(x) > i for x in inc):
-                out[w] = phi0 + inc[0][i][0] - inc[1][i][0] - frac_to_mp((bn - bd) * w)
-    return [phi0 if w == 0 else out.get(w) for w in ws]
+            stuck = [reason for done, reason in inc if len(done) <= i]
+            if stuck:
+                why[w] = stuck[0]
+            else:
+                out[w] = phi0 + inc[0][0][i][0] - inc[1][0][i][0] - frac_to_mp((bn - bd) * w)
+    return [phi0 if w == 0 else out.get(w) for w in ws], [why.get(w) for w in ws]
 
 
-def points_quasi(q, ws, dps=50):
+def points_quasi(q, ws, dps=50, near=None):
     """То же, что point, для Σ N_k e^{−a_k p}/Σ D_k e^{−b_k p} (запаздывание
     внутри контура) в точках ws. Модуль и фаза — подстановкой p = jω, ветвь
-    фазы — _quasi_branch. phase_check — расхождение с ней."""
+    фазы — _quasi_branch. phase_check — расхождение с ней.
+
+    near — фазы (рад или None) тех же точек у почти такой же системы: ветвь
+    берётся ближайшая к ним, без хода от ω = 0 (возмущённые прогоны sens)."""
     q = _cancel_common(q)
     ws = [to_frac(w) for w in ws]
-    branch = _quasi_branch(q, ws)
+    if near is not None:
+        branch, why = near, [None] * len(ws)
+    elif all(P.is_zero(p) for p, _t in q.num):
+        branch, why = [None] * len(ws), ["передаточная функция равна нулю"] * len(ws)
+    else:
+        branch, why = _quasi_branch(q, ws)
 
     def core(w, br):
         wm = frac_to_mp(w)
@@ -215,11 +233,13 @@ def points_quasi(q, ws, dps=50):
                 "phase_check": None if ph is None else abs(ph - br)}
 
     out = []
-    for w, br in zip(ws, branch):
+    for w, br, reason in zip(ws, branch, why):
         r, d = twice(core, dps, w, br)
         r["err"] = {k: mpf(0) if r[k] is not None and mp.isinf(r[k]) else floor_err(r[k], d[k], dps)
                     for k in ("U", "V", "A", "L", "phi_deg") if r[k] is not None}
-        if r["phi_deg"] is None:
+        if r["phi_deg"] is None and reason not in (None, ON_AXIS):
+            r["message"] = f"фаза не посчитана: {reason}"
+        elif r["phi_deg"] is None:
             r["message"] = ("фаза не определена: на [0, ω] есть нуль числителя или знаменателя "
                             "на мнимой оси или рядом с ней")
         out.append(r)
@@ -645,6 +665,10 @@ def _taylor_quasi(terms, K):
     return c
 
 
+ON_AXIS = "корень знаменателя на мнимой оси или рядом с ней"
+NO_STEPS = f"не хватило шагов (предел {GRID_CAP}) на ходе аргумента от 0 до ω"
+
+
 class _ArgPath:
     """Приращение arg E(jω) от ω = 0+ строгим шагом (описание —
     _quasi_status), E = Σ_k D_k(s) e^{−τ_k s}/s^k, k — кратность нуля
@@ -703,13 +727,15 @@ class _ArgPath:
                     spend()
                 if steps % 256 == 0:
                     check_deadline()
-                if steps > GRID_CAP or Ea == 0:
-                    return out, "корень знаменателя на мнимой оси или рядом с ней"
+                if Ea == 0:
+                    return out, ON_AXIS
+                if steps > GRID_CAP:
+                    return out, NO_STEPS
                 bt = min(a + cap(a), stop)
                 Mb = self.bound(a, bt)
                 step = bt - a if Mb == 0 else min(bt - a, mpf("0.9") * abs(Ea) / Mb)
                 if step < tiny:
-                    return out, "корень знаменателя на мнимой оси или рядом с ней"
+                    return out, ON_AXIS
                 b = a + step
                 Eb = self.E(b)
                 delta += mp.arg(Eb / Ea)
@@ -785,7 +811,8 @@ def _quasi_status(den):
         hmax = Omp / 400 if path.tau == 0 else min(Omp / 400, 1 / (8 * path.tau))
         done, why = path.walk([Omp], lambda _a: hmax, mpf(10) ** -20 * max(Omp, 1))
         if why:
-            return "unknown", None, why
+            # здесь столько шагов нужно только рядом с корнем у оси
+            return "unknown", None, ON_AXIS if why == NO_STEPS else why
         delta, Ea = done[0]
         delta -= mp.arg(Ea / (frac_to_mp(princ[0]) * mpc(0, Omp) ** (n - k)))
         nr = mpf(n - k) / 2 - delta / mp.pi
