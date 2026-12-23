@@ -16,6 +16,7 @@ pub mod complex;
 pub mod dd;
 pub mod error;
 pub mod math;
+pub mod ode;
 pub mod pade;
 pub mod poly;
 pub mod spline;

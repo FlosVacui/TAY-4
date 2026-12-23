@@ -145,6 +145,11 @@ jobs:
         run: |
           cargo run --locked --release --example control > control.txt
           python crates/core/scripts/oracle_check.py control.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Интеграторы — процесс, интегралы, реле
+        run: |
+          cargo run --locked --release --example ode_control > ode.json
+          python crates/core/scripts/ode_check.py ode.json | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo run --locked --release --example ode_sweep | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Ошибка функций не больше 1 ULP (выборка)
         run: |
           python crates/core/scripts/ulp_check.py --points 200000 --other 50000 --hard 10000 --jobs 4 | tee -a "$GITHUB_STEP_SUMMARY"
