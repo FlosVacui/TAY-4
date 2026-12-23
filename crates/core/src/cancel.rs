@@ -1,0 +1,40 @@
+//! Отмена долгого счёта (правило 4 ADR-0002).
+//!
+//! Ядро не знает, кто и как просит остановиться: оно только спрашивает. Опрос —
+//! между независимыми частями работы (узел сетки, точка годографа, отрезок
+//! времени), поэтому на числа результата отмена не влияет.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Источник просьбы об отмене.
+pub trait Cancel: Sync {
+    /// `true` — счёт пора прекратить.
+    fn is_cancelled(&self) -> bool;
+}
+
+/// Счёт без отмены.
+impl Cancel for () {
+    fn is_cancelled(&self) -> bool {
+        false
+    }
+}
+
+impl Cancel for AtomicBool {
+    fn is_cancelled(&self) -> bool {
+        self.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_never_cancels_and_flag_does() {
+        assert!(!().is_cancelled());
+        let flag = AtomicBool::new(false);
+        assert!(!flag.is_cancelled());
+        flag.store(true, Ordering::Relaxed);
+        assert!(flag.is_cancelled());
+    }
+}

@@ -1,0 +1,101 @@
+//! Ошибки ядра. Ядро не паникует на входных данных (ADR-0002, правило 3):
+//! каждая причина отказа — вариант [`Error`] с постоянным кодом, а текст
+//! сообщения и его язык выбирает интерфейс.
+
+use core::fmt;
+
+/// Причина отказа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Error {
+    /// На входе NaN или бесконечность.
+    NotFinite,
+    /// Произведение ненулевых чисел ниже границы точного счёта 2⁻⁹⁶⁹
+    /// (М-B-040, п. 4; в CONTROL — MSG-042, «коэффициенты вне диапазона»).
+    RangeLow,
+    /// Переполнение (М-B-040, п. 7; в CONTROL — MSG-042, «переполнение»).
+    RangeHigh,
+    /// Деление на ноль.
+    DivisionByZero,
+    /// У многочлена нет ни одного коэффициента.
+    EmptyPolynomial,
+    /// Длины связанных массивов не согласованы.
+    LengthMismatch,
+    /// Порядок дроби Паде не из ряда 2, 4, 6, 8, 10 (М-B-021).
+    PadeOrder,
+    /// Дробь Паде строится только при положительном запаздывании.
+    Delay,
+    /// Узлы сплайна не возрастают строго, их меньше двух или размер таблицы
+    /// вне допустимых пределов (М-H-016).
+    SplineNodes,
+    /// Аргумент вне области определения.
+    OutOfDomain,
+    /// Шаг делений оси не положителен.
+    AxisStep,
+    /// Размах оси так мал рядом с её значениями, что соседние деления
+    /// в f64 не различаются (М-H-002).
+    AxisTooNarrow,
+    /// Степень многочлена больше предела [`crate::poly::MAX_DEGREE`].
+    DegreeTooHigh,
+}
+
+impl Error {
+    /// Постоянный код ошибки. Коды не переиспользуются и не меняются.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::NotFinite => "CORE-001",
+            Self::RangeLow => "CORE-002",
+            Self::RangeHigh => "CORE-003",
+            Self::DivisionByZero => "CORE-004",
+            Self::EmptyPolynomial => "CORE-005",
+            Self::LengthMismatch => "CORE-006",
+            Self::PadeOrder => "CORE-007",
+            Self::Delay => "CORE-008",
+            Self::SplineNodes => "CORE-009",
+            Self::OutOfDomain => "CORE-010",
+            Self::AxisStep => "CORE-011",
+            Self::AxisTooNarrow => "CORE-012",
+            Self::DegreeTooHigh => "CORE-013",
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
+impl core::error::Error for Error {}
+
+/// Результат функций ядра.
+pub type Result<T> = core::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_are_unique_and_printed() {
+        let all = [
+            Error::NotFinite,
+            Error::RangeLow,
+            Error::RangeHigh,
+            Error::DivisionByZero,
+            Error::EmptyPolynomial,
+            Error::LengthMismatch,
+            Error::PadeOrder,
+            Error::Delay,
+            Error::SplineNodes,
+            Error::OutOfDomain,
+            Error::AxisStep,
+            Error::AxisTooNarrow,
+            Error::DegreeTooHigh,
+        ];
+        for (i, e) in all.iter().enumerate() {
+            assert_eq!(e.code(), format!("CORE-{:03}", i + 1));
+            assert_eq!(e.to_string(), e.code());
+        }
+    }
+}

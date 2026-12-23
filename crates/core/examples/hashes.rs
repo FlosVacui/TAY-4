@@ -1,0 +1,235 @@
+//! Хеши результатов ядра: одинаковые биты на трёх ОС и в WASM (NFR-ACC-002).
+//!
+//! Печатает SHA-256 каждой группы и строку `ALL` — хеш всех хешей. Сравнивает
+//! их `crates/core/scripts/compare_hashes.py`.
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
+
+use sha2::{Digest, Sha256};
+use tay4_core::axis::compat::{AxisGrid, finish_axes, str2};
+use tay4_core::axis::{nice_axis, nice_ticks};
+use tay4_core::math::{self, ldexp};
+use tay4_core::pade::{PadeOrder, pade_fraction, phase_error};
+use tay4_core::poly::JwPoly;
+use tay4_core::spline::{decade_table, decade_table_single};
+use tay4_core::{Bounded, Complex, ComplexDd, Dd, Error, Poly};
+
+/// `SplitMix64`: одинаковая последовательность на всех платформах.
+struct Rng(u64);
+
+impl Rng {
+    fn bits(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Равномерно в [a; b).
+    fn uniform(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * ((self.bits() >> 11) as f64 / 9_007_199_254_740_992.0)
+    }
+
+    /// Случайная мантисса и знак, порядок из [−e; e].
+    fn wide(&mut self, e: i32) -> f64 {
+        let span = 2 * e as u64 + 1;
+        let k = (self.bits() % span) as i32 - e;
+        let m = self.uniform(1.0, 2.0);
+        if self.bits() & 1 == 0 { ldexp(m, k) } else { -ldexp(m, k) }
+    }
+
+    fn dd(&mut self, e: i32) -> Dd {
+        let hi = self.wide(e);
+        Dd::from_sum(hi, hi * self.uniform(-1e-16, 1e-16))
+    }
+}
+
+#[derive(Default)]
+struct Bytes(Vec<u8>);
+
+impl Bytes {
+    fn f(&mut self, x: f64) {
+        // У NaN стандарт не задаёт биты — пишется один и тот же образ.
+        let bits = if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() };
+        self.0.extend(bits.to_le_bytes());
+    }
+    fn dd(&mut self, x: Dd) {
+        self.f(x.hi());
+        self.f(x.lo());
+    }
+    fn text(&mut self, s: &str) {
+        self.0.extend(s.as_bytes());
+        self.0.push(0);
+    }
+    fn error(&mut self, e: Error) {
+        self.text(e.code());
+    }
+    fn bounded(&mut self, b: &Bounded) {
+        b.poly().coeffs().iter().for_each(|&x| self.dd(x));
+        b.majorant().iter().for_each(|&x| self.f(x));
+    }
+}
+
+const N: usize = 20_000;
+
+/// Имя группы и заполнение её байтов.
+type Group = (&'static str, fn(&mut Bytes));
+
+fn elementary(o: &mut Bytes) {
+    let mut r = Rng(1);
+    for _ in 0..N {
+        let (x, y, z) = (r.uniform(-40.0, 40.0), r.wide(300), r.uniform(-300.0, 300.0));
+        for v in [
+            math::sin(x),
+            math::cos(x),
+            math::tan(x),
+            math::sin(y),
+            math::exp(x),
+            math::ln(y.abs()),
+            math::log10(y.abs()),
+            math::exp10(z),
+            math::exp10(z.floor()),
+            math::pow(x.abs(), z / 100.0),
+            math::hypot(x, z),
+        ] {
+            o.f(v);
+        }
+    }
+}
+
+fn atan2(o: &mut Bytes) {
+    let mut r = Rng(2);
+    for _ in 0..N {
+        o.f(math::atan2(r.uniform(-9.0, 9.0), r.uniform(-9.0, 9.0)));
+        o.f(math::atan2(r.wide(1000), r.wide(1000)));
+        o.f(math::atan2(f64::from_bits(r.bits()), f64::from_bits(r.bits())));
+        o.f(math::atan(r.wide(60)));
+    }
+}
+
+fn double_double(o: &mut Bytes) {
+    let mut r = Rng(3);
+    for _ in 0..N {
+        let (a, b) = (r.dd(40), r.dd(40));
+        for v in [a + b, a - b, a * b, a / b, a * b.hi(), a + b.hi()] {
+            o.dd(v);
+        }
+        let (x, y) = (r.wide(1070), r.wide(1070));
+        match tay4_core::dd::two_prod_scaled(x, y) {
+            Ok((p, e)) => {
+                o.f(p);
+                o.f(e);
+            }
+            Err(e) => o.error(e),
+        }
+        let (z, w) = (ComplexDd::new(a, b), ComplexDd::new(r.dd(9), r.dd(9)));
+        for v in [z * w, z / w] {
+            o.dd(v.re);
+            o.dd(v.im);
+        }
+        let q = z.to_f64() / w.to_f64();
+        [q.re, q.im, q.abs(), Complex::new(q.im, q.re).arg()].into_iter().for_each(|v| o.f(v));
+    }
+}
+
+/// Произведение случайных множителей (Tp + 1) и дробей Паде.
+fn systems(o: &mut Bytes) {
+    let mut r = Rng(4);
+    for k in 0..60 {
+        let mut acc = Bounded::from(&Poly::new(vec![1.0]).unwrap());
+        for _ in 0..k {
+            let lag = Poly::new(vec![r.uniform(-0.2, 3.0), 1.0]).unwrap();
+            acc = acc.mul(&(&lag).into()).unwrap();
+        }
+        let delay = pade_fraction(PadeOrder::ALL[k % 5], r.uniform(0.01, 2.0)).unwrap();
+        let num = acc.add(&delay.num.into()).unwrap();
+        let den = acc.mul(&delay.den.into()).unwrap();
+        o.bounded(&num);
+        o.bounded(&den);
+        let (n, d) = (JwPoly::from(num.poly()), JwPoly::from(den.poly()));
+        for i in -20..=40 {
+            let w = math::exp10(f64::from(i) / 10.0);
+            let z = n.at(w).unwrap().div(&d.at(w).unwrap()).unwrap();
+            o.dd(z.mantissa().re);
+            o.dd(z.mantissa().im);
+            o.f(z.exponent().into());
+            o.f(z.log10_abs());
+            o.f(z.arg());
+        }
+    }
+}
+
+fn pade(o: &mut Bytes) {
+    for order in PadeOrder::ALL {
+        for i in 1..=200 {
+            let tau = f64::from(i) * 0.137;
+            let p = pade_fraction(order, tau).unwrap();
+            p.num.coeffs().iter().chain(p.den.coeffs()).for_each(|&x| o.dd(x));
+            o.f(phase_error(order, tau).unwrap());
+        }
+    }
+}
+
+fn splines(o: &mut Bytes) {
+    for q in [45, 100, 135, 200, 266, 1000] {
+        decade_table(q).unwrap().iter().for_each(|&v| o.f(v));
+        decade_table_single(q).unwrap().iter().for_each(|&v| o.f(v.into()));
+    }
+}
+
+fn axes(o: &mut Bytes) {
+    let mut r = Rng(5);
+    for i in 0..N as u32 {
+        let e = (i % 40).cast_signed();
+        let (a, b) = (r.wide(e), r.wide(e));
+        match nice_ticks(a, b, i % 13) {
+            Ok(t) => {
+                o.f(t.step());
+                t.values().for_each(|v| o.f(v));
+                t.labels().for_each(|l| o.text(&l));
+            }
+            Err(e) => o.error(e),
+        }
+        match nice_axis(a, b) {
+            Ok(x) => {
+                [x.org, x.step, x.min, x.max].into_iter().for_each(|v| o.f(v));
+                let g = AxisGrid { org: x.org, step: x.step };
+                match finish_axes(g, AxisGrid { org: b, step: 1.0 }, true) {
+                    Ok((p, q)) => {
+                        [p.org, p.step, p.max, q.org, q.step, q.max]
+                            .into_iter()
+                            .for_each(|v| o.f(v));
+                    }
+                    Err(e) => o.error(e),
+                }
+            }
+            Err(e) => o.error(e),
+        }
+        o.text(&str2(a).unwrap());
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn main() {
+    let groups: [Group; 7] = [
+        ("math", elementary),
+        ("atan2", atan2),
+        ("dd", double_double),
+        ("systems", systems),
+        ("pade", pade),
+        ("spline", splines),
+        ("axis", axes),
+    ];
+    let mut all = String::new();
+    for (name, fill) in groups {
+        let mut out = Bytes::default();
+        fill(&mut out);
+        let h = hex(&out.0);
+        println!("{name:<8} {h} {}", out.0.len());
+        all.push_str(&h);
+    }
+    println!("{:<8} {}", "ALL", hex(all.as_bytes()));
+}

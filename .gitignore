@@ -37,3 +37,6 @@ spikes/shell-tauri/src-tauri/gen/
 
 # Журнал headless-браузера
 debug.log
+
+# Мутационный прогон cargo-mutants
+mutants.out*/

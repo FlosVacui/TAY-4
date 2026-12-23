@@ -1,0 +1,44 @@
+# Рабочее пространство ТАУ-4 (ADR-0002). `spikes/` — отдельное пространство
+# набросков: код оттуда переносится сюда только вместе с тестами.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# Правила 1 и 4 ADR-0002: списки запрещённых функций и типов — clippy.toml.
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# Правило 3: ядро не паникует на входных данных.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+# Правило 4: ядро ничего не печатает.
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+# Советует mul_add — прямо против правила 1.
+suboptimal_flops = "allow"
+
+[profile.release]
+opt-level = 3
+# Вторая защита правила 3: целое переполнение останавливает счёт и в релизе, а
+# не даёт молча неверное число.
+overflow-checks = true

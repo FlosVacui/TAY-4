@@ -1,0 +1,23 @@
+[package]
+name = "tay4-core"
+description = "Численное ядро ТАУ-4: числа, многочлены, Паде, сплайны, деления осей"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Версия закреплена точно: от реализации функций зависят биты результатов.
+libm = "=0.2.16"
+dashu-base = { version = "0.6.2", default-features = false }
+dashu-int = { version = "0.6.3", default-features = false }
+dashu-ratio = { version = "0.6.2", default-features = false }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[lints]
+workspace = true

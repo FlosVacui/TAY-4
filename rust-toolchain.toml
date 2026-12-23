@@ -1,0 +1,8 @@
+# Версия закреплена: от неё зависят предупреждения clippy и сборка CI.
+# Биты результатов от версии зависеть не должны — это проверяют хеши
+# (.github/workflows/core.yml).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy", "llvm-tools"]
+targets = ["wasm32-wasip1"]
