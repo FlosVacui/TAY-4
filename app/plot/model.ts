@@ -1,0 +1,78 @@
+import type { CurveRole, MarkKind, Scale } from '../contract';
+import type { Rich } from '../i18n';
+
+/** По роли и номеру берутся токены: цвет, штрих, маркер. */
+export interface CurveStyle {
+  role: CurveRole;
+  /** 0…8. */
+  index: number;
+}
+
+export interface Tick {
+  at: number;
+  /** Пусто — промежуточное деление без подписи. */
+  label: string;
+}
+
+/** Опорная линия: стиль — по виду. */
+export type GuideKind = 'criticalPoint' | 'unitCircle' | 'marginArc' | 'level' | 'band' | 'vertical';
+
+/**
+ * Диаграмма, готовая к рисованию. Всё — в логических точках поля, начало — его
+ * левый верхний угол. Чисел здесь нет: подписи уже строки.
+ */
+export interface PlotModel {
+  frame: { width: number; height: number };
+  xTicks: Tick[];
+  /** По каждой оси y: первая слева, вторая справа. */
+  yTicks: Tick[][];
+  /** Оси x, y и вторая y. */
+  axisNames: Rich[];
+  curves: {
+    style: CurveStyle;
+    caption: Rich;
+    /** Закреплённая — рисуется тоньше. */
+    held: boolean;
+    /** Ломаные x0, y0, x1, y1…; разрыв — новая ломаная. */
+    lines: Float32Array[];
+    /** Места маркеров: x0, y0, x1, y1… */
+    markers: Float32Array;
+  }[];
+  labels: { x: number; y: number; text: Rich; leader?: [number, number] }[];
+  marks: { kind: MarkKind; x: number; y: number; style: CurveStyle }[];
+  guides: { kind: GuideKind; line: Float32Array; closed: boolean }[];
+  cursors: { x: number; y: number; text: string }[];
+  /** Точек после прореживания. */
+  drawnPoints: number;
+  /** Из скольких точек ответа. */
+  sourcePoints: number;
+  /** Область изменена: «Масштаб назад» доступен. */
+  zoomed: boolean;
+}
+
+/** Размеры из токенов, от которых зависит геометрия. */
+export interface PlotMetrics {
+  /** Шаг маркеров вдоль кривой, точек. */
+  markerStep: number;
+  /** Кегль подписей поля. */
+  fontSize: number;
+}
+
+/** Жесты. Координаты — от левого верхнего угла поля. */
+export interface PlotInput {
+  resize(width: number, height: number): void;
+  metrics(metrics: PlotMetrics): void;
+  /** Деления колеса: больше нуля — к себе. */
+  wheel(x: number, y: number, steps: number): void;
+  drag(
+    phase: 'start' | 'move' | 'end' | 'cancel',
+    x: number,
+    y: number,
+    mode: 'pan' | 'box',
+  ): void;
+  /** `add` — второй маркер. */
+  click(x: number, y: number, add: boolean): void;
+  key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): void;
+}
+
+export type AxisScale = Scale;

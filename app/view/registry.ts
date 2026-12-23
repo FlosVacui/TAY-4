@@ -1,0 +1,182 @@
+import type { Key } from '../i18n';
+import type { CommandId } from './command-ids';
+import type { CommandModel, MenuModel } from './models';
+import type { Words } from './words';
+
+/** Нажатие без DOM. `mod` — Ctrl, на macOS — Cmd. */
+export interface KeyPress {
+  code: string;
+  mod: boolean;
+  shift: boolean;
+  alt: boolean;
+  repeat: boolean;
+}
+
+/** Область в фокусе: сообщает компонент. */
+export type Area =
+  | 'scheme'
+  | 'properties'
+  | 'values'
+  | 'tabs'
+  | 'settings'
+  | 'plot'
+  | 'table'
+  | 'indicators'
+  | 'menu'
+  | 'dialog'
+  | 'other';
+
+export interface CommandSpec {
+  id: CommandId;
+  label: Key;
+  /** Подстановки подписи: имя вкладки. */
+  args?: (words: Words) => Record<string, string>;
+  /** Добавка к подписи: «Отменить: K в W». */
+  tail?: () => string;
+  /** Сочетания: `Mod+Shift+KeyS`. Первое показывается. */
+  keys?: string[];
+  /** Клавиша действует только в этих областях (3.2, раздел 6, правило 7). */
+  areas?: Area[];
+  enabled?: () => boolean;
+  checked?: () => boolean;
+  run(): void;
+}
+
+const NAMES: Record<string, string> = {
+  Backspace: 'Backspace',
+  PageDown: 'PgDn',
+  PageUp: 'PgUp',
+  Escape: 'Esc',
+};
+
+/** Сочетание для показа. */
+export function keyName(chord: string, mac: boolean): string {
+  return chord
+    .split('+')
+    .map((part) => {
+      if (part === 'Mod') return mac ? 'Cmd' : 'Ctrl';
+      return NAMES[part] ?? part.replace(/^(Key|Digit)/, '');
+    })
+    .join('+');
+}
+
+const chordOf = ({ code, mod, shift, alt }: KeyPress): string =>
+  [mod && 'Mod', shift && 'Shift', alt && 'Alt', code].filter(Boolean).join('+');
+
+/** Меню: имена команд по разделам (3.2, раздел 5). */
+const MENU: [Key, CommandId[][]][] = [
+  [
+    'menu.file',
+    [
+      ['file.new', 'file.open', 'file.openWindow', 'file.save', 'file.saveAs'],
+      ['output.picture', 'output.export', 'output.print', 'output.csv', 'output.table'],
+      ['file.quit'],
+    ],
+  ],
+  [
+    'menu.edit',
+    [
+      ['edit.undo', 'edit.redo'],
+      ['edit.copyText', 'edit.copyLatex'],
+      ['curves.hold', 'curves.clear'],
+    ],
+  ],
+  ['menu.scheme', [['scheme.swap', 'scheme.tf', 'scheme.lock']]],
+  [
+    'menu.study',
+    [
+      ['tab.system', 'tab.roots', 'tab.routh', 'tab.freq', 'tab.process', 'tab.minimum', 'tab.analysis'],
+      ['study.rootTable', 'study.family', 'study.limits'],
+    ],
+  ],
+  [
+    'menu.calc',
+    [
+      ['calc.recalc', 'calc.stop', 'calc.stopAll', 'calc.restart'],
+      ['calc.auto', 'calc.params', 'calc.compat'],
+    ],
+  ],
+  [
+    'menu.view',
+    [
+      ['plot.back', 'plot.home', 'plot.crossover'],
+      ['show.keep', 'show.grid', 'show.thick', 'show.marks'],
+      ['theme.light', 'theme.dark', 'theme.hc', 'theme.system'],
+      ['lang.ru', 'lang.en'],
+    ],
+  ],
+  ['menu.help', [['help.keys', 'help.log', 'help.about']]],
+];
+
+const TOOLBAR: CommandId[][] = [
+  ['file.new', 'file.open', 'file.save'],
+  ['edit.undo', 'edit.redo'],
+  ['calc.recalc', 'calc.stop'],
+  ['curves.hold', 'output.picture'],
+];
+
+/** Реестр команд: один список для меню, панели, клавиш и меню macOS. */
+export class Registry {
+  readonly #all: Map<CommandId, CommandSpec>;
+  readonly #mac: boolean;
+
+  constructor(specs: CommandSpec[], mac: boolean) {
+    this.#all = new Map(specs.map((spec) => [spec.id, spec]));
+    this.#mac = mac;
+  }
+
+  run(id: CommandId): void {
+    const spec = this.#all.get(id);
+    if (spec && (spec.enabled?.() ?? true)) spec.run();
+  }
+
+  /** Обработать нажатие: `true` — клавиша занята программой. */
+  press(press: KeyPress, area: Area): boolean {
+    const chord = chordOf(press);
+    for (const spec of this.#all.values()) {
+      if (!spec.keys?.includes(chord)) continue;
+      if (spec.areas && !spec.areas.includes(area)) continue;
+      // F-клавиши — без автоповтора (FR-UI-012)
+      if (!press.repeat || !/^F\d/.test(press.code)) this.run(spec.id);
+      return true;
+    }
+    return false;
+  }
+
+  model(id: CommandId, words: Words): CommandModel {
+    const spec = this.#all.get(id) as CommandSpec;
+    const { label, args, tail, keys, enabled, checked } = spec;
+    const more = tail?.() ?? '';
+    return {
+      id,
+      label: [
+        ...words.rich(label, args?.(words)),
+        ...(more ? [{ text: `: ${more}`, style: 'normal' as const }] : []),
+      ],
+      key: keys?.[0] ? keyName(keys[0], this.#mac) : '',
+      enabled: enabled?.() ?? true,
+      ...(checked && { checked: checked() }),
+      run: () => this.run(id),
+    };
+  }
+
+  menu(words: Words): MenuModel {
+    const models = (ids: CommandId[]) => ids.map((id) => this.model(id, words));
+    return {
+      sections: MENU.map(([title, groups]) => ({ title: words.t(title), groups: groups.map(models) })),
+      toolbar: TOOLBAR.map(models),
+    };
+  }
+
+  /** Для окна «Клавиши». */
+  keys(words: Words) {
+    return [...this.#all.keys()]
+      .map((id) => this.model(id, words))
+      .filter((command) => command.key !== '')
+      .map(({ key, label }) => ({ key, label }));
+  }
+
+  get ids(): CommandId[] {
+    return [...this.#all.keys()];
+  }
+}

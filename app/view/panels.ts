@@ -1,0 +1,169 @@
+// Схема, «Свойства звена», «Значения».
+import type { Letter, Position, Summary, SyncCore } from '../contract';
+import { parseRich } from '../i18n';
+import type { SessionClient, SliderTarget, Snapshot } from '../session';
+import { LETTER_RULE, POSITIONS, paramRule, selected } from '../session';
+import { typeInfo, typesOf } from './elements';
+import { numberField } from './fields';
+import type { ProblemModel, PropertiesModel, SchemeModel, SliderModel, ValuesModel } from './models';
+import { usedLetters } from './studies';
+import type { Words } from './words';
+
+export interface PanelContext {
+  snapshot: Snapshot;
+  session: SessionClient;
+  core: SyncCore;
+  words: Words;
+  summary: Summary | null;
+  selected: Position | null;
+  select(position: Position | null): void;
+  explain(problem: Summary['problems'][number]): ProblemModel;
+  slider(target: SliderTarget, value: string): SliderModel;
+}
+
+const latexOf = (core: SyncCore, words: Words, position: Position, type: number): string => {
+  const { formula } = typeInfo(position, type);
+  const answer = core.ask({ kind: 'formulaText', node: formula, style: 'latex', lang: words.lang });
+  return answer.ok ? answer.reply.text : '';
+};
+
+export function schemeModel(c: PanelContext): SchemeModel {
+  const { snapshot, summary, words } = c;
+  const { variant, params } = snapshot;
+  return {
+    order: variant.order,
+    selected: c.selected,
+    locked: params.locked,
+    label: words.t('scheme.label', { order: summary?.order ?? 0 }),
+    blocks: POSITIONS.map((position) => {
+      const element = selected(variant, position);
+      const letters = element.params.filter((p): p is Letter => 'ABCD'.includes(p) && p !== '');
+      const problem = summary?.problems.find((p) => p.at?.position === position);
+      return {
+        position,
+        role: words.t(`role.${position}`),
+        type: element.type,
+        latex: latexOf(c.core, words, position, element.type),
+        caption: words.t('scheme.type', { type: element.type }),
+        letters: [...new Set(letters)],
+        delay: summary?.delayed.includes(position) ?? false,
+        ...(problem && { problem: c.explain(problem) }),
+      };
+    }),
+    flags: { NL: summary?.nonlinear ?? false, NG: summary?.negative ?? false },
+    select: c.select,
+  };
+}
+
+export function propertiesModel(c: PanelContext): PropertiesModel | null {
+  const { snapshot, session, core, words } = c;
+  const position = c.selected;
+  if (!position) return null;
+  const { locked } = snapshot.params;
+  const element = selected(snapshot.variant, position);
+  const { type } = element;
+  const latex = (n: number) => latexOf(core, words, position, n);
+  const known = typeInfo(position, type);
+  const params = known.params.map((info, index) => {
+    const text = element.params[index] ?? '';
+    const target: SliderTarget = { by: 'param', position, type, index };
+    const numeric = text !== '' && !/^[A-D]$/.test(text);
+    return {
+      ...numberField(words, core, {
+        id: `${position}.${type}.${index}`,
+        label: parseRich(info.name),
+        hint: words.t(info.hint),
+        unit: info.unit ? words.t(info.unit) : '',
+        text,
+        rule: paramRule(position),
+        disabled: locked,
+        commit: (draft) => void session.send({ t: 'edit.param', position, type, index, text: draft }),
+      }),
+      ...(info.group && { group: info.group }),
+      ...(numeric && !locked && { slider: c.slider(target, text) }),
+    };
+  });
+  if (type === 21) {
+    params.push({
+      id: `${position}.formula`,
+      label: words.rich('prop.formula'),
+      hint: words.t('prop.formula.hint'),
+      unit: '',
+      kind: 'formula',
+      text: element.formula ?? '',
+      check: () => ({ ok: true, stored: '' }),
+      commit: (text) => void session.send({ t: 'edit.formula', position, text }),
+      disabled: locked,
+    });
+  }
+  return {
+    position,
+    role: words.t(`role.${position}`),
+    locked,
+    type,
+    types: typesOf(position).map((info) => ({
+      type: info.type,
+      name: words.t(info.name),
+      latex: latex(info.type),
+      icon: info.icon,
+    })),
+    chooseType: (next) => void session.send({ t: 'edit.type', position, type: next }),
+    latex: latex(type),
+    params,
+    ...(type === 21 && { reduced: reducedForm(c, position) }),
+  };
+}
+
+function reducedForm(c: PanelContext, position: Position): NonNullable<PropertiesModel['reduced']> {
+  const { snapshot, core, words } = c;
+  const { type, params, formula = '' } = selected(snapshot.variant, position);
+  const answer = core.ask({
+    kind: 'reducedForm',
+    element: { position, type, params: [...params], formula },
+    letters: { ...snapshot.variant.letters },
+  });
+  if (!answer.ok) {
+    const char = answer.problem.at?.char;
+    return { problem: answer.problem, ...(char !== undefined && { char }) };
+  }
+  const { node, num, den, delay } = answer.reply;
+  const text = core.ask({ kind: 'formulaText', node, style: 'latex', lang: words.lang });
+  return {
+    latex: text.ok ? text.reply.text : '',
+    num,
+    den,
+    delay: delay ? (words.numbers([delay])[0] ?? null) : null,
+  };
+}
+
+export function valuesModel(c: PanelContext): ValuesModel {
+  const { snapshot, session, core, words } = c;
+  const { variant, params, accepted } = snapshot;
+  return {
+    letters: usedLetters(variant).map((letter) => {
+      const places = POSITIONS.flatMap((position) => {
+        const { type, params: own } = selected(variant, position);
+        return own.flatMap((text, i) =>
+          text === letter ? [`${position}: ${typeInfo(position, type).params[i]?.name ?? '?'}`] : [],
+        );
+      });
+      const text = variant.letters[letter] ?? '';
+      return {
+        letter,
+        field: numberField(words, core, {
+          id: `letter.${letter}`,
+          label: parseRich(letter),
+          hint: words.t('value.hint'),
+          text,
+          rule: LETTER_RULE,
+          disabled: params.locked,
+          commit: (draft) => void session.send({ t: 'letters.set', letter, text: draft }),
+        }),
+        usedIn: parseRich(places.join('; ')),
+        scope: letter === 'C' || letter === 'D' ? ('process' as const) : ('all' as const),
+        ...(!params.locked && { slider: c.slider({ by: 'letter', letter }, text) }),
+        accepted: accepted?.letters.includes(letter) ?? false,
+      };
+    }),
+  };
+}

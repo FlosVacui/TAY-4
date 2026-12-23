@@ -1,0 +1,45 @@
+[package]
+name = "tay4-node"
+description = "Обёртка N-API: задача, отмена, куски, перехват паники (ADR-0003)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+# Тесты модуля идут из Node (app/tests/native): вне Node символов N-API нет.
+test = false
+doctest = false
+
+[features]
+# Проверочные задачи: паника, долгий счёт, глухой к отмене счёт, abort. В
+# поставку не входит.
+probe = []
+
+[dependencies]
+tay4-api = { path = "../api" }
+tay4-core = { path = "../core" }
+napi = { version = "3.18", default-features = false, features = ["napi4"] }
+napi-derive = "3"
+rayon = "1"
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+# float_roundtrip: число из запроса обязано читаться в ближайшее f64, иначе
+# последняя цифра на экране разойдётся с ядром.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[build-dependencies]
+napi-build = "2"
+
+# Свои правила вместо общих: код с `unsafe` порождают макросы N-API
+# (ADR-0003, раздел 2). Рукописных блоков `unsafe` здесь нет.
+[lints.rust]
+unsafe_code = "allow"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+undocumented_unsafe_blocks = "deny"
