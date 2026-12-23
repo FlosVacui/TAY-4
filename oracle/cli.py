@@ -11,6 +11,9 @@
                     "num_factors": [[...], ...], "den_factors": [[...], ...]}
             или число (усилительное звено). Коэффициенты по убыванию
             степеней p; числа — строки ('1.17') или выражения ('0.4*A').
+  sp      — true или "all": рядом с каждым значением выдать чувствительность
+            S_p к входным числам (модуль sens; команды — sens.COMMANDS);
+  sp_steps — предел работы на S_p, шагов (по умолчанию sens.MAX_STEPS).
 Числа на входе точные: строка '0.1' и число JSON 0.1 (по кратчайшей
 десятичной записи) дают ровно 1/10. В mpf они переводятся только при
 рабочей точности. Пределы входа — common.py (MAX_DIGITS, MAX_EXP) и здесь
@@ -32,6 +35,7 @@ from . import freq as Fq
 from . import step as St
 from . import integral as In
 from . import nonlinear as NL
+from . import sens as Sn
 from .common import (DEFAULT_DPS, MIN_DPS, MAX_DPS, to_frac, frac_to_mp, floor_err,
                      set_deadline, GUARD, EXTRA)
 from .scheme import Scheme, Link, QuasiRational
@@ -244,16 +248,17 @@ def cmd_critical_gain(req, dps):
 
 
 def cmd_freq(req, dps):
-    n, d, t = _rat(_channel(req))
-    W = Fq.RationalDelay(n, d, t)
+    tf = _channel(req)
+    several = isinstance(tf, QuasiRational) and not tf.is_rational_delay()
     ws = _list(_need(req, "omega", "список частот"), "omega")
-    out = []
-    for w in ws:
-        wq = to_frac(w)
-        if wq < 0:
+    wq = [to_frac(w) for w in ws]
+    for w, q in zip(ws, wq):
+        if q < 0:
             raise ValueError(f"частота ω = {w!r} отрицательна")
-        out.append(Fq.point(W, wq, dps))
-    return {"points": out}
+    if several:                       # запаздывание внутри контура
+        return {"points": Fq.points_quasi(tf, wq, dps)}
+    W = Fq.RationalDelay(*_rat(tf))
+    return {"points": [Fq.point(W, q, dps) for q in wq]}
 
 
 def cmd_margins(req, dps):
@@ -276,7 +281,8 @@ def cmd_peak(req, dps):
     return Fq.peak(Fq.RationalDelay(n, d, t), dps)
 
 
-def cmd_step(req, dps):
+def step_tf(req):
+    """Φ = n/d команды step."""
     if "scheme" in req:
         n, d, t = _rat(_scheme(req).phi())
         if t != 0:
@@ -289,6 +295,11 @@ def cmd_step(req, dps):
         d = _check_deg(P.frac(_list(req["den"], "den", MAX_DEG + 1, 1), params), "den")
         if P.is_zero(d):
             raise ValueError("знаменатель равен нулю")
+    return n, d
+
+
+def cmd_step(req, dps):
+    n, d = step_tf(req)
     band = to_frac(req.get("band", "0.05"))
     if not 0 < band < 1:
         raise ValueError(f"band = {req.get('band')!r}: нужно 0 < Δ < 1")
@@ -438,15 +449,22 @@ COMMANDS = {
 }
 
 
+# что считать ради S_p, если это меньше, чем вся команда
+SP_COMPUTE = {"routh": lambda req, dps: {"hurwitz": Ro.hurwitz(_poly(req))}}
+
+
 def run(command, req):
     if command not in COMMANDS:
         raise ValueError(f"неизвестная команда {command}; есть: {', '.join(COMMANDS)}")
     if not isinstance(req, dict):
         raise ValueError("запрос должен быть объектом JSON")
     dps = _dps(req)
+    sp = Sn.mode(req, command)
     set_deadline(_timeout(req))
     try:
         res = COMMANDS[command](req, dps)
+        if sp:
+            res = Sn.attach(SP_COMPUTE.get(command, COMMANDS[command]), command, req, res, sp)
     except KeyError as exc:
         raise ValueError(f"команда {command}: в запросе (или в его части: схема, звено, реле) "
                          f"нет поля {exc.args[0]!r}") from None

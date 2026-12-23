@@ -31,7 +31,7 @@ from mpmath import mp, mpf, mpc
 
 from . import poly as P
 from . import roots as Rt
-from .common import frac_to_mp, to_frac, twice, floor_err, check_deadline, GUARD, EXTRA
+from .common import frac_to_mp, to_frac, twice, floor_err, check_deadline, spend, GUARD, EXTRA
 from .scheme import QuasiRational
 
 
@@ -150,6 +150,82 @@ def point(W, w, dps=50):
     return r
 
 
+def _start_phase(terms):
+    """(члены без общего e^{−b s}, b, k, c_k): Σ = e^{−bs} s^k (c_k + …) в нуле."""
+    terms = [(P.trim(p), t) for p, t in terms if not P.is_zero(p)]
+    if not terms:
+        raise ValueError("нулевая передаточная функция")
+    b = min(t for _p, t in terms)
+    terms = [(p, t - b) for p, t in terms]
+    tc = _taylor_quasi(terms, TAYLOR_MAX)
+    k = next((j for j, cj in enumerate(tc) if cj != 0), None)
+    if k is None:
+        raise ValueError(f"корень в нуле кратности больше {TAYLOR_MAX}")
+    return terms, b, k, tc[k]
+
+
+def _quasi_branch(q, ws):
+    """Развёрнутая фаза в точках ws (дроби), рад, при SCAN_DPS знаках: нужна,
+    чтобы выбрать ветвь. φ(0+) — то же соглашение, что у RationalDelay.phase;
+    дальше φ = φ(0+) + Δarg N − Δarg D, приращения — строгим шагом (_ArgPath).
+    None — до точки не дойти: нуль N или D на мнимой оси или рядом."""
+    ends = [_start_phase(q.num), _start_phase(q.den)]
+    (_n, bn, kn, cn), (_d, bd, kd, cd) = ends
+    k = kd - kn
+    out = {}
+    with mp.workdps(SCAN_DPS):
+        phi0 = -k * mp.pi / 2 - (mp.pi if (cn > 0) != (cd > 0) else 0)
+        stops = sorted({w for w in ws if w > 0})
+        inc = []
+        for terms, _b, kk, ck in ends if stops else []:
+            path = _ArgPath(terms, kk, ck)
+            xs = [frac_to_mp(w) for w in stops]
+            # начальный шаг: на нём |ΔE| заведомо меньше |E(0)|
+            h0 = mpf(0) if kk else xs[-1]
+            while h0 and h0 * path.M1(h0) > abs(path.ck):
+                h0 /= 2
+            top = 1 / (8 * path.tau) if path.tau else mp.inf
+            inc.append(path.walk(xs, lambda a: min(top, max(h0, a / 4)),
+                                 mpf(10) ** -20 * xs[-1])[0])
+        for i, w in enumerate(stops):
+            if all(len(x) > i for x in inc):
+                out[w] = phi0 + inc[0][i][0] - inc[1][i][0] - frac_to_mp((bn - bd) * w)
+    return [phi0 if w == 0 else out.get(w) for w in ws]
+
+
+def points_quasi(q, ws, dps=50):
+    """То же, что point, для Σ N_k e^{−a_k p}/Σ D_k e^{−b_k p} (запаздывание
+    внутри контура) в точках ws. Модуль и фаза — подстановкой p = jω, ветвь
+    фазы — _quasi_branch. phase_check — расхождение с ней."""
+    q = _cancel_common(q)
+    ws = [to_frac(w) for w in ws]
+    branch = _quasi_branch(q, ws)
+
+    def core(w, br):
+        wm = frac_to_mp(w)
+        v = q.value(mpc(0, wm))
+        A = abs(v)
+        ph = None
+        if br is not None and A > 0:
+            ph = mp.arg(v)
+            ph += 2 * mp.pi * mp.nint((br - ph) / (2 * mp.pi))
+        return {"omega": wm, "U": v.real, "V": v.imag, "A": A,
+                "L": 20 * mp.log10(A) if A > 0 else -mp.inf,
+                "phi_deg": None if ph is None else ph * 180 / mp.pi,
+                "phase_check": None if ph is None else abs(ph - br)}
+
+    out = []
+    for w, br in zip(ws, branch):
+        r, d = twice(core, dps, w, br)
+        r["err"] = {k: mpf(0) if r[k] is not None and mp.isinf(r[k]) else floor_err(r[k], d[k], dps)
+                    for k in ("U", "V", "A", "L", "phi_deg") if r[k] is not None}
+        if r["phi_deg"] is None:
+            r["message"] = ("фаза не определена: на [0, ω] есть нуль числителя или знаменателя "
+                            "на мнимой оси или рядом с ней")
+        out.append(r)
+    return out
+
+
 # -------------------------------------------- вещественные корни по u
 
 def _positive_u_roots(pu):
@@ -194,7 +270,9 @@ def _phase_crossover(W, wmax=None):
         return W.phase(w) * 180 / mp.pi - lev
 
     prev = None
-    for w in ws:
+    for i, w in enumerate(ws):
+        if i % 16 == 0:
+            spend()
         ph = W.phase(w) * 180 / mp.pi
         if prev is not None:
             pw, pph = prev
@@ -567,6 +645,79 @@ def _taylor_quasi(terms, K):
     return c
 
 
+class _ArgPath:
+    """Приращение arg E(jω) от ω = 0+ строгим шагом (описание —
+    _quasi_status), E = Σ_k D_k(s) e^{−τ_k s}/s^k, k — кратность нуля
+    суммы в s = 0, ck — первый ненулевой коэффициент Тейлора. Считается при
+    текущей точности."""
+
+    def __init__(self, terms, k, ck):
+        self.k, self.ck = k, frac_to_mp(ck)
+        self.tm = [(P.to_mp(p), frac_to_mp(t)) for p, t in terms]
+        # модули коэффициентов: (|d_i|, i, τ)
+        self.mods = [(abs(a), len(p) - 1 - j, t) for p, t in self.tm for j, a in enumerate(p) if a != 0]
+        self.tau = max(t for _p, t in self.tm)
+
+    def M0(self, b):
+        return sum((a * b ** i for a, i, _t in self.mods), mpf(0))
+
+    def M1(self, b):
+        return sum((a * (i * b ** (i - 1) if i else 0) + a * t * b ** i
+                    for a, i, t in self.mods), mpf(0))
+
+    def bound(self, a, b):
+        """Оценка |dE/dω| на [a, b]."""
+        k = self.k
+        return self.M1(b) / a ** k + k * self.M0(b) / a ** (k + 1) if k else self.M1(b)
+
+    def E(self, w):
+        s = mpc(0, w)
+        v = sum((P.evalp(p, s) * (mp.exp(-t * s) if t else 1) for p, t in self.tm), mpc(0))
+        return v / s ** self.k if self.k else v
+
+    def walk(self, stops, cap, tiny):
+        """[(Δ arg, E)] в точках stops (по возрастанию, > 0) и текст причины,
+        если дальше пройти нельзя. cap(a) — наибольший шаг в точке a."""
+        k, mods = self.k, self.mods
+        out = []
+        if k:
+            eps = mpf(1) / 2
+            for _ in range(400):
+                B = sum((a * eps ** i * mp.exp(t * eps) * (t * eps) ** max(0, k + 1 - i)
+                         / mp.factorial(max(0, k + 1 - i)) for a, i, t in mods), mpf(0))
+                if B / eps ** k < abs(self.ck) / 2:
+                    break
+                eps /= 2
+            else:
+                return out, "не удалось отделить корень в нуле"
+            a = min(eps, stops[0])
+            Ea = self.E(a)
+            delta = mp.arg(Ea / self.ck)
+        else:
+            a, Ea, delta = mpf(0), self.E(mpf(0)), mpf(0)
+        steps = 0
+        for stop in stops:
+            while a < stop:
+                steps += 1
+                if steps % 16 == 0:
+                    spend()
+                if steps % 256 == 0:
+                    check_deadline()
+                if steps > GRID_CAP or Ea == 0:
+                    return out, "корень знаменателя на мнимой оси или рядом с ней"
+                bt = min(a + cap(a), stop)
+                Mb = self.bound(a, bt)
+                step = bt - a if Mb == 0 else min(bt - a, mpf("0.9") * abs(Ea) / Mb)
+                if step < tiny:
+                    return out, "корень знаменателя на мнимой оси или рядом с ней"
+                b = a + step
+                Eb = self.E(b)
+                delta += mp.arg(Eb / Ea)
+                a, Ea = b, Eb
+            out.append((delta, Ea))
+        return out, None
+
+
 def _quasi_status(den):
     """Устойчивость квазимногочлена Σ D_k(s) e^{−b_k s} по Михайлову.
 
@@ -629,58 +780,13 @@ def _quasi_status(den):
     while q + sum(ci * Om ** (i - n) for i, ci in c.items()) / pn > (1 + q) / 2:
         Om *= 2
     with mp.workdps(SCAN_DPS):
-        tm = [(P.to_mp(p), frac_to_mp(t)) for p, t in terms]
-        # модули коэффициентов: (|d_i|, i, τ)
-        mods = [(abs(a), len(p) - 1 - j, t) for p, t in tm for j, a in enumerate(p) if a != 0]
-
-        def M0(b):
-            return sum((a * b ** i for a, i, _t in mods), mpf(0))
-
-        def M1(b):
-            return sum((a * (i * b ** (i - 1) if i else 0) + a * t * b ** i
-                        for a, i, t in mods), mpf(0))
-
-        def E(w):
-            s = mpc(0, w)
-            v = sum((P.evalp(p, s) * (mp.exp(-t * s) if t else 1) for p, t in tm), mpc(0))
-            return v / s ** k if k else v
-
+        path = _ArgPath(terms, k, ck)
         Omp = frac_to_mp(Om)
-        tau = max(t for _p, t in tm)
-        hmax = Omp / 400 if tau == 0 else min(Omp / 400, 1 / (8 * tau))
-        ckm = frac_to_mp(ck)
-        if k:
-            eps = mpf(1) / 2
-            for _ in range(400):
-                B = sum((a * eps ** i * mp.exp(t * eps) * (t * eps) ** max(0, k + 1 - i)
-                         / mp.factorial(max(0, k + 1 - i)) for a, i, t in mods), mpf(0))
-                if B / eps ** k < abs(ckm) / 2:
-                    break
-                eps /= 2
-            else:
-                return "unknown", None, "не удалось отделить корень в нуле"
-            a = min(eps, Omp)
-            Ea = E(a)
-            delta = mp.arg(Ea / ckm)
-        else:
-            a, Ea, delta = mpf(0), E(mpf(0)), mpf(0)
-        tiny = mpf(10) ** -20 * max(Omp, 1)
-        steps = 0
-        while a < Omp:
-            steps += 1
-            if steps % 256 == 0:
-                check_deadline()
-            if steps > GRID_CAP or Ea == 0:
-                return "unknown", None, "корень знаменателя на мнимой оси или рядом с ней"
-            bt = min(a + hmax, Omp)
-            Mb = M1(bt) / a ** k + k * M0(bt) / a ** (k + 1) if k else M1(bt)
-            step = bt - a if Mb == 0 else min(bt - a, mpf("0.9") * abs(Ea) / Mb)
-            if step < tiny:
-                return "unknown", None, "корень знаменателя на мнимой оси или рядом с ней"
-            b = a + step
-            Eb = E(b)
-            delta += mp.arg(Eb / Ea)
-            a, Ea = b, Eb
+        hmax = Omp / 400 if path.tau == 0 else min(Omp / 400, 1 / (8 * path.tau))
+        done, why = path.walk([Omp], lambda _a: hmax, mpf(10) ** -20 * max(Omp, 1))
+        if why:
+            return "unknown", None, why
+        delta, Ea = done[0]
         delta -= mp.arg(Ea / (frac_to_mp(princ[0]) * mpc(0, Omp) ** (n - k)))
         nr = mpf(n - k) / 2 - delta / mp.pi
         r = int(mp.nint(nr))
@@ -702,6 +808,8 @@ def _scan(qe, W, h, lev, start):
     N = int(mp.ceil(W / h))
     ws, F, dF = [], [], []
     for i in range(N + 1):
+        if i % 16 == 0:
+            spend()
         if i % 256 == 0:
             check_deadline()
         w = h * i

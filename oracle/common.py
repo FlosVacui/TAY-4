@@ -22,6 +22,7 @@ import ast
 import operator
 import re
 import time
+from contextlib import contextmanager
 from fractions import Fraction
 
 from mpmath import mp, mpf, mpc
@@ -58,6 +59,40 @@ def check_deadline():
         _DEADLINE[0] = _DEADLINE[1] = None
         raise TimeoutError(f"превышен предел времени счёта {lim:g} с (поле timeout); "
                            "уменьшите dps или задачу либо увеличьте timeout")
+
+
+# -------------------------------------------------------- предел работы
+
+class WorkLimit(Exception):
+    """Исчерпан предел шагов work_limit."""
+
+
+_WORK = [None]  # сколько шагов осталось; None — без предела
+
+
+@contextmanager
+def work_limit(steps):
+    """Ограничить работу внутри блока числом шагов (WorkLimit). Шаг — один
+    кусок строгого поиска нулей (expsum) или 16 узлов частотной сетки: счёт
+    по шагам, а не по часам, поэтому ответ не зависит от машины."""
+    old = _WORK[0]
+    _WORK[0] = steps
+    try:
+        yield
+    finally:
+        _WORK[0] = old
+
+
+def spend(n=1):
+    """Отметить n шагов работы (без work_limit ничего не делает)."""
+    if _WORK[0] is not None:
+        _WORK[0] -= n
+        if _WORK[0] < 0:
+            raise WorkLimit
+
+
+def work_left():
+    return _WORK[0]
 
 
 # ---------------------------------------------------------------- числа
@@ -218,12 +253,34 @@ def _walk_err(a, b):
     return _leaf_err(a, b)
 
 
+_SINGLE = [False]
+
+
+@contextmanager
+def single_run():
+    """Внутри этого блока twice считает один раз, при dps + GUARD знаках.
+
+    Нужен модулю sens: в конечных разностях важны сами значения, а оценка
+    погрешности не используется. Обычные ответы этот режим не затрагивает.
+    """
+    old = _SINGLE[0]
+    _SINGLE[0] = True
+    try:
+        yield
+    finally:
+        _SINGLE[0] = old
+
+
 def twice(fn, dps: int, *args, **kw):
     """Посчитать fn при двух точностях. Возвращает (результат, разности).
 
     Результат — из прогона с большей точностью. Разности имеют ту же
     структуру, что результат (None там, где лист не числовой).
     """
+    if _SINGLE[0]:
+        with mp.workdps(dps + GUARD):
+            r = fn(*args, **kw)
+            return r, _walk_err(r, r)
     with mp.workdps(dps + GUARD):
         r1 = fn(*args, **kw)
     with mp.workdps(dps + GUARD + EXTRA):

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from mpmath import mp, mpf, mpc
 
-from .common import frac_to_mp, check_deadline
+from .common import frac_to_mp, check_deadline, spend
 
 
 class ExpSum:
@@ -277,6 +277,7 @@ class ZeroFinder:
 
         while stack:
             budget -= 1
+            spend()
             if budget % 256 == 0:
                 check_deadline()
             if budget < 0:
