@@ -37,6 +37,11 @@ pub enum Error {
     AxisTooNarrow,
     /// Степень многочлена больше предела [`crate::poly::MAX_DEGREE`].
     DegreeTooHigh,
+    /// Счёт прекращён по просьбе вызвавшего ([`crate::cancel::Cancel`]).
+    Cancelled,
+    /// Степень больше предела поиска корней
+    /// [`crate::roots::MAX_ROOT_DEGREE`].
+    RootDegree,
 }
 
 impl Error {
@@ -57,6 +62,8 @@ impl Error {
             Self::AxisStep => "CORE-011",
             Self::AxisTooNarrow => "CORE-012",
             Self::DegreeTooHigh => "CORE-013",
+            Self::Cancelled => "CORE-014",
+            Self::RootDegree => "CORE-040",
         }
     }
 }
@@ -92,10 +99,12 @@ mod tests {
             Error::AxisStep,
             Error::AxisTooNarrow,
             Error::DegreeTooHigh,
+            Error::Cancelled,
         ];
         for (i, e) in all.iter().enumerate() {
             assert_eq!(e.code(), format!("CORE-{:03}", i + 1));
             assert_eq!(e.to_string(), e.code());
         }
+        assert_eq!(Error::RootDegree.code(), "CORE-040");
     }
 }

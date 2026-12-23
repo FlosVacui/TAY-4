@@ -18,6 +18,7 @@ pub mod error;
 pub mod math;
 pub mod pade;
 pub mod poly;
+pub mod roots;
 pub mod spline;
 
 /// Закрывает типажи ядра от внешних реализаций: новый метод не сломает чужой код.
