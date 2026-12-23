@@ -590,3 +590,12 @@ fn product_accuracy_against_exact() {
         assert!(nearest(&(g - w)).abs() <= 8.0 * 21.0 * U_DD * m);
     }
 }
+
+/// Точные значения пределов: сдвиг любой из констант обязан ронять тест.
+#[test]
+fn limits_are_pinned() {
+    assert_eq!(MAX_DEGREE, 10_000);
+    let step = |e: i32| 1.0 - ldexp(1.0, e);
+    assert!(Bounded::new(dd(&[1.0]), p(&[step(-41)])).is_ok());
+    assert_eq!(Bounded::new(dd(&[1.0]), p(&[step(-39)])), Err(Error::OutOfDomain));
+}

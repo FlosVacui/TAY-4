@@ -304,7 +304,7 @@ items:
     owner: "Opus high + Sonnet high"
     review: "Уровень 1"
     plan: {start: 2026-12-14, end: 2026-12-25}
-    fact: {8: "В работе"}
+    fact: {8: "Выполнено"}
     comment: "Ворота 1.8 (12.12.2026): план 30.11–11.12 → 14.12–25.12; этап 1 закрыт 12.12 вместо 27.11 (+15 дней); 5.1 стартует 14.12 на общем ядре Rust, не дожидаясь Р-2."
   - id: "5.2"
     title: "Модель: звенья 1-21, разбор формулы, N 1-12, сигналы 1-10, буквы A-D, h/x, R<->N"
@@ -803,6 +803,13 @@ history:
     rounds: 3
     tokens: 2123789
     link: "docs/architecture/variant-v3.md"
+  - date: 2026-12-23
+    item: "5.1"
+    what: "Основа ядра tay4-core"
+    who: "Opus high (исполнитель, ревьюер)"
+    rounds: 2
+    tokens: 1033317
+    link: "docs/reports/5.1-core.md"
 
 reviews:
   - id: "R-0.2-1"
