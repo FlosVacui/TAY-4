@@ -1,0 +1,80 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "UC-08. Гармоническая линеаризация",
+  "order": "N",
+  "elements": [
+    {
+      "position": "W",
+      "type": 5,
+      "selected": true,
+      "params": [
+        "15",
+        "0",
+        "2.2",
+        "1.5"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 3,
+      "selected": true,
+      "params": [
+        "1",
+        "2.15"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 2,
+      "selected": true,
+      "params": [
+        "2.1",
+        "1.8",
+        "1.8",
+        "0"
+      ]
+    },
+    {
+      "position": "f",
+      "type": 4,
+      "selected": true,
+      "params": [
+        "10",
+        "9"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

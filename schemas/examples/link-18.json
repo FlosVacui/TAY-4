@@ -1,0 +1,73 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "Звено типа 18 в позиции R",
+  "order": "R",
+  "elements": [
+    {
+      "position": "W",
+      "type": 3,
+      "selected": true,
+      "params": [
+        "2",
+        "1.5"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 18,
+      "selected": true,
+      "params": [
+        "1.4",
+        "0.8",
+        "0.2"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

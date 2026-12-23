@@ -1,0 +1,76 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "UC-05. Показатели качества статической САР",
+  "order": "R",
+  "letters": {
+    "A": "2.037"
+  },
+  "elements": [
+    {
+      "position": "W",
+      "type": 5,
+      "selected": true,
+      "params": [
+        "A",
+        "0",
+        "0.73",
+        "0.37"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 10,
+      "selected": true,
+      "params": [
+        "1.17"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

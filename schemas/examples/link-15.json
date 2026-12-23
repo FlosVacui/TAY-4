@@ -1,0 +1,72 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "Звено типа 15 в позиции W",
+  "order": "R",
+  "elements": [
+    {
+      "position": "W",
+      "type": 15,
+      "selected": true,
+      "params": [
+        "1.2",
+        "0.9",
+        "0.35"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1.1"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

@@ -1,0 +1,369 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tau4:control:variant:3",
+  "title": "Вариант ТАУ-4: CONTROL, версия 3",
+  "description": "Описание — docs/architecture/variant-v3.md. Схема проверяет не всё: повторы ключей, переполнение f64, размер файла и вложенность проверяет программа (раздел 7 описания). Неизвестные поля разрешены: программа хранит их без изменений.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "elements"
+  ],
+  "properties": {
+    "format": {
+      "const": "TAU-4 CONTROL variant"
+    },
+    "version": {
+      "const": 3
+    },
+    "title": {
+      "description": "Название варианта для списка примеров и заголовка. Нет — пустое.",
+      "type": "string",
+      "maxLength": 200,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "order": {
+      "description": "Порядок блоков прямой цепи: R — сначала R, затем N; N — наоборот. Нет — порядок из настроек программы.",
+      "enum": [
+        "R",
+        "N"
+      ]
+    },
+    "randomSeed": {
+      "description": "Зерно воздействий типа 5, общее для f, g, v, z (М-F-007). Нет — 0.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "letters": {
+      "description": "Текущие значения букв. Нет буквы или пусто — 0.",
+      "type": "object",
+      "properties": {
+        "A": {
+          "$ref": "#/$defs/letterValue"
+        },
+        "B": {
+          "$ref": "#/$defs/letterValue"
+        },
+        "C": {
+          "$ref": "#/$defs/letterValue"
+        },
+        "D": {
+          "$ref": "#/$defs/letterValue"
+        }
+      },
+      "additionalProperties": false
+    },
+    "elements": {
+      "description": "Звенья в порядке записи. У каждой из девяти позиций выбрано ровно одно.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/element"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "W"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "R"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "H"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "G"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "N"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "f"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "g"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "v"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "position",
+              "selected"
+            ],
+            "properties": {
+              "position": {
+                "const": "z"
+              },
+              "selected": {
+                "const": true
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "letterValue": {
+      "description": "Число текстом или пусто (М-V-001).",
+      "type": "string",
+      "maxLength": 16,
+      "pattern": "^(-?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?)?$",
+      "not": {
+        "pattern": "[\\n\\r]"
+      }
+    },
+    "value": {
+      "description": "Параметр звена текстом: число, буква A–D или пусто (М-V-001). Пусто — 0.",
+      "type": "string",
+      "maxLength": 16,
+      "pattern": "^([ABCD]|-?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?)?$",
+      "not": {
+        "pattern": "[\\n\\r]"
+      }
+    },
+    "element": {
+      "type": "object",
+      "required": [
+        "position",
+        "type"
+      ],
+      "properties": {
+        "position": {
+          "description": "Позиция схемы.",
+          "enum": [
+            "W",
+            "R",
+            "H",
+            "G",
+            "N",
+            "f",
+            "g",
+            "v",
+            "z"
+          ]
+        },
+        "type": {
+          "description": "Номер типа из библиотеки позиции.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 21
+        },
+        "selected": {
+          "description": "Звено работает в расчёте. Нет — false.",
+          "type": "boolean"
+        },
+        "params": {
+          "description": "Параметры по порядку типа, до последнего непустого. Нет — все пустые.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        "formula": {
+          "description": "Формула типа 21 как введена (FR-SCH-015).",
+          "type": "string",
+          "maxLength": 400
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "position"
+            ],
+            "properties": {
+              "position": {
+                "enum": [
+                  "N"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "maximum": 12
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "position"
+            ],
+            "properties": {
+              "position": {
+                "enum": [
+                  "f",
+                  "g",
+                  "v",
+                  "z"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "maximum": 10
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "formula"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": 21
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "UC-02. Колебательное звено: семейства по ξ",
+  "order": "R",
+  "letters": {
+    "A": "0.2"
+  },
+  "elements": [
+    {
+      "position": "W",
+      "type": 9,
+      "selected": true,
+      "params": [
+        "4.2",
+        "0",
+        "0",
+        "0",
+        "0",
+        "1.2",
+        "A"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "0"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

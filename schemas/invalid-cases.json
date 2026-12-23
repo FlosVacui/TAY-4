@@ -1,0 +1,874 @@
+[
+ {
+  "name": "json: \u043f\u0443\u0441\u0442\u043e\u0439 \u0444\u0430\u0439\u043b",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": ""
+ },
+ {
+  "name": "json: \u043e\u0431\u0440\u044b\u0432",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": "
+ },
+ {
+  "name": "json: \u0437\u043d\u0430\u043a\u0438 \u043f\u043e\u0441\u043b\u0435 \u043e\u0431\u044a\u0435\u043a\u0442\u0430",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]} x"
+ },
+ {
+  "name": "json: \u043a\u043e\u0440\u0435\u043d\u044c \u2014 \u043c\u0430\u0441\u0441\u0438\u0432",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "[]"
+ },
+ {
+  "name": "json: NaN",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": NaN}"
+ },
+ {
+  "name": "json: Infinity",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": -Infinity}"
+ },
+ {
+  "name": "json: \u043a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "// \u0432\u0430\u0440\u0438\u0430\u043d\u0442\n{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "json: \u043e\u0434\u0438\u043d\u043e\u0447\u043d\u044b\u0439 \u0441\u0443\u0440\u0440\u043e\u0433\u0430\u0442",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": \"\\ud800\"}"
+ },
+ {
+  "name": "json: \u043e\u0434\u0438\u043d\u043e\u0447\u043d\u044b\u0439 \u0441\u0443\u0440\u0440\u043e\u0433\u0430\u0442 \u0432 \u043a\u043b\u044e\u0447\u0435",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"\\udc00\": 1}"
+ },
+ {
+  "name": "json: \u0441\u0443\u0440\u0440\u043e\u0433\u0430\u0442 \u0432\u0430\u0436\u043d\u0435\u0435 \u043f\u043e\u0432\u0442\u043e\u0440\u0430",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": 1, \"x\": \"\\ud800\"}"
+ },
+ {
+  "name": "json: \u043d\u0435 UTF-8",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "latin1": "{\"format\": \"\u00ff\"}"
+ },
+ {
+  "name": "json: UTF-16",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "latin1": "\u00ff\u00fe{\u0000}\u0000"
+ },
+ {
+  "name": "json: \u0432\u043b\u043e\u0436\u0435\u043d\u043d\u043e\u0441\u0442\u044c 33",
+  "file": "x.json",
+  "code": "too_deep",
+  "reason": "\u0432\u043b\u043e\u0436\u0435\u043d\u043d\u043e\u0441\u0442\u044c \u0431\u043e\u043b\u044c\u0448\u0435 32",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}"
+ },
+ {
+  "name": "v3: \u043f\u043e\u0432\u0442\u043e\u0440 \u043f\u043e\u043b\u044f",
+  "file": "x.json",
+  "code": "duplicate_key",
+  "reason": "\u043f\u043e\u0432\u0442\u043e\u0440 \u043a\u043b\u044e\u0447\u0430 \u00abversion\u00bb",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u043e\u0432\u0442\u043e\u0440 \u043f\u043e\u043b\u044f \u0447\u0435\u0440\u0435\u0437 \\u",
+  "file": "x.json",
+  "code": "duplicate_key",
+  "reason": "\u043f\u043e\u0432\u0442\u043e\u0440 \u043a\u043b\u044e\u0447\u0430 \u00abtype\u00bb",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"\\u0074ype\": 1, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u043e\u0432\u0442\u043e\u0440 \u0432 \u043d\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043d\u043e\u043c \u043f\u043e\u043b\u0435",
+  "file": "x.json",
+  "code": "duplicate_key",
+  "reason": "\u043f\u043e\u0432\u0442\u043e\u0440 \u043a\u043b\u044e\u0447\u0430 \u00aba\u00bb",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": {\"a\": 1, \"a\": 1}}"
+ },
+ {
+  "name": "v3: \u0438\u0437 \u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u0438\u0445 \u043f\u043e\u0432\u0442\u043e\u0440\u043e\u0432 \u043d\u0430\u0437\u0432\u0430\u043d \u043f\u0435\u0440\u0432\u044b\u0439 \u043f\u043e \u0442\u0435\u043a\u0441\u0442\u0443",
+  "file": "x.json",
+  "code": "duplicate_key",
+  "reason": "\u043f\u043e\u0432\u0442\u043e\u0440 \u043a\u043b\u044e\u0447\u0430 \u00aba\u00bb",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"a\": 1, \"a\": {\"b\": 1, \"b\": 2}, \"c\": 1, \"c\": 2}"
+ },
+ {
+  "name": "v3: \u0447\u0443\u0436\u043e\u0439 format",
+  "file": "x.json",
+  "code": "not_variant",
+  "reason": "\u043d\u0435 \u0432\u0430\u0440\u0438\u0430\u043d\u0442 CONTROL 2 \u0438 \u043d\u0435 \u0432\u0430\u0440\u0438\u0430\u043d\u0442 \u0422\u0410\u0423-4",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 IMPULS variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043d\u0435\u0442 format",
+  "file": "x.json",
+  "code": "not_variant",
+  "reason": "\u043d\u0435 \u0432\u0430\u0440\u0438\u0430\u043d\u0442 CONTROL 2 \u0438 \u043d\u0435 \u0432\u0430\u0440\u0438\u0430\u043d\u0442 \u0422\u0410\u0423-4",
+  "schema": true,
+  "text": "{\"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043d\u0435\u0442 version",
+  "file": "x.json",
+  "code": "version_not_integer",
+  "reason": "version \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: version \u2014 \u0441\u0442\u0440\u043e\u043a\u0430",
+  "file": "x.json",
+  "code": "version_not_integer",
+  "reason": "version \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": \"3\", \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: version \u2014 true",
+  "file": "x.json",
+  "code": "version_not_integer",
+  "reason": "version \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": true, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: version 3.0",
+  "file": "x.json",
+  "code": "version_not_integer",
+  "reason": "version \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": false,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3.0, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: version 4",
+  "file": "x.json",
+  "code": "version_newer",
+  "reason": "\u0432\u0435\u0440\u0441\u0438\u044f 4 \u043d\u043e\u0432\u0435\u0435 \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u044b",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 4, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: version 2",
+  "file": "x.json",
+  "code": "version_unsupported",
+  "reason": "\u0432\u0435\u0440\u0441\u0438\u044f 2 \u043d\u0435 \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u0442\u0441\u044f",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 2, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: title \u2014 \u0447\u0438\u0441\u043b\u043e",
+  "file": "x.json",
+  "code": "bad_title",
+  "reason": "title \u043d\u0435 \u0441\u0442\u0440\u043e\u043a\u0430 \u0434\u043e 200 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"title\": 1}"
+ },
+ {
+  "name": "v3: title 201 \u0437\u043d\u0430\u043a",
+  "file": "x.json",
+  "code": "bad_title",
+  "reason": "title \u043d\u0435 \u0441\u0442\u0440\u043e\u043a\u0430 \u0434\u043e 200 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"title\": \"\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\u044f\"}"
+ },
+ {
+  "name": "v3: title \u0441 \u043f\u0435\u0440\u0435\u0432\u043e\u0434\u043e\u043c \u0441\u0442\u0440\u043e\u043a\u0438",
+  "file": "x.json",
+  "code": "bad_title",
+  "reason": "title \u043d\u0435 \u0441\u0442\u0440\u043e\u043a\u0430 \u0434\u043e 200 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"title\": \"\u0430\\n\u0431\"}"
+ },
+ {
+  "name": "v3: order \u2014 r",
+  "file": "x.json",
+  "code": "bad_order",
+  "reason": "order \u043d\u0435 \"R\" \u0438 \u043d\u0435 \"N\"",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"order\": \"r\"}"
+ },
+ {
+  "name": "v3: order \u2014 null",
+  "file": "x.json",
+  "code": "bad_order",
+  "reason": "order \u043d\u0435 \"R\" \u0438 \u043d\u0435 \"N\"",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"order\": null}"
+ },
+ {
+  "name": "v3: \u0437\u0435\u0440\u043d\u043e \u22121",
+  "file": "x.json",
+  "code": "bad_random_seed",
+  "reason": "randomSeed \u043d\u0435 \u0446\u0435\u043b\u043e\u0435 0..4294967295",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"randomSeed\": -1}"
+ },
+ {
+  "name": "v3: \u0437\u0435\u0440\u043d\u043e 2^32",
+  "file": "x.json",
+  "code": "bad_random_seed",
+  "reason": "randomSeed \u043d\u0435 \u0446\u0435\u043b\u043e\u0435 0..4294967295",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"randomSeed\": 4294967296}"
+ },
+ {
+  "name": "v3: \u0437\u0435\u0440\u043d\u043e 1.5",
+  "file": "x.json",
+  "code": "bad_random_seed",
+  "reason": "randomSeed \u043d\u0435 \u0446\u0435\u043b\u043e\u0435 0..4294967295",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"randomSeed\": 1.5}"
+ },
+ {
+  "name": "v3: letters \u2014 \u043c\u0430\u0441\u0441\u0438\u0432",
+  "file": "x.json",
+  "code": "bad_letters",
+  "reason": "letters \u043d\u0435 \u043e\u0431\u044a\u0435\u043a\u0442",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"letters\": []}"
+ },
+ {
+  "name": "v3: \u0431\u0443\u043a\u0432\u0430 E",
+  "file": "x.json",
+  "code": "unknown_letter",
+  "reason": "\u0431\u0443\u043a\u0432\u0430 'E' \u043d\u0435 \u0438\u0437 ABCD",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"letters\": {\"E\": \"1\"}}"
+ },
+ {
+  "name": "v3: \u0431\u0443\u043a\u0432\u0430 \u0432\u043c\u0435\u0441\u0442\u043e \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f",
+  "file": "x.json",
+  "code": "bad_letter_value",
+  "reason": "\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 A \u043d\u0435 \u0447\u0438\u0441\u043b\u043e \u0434\u043e 16 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"letters\": {\"A\": \"B\"}}"
+ },
+ {
+  "name": "v3: \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0431\u0443\u043a\u0432\u044b \u2014 \u0447\u0438\u0441\u043b\u043e JSON",
+  "file": "x.json",
+  "code": "bad_letter_value",
+  "reason": "\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 A \u043d\u0435 \u0447\u0438\u0441\u043b\u043e \u0434\u043e 16 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"letters\": {\"A\": 1}}"
+ },
+ {
+  "name": "v3: \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 \u0431\u0443\u043a\u0432\u044b 1e400",
+  "file": "x.json",
+  "code": "bad_letter_value",
+  "reason": "\u0437\u043d\u0430\u0447\u0435\u043d\u0438\u0435 B \u043d\u0435 \u0447\u0438\u0441\u043b\u043e \u0434\u043e 16 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": false,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"letters\": {\"B\": \"1e400\"}}"
+ },
+ {
+  "name": "v3: \u043d\u0435\u0442 elements",
+  "file": "x.json",
+  "code": "no_records",
+  "reason": "\u043d\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0435\u0439",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3}"
+ },
+ {
+  "name": "v3: elements \u043f\u0443\u0441\u0442",
+  "file": "x.json",
+  "code": "no_records",
+  "reason": "\u043d\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0435\u0439",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": []}"
+ },
+ {
+  "name": "v3: \u0437\u0430\u043f\u0438\u0441\u044c \u2014 \u0441\u0442\u0440\u043e\u043a\u0430",
+  "file": "x.json",
+  "code": "record_not_object",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043d\u0435 \u043e\u0431\u044a\u0435\u043a\u0442",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [\"W\", {\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043d\u0435\u0442 position",
+  "file": "x.json",
+  "code": "record_bad_name",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0438\u043c\u044f ''",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: position WW",
+  "file": "x.json",
+  "code": "record_bad_name",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0438\u043c\u044f 'WW'",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"WW\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: position w",
+  "file": "x.json",
+  "code": "record_bad_letter",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0431\u0443\u043a\u0432\u0430 'w' \u043d\u0435 \u0438\u0437 WRHGNfgvz",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"w\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: type \u2014 \u0441\u0442\u0440\u043e\u043a\u0430",
+  "file": "x.json",
+  "code": "record_type_not_integer",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": \"3\", \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: type 0",
+  "file": "x.json",
+  "code": "record_type_range",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f 0 \u0432\u043d\u0435 1..21 \u0434\u043b\u044f W",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 0, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: type 22 \u0443 W",
+  "file": "x.json",
+  "code": "record_type_range",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f 22 \u0432\u043d\u0435 1..21 \u0434\u043b\u044f W",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 22, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: type 13 \u0443 N",
+  "file": "x.json",
+  "code": "record_type_range",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 5: \u0442\u0438\u043f 13 \u0432\u043d\u0435 1..12 \u0434\u043b\u044f N",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 13, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: type 11 \u0443 f",
+  "file": "x.json",
+  "code": "record_type_range",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 6: \u0442\u0438\u043f 11 \u0432\u043d\u0435 1..10 \u0434\u043b\u044f f",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 11, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: selected \u2014 *",
+  "file": "x.json",
+  "code": "record_bad_selected",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: selected \u043d\u0435 true \u0438 \u043d\u0435 false",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": \"*\", \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: params \u2014 \u0441\u0442\u0440\u043e\u043a\u0430",
+  "file": "x.json",
+  "code": "record_params_not_strings",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: params \u043d\u0435 \u043c\u0430\u0441\u0441\u0438\u0432 \u0441\u0442\u0440\u043e\u043a",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": \"2\"}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 \u2014 \u0447\u0438\u0441\u043b\u043e JSON",
+  "file": "x.json",
+  "code": "record_params_not_strings",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: params \u043d\u0435 \u043c\u0430\u0441\u0441\u0438\u0432 \u0441\u0442\u0440\u043e\u043a",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [2]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: 21 \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440",
+  "file": "x.json",
+  "code": "record_too_many_params",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0431\u043e\u043b\u044c\u0448\u0435 20 \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\", \"1\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 17 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "file": "x.json",
+  "code": "record_param_long",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 2 \u0434\u043b\u0438\u043d\u043d\u0435\u0435 16 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1\", \"11111111111111111\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '1,5'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1,5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '+5'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"+5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 ' 1'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\" 1\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '1 '",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1 \"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '1\\n'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1\\n\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 'e3'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"e3\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '.'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\".\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '-'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"-\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '1e'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1e\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '1.2.3'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1.2.3\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 'inf'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"inf\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 'NaN'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"NaN\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 'nan'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"nan\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '1_0'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1_0\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '\uff11'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"\uff11\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 'E'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"E\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 'AB'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"AB\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 '-A'",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"-A\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1e400",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": false,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"1e400\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: formula \u2014 \u0447\u0438\u0441\u043b\u043e",
+  "file": "x.json",
+  "code": "record_formula_not_string",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0444\u043e\u0440\u043c\u0443\u043b\u0430 \u043d\u0435 \u0441\u0442\u0440\u043e\u043a\u0430",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 21, \"selected\": true, \"params\": [\"2\", \"1.5\"], \"formula\": 1}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: formula 401 \u0437\u043d\u0430\u043a",
+  "file": "x.json",
+  "code": "record_formula_long",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0444\u043e\u0440\u043c\u0443\u043b\u0430 \u0434\u043b\u0438\u043d\u043d\u0435\u0435 400 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 21, \"selected\": true, \"params\": [\"2\", \"1.5\"], \"formula\": \"11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111\"}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: formula \u0443 \u0442\u0438\u043f\u0430 3",
+  "file": "x.json",
+  "code": "record_formula_extra",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0444\u043e\u0440\u043c\u0443\u043b\u0430 \u0443 \u0442\u0438\u043f\u0430 3",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"], \"formula\": \"1/p\"}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043d\u0435 \u0432\u044b\u0431\u0440\u0430\u043d\u043e f",
+  "file": "x.json",
+  "code": "not_selected",
+  "reason": "\u043d\u0435 \u0432\u044b\u0431\u0440\u0430\u043d\u043e \u0437\u0432\u0435\u043d\u043e f",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": false, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u043d\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0438 z",
+  "file": "x.json",
+  "code": "not_selected",
+  "reason": "\u043d\u0435 \u0432\u044b\u0431\u0440\u0430\u043d\u043e \u0437\u0432\u0435\u043d\u043e z",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: \u0434\u0432\u0430 \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u044b\u0445 W",
+  "file": "x.json",
+  "code": "many_selected",
+  "reason": "\u0432\u044b\u0431\u0440\u0430\u043d\u043e \u043d\u0435\u0441\u043a\u043e\u043b\u044c\u043a\u043e \u0437\u0432\u0435\u043d\u044c\u0435\u0432 W",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"W\", \"type\": 1, \"selected\": true}]}"
+ },
+ {
+  "name": "c2: version 2",
+  "file": "x.json",
+  "code": "version_newer",
+  "reason": "\u0432\u0435\u0440\u0441\u0438\u044f 2 \u043d\u043e\u0432\u0435\u0435 \u043f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u044b",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 2, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 3, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: \u043d\u0435\u0442 version",
+  "file": "x.json",
+  "code": "version_not_integer",
+  "reason": "version \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 3, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: elements \u043f\u0443\u0441\u0442",
+  "file": "x.json",
+  "code": "no_records",
+  "reason": "\u043d\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0435\u0439",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": []}"
+ },
+ {
+  "name": "c2: \u0437\u0430\u043f\u0438\u0441\u044c \u043d\u0435 \u043e\u0431\u044a\u0435\u043a\u0442",
+  "file": "x.json",
+  "code": "record_not_object",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043d\u0435 \u043e\u0431\u044a\u0435\u043a\u0442",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [1, {\"sel\": \"*\", \"name\": \"W\", \"type\": 3, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: name WW",
+  "file": "x.json",
+  "code": "record_bad_name",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0438\u043c\u044f 'WW'",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"WW\", \"type\": 3, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: name Q",
+  "file": "x.json",
+  "code": "record_bad_letter",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0431\u0443\u043a\u0432\u0430 'Q' \u043d\u0435 \u0438\u0437 WRHGNfgvz",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"Q\", \"type\": 3, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: type 3.5",
+  "file": "x.json",
+  "code": "record_type_not_integer",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 3.5, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: type 22",
+  "file": "x.json",
+  "code": "record_type_range",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f 22 \u0432\u043d\u0435 1..21 \u0434\u043b\u044f W",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 22, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: sel x",
+  "file": "x.json",
+  "code": "record_bad_sel",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: Sel \u043d\u0435 \"*\" \u0438 \u043d\u0435 \" \"",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"x\", \"name\": \"W\", \"type\": 3, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: params \u2014 \u043e\u0431\u044a\u0435\u043a\u0442",
+  "file": "x.json",
+  "code": "record_params_not_strings",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: params \u043d\u0435 \u043c\u0430\u0441\u0441\u0438\u0432 \u0441\u0442\u0440\u043e\u043a",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 3, \"params\": {}}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: 21 \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440",
+  "file": "x.json",
+  "code": "record_too_many_params",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0431\u043e\u043b\u044c\u0448\u0435 20 \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u043e\u0432",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 3, \"params\": [\"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 17 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "file": "x.json",
+  "code": "record_param_long",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u0434\u043b\u0438\u043d\u043d\u0435\u0435 16 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 3, \"params\": [\"11111111111111111\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1.5x",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 3, \"params\": [\"1.5x\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: formula \u2014 null",
+  "file": "x.json",
+  "code": "record_formula_not_string",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0444\u043e\u0440\u043c\u0443\u043b\u0430 \u043d\u0435 \u0441\u0442\u0440\u043e\u043a\u0430",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 21, \"params\": [\"2\", \"1.5\"], \"formula\": null}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: formula 401 \u0437\u043d\u0430\u043a",
+  "file": "x.json",
+  "code": "record_formula_long",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0444\u043e\u0440\u043c\u0443\u043b\u0430 \u0434\u043b\u0438\u043d\u043d\u0435\u0435 400 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \"*\", \"name\": \"W\", \"type\": 21, \"params\": [\"2\", \"1.5\"], \"formula\": \"ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\"}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "c2: \u043d\u0435 \u0432\u044b\u0431\u0440\u0430\u043d\u043e W",
+  "file": "x.json",
+  "code": "not_selected",
+  "reason": "\u043d\u0435 \u0432\u044b\u0431\u0440\u0430\u043d\u043e \u0437\u0432\u0435\u043d\u043e W",
+  "schema": null,
+  "text": "{\"format\": \"CONTROL 2 variant\", \"version\": 1, \"elements\": [{\"sel\": \" \", \"name\": \"W\", \"type\": 3, \"params\": [\"2\", \"1.5\"]}, {\"sel\": \"*\", \"name\": \"R\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"H\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"G\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"N\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"f\", \"type\": 1, \"params\": [\"1\"]}, {\"sel\": \"*\", \"name\": \"g\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"v\", \"type\": 1, \"params\": []}, {\"sel\": \"*\", \"name\": \"z\", \"type\": 1, \"params\": []}]}"
+ },
+ {
+  "name": "vrt: \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u0443\u0441\u0442\u044b\u0435 \u0441\u0442\u0440\u043e\u043a\u0438",
+  "file": "x.vrt",
+  "code": "no_records",
+  "reason": "\u043d\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0435\u0439",
+  "schema": null,
+  "latin1": "\r\n   \r\n\t\r\n"
+ },
+ {
+  "name": "vrt: \u043a\u043e\u0440\u043e\u0442\u043a\u0430\u044f \u0441\u0442\u0440\u043e\u043a\u0430",
+  "file": "x.vrt",
+  "code": "record_short",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 10: \u043a\u043e\u0440\u043e\u0447\u0435 4 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": null,
+  "latin1": "*W 32       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\nxW\r\n"
+ },
+ {
+  "name": "vrt: \u0431\u0430\u0439\u0442 0x98",
+  "file": "x.vrt",
+  "code": "record_short",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 10: \u043a\u043e\u0440\u043e\u0447\u0435 4 \u0437\u043d\u0430\u043a\u043e\u0432",
+  "schema": null,
+  "latin1": "*W 32       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n\u0098\r\n"
+ },
+ {
+  "name": "vrt: 0x98 \u0432\u043c\u0435\u0441\u0442\u043e Sel",
+  "file": "x.vrt",
+  "code": "record_bad_sel",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: Sel \u043d\u0435 \"*\" \u0438 \u043d\u0435 \" \"",
+  "schema": null,
+  "latin1": "\u0098W 32       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u0431\u0443\u043a\u0432\u0430 Q",
+  "file": "x.vrt",
+  "code": "record_bad_letter",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 2: \u0431\u0443\u043a\u0432\u0430 'Q' \u043d\u0435 \u0438\u0437 WRHGNfgvz",
+  "schema": null,
+  "latin1": "*W 32       1.5                                                                                                                                                     \r\n*Q 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u0442\u0438\u043f \u00ab1 \u00bb",
+  "file": "x.vrt",
+  "code": "record_type_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": null,
+  "latin1": "*W1 2       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u0442\u0438\u043f +1",
+  "file": "x.vrt",
+  "code": "record_type_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": null,
+  "latin1": "*W+12       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u0442\u0438\u043f 22",
+  "file": "x.vrt",
+  "code": "record_type_range",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f 22 \u0432\u043d\u0435 1..21 \u0434\u043b\u044f W",
+  "schema": null,
+  "latin1": "*W222       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u0442\u0438\u043f 00",
+  "file": "x.vrt",
+  "code": "record_type_range",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f 0 \u0432\u043d\u0435 1..21 \u0434\u043b\u044f W",
+  "schema": null,
+  "latin1": "*W002       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: Sel = x",
+  "file": "x.vrt",
+  "code": "record_bad_sel",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: Sel \u043d\u0435 \"*\" \u0438 \u043d\u0435 \" \"",
+  "schema": null,
+  "latin1": "xW 32       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1.5x",
+  "file": "x.vrt",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 3 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": null,
+  "latin1": "*W 32       1.5     1.5x                                                                                                                                            \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1e400",
+  "file": "x.vrt",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 20 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": null,
+  "latin1": "*W 32       1.5                                                                                                                                             1e400   \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u043d\u0435 \u0432\u044b\u0431\u0440\u0430\u043d\u043e f",
+  "file": "x.vrt",
+  "code": "not_selected",
+  "reason": "\u043d\u0435 \u0432\u044b\u0431\u0440\u0430\u043d\u043e \u0437\u0432\u0435\u043d\u043e f",
+  "schema": null,
+  "latin1": "*W 32       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: JSON \u0441 \u0440\u0430\u0441\u0448\u0438\u0440\u0435\u043d\u0438\u0435\u043c .vrt",
+  "file": "x.vrt",
+  "code": "version_not_integer",
+  "reason": "version \u043d\u0435 \u0446\u0435\u043b\u043e\u0435",
+  "schema": null,
+  "latin1": "{\"format\": \"CONTROL 2 variant\"}\r\n"
+ }
+]

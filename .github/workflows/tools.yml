@@ -1,0 +1,47 @@
+# Служебные скрипты и формат варианта: тесты tools/tests (схема проверяется и пакетом jsonschema), ссылки в документах.
+name: tools
+
+on:
+  push:
+    paths:
+      - 'tools/**'
+      - 'schemas/**'
+      - 'fixtures/variants.json'
+      - '**.md'
+      - '.github/workflows/tools.yml'
+  pull_request:
+    paths:
+      - 'tools/**'
+      - 'schemas/**'
+      - 'fixtures/variants.json'
+      - '**.md'
+      - '.github/workflows/tools.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  tools:
+    name: тесты tools и ссылки
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install pytest 'jsonschema>=4.18'
+      - name: Тесты (без jsonschema — ошибка)
+        run: python -m pytest tools/tests -q -p no:cacheprovider
+      - name: Ссылки в документах
+        run: python tools/check_links.py

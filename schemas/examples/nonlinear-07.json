@@ -1,0 +1,79 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "Нелинейность типа 7",
+  "order": "R",
+  "elements": [
+    {
+      "position": "W",
+      "type": 5,
+      "selected": true,
+      "params": [
+        "3",
+        "0",
+        "1.1",
+        "0.7"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1.1"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 7,
+      "selected": true,
+      "params": [
+        "1",
+        "0.2",
+        "-0.1",
+        "0.05",
+        "-0.01"
+      ]
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

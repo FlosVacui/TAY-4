@@ -1,0 +1,72 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "Звено типа 20 в позиции H",
+  "order": "R",
+  "elements": [
+    {
+      "position": "W",
+      "type": 3,
+      "selected": true,
+      "params": [
+        "2",
+        "1.5"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1.1"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 20,
+      "selected": true,
+      "params": [
+        "1",
+        "0.25"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}
