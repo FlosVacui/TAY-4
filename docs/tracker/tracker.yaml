@@ -817,6 +817,13 @@ history:
     rounds: 3
     tokens: 1134593
     link: "docs/architecture/arc42.md"
+  - date: 2026-12-23
+    item: "5.6"
+    what: "Модель метода РК4 1.1 для стенда принята (У-6)"
+    who: "Субагенты Opus high, оркестратор Opus 5.6"
+    rounds: 2
+    tokens: 1082922
+    link: "docs/reviews/RV-5.6m-2.md"
 
 reviews:
   - id: "R-0.2-1"
