@@ -325,6 +325,9 @@ impl Problem {
 #[must_use]
 pub fn from_core(error: tay4_core::Error) -> Problem {
     use tay4_core::Error as E;
+    if let Some(reason) = process_reason(error) {
+        return Problem::new(MsgCode::M065).because(reason);
+    }
     match reason_of(error) {
         Some(reason) => Problem::new(MsgCode::M042).because(reason),
         None if error == E::Cancelled => {
@@ -332,8 +335,22 @@ pub fn from_core(error: tay4_core::Error) -> Problem {
         }
         // D ≡ 0: в CONTROL это своё сообщение, а не «ошибка расчёта» (М-D-003)
         None if error == E::ZeroPolynomial => Problem::new(MsgCode::M011),
+        None if error == E::DelayTooLong => Problem::new(MsgCode::M014),
         None => Problem::internal(),
     }
+}
+
+/// Почему процесс не досчитан (MSG-065). М-F-010, М-F-011, М-F-013, М-F-016.
+fn process_reason(error: tay4_core::Error) -> Option<ReasonCode> {
+    use tay4_core::Error as E;
+    Some(match error {
+        E::StepAccuracy => ReasonCode::StepAccuracy,
+        E::StepBudget => ReasonCode::StepLimit,
+        E::HistoryMemory => ReasonCode::MemoryLimit,
+        E::EventFailure => ReasonCode::TooManySwitches,
+        E::Rk4Unstable => ReasonCode::UnstableStep,
+        _ => return None,
+    })
 }
 
 fn reason_of(error: tay4_core::Error) -> Option<ReasonCode> {
@@ -348,8 +365,8 @@ fn reason_of(error: tay4_core::Error) -> Option<ReasonCode> {
         E::AxisStep => ReasonCode::BadStep,
         E::AxisTooNarrow => ReasonCode::AxisTooNarrow,
         E::DegreeTooHigh => ReasonCode::DegreeTooHigh,
-        // EmptyPolynomial, LengthMismatch, SplineNodes — ошибки вызывающего кода,
-        // RootCountInvariant — самого ядра
+        // EmptyPolynomial, LengthMismatch, SplineNodes, TimeGrid — ошибки
+        // вызывающего кода, RootCountInvariant — самого ядра
         _ => return None,
     })
 }
@@ -371,8 +388,13 @@ mod tests {
     /// Каждый код ядра либо переведён, либо назван внутренней ошибкой осознанно.
     #[test]
     fn every_core_error_is_decided() {
-        let internal =
-            [E::EmptyPolynomial, E::LengthMismatch, E::SplineNodes, E::RootCountInvariant];
+        let internal = [
+            E::EmptyPolynomial,
+            E::LengthMismatch,
+            E::SplineNodes,
+            E::RootCountInvariant,
+            E::TimeGrid,
+        ];
         let known = [
             E::NotFinite,
             E::RangeLow,
@@ -391,6 +413,13 @@ mod tests {
             E::DecimalSyntax,
             E::ZeroPolynomial,
             E::RootCountInvariant,
+            E::StepAccuracy,
+            E::StepBudget,
+            E::HistoryMemory,
+            E::EventFailure,
+            E::Rk4Unstable,
+            E::DelayTooLong,
+            E::TimeGrid,
         ];
         // Новый код в crates/core обязан попасть и сюда. Номера идут блоками.
         let decided: Vec<_> = known.iter().map(|e| format!("\"{}\"", e.code())).collect();
@@ -408,5 +437,16 @@ mod tests {
         }
         assert_eq!(from_core(E::ZeroPolynomial).msg, Some(MsgCode::M011));
         assert_eq!(from_core(E::DecimalSyntax).reason, Some(ReasonCode::NotANumber));
+        assert_eq!(from_core(E::DelayTooLong).msg, Some(MsgCode::M014));
+        for (error, reason) in [
+            (E::StepAccuracy, ReasonCode::StepAccuracy),
+            (E::StepBudget, ReasonCode::StepLimit),
+            (E::HistoryMemory, ReasonCode::MemoryLimit),
+            (E::EventFailure, ReasonCode::TooManySwitches),
+            (E::Rk4Unstable, ReasonCode::UnstableStep),
+        ] {
+            let problem = from_core(error);
+            assert_eq!((problem.msg, problem.reason), (Some(MsgCode::M065), Some(reason)));
+        }
     }
 }

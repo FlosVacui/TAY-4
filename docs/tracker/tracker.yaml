@@ -845,6 +845,13 @@ history:
     rounds: 3
     tokens: 2185152
     link: "docs/reviews/RV-4.3-2.md"
+  - date: 2026-12-24
+    item: "5.6"
+    what: "Интеграторы ядра (5.6а) приняты"
+    who: "Субагенты Opus high, оркестратор Opus 5.6"
+    rounds: 3
+    tokens: 1861782
+    link: "docs/reviews/RV-5.6a-2.md"
 
 reviews:
   - id: "R-0.2-1"
