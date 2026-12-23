@@ -97,7 +97,7 @@
 |---|---|---|
 | `input` | `NL`, `LetAB`, `LetABwrhg`, `LetCD`, `A`…`D`, `step` | `ApplyElemsCore` (VarFile) и `StrToExt` — значения после разбора текста |
 | `scheme` | `err`, `order`, `P13DC`, `P14B0`, `P1584`, `P1658`, `TauW/H/G`, `KRG` | `BuildSystemOf` в режиме Найквиста (с Паде). P1584 — характеристический многочлен D; старшая степень в индексе 0 |
-| `cls` (сборка) | `err`, `order`, `TauW/H/G`, `NLok`, `NLpar` | `BuildSystemOf` в режиме процесса (без Паде) |
+| `cls` (сборка) | `err`, `order`, `TauW/H/G`, `NLok`, `NLpar` | `BuildSystemOf` в режиме процесса (без Паде). Без реле и люфта `NLpar` — остаток прошлого варианта ([DISCREPANCIES.md](DISCREPANCIES.md), §3.7) |
 | `routh` | `count11` (routh.pas, 1.1), `count`, `zero` (RouthV2), `hurwitz` Δ₁…Δₙ | По P1584 |
 | `roots11` | `n`, `re`, `im` | Бэрстоу `FindRoots(n, 100, 12)` + `SortRoots` (как `golden.txt`) |
 | `roots` | `ok`, `re`, `im`, `err` | Аберт — Эрлих `FindRootsV2` + `SortRootsV2` (окна CONTROL 2) |
@@ -174,6 +174,22 @@
 4. JSON: `python tools/fixtures_gen.py delphi local/fixtures/dump.txt --out fixtures/delphi [--commit ХЕШ]`.
 5. `golden.txt`: `python tools/fixtures_gen.py core ../CONTROL_src/tests/golden.txt --out fixtures/core`, проверка — `check-core`.
 6. Таблицы оригинала (отложено): `tools/fixtures_orig.py` (см. выше), затем `python tools/fixtures_gen.py original ПАПКА_TAB --out fixtures/original`.
-7. Сверка с оракулом: `python tools/fixtures_check.py [--report local/fixtures/check.json]` (около 2 мин при 28 процессах). Ключ `--subprocess` вызывает `python -m oracle` отдельным процессом на каждый запрос: медленнее, тот же результат. Самопроверка — `python tools/fixtures_check.py --selftest`: классы допуска и мутации M1–M6, N1–N11, P1–P12 ревью RV-1.4-1…RV-1.4-3; каждая мутация обязана дать «сверх допуска».
+7. Сверка с оракулом и моделью процесса: `python tools/fixtures_check.py [--report local/fixtures/check.json] [--jobs N]` (около 5 мин при 6 процессах). Ключ `--subprocess` вызывает `python -m oracle` отдельным процессом на каждый запрос: медленнее, тот же результат. Самопроверка — `python tools/fixtures_check.py --selftest`: классы допуска и мутации M1–M6, N1–N11, P1–P16 (ревью RV-1.4-1…RV-1.4-3, R-1.8-1), Q1–Q27 (процесс, 5.6); каждая мутация обязана дать «сверх допуска».
+8. Побитный повтор процесса: `python tools/process_model.py bits [--only ID,ID] [--jobs N] [--show]` (около 2 мин при 6 процессах).
 
 Зерно 14 даёт тот же `variants.json` на любой машине. Выгрузка детерминирована: FPU `$1332`, `RandSeed` из варианта.
+
+## Модель процесса `tools/process_model.py`
+
+Модель метода РК4 1.1 (ОД-3, условие У-6). По ней сверяются окна `cls`, `weight`, `min` и `stepq`; ядру 5.6 она даёт эталон пары В.
+
+| Режим | Что считает | Для чего |
+|---|---|---|
+| `--stages delphi` (по умолчанию) | Стадии запаздывания, прямые каналы и память N как в `rngktt.pas` (О-1) | Числа `fixtures/delphi` |
+| `--stages spec` | М-F-003, 005, 006, 008, 011, 012: стороны стадий у фронта, память N слева и справа узла, история по времени стадии, задержанный прямой канал, решения в точных дробях, 20/Step шагов | Совместимость ТАУ-4 там, где у Delphi причуда |
+
+- Один вариант: `python tools/process_model.py run UC04_2 --stages spec --every 100 --sp --json файл.json`. В выводе восемь сигналов схемы и S_p(y_k), S_p(u_k).
+- Из Python: `run`, `run_as_program` (ветвь программы у порога), `sensitivity` (S_p), `input_rounding` (S_в), `integrals`, `weight_info`, `step_quality`, `Axes`.
+- Режим задаётся при сборке: `System(v, Arith(), stages='spec')`; шаг h в нём — `Fraction`.
+- Тип 5: генератор `Random` Delphi, зерно — `randseed` варианта, иначе 0. В поиске минимума каждый вариант сетки начинается с зерна; причуду ПР-5М (остаток ступени от прошлого варианта) режим `delphi` не повторяет.
+- Тесты: `python -m pytest tools/tests/test_process_model.py -q` (около 15 с). Нужен mpmath.
