@@ -1,5 +1,6 @@
-# Численное ядро (crates/core): формат, clippy, тесты на трёх ОС, одинаковые
-# биты нативно и в WASM, отсутствие FMA, сверка с оракулом, покрытие.
+# Ядро (crates/core) и модель CONTROL (crates/control): формат, clippy, тесты
+# на трёх ОС, одинаковые биты нативно и в WASM, отсутствие FMA, сверка с
+# оракулом, покрытие.
 # Версия Rust — в rust-toolchain.toml. Скрипты можно запускать и локально.
 name: core
 
@@ -27,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       mutants:
-        description: 'Мутационный прогон ядра, кроме error.rs и math/mod.rs (до двух часов)'
+        description: 'Мутационный прогон ядра (кроме error.rs и math/mod.rs) и модели CONTROL (до двух часов)'
         type: boolean
         default: false
 
@@ -58,6 +59,7 @@ jobs:
       - run: rustup toolchain install && rustc -vV
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked -p tay4-core --all-targets --features parallel -- -D warnings
       - name: Документация без битых ссылок
         run: cargo doc --locked --workspace --no-deps
         env:
@@ -86,14 +88,19 @@ jobs:
       - name: Тесты
         run: cargo test --locked --workspace
 
+      - name: Тесты с признаком parallel
+        run: cargo test --locked -p tay4-core --features parallel
+
       - name: Хеши — релиз, отладка, WASM в Node
         run: |
           mkdir -p out
           LABEL=$(echo '${{ runner.os }}-${{ runner.arch }}' | tr '[:upper:]' '[:lower:]')
-          cargo run --locked --release --example hashes > "out/hashes-$LABEL-native.txt"
-          cargo run --locked --example hashes > "out/hashes-$LABEL-debug.txt"
-          cargo build --locked --release --example hashes --target wasm32-wasip1
-          node crates/core/scripts/run_wasi.mjs target/wasm32-wasip1/release/examples/hashes.wasm > "out/hashes-$LABEL-wasm.txt"
+          for e in hashes control_hashes; do
+            cargo run --locked --release --example $e >> "out/hashes-$LABEL-native.txt"
+            cargo run --locked --example $e >> "out/hashes-$LABEL-debug.txt"
+            cargo build --locked --release --example $e --target wasm32-wasip1
+            node crates/core/scripts/run_wasi.mjs target/wasm32-wasip1/release/examples/$e.wasm >> "out/hashes-$LABEL-wasm.txt"
+          done
           python crates/core/scripts/compare_hashes.py out --min-runs 3
 
       - name: Нет FMA; контроль с -fp-contract=fast обязан её найти
@@ -145,6 +152,17 @@ jobs:
         run: |
           cargo run --locked --release --example control > control.txt
           python crates/core/scripts/oracle_check.py control.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Сборка системы — fixtures, случайные системы, значения в jω
+        run: |
+          python crates/control/scripts/scheme_check.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Фаззинг разбора формулы
+        run: cargo test --locked --release -p tay4-control --test fuzz_formula
+        env:
+          FUZZ_ITER: 1000000
+      - name: Раус, определители Гурвица, узлы сеток
+        run: |
+          cargo build --locked --release --example routh_eval
+          python crates/core/scripts/routh_check.py target/release/examples/routh_eval | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Интеграторы — процесс, интегралы, реле
         run: |
           cargo run --locked --release --example ode_control > ode.json
@@ -179,10 +197,13 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install && rustc -vV
       - run: cargo install --locked cargo-mutants
-      # Код 2 — есть выжившие; эквивалентные перечислены в docs/reports/5.1-core.md
+      # Код 2 — есть выжившие; эквивалентные перечислены в docs/reports/5.1-core.md и 5.2-model.md
       - run: cargo mutants -p tay4-core -j 2 --timeout 120 -e '**/error.rs' -e '**/math/mod.rs' || [ $? -eq 2 ]
+      - run: cargo mutants -p tay4-control -o mutants.out.control -j 2 --timeout 120 || [ $? -eq 2 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: core-mutants
-          path: mutants.out/*.txt
+          path: |
+            mutants.out/*.txt
+            mutants.out.control/mutants.out/*.txt
