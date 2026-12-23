@@ -16,9 +16,11 @@ pub mod complex;
 pub mod dd;
 pub mod error;
 pub mod math;
+pub mod nonlin;
 pub mod pade;
 pub mod poly;
 pub mod spline;
+pub mod tf;
 
 /// Закрывает типажи ядра от внешних реализаций: новый метод не сломает чужой код.
 mod sealed {
@@ -32,6 +34,7 @@ pub use complex::{Complex, ComplexDd};
 pub use dd::Dd;
 pub use error::{Error, Result};
 pub use poly::{Bounded, Poly};
+pub use tf::Tf;
 
 /// Единица округления f64: u = 2⁻⁵³ (`b_scheme.md`, раздел 2).
 pub const U: f64 = f64::EPSILON / 2.0;

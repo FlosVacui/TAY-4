@@ -52,6 +52,13 @@ pub fn exp(x: f64) -> f64 {
     libm::exp(x)
 }
 
+/// e^x − 1 без потери цифр при малых x.
+#[inline]
+#[must_use]
+pub fn expm1(x: f64) -> f64 {
+    libm::expm1(x)
+}
+
 /// Натуральный логарифм.
 #[inline]
 #[must_use]
@@ -196,6 +203,8 @@ mod tests {
         near(cos(1.0), 0.540_302_305_868_139_7);
         near(tan(1.0), 1.557_407_724_654_902_2);
         near(exp(1.0), core::f64::consts::E);
+        near(expm1(1e-3), 1.000_500_166_708_341_7e-3);
+        assert_eq!(expm1(-1e-18), -1e-18);
         near(ln(10.0), LN_10);
         near(log10(2.0), LOG10_2);
         near(pow(2.0, 0.5), core::f64::consts::SQRT_2);

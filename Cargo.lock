@@ -409,6 +409,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tay4-control"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde_json",
+ "sha2",
+ "tay4-core",
+]
+
+[[package]]
 name = "tay4-core"
 version = "0.1.0"
 dependencies = [
