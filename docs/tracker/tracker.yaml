@@ -255,7 +255,7 @@ items:
     owner: "Оркестратор"
     review: "Opus high (другой агент)"
     plan: {start: 2026-12-14, end: 2026-12-23}
-    fact: {8: "В работе"}
+    fact: {8: "Выполнено"}
     comment: "Ворота 1.8 (12.12.2026): план 30.11–04.12 → 14.12–23.12; идёт параллельно с 5.1; ждёт Р-2 (CI набросков 2.4 ждёт согласия на push); срез 4.6 — после праздников."
   - id: "4.2"
     title: "Формат варианта v3: JSON Schema, миграции, чтение .vrt и JSON К2"
@@ -810,6 +810,13 @@ history:
     rounds: 2
     tokens: 1033317
     link: "docs/reports/5.1-core.md"
+  - date: 2026-12-23
+    item: "4.1"
+    what: "Архитектура: arc42, ADR-0002…0005, граница для Astra 6.3"
+    who: "Opus high (исполнитель, ревьюер)"
+    rounds: 3
+    tokens: 1134593
+    link: "docs/architecture/arc42.md"
 
 reviews:
   - id: "R-0.2-1"
