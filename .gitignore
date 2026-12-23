@@ -40,3 +40,8 @@ debug.log
 
 # Мутационный прогон cargo-mutants
 mutants.out*/
+
+# 4.3: собранный модуль ядра и отчёты Playwright
+app/native/
+app/dist.new/
+app/test-results/

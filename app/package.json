@@ -1,0 +1,50 @@
+{
+  "name": "tay4-app",
+  "productName": "TAY-4 CONTROL",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ТАУ-4: CONTROL — интерфейс и оболочка Electron",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/shell/main.js",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "ui": "vite --config vite.dev.ts",
+    "ui:states": "vite --config vite.dev.ts --port 5176",
+    "build:dev": "vite build --config vite.dev.ts",
+    "preview:dev": "vite preview --config vite.dev.ts",
+    "lint": "eslint . --max-warnings 0 && node scripts/check-styles.mjs",
+    "types": "tsc -p tsconfig.core.json && tsc -p tsconfig.node.json && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "vitest run",
+    "test:e2e": "npm run build:dev && playwright test tests/e2e",
+    "test:visual": "npm run build:dev && playwright test tests/visual",
+    "test:electron": "npm run build && playwright test --config playwright.electron.config.ts",
+    "core:wasm": "node scripts/build-core.mjs wasm",
+    "core:native": "node scripts/build-core.mjs native",
+    "core:probe": "node scripts/build-core.mjs native --probe",
+    "build": "node scripts/build-shell.mjs",
+    "start": "node scripts/start-electron.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.1",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@types/node": "26.6.12",
+    "electron": "45.8.2",
+    "eslint": "10.17.0",
+    "eslint-plugin-svelte": "3.24.1",
+    "globals": "17.15.1",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "intl-messageformat": "13.0.0",
+    "katex": "0.19.1"
+  }
+}

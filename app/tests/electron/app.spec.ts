@@ -1,0 +1,366 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ElectronApplication, Page } from '@playwright/test';
+import { _electron as electron, expect, test } from '@playwright/test';
+import { requireShell } from '../../scripts/shell-ready.mjs';
+
+// Без косой черты в конце: на Windows она экранировала бы кавычку пути с пробелом
+const app = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]$/, '');
+
+let program: ElectronApplication;
+let page: Page;
+let errors: string[];
+/** Профиль и журнал проверки: своя папка, удаляется в конце. */
+let profile: string;
+
+// Свой Electron вместо скачанного — TAY4_ELECTRON
+const executablePath = process.env.TAY4_ELECTRON;
+// На раннере Linux у песочницы Chromium нет прав: там проверяется только настройка
+const argsFor = (folder: string) =>
+  process.platform === 'linux' && process.env.CI ? ['--no-sandbox', folder] : [folder];
+const envFor = (more: Record<string, string> = {}) => ({
+  ...(process.env as Record<string, string>),
+  TAY4_HIDDEN: '1',
+  TAY4_PROFILE: profile,
+  ...more,
+});
+const launch = (more?: Record<string, string>) => {
+  requireShell(app);
+  return electron.launch({ args: argsFor(app), ...(executablePath && { executablePath }), env: envFor(more) });
+};
+const newProfile = () => mkdtempSync(join(tmpdir(), 'tay4-e2e-'));
+/** Chromium отпускает файлы профиля не сразу. */
+const remove = (folder: string) => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+const journal = (): string => {
+  const file = join(profile, 'control.log');
+  return existsSync(file) ? readFileSync(file, 'utf8') : '';
+};
+
+/** Процессы программы с профилем этой проверки. */
+function leftovers(): string[] {
+  const [command, args] =
+    process.platform === 'win32'
+      ? ['powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object CommandLine']]
+      : ['ps', ['-eo', 'args']];
+  const { stdout } = spawnSync(command as string, args as string[], { encoding: 'utf8', windowsHide: true });
+  expect(stdout.length).toBeGreaterThan(0);
+  const name = profile.split(/[\\/]/).at(-1) ?? '';
+  return stdout.split('\n').filter((line) => line.includes(name) && line.includes('--type='));
+}
+
+test.beforeEach(async () => {
+  profile = newProfile();
+  program = await launch();
+  page = await program.firstWindow();
+  errors = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(e.message));
+  await expect(page.locator('.window')).toBeAttached();
+});
+
+test.afterEach(async () => {
+  try {
+    await program.close();
+  } finally {
+    // Запуск мог и не удаться: папка всё равно своя
+    remove(profile);
+  }
+});
+
+const status = () => page.locator('footer');
+/** Номер служебного процесса; 0 — его нет. */
+const corePid = () =>
+  program.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.name === 'tay4-core')?.pid ?? 0);
+
+test('окно, сеанс и ядро соединены; окно не показано', async () => {
+  // Модели ещё нет: ядро отвечает честным отказом, а не молчит
+  await expect(page.locator('.tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+  const visible = await program.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().some((w) => w.isVisible()),
+  );
+  expect(visible).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('правка идёт через главный процесс и возвращается снимком', async () => {
+  const k = page.locator('[data-area="properties"] input').first();
+  await k.fill('2,50');
+  await k.press('Enter');
+  await expect(k).toHaveValue(/2[,.]5$/);
+  await page.locator('.plot').focus();
+  await page.keyboard.press('Control+Z');
+  await expect(k).toHaveValue('');
+});
+
+test('песочница: в окне нет Node, моста хватает только на пять вызовов', async () => {
+  const inside = await page.evaluate(() => ({
+    require: typeof (globalThis as Record<string, unknown>).require,
+    process: typeof (globalThis as Record<string, unknown>).process,
+    bridge: Object.keys((window as unknown as { tay4: object }).tay4).sort(),
+  }));
+  expect(inside).toEqual({
+    require: 'undefined',
+    process: 'undefined',
+    bridge: ['fault', 'hello', 'onCore', 'onSnapshot', 'send'],
+  });
+  const prefs = await program.evaluate(({ webContents }) => {
+    const [contents] = webContents.getAllWebContents();
+    return (contents as unknown as { getLastWebPreferences(): object }).getLastWebPreferences();
+  });
+  expect(prefs).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true });
+});
+
+test('политика: eval, сеть, чужая страница, новое окно и права закрыты', async () => {
+  const tries = await page.evaluate(async () => {
+    const caught = async (run: () => unknown) => {
+      try {
+        await run();
+        return 'удалось';
+      } catch (e) {
+        return (e as Error).name;
+      }
+    };
+    return {
+      // Отложенно: сам вызов evaluate отладчик выводит из-под политики
+      eval: await new Promise((done) => {
+        // eslint-disable-next-line no-eval
+        setTimeout(() => void caught(() => (0, eval)('1')).then(done));
+      }),
+      fetch: await caught(() => fetch('https://example.com')),
+      escape: (await fetch('app://tay4/%2e%2e/shell/main.js').catch(() => ({ status: 0 }))).status,
+      other: await caught(() => fetch('app://other/index.html')),
+      open: window.open('https://example.com'),
+      media: await caught(() => navigator.mediaDevices.getUserMedia({ audio: true })),
+      notify: await Notification.requestPermission(),
+    };
+  });
+  expect(tries).toMatchObject({ eval: 'EvalError', fetch: 'TypeError', open: null, notify: 'denied' });
+  expect(tries.escape).not.toBe(200);
+  expect(tries.other).not.toBe('удалось');
+  expect(tries.media).not.toBe('удалось');
+  const before = page.url();
+  await page.evaluate(() => {
+    location.href = 'https://example.com';
+  });
+  await page.waitForTimeout(300);
+  expect(page.url()).toBe(before);
+});
+
+test('сеть и права закрывает сам Electron, а не только политика страницы', async () => {
+  let hits = 0;
+  const server = createServer((_, answer) => {
+    hits += 1;
+    answer.end('ok');
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  // Запрос из главного процесса идёт мимо CSP, но через ту же webRequest
+  const answer = await program.evaluate(
+    ({ session }, address) => session.fromPartition('tay4').fetch(address).then(() => 'удалось', () => 'отказ'),
+    url,
+  );
+  server.close();
+  expect({ answer, hits }).toEqual({ answer: 'отказ', hits: 0 });
+  const states = await page.evaluate(() =>
+    Promise.all(
+      (['geolocation', 'camera', 'clipboard-read'] as PermissionName[]).map(async (name) =>
+        (await navigator.permissions.query({ name })).state,
+      ),
+    ),
+  );
+  expect(states).toEqual(['denied', 'denied', 'denied']);
+});
+
+test('исключение в окне: запись в журнал без текста и MSG-067', async () => {
+  await page.evaluate(() => {
+    setTimeout(() => {
+      throw new RangeError('путь C:\\Users\\ivanov');
+    });
+    void Promise.reject(new TypeError('секрет'));
+  });
+  await expect(page.locator('.notices')).toContainText(/Внутренняя ошибка|Internal error/);
+  await expect.poll(journal).toContain('"name":"RangeError"');
+  expect(journal()).toContain('{"');
+  expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
+  expect(journal()).not.toMatch(/ivanov|секрет/);
+  await expect(page.locator('.window')).toBeAttached();
+});
+
+test('живое ядро команда «Перезапустить расчёт» не трогает', async () => {
+  await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+  const pid = await corePid();
+  const reply = await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<{ ok: boolean }> } }).tay4.send({
+      t: 'shell.restartCore',
+    }),
+  );
+  expect(reply.ok).toBe(false);
+  await page.waitForTimeout(500);
+  expect(await corePid()).toBe(pid);
+});
+
+test('негодная команда окна отклоняется', async () => {
+  const replies = await page.evaluate(async () => {
+    const { send } = (window as unknown as { tay4: { send(c: unknown): Promise<{ ok: boolean }> } }).tay4;
+    const bad = [null, 'x', { t: 'nope' }, { t: 'edit.swap', extra: 1 }, { t: 'params.set', patch: { nope: 1 } }];
+    const good = await send({ t: 'edit.swap' });
+    return [...(await Promise.all(bad.map((c) => send(c)))), good].map((r) => r.ok);
+  });
+  expect(replies).toEqual([false, false, false, false, false, true]);
+});
+
+test('служебный процесс убит: перезапуск, новый порт, вариант цел', async () => {
+  const k = page.locator('[data-area="properties"] input').first();
+  await k.fill('3');
+  await k.press('Enter');
+  await expect.poll(corePid).toBeGreaterThan(0);
+  const first = await corePid();
+  process.kill(first);
+  await expect.poll(corePid, { timeout: 15_000 }).not.toBe(first);
+  await expect.poll(corePid, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+  await page.locator('.plot').focus();
+  await page.keyboard.press('F9');
+  await expect(page.locator('.tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(k).toHaveValue('3');
+});
+
+test('три остановки за минуту: расчёты выключены, «Перезапустить расчёт» помогает', async () => {
+  for (let i = 0; i < 3; i += 1) {
+    let pid = 0;
+    await expect
+      .poll(async () => (pid = await corePid()), { timeout: 15_000 })
+      .toBeGreaterThan(0);
+    // Процесс должен успеть стать готовым: иначе это «не запустился»
+    await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+    await page.waitForTimeout(300);
+    process.kill(pid);
+    await expect.poll(corePid, { timeout: 15_000 }).not.toBe(pid);
+  }
+  await expect(status()).toContainText(/Расчёты остановлены|Calculations stopped/);
+  expect(await corePid()).toBe(0);
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({
+      t: 'shell.restartCore',
+    }),
+  );
+  await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+});
+
+test('окно упало: открывается заново с тем же вариантом', async () => {
+  const k = page.locator('[data-area="properties"] input').first();
+  await k.fill('4');
+  await k.press('Enter');
+  await expect(k).toHaveValue('4');
+  // Окно падает посреди жеста: отпустить ползунок будет некому
+  type Tay4 = { tay4: { send(c: unknown): Promise<unknown>; hello(): Promise<{ snapshot: { sliding: unknown } }> } };
+  await page.evaluate(() =>
+    (window as unknown as Tay4).tay4.send({
+      t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' },
+    }),
+  );
+  const sliding = () => page.evaluate(async () => (await (window as unknown as Tay4).tay4.hello()).snapshot.sliding);
+  expect(await sliding()).not.toBeNull();
+  const next = program.waitForEvent('window');
+  await program.evaluate(({ webContents }) => {
+    webContents.getAllWebContents()[0]?.forcefullyCrashRenderer();
+  });
+  page = await next;
+  await expect(page.locator('[data-area="properties"] input').first()).toHaveValue('4');
+  await expect(page.locator('.notices')).toContainText(/Окно восстановлено|Window restored/);
+  expect(await sliding()).toBeNull();
+});
+
+test('два сеанса независимы', async () => {
+  const next = program.waitForEvent('window');
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'shell.window' }),
+  );
+  const other = await next;
+  const field = (p: Page) => p.locator('[data-area="properties"] input').first();
+  await field(page).fill('5');
+  await field(page).press('Enter');
+  await expect(field(page)).toHaveValue('5');
+  await expect(field(other)).toHaveValue('');
+});
+
+// ------------------------------------------------------------------- запуск
+
+test.describe('запуск', () => {
+  // Своя программа в каждой проверке: общая здесь не нужна
+  test.beforeEach(async () => {
+    await program.close();
+  });
+
+  test('ядро готово в любой миг запуска окна: строка состояния это видит', async () => {
+    test.setTimeout(90_000);
+    const native = process.env.TAY4_NATIVE ?? join(app, 'native', 'tay4_node.node');
+    for (const ms of [25, 45, 65, 85, 105, 125, 400]) {
+      const slow = join(profile, `slow-${ms}.cjs`);
+      writeFileSync(
+        slow,
+        `const end = Date.now() + ${ms}; while (Date.now() < end) {}\nmodule.exports = require(${JSON.stringify(native)});\n`,
+      );
+      program = await launch({ TAY4_NATIVE: slow });
+      page = await program.firstWindow();
+      await expect(status(), `задержка ${ms} мс`).toContainText(/Счёт: готово|Calculation: done/);
+      await expect(page.locator('.tab')).toContainText(/ещё не подключён|not available yet/);
+      await program.close();
+    }
+  });
+
+  /** Копия программы без файла: распаковали не всё. Чем кончился запуск. */
+  async function broken(without: string): Promise<{ code: number | null; log: string }> {
+    const copy = join(profile, 'app');
+    mkdirSync(copy);
+    cpSync(join(app, 'package.json'), join(copy, 'package.json'));
+    cpSync(join(app, 'dist'), join(copy, 'dist'), { recursive: true });
+    const folder = join(copy, 'dist', without.split('/').slice(0, -1).join('/'));
+    const wanted = new RegExp(`^${without.split('/').at(-1)}$`);
+    const names = readdirSync(folder).filter((name) => wanted.test(name));
+    expect(names).toHaveLength(1);
+    rmSync(join(folder, names[0] ?? ''));
+    // Без входного файла или package.json Electron открыл бы окно ошибки
+    requireShell(copy, ['package.json', 'dist/shell/main.js']);
+    const exe = executablePath ?? (createRequire(import.meta.url)('electron') as string);
+    const child = spawn(exe, argsFor(copy), {
+      env: envFor({ TAY4_NATIVE: process.env.TAY4_NATIVE ?? join(app, 'native', 'tay4_node.node') }),
+      stdio: 'ignore',
+    });
+    const code = await new Promise<number | null>((done) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        done(null);
+      }, 15_000);
+      child.on('exit', (n) => {
+        clearTimeout(timer);
+        done(n);
+      });
+    });
+    // Служебный процесс не должен остаться без хозяина
+    await expect.poll(leftovers, { timeout: 10_000 }).toEqual([]);
+    return { code, log: journal() };
+  }
+
+  for (const [what, file, where] of [
+    ['самой программы', 'shell/program\\.js', null],
+    ['ядра быстрых функций', 'shell/tay4\\.wasm', 'main'],
+    ['моста', 'shell/preload\\.cjs', 'window'],
+    ['страницы', 'renderer/index\\.html', 'window'],
+    ['WASM окна', 'renderer/assets/tay4.*\\.wasm', 'window'],
+  ] as const) {
+    test(`нет ${what}: программа закончилась с кодом 1, а не осталась без окна`, async () => {
+      const { code, log } = await broken(file);
+      expect(code).toBe(1);
+      // До загрузки программы журнала ещё нет
+      if (where) expect(log).toMatch(new RegExp(`"e":"fault","where":"${where}"`));
+    });
+  }
+});

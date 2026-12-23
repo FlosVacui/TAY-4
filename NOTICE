@@ -27,3 +27,24 @@ Copyright 2026 авторы проекта TAY-4
 
 Арктангенс atan2 (crates/core/src/math/atan.rs) написан в проекте,
 код CORE-MATH в нём не использован.
+
+Приложение (app) собирается с пакетами npm. Их код в этот репозиторий не
+входит, но входит в готовую программу:
+
+- Electron и Chromium — MIT, BSD и другие; полный список — LICENSES.chromium.html
+  в папке программы.
+- Svelte — MIT.
+- KaTeX — MIT, Khan Academy и другие авторы; его шрифты — SIL OFL 1.1.
+- intl-messageformat и пакеты @formatjs — BSD-3-Clause и MIT, FormatJS.
+
+Обёртки ядра (crates/api, crates/node, crates/wasm) собираются со сторонними
+крейтами Rust, все под MIT, Apache-2.0, ISC, Unlicense или Unicode-3.0:
+
+- serde, serde_json, itoa, zmij, memchr — разбор и запись JSON.
+- napi, napi-derive, napi-sys, libloading (ISC), futures, ctor — модуль N-API.
+- rayon, crossbeam — пулы потоков.
+
+ts-rs (MIT) нужен только при разработке: он создаёт app/contract/generated.ts.
+
+Файл app/contract/tay4.wasm — собранные crates/wasm, crates/api и crates/core
+вместе с крейтами, названными выше.

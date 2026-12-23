@@ -2,13 +2,24 @@
 
 23.12.2026 пользователь решил: визуальную часть доделает модель Astra 6.3. До этого новые работы по виду не начинаются. Расчётное ядро идёт своим ходом.
 
+## С чего начать
+1. [ui-boundary.md](../architecture/ui-boundary.md) — чьи файлы, какие данные приходят, чего менять нельзя. Главный документ, читать целиком.
+2. [dev-setup.md](../architecture/dev-setup.md), разделы 1 и 2 — установка стенда. Хватит Node: Rust и Electron не нужны.
+3. В папке `app`: `npm ci`, затем `npm run ui:states` — витрина всех состояний, `npm run ui` — страница программы на образцах UC-01…UC-09.
+4. До первой правки — `npm run lint`, `npm run types`, `npm test`: всё должно быть зелёным.
+5. Код вида — `app/ui`. Образец компонента с данными — `app/ui/TabArea.svelte`, модели — `app/view/models.ts`, рисование — `app/ui/plot/draw.ts`.
+6. Первая работа — эталоны снимков (`npm run test:visual -- --update-snapshots`) до смены вида, потом токены и компоненты по порядку из ui-boundary, раздел 6.
+
+Чего не хватает в данных — не обходить, а записать в список просьб (ui-boundary, раздел 1).
+
 ## Что готово
 | Документ | О чём | Состояние |
 |---|---|---|
 | [3.1-analysis.md](3.1-analysis.md), [3.2-ia.md](3.2-ia.md) | Разбор аналогов, структура окна, клавиши, место каждой FR | Приняты |
 | [3.3-concepts.md](3.3-concepts.md), `mockups/3.3-final/` | Итоговая концепция, решение Р-4 | Принята |
 | [3.4-design-system.md](3.4-design-system.md), `tokens/`, `mockups/3.4-system/` | Токены, темы, компоненты, значки, рисунки для отчёта | Доработана по [RV-3.4-1](../reviews/RV-3.4-1.md), второго круга ревью не было |
-| `spikes/ui`, [2.4-shells.md](../reports/2.4-shells.md) | Набросок окна в двух оболочках | Принят, на CI не запускался |
+| `app/ui`, `app/dev`; [4.3-scaffold.md](../reports/4.3-scaffold.md) | Каркас вида на токенах 3.4 и стенд: простой вид, все состояния, образцы ответов ядра | Рабочий, вид — предмет этой передачи |
+| `spikes/ui`, [2.4-shells.md](../reports/2.4-shells.md) | Набросок окна в двух оболочках. Заменён каркасом `app` | Принят, на CI не запускался |
 
 ## Что осталось
 1. Второй круг ревью 3.4.
@@ -22,4 +33,6 @@
 - Вид, значки, снимки и тексты справки оригинала ТАУ-3 не копируются.
 
 ## Проверки
-Запускать из корня репозитория: `docs/design/tokens/build_tokens.py`; в `docs/design/mockups/src/` — `build.py`, `audit.py --selftest`, `audit.py --md`, `contrast.py --tokens`, `cvd.py`; `tools/check_fr_map.py`; `tools/check_links.py`.
+Вид: в папке `app` — команды [dev-setup.md](../architecture/dev-setup.md), раздел 2; пороги — ui-boundary, раздел 5.
+
+Дизайн-документы: запускать из корня репозитория: `docs/design/tokens/build_tokens.py`; в `docs/design/mockups/src/` — `build.py`, `audit.py --selftest`, `audit.py --md`, `contrast.py --tokens`, `cvd.py`; `tools/check_fr_map.py`; `tools/check_links.py`.

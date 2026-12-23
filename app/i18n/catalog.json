@@ -1,0 +1,539 @@
+{
+  "MSG-001": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok",
+      "dlg.cancel"
+    ],
+    "help": "msg-001",
+    "args": []
+  },
+  "MSG-002": {
+    "kind": "window",
+    "buttons": [
+      "dlg.yes",
+      "dlg.no"
+    ],
+    "help": "msg-002",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-003": {
+    "kind": "window",
+    "buttons": [
+      "dlg.yes",
+      "dlg.no"
+    ],
+    "help": "msg-003",
+    "args": []
+  },
+  "MSG-004": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-004",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-005": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok",
+      "dlg.cancel"
+    ],
+    "help": "msg-005",
+    "args": []
+  },
+  "MSG-006": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-006",
+    "args": []
+  },
+  "MSG-007": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-007",
+    "args": [
+      "blocks"
+    ]
+  },
+  "MSG-008": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-008",
+    "args": []
+  },
+  "MSG-009": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-009",
+    "args": [
+      "limit"
+    ]
+  },
+  "MSG-010": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-010",
+    "args": []
+  },
+  "MSG-011": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-011",
+    "args": []
+  },
+  "MSG-012": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-012",
+    "args": [
+      "position"
+    ]
+  },
+  "MSG-013": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-013",
+    "args": []
+  },
+  "MSG-014": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-014",
+    "args": []
+  },
+  "MSG-015": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-015",
+    "args": []
+  },
+  "MSG-016": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-016",
+    "args": [
+      "count"
+    ]
+  },
+  "MSG-017": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-017",
+    "args": []
+  },
+  "MSG-018": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-018",
+    "args": [
+      "values"
+    ]
+  },
+  "MSG-019": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-019",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-020": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-020",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-021": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-021",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-022": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-022",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-023": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-023",
+    "args": []
+  },
+  "MSG-024": {
+    "kind": "window",
+    "buttons": [
+      "dlg.yes",
+      "dlg.no"
+    ],
+    "help": "msg-024",
+    "args": []
+  },
+  "MSG-025": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-025",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-026": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-026",
+    "args": []
+  },
+  "MSG-027": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-027",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-028": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-028",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-029": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-029",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-030": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-030",
+    "args": []
+  },
+  "MSG-031": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-031",
+    "args": []
+  },
+  "MSG-032": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-032",
+    "args": [
+      "limit"
+    ]
+  },
+  "MSG-033": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-033",
+    "args": []
+  },
+  "MSG-034": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-034",
+    "args": []
+  },
+  "MSG-035": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-035",
+    "args": []
+  },
+  "MSG-036": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-036",
+    "args": []
+  },
+  "MSG-037": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-037",
+    "args": []
+  },
+  "MSG-038": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-038",
+    "args": []
+  },
+  "MSG-039": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-039",
+    "args": []
+  },
+  "MSG-040": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-040",
+    "args": []
+  },
+  "MSG-041": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-041",
+    "args": []
+  },
+  "MSG-042": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-042",
+    "args": []
+  },
+  "MSG-043": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-043",
+    "args": []
+  },
+  "MSG-044": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-044",
+    "args": [
+      "text"
+    ]
+  },
+  "MSG-045": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-045",
+    "args": []
+  },
+  "MSG-046": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-046",
+    "args": []
+  },
+  "MSG-047": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-047",
+    "args": []
+  },
+  "MSG-048": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-048",
+    "args": []
+  },
+  "MSG-049": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-049",
+    "args": []
+  },
+  "MSG-050": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-050",
+    "args": []
+  },
+  "MSG-051": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-051",
+    "args": []
+  },
+  "MSG-052": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-052",
+    "args": []
+  },
+  "MSG-053": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-053",
+    "args": []
+  },
+  "MSG-054": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-054",
+    "args": []
+  },
+  "MSG-055": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-055",
+    "args": []
+  },
+  "MSG-056": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-056",
+    "args": [
+      "value"
+    ]
+  },
+  "MSG-057": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-057",
+    "args": [
+      "value",
+      "old"
+    ]
+  },
+  "MSG-058": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-058",
+    "args": []
+  },
+  "MSG-059": {
+    "kind": "window",
+    "buttons": [
+      "dlg.save",
+      "dlg.cancel"
+    ],
+    "help": "msg-059",
+    "args": [
+      "items"
+    ]
+  },
+  "MSG-060": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok",
+      "dlg.saveAs"
+    ],
+    "help": "msg-060",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-061": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok"
+    ],
+    "help": "msg-061",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-062": {
+    "kind": "window",
+    "buttons": [
+      "dlg.saveAs",
+      "dlg.dontSave",
+      "dlg.cancel"
+    ],
+    "help": "msg-062",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-063": {
+    "kind": "inline",
+    "buttons": [
+      "dlg.retry"
+    ],
+    "help": "msg-063",
+    "args": []
+  },
+  "MSG-064": {
+    "kind": "inline",
+    "buttons": [
+      "cmd.restart"
+    ],
+    "help": "msg-064",
+    "args": []
+  },
+  "MSG-065": {
+    "kind": "inline",
+    "buttons": [],
+    "help": "msg-065",
+    "args": []
+  },
+  "MSG-066": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-066",
+    "args": []
+  },
+  "MSG-067": {
+    "kind": "inline",
+    "buttons": [
+      "dlg.ok",
+      "dlg.saveLog"
+    ],
+    "help": "msg-067",
+    "args": []
+  },
+  "MSG-068": {
+    "kind": "window",
+    "buttons": [
+      "dlg.reread",
+      "dlg.saveAs",
+      "dlg.replace"
+    ],
+    "help": "msg-068",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-069": {
+    "kind": "notice",
+    "buttons": [],
+    "help": "msg-069",
+    "args": []
+  },
+  "MSG-070": {
+    "kind": "window",
+    "buttons": [
+      "dlg.later"
+    ],
+    "help": "msg-070",
+    "args": []
+  },
+  "MSG-071": {
+    "kind": "window",
+    "buttons": [
+      "dlg.goTo",
+      "dlg.otherName",
+      "dlg.cancel"
+    ],
+    "help": "msg-071",
+    "args": [
+      "name"
+    ]
+  }
+}

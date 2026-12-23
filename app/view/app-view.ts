@@ -1,0 +1,574 @@
+import type {
+  Clock,
+  CoreClient,
+  Lang,
+  Position,
+  Priority,
+  Problem,
+  StudyResult,
+  Summary,
+  SyncCore,
+} from '../contract';
+import { problem } from '../contract';
+import type { Key } from '../i18n';
+import { Dictionary, entry } from '../i18n';
+import type { AnyCommand, CoreState, SessionClient, Settings, Snapshot } from '../session';
+import { commandSpecs } from './command-specs';
+import type { CommandId } from './command-ids';
+import { calcForm, familyForm, limitsForm } from './forms';
+import { indicatorsModel } from './indicators';
+import type {
+  DialogModel,
+  IndicatorsModel,
+  MenuModel,
+  NoticeModel,
+  ProblemModel,
+  PropertiesModel,
+  SchemeModel,
+  StartModel,
+  StatusModel,
+  ValuesModel,
+} from './models';
+import type { PanelContext } from './panels';
+import { propertiesModel, schemeModel, valuesModel } from './panels';
+import { Outputs } from './outputs';
+import type { Area, KeyPress } from './registry';
+import { Registry } from './registry';
+import { Runner } from './runner';
+import { Sliders } from './slider';
+import type { Readable } from './store';
+import { Store } from './store';
+import type { TabId } from './studies';
+import { TABS } from './studies';
+import type { TabOwner } from './tab';
+import { Tab, jobRequest } from './tab';
+import { Words } from './words';
+
+/** Что окружает вид: сеанс, ядро, часы. Реализации разные у окна и стенда. */
+export interface ViewDeps {
+  session: SessionClient;
+  /** Быстрые функции: WASM. */
+  core: SyncCore;
+  /** Задачи: порт служебного процесса или подставное ядро. */
+  client: CoreClient;
+  clock: Clock;
+  mac: boolean;
+  version: string;
+  /** Окно падало: само ничего не считает, только по F9 (ADR-0003, раздел 7). */
+  careful?: boolean;
+  /** Стартовый экран показывает владелец: списки файлов есть только у него. */
+  start?: Omit<StartModel, 'open' | 'removeDraft'>;
+}
+
+export type Theme = Settings['theme'];
+
+export interface TabsModel {
+  active: TabId;
+  items: { id: TabId; label: string; status: 'busy' | 'stale' | 'error' | 'none'; select(): void }[];
+}
+
+export interface OptionsModel {
+  lang: Lang;
+  theme: Theme;
+  grid: boolean;
+  thickLines: boolean;
+}
+
+/** Нынешний или только что законченный жест ползунка: что откатывать. */
+interface Slide {
+  /** Номер из снимка. */
+  gesture: number;
+  /** Вариант до жеста и последний — по ходу жеста, текстом. */
+  before: string;
+  value: string;
+  /** Значение, откат которого уже отправлен. */
+  rolledBack: string | null;
+}
+
+/** Состояние окна. Всё, что видит `ui`, — хранилища этого объекта. */
+export class AppView {
+  readonly scheme: Readable<SchemeModel>;
+  readonly properties: Readable<PropertiesModel | null>;
+  readonly values: Readable<ValuesModel>;
+  readonly tabs: Readable<TabsModel>;
+  readonly indicators: Readable<IndicatorsModel>;
+  readonly status: Readable<StatusModel>;
+  readonly menu: Readable<MenuModel>;
+  readonly options: Readable<OptionsModel>;
+  readonly dialog: Readable<DialogModel | null>;
+  readonly notices: Readable<NoticeModel[]>;
+  readonly start: Readable<StartModel | null>;
+
+  readonly #deps: ViewDeps;
+  readonly #tabs: Map<TabId, Tab>;
+  readonly #summary: Runner;
+  readonly #registry: Registry;
+  readonly #sliders: Sliders;
+  readonly #outputs: Outputs;
+  readonly #stores: {
+    scheme: Store<SchemeModel>;
+    properties: Store<PropertiesModel | null>;
+    values: Store<ValuesModel>;
+    tabs: Store<TabsModel>;
+    indicators: Store<IndicatorsModel>;
+    status: Store<StatusModel>;
+    menu: Store<MenuModel>;
+    options: Store<OptionsModel>;
+  };
+  readonly #dialog = new Store<DialogModel | null>(null);
+  readonly #notices = new Store<NoticeModel[]>([]);
+  readonly #start: Store<StartModel | null>;
+  #words: Words;
+  #snapshot: Snapshot;
+  #active: TabId = 'freq';
+  #selected: Position | null = 'W';
+  #coreState: CoreState = { t: 'starting' };
+  #noticeId = 0;
+  #busy = false;
+  #again = false;
+  #slide: Slide | null = null;
+  /** Об откате сказано: за сеанс — один раз (М-K-137). */
+  #saidRollback = false;
+  /** Система, для которой нужна сводка сейчас. */
+  #summaryKey = '';
+  /** Сводка, которую уже повторили после перезапуска ядра. */
+  #retried = '';
+  readonly #off: () => void;
+
+  constructor(deps: ViewDeps) {
+    this.#deps = deps;
+    const { session, core, client, clock } = deps;
+    this.#snapshot = session.snapshot;
+    this.#words = new Words(new Dictionary(this.#snapshot.settings.lang), core);
+    const changed = () => this.#sync();
+    this.#summary = new Runner('summary', client, clock, changed);
+    this.#sliders = new Sliders(session, core, () => this.#publish());
+    const owner: TabOwner = {
+      core,
+      client,
+      clock,
+      session,
+      careful: deps.careful ?? false,
+      words: () => this.#words,
+      explain: (reason, actions) => this.#explain(reason, actions),
+      changed,
+    };
+    this.#tabs = new Map(TABS.map((spec) => [spec.id, new Tab(spec, owner)]));
+    this.#outputs = new Outputs(deps, () => this.#words, (reason) => this.notify(reason));
+    this.#registry = new Registry(commandSpecs(this, deps), deps.mac);
+    this.#start = new Store<StartModel | null>(this.#startModel());
+    const context = this.#context();
+    this.#stores = {
+      scheme: new Store(schemeModel(context)),
+      properties: new Store(propertiesModel(context)),
+      values: new Store(valuesModel(context)),
+      tabs: new Store(this.#tabsModel()),
+      indicators: new Store(indicatorsModel(this.tab, this.#kept(), this.#words)),
+      status: new Store(this.#statusModel()),
+      menu: new Store(this.#registry.menu(this.#words)),
+      options: new Store(this.#optionsModel()),
+    };
+    const stores = this.#stores;
+    this.scheme = stores.scheme;
+    this.properties = stores.properties;
+    this.values = stores.values;
+    this.tabs = stores.tabs;
+    this.indicators = stores.indicators;
+    this.status = stores.status;
+    this.menu = stores.menu;
+    this.options = stores.options;
+    this.dialog = this.#dialog;
+    this.notices = this.#notices;
+    this.start = this.#start;
+    this.#off = session.subscribe((snapshot) => this.#receive(snapshot));
+  }
+
+  // ------------------------------------------------------------ для `ui`
+
+  t = (key: Key, args = {}): string => this.#words.t(key, args);
+  rich = (key: Key, args = {}) => this.#words.rich(key, args);
+  message = (reason: Problem) => this.#words.problem(reason);
+
+  model(id: TabId) {
+    return (this.#tabs.get(id) as Tab).model as Readable<Tab['model']['value']>;
+  }
+
+  selectTab(id: TabId): void {
+    this.#active = id;
+    this.#sync();
+  }
+
+  selectView(id: TabId, view: string): void {
+    this.#tabs.get(id)?.select(view);
+    this.#sync();
+  }
+
+  /** Клавиша из области `area`: `true` — занята программой. */
+  press(press: KeyPress, area: Area): boolean {
+    if (press.code === 'Escape' && !press.mod && !press.alt) {
+      if (press.shift) this.#registry.run('calc.stopAll');
+      else this.escape(area);
+      return true;
+    }
+    return this.#registry.press(press, area);
+  }
+
+  /**
+   * Esc после того, как компонент закрыл своё: счёт этой вкладки, затем маркер
+   * курсора (3.2, раздел 6, п. 5–6).
+   */
+  escape(area: Area): void {
+    if (this.#dialog.value) {
+      const dialog = this.#dialog.value;
+      if ('cancel' in dialog) dialog.cancel();
+      else dialog.close();
+      return;
+    }
+    const inTab = area === 'plot' || area === 'table' || area === 'settings' || area === 'tabs';
+    if (inTab && this.tab.runner.running) this.tab.runner.stop();
+    else this.tab.plot.clearCursor();
+  }
+
+  run(id: CommandId): void {
+    this.#registry.run(id);
+  }
+
+  get commandIds(): CommandId[] {
+    return this.#registry.ids;
+  }
+
+  /** Состояние ядра: сообщает владелец порта. */
+  setCore(state: CoreState): void {
+    this.#coreState = state;
+    // Сводку прервало падение: новое ядро считает её заново, но один раз на
+    // систему — вдруг падает именно на ней. Вкладку повторяет пользователь (F9).
+    const { failure } = this.#summary;
+    const again = state.t === 'ready' && failure?.key === this.#summaryKey && this.#retried !== failure.key;
+    if (again) this.#retried = failure.key;
+    this.#sync(again);
+  }
+
+  /** Уведомление в углу; дубль не копится. */
+  notify(reason: Problem, kind: NoticeModel['kind'] = 'warn', actions: CommandId[] = []): void {
+    const id = ++this.#noticeId;
+    const text = this.#words.problem(reason);
+    const close = () => this.#notices.update((all) => all.filter((n) => n.id !== id));
+    this.#notices.update((all) => [
+      ...all.filter((n) => n.text.title !== text.title || n.text.text !== text.text).slice(-4),
+      { id, kind, text, actions, close },
+    ]);
+  }
+
+  /** Окно с вопросом. Кнопки — из каталога. */
+  ask(reason: Problem, answers: Partial<Record<Key, () => void>>): void {
+    const { buttons } = entry(reason.msg ?? 'MSG-067');
+    const close = () => this.#dialog.set(null);
+    const keys = buttons.length > 0 ? buttons : (['dlg.ok'] as Key[]);
+    this.#dialog.set({
+      kind: 'message',
+      text: this.#words.problem(reason),
+      buttons: keys.map((key, i) => ({
+        label: this.t(key),
+        main: i === 0,
+        run: () => {
+          close();
+          answers[key]?.();
+        },
+      })),
+      close,
+    });
+  }
+
+  open(dialog: 'calc' | 'family' | 'limits' | 'about' | 'keys'): void {
+    const close = () => this.#dialog.set(null);
+    const { session, core } = this.#deps;
+    const context = {
+      words: this.#words,
+      core,
+      session,
+      explain: (reason: Problem) => this.#explain(reason),
+      show: (model: DialogModel | null) => this.#dialog.set(model),
+    };
+    if (dialog === 'about') this.#dialog.set({ kind: 'about', version: this.#deps.version, close });
+    else if (dialog === 'keys') {
+      this.#dialog.set({ kind: 'keys', list: this.#registry.keys(this.#words), close });
+    } else if (dialog === 'calc') calcForm(context);
+    else if (dialog === 'family') familyForm(context, this.#snapshot.params.locusA);
+    else limitsForm(context, this.tab.plot);
+  }
+
+  /** Диалог, который собрал владелец: стенд показывает так каждый вид. */
+  show(dialog: DialogModel | null): void {
+    this.#dialog.set(dialog);
+  }
+
+  /** Готов ли владелец закрыть стартовый экран. */
+  closeStart(): void {
+    this.#start.set(null);
+  }
+
+  dispose(): void {
+    this.#off();
+    this.#deps.client.stopAll();
+  }
+
+  // ----------------------------------------------------------- для команд
+
+  get tab(): Tab {
+    return this.#tabs.get(this.#active) as Tab;
+  }
+  get snapshot(): Snapshot {
+    return this.#snapshot;
+  }
+  get outputs(): Outputs {
+    return this.#outputs;
+  }
+  get words(): Words {
+    return this.#words;
+  }
+  get coreState(): CoreState {
+    return this.#coreState;
+  }
+
+  send(command: AnyCommand): void {
+    void this.#deps.session.send(command).then((reply) => {
+      if (!reply.ok) this.notify(reply.problem);
+    });
+  }
+
+  /** Пересчитать активную вкладку и сводку: F9. */
+  recalc(): void {
+    this.tab.sync(this.#snapshot, 'active', true);
+    this.#sync(true);
+  }
+
+  stopAll(): void {
+    for (const tab of this.#tabs.values()) if (tab.runner.running) tab.runner.stop();
+  }
+
+  turnTab(step: 1 | -1): void {
+    const ids = TABS.map((tab) => tab.id);
+    const at = ids.indexOf(this.#active);
+    this.selectTab(ids[(at + step + ids.length) % ids.length] as TabId);
+  }
+
+  refresh(): void {
+    this.#sync();
+  }
+
+  // --------------------------------------------------------------- обмен
+
+  #receive(snapshot: Snapshot): void {
+    const before = this.#snapshot;
+    this.#snapshot = snapshot;
+    this.#follow(before);
+    if (snapshot.settings.lang !== this.#words.lang) {
+      this.#words = new Words(new Dictionary(snapshot.settings.lang), this.#deps.core);
+      for (const tab of this.#tabs.values()) tab.relabel();
+      this.#start.set(this.#start.value && this.#startModel());
+    }
+    // Другой вариант: закрепления и область от прежнего не нужны
+    if (snapshot.opened !== before.opened) {
+      for (const tab of this.#tabs.values()) tab.reset();
+      this.#summary.forget();
+    }
+    this.#sync();
+  }
+
+  /** Посчитать видимое и обновить модели. Повторный вход откладывается. */
+  #sync(forceSummary = false): void {
+    if (this.#busy) {
+      this.#again = true;
+      return;
+    }
+    this.#busy = true;
+    do {
+      this.#again = false;
+      const snapshot = this.#snapshot;
+      const { meta } = jobRequest(snapshot, { kind: 'summary' });
+      const key = JSON.stringify(meta);
+      this.#summaryKey = key;
+      const force = forceSummary && this.#summary.running?.key !== key;
+      forceSummary = false;
+      // «Осторожное» окно само не считает ничего, и сводку тоже
+      if (force || !this.#deps.careful) {
+        const request = { meta, columns: [], blobs: [] };
+        const sliding = snapshot.sliding !== null;
+        this.#summary.want({ key, request, priority: 'active', sliding, force });
+      }
+      for (const [id, tab] of this.#tabs) tab.sync(snapshot, this.#priority(id));
+    } while (this.#again);
+    this.#busy = false;
+    this.#settleSlide();
+    this.#publish();
+  }
+
+  #priority(id: TabId): Priority | null {
+    if (id === this.#active) return 'active';
+    return this.#tabs.get(id)?.kept ? 'held' : null;
+  }
+
+  #kept(): Tab[] {
+    return [...this.#tabs.values()].filter((tab) => tab.kept);
+  }
+
+  /** Запомнить, с чего начался жест и до чего дошёл. */
+  #follow(before: Snapshot): void {
+    const { sliding, variant } = this.#snapshot;
+    const value = JSON.stringify(variant);
+    if (sliding === null) {
+      // Правка после жеста: откатывать уже нечего
+      if (this.#slide?.value !== value) this.#slide = null;
+      return;
+    }
+    if (this.#slide?.gesture !== sliding) {
+      this.#slide = { gesture: sliding, before: JSON.stringify(before.variant), value, rolledBack: null };
+    } else {
+      this.#slide.value = value;
+      if (this.#slide.rolledBack !== value) this.#slide.rolledBack = null;
+    }
+  }
+
+  /**
+   * Вид не посчитался по значению этого жеста: вернуть прежнее (М-K-137). Отказ
+   * по старому значению не в счёт. Ответ может прийти и после отпускания.
+   */
+  #settleSlide(): void {
+    const slide = this.#slide;
+    if (!slide || slide.value === slide.before || slide.rolledBack === slide.value) return;
+    const shown = [...this.#tabs].filter(([id]) => this.#priority(id) !== null);
+    const outcomes = shown.map(([, tab]) => tab.outcome);
+    if (!outcomes.includes('failed')) {
+      const over = this.#snapshot.sliding === null && !outcomes.includes(null);
+      if (over) this.#slide = null;
+      return;
+    }
+    slide.rolledBack = slide.value;
+    void this.#deps.session.send({ t: 'slider.rollback', sliding: slide.gesture });
+    if (this.#saidRollback) return;
+    this.#saidRollback = true;
+    this.notify(problem('MSG-039'));
+  }
+
+  // -------------------------------------------------------------- модели
+
+  get #result(): StudyResult | null {
+    return this.#summary.answer?.data.meta ?? null;
+  }
+
+  #context(): PanelContext {
+    const { session, core } = this.#deps;
+    const explain = (reason: Problem) => this.#explain(reason);
+    return {
+      snapshot: this.#snapshot,
+      session,
+      core,
+      words: this.#words,
+      summary: this.#result?.summary ?? null,
+      selected: this.#selected,
+      select: (position) => {
+        this.#selected = position;
+        this.#publish();
+      },
+      explain,
+      slider: (target, value) => this.#sliders.model(target, value, this.#words, explain),
+    };
+  }
+
+  #explain(reason: Problem, actions: CommandId[] = []): ProblemModel {
+    const position = reason.at?.position;
+    const restart = reason.reason === 'coreDisabled' || reason.msg === 'MSG-064';
+    return {
+      problem: reason,
+      text: this.#words.problem(reason),
+      ...(position && { goTo: () => this.#context().select(position) }),
+      actions: restart ? ['calc.restart'] : actions,
+    };
+  }
+
+  #publish(): void {
+    const s = this.#stores;
+    const context = this.#context();
+    s.scheme.set(schemeModel(context));
+    s.properties.set(propertiesModel(context));
+    s.values.set(valuesModel(context));
+    s.tabs.set(this.#tabsModel());
+    s.indicators.set(indicatorsModel(this.tab, this.#kept(), this.#words));
+    s.status.set(this.#statusModel());
+    s.menu.set(this.#registry.menu(this.#words));
+    s.options.set(this.#optionsModel());
+  }
+
+  #tabsModel(): TabsModel {
+    const marks = { computing: 'busy', stale: 'stale', error: 'error' } as const;
+    return {
+      active: this.#active,
+      items: TABS.map(({ id, label }) => {
+        const status = this.#tabs.get(id)?.status ?? 'empty';
+        return {
+          id,
+          label: this.t(label),
+          status: status in marks ? marks[status as keyof typeof marks] : 'none',
+          select: () => this.selectTab(id),
+        };
+      }),
+    };
+  }
+
+  #optionsModel(): OptionsModel {
+    const { lang, theme, grid, thickLines } = this.#snapshot.settings;
+    return { lang, theme, grid, thickLines };
+  }
+
+  #statusModel(): StatusModel {
+    const { file, params } = this.#snapshot;
+    const summary: Summary | null = this.#result?.summary ?? null;
+    const core = this.#coreState;
+    const failed = this.#summary.failure?.problem;
+    const busy = [this.#summary, ...[...this.#tabs.values()].map((t) => t.runner)].some((r) => r.running);
+    const state = summary?.state ?? 'unknown';
+    // Пока новая сводка считается, прежняя не мигает пометкой
+    const stale =
+      this.#summary.stale(this.#summaryKey) && !this.#summary.running && this.#snapshot.sliding === null;
+    const name = this.t(`status.${state}`, { right: summary?.right ?? 0 });
+    const calc =
+      core.t === 'starting' ? 'status.coreStarting' : core.t === 'lost' ? 'status.coreLost' : busy ? 'state.computing' : 'status.idle';
+    const reason = core.t === 'lost' ? core.problem : failed;
+    const why = file.problem && this.#words.problem(file.problem);
+    return {
+      file: {
+        name: file.name ?? this.t('status.unnamed'),
+        ...(file.path !== undefined && { path: file.path }),
+        dirty: file.dirty,
+        ...(why && { problem: [why.title, why.text].filter(Boolean).join('. ') }),
+      },
+      stability: summary && {
+        state,
+        text: [summary.order > 0 ? `${this.t('status.order', { order: summary.order })}: ${name}` : name]
+          .concat(stale ? this.t('status.stale') : [])
+          .join(' · '),
+        stale,
+      },
+      openAt: this.t('status.openAt', { nyquist: params.openNyquist, bode: params.openBode }),
+      mode: `${this.t(params.mode === 'main' ? 'status.main' : 'status.compat')}, ${this.t('status.pade', { pade: params.pade })}`,
+      calc: this.t(calc),
+      busy,
+      ...(reason && { problem: this.#explain(reason) }),
+    };
+  }
+
+  #startModel(): StartModel | null {
+    const { start } = this.#deps;
+    if (!start) return null;
+    return {
+      ...start,
+      open: (what) => {
+        if ('recent' in what) this.send({ t: 'file.recent', id: what.recent });
+        else if ('example' in what) this.send({ t: 'file.example', id: what.example });
+        else this.send({ t: 'file.draft', id: what.draft, action: 'open' });
+        this.closeStart();
+      },
+      removeDraft: (id) => this.send({ t: 'file.draft', id, action: 'remove' }),
+    };
+  }
+}

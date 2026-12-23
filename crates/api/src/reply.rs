@@ -1,0 +1,412 @@
+//! Ответ расчёта: диаграммы, таблицы, показатели, формулы (ADR-0004,
+//! разделы 3 и 5).
+
+use serde::{Deserialize, Serialize};
+
+use crate::diagram::{
+    Col, Curve, Diagram, DiagramKind, Jump, PointRun, Quantity, Subject, Viewport,
+};
+use crate::formula::MathNode;
+use crate::number::{Unit, Value};
+use crate::problem::Problem;
+
+/// Пройденный путь процесса: по нему «Продолжить» восстанавливает расчёт
+/// (ADR-0003, раздел 5).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProcessPath {
+    /// Левая граница исходного окна точным текстом.
+    pub from: String,
+    /// Правая граница.
+    pub to: String,
+    /// Сколько раз окно сдвигалось.
+    pub shifts: u32,
+    /// Сколько узлов выдачи пройдено.
+    pub nodes: u32,
+}
+
+/// Устойчивость замкнутой системы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum StabilityState {
+    /// Все корни слева.
+    Stable,
+    /// Корни на мнимой оси, правых нет.
+    Border,
+    /// Есть правые корни.
+    Unstable,
+    /// Не определена: система не собрана.
+    Unknown,
+}
+
+/// Сводка по системе: строка состояния и значки схемы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Summary {
+    /// Порядок характеристического многочлена; 0 — система не собрана.
+    pub order: u32,
+    /// Устойчивость.
+    pub state: StabilityState,
+    /// Правых корней.
+    pub right: u32,
+    /// Метка NL: нелинейность включена.
+    pub nonlinear: bool,
+    /// Метка NG: есть отрицательный параметр.
+    pub negative: bool,
+    /// Позиции с запаздыванием.
+    pub delayed: Vec<crate::problem::Position>,
+    /// Ошибки сборки: у каждой `at.position` — место на схеме.
+    pub problems: Vec<Problem>,
+}
+
+/// Что за формула.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum FormulaId {
+    /// W(p).
+    LinkW,
+    /// R(p).
+    LinkR,
+    /// H(p).
+    LinkH,
+    /// G(p).
+    LinkG,
+    /// Разомкнутая система.
+    Open,
+    /// Замкнутая система Φ(p).
+    Closed,
+    /// Характеристический многочлен D(p).
+    Characteristic,
+    /// Переходная характеристика h(t) по корням.
+    StepResponse,
+}
+
+/// Формула с именем.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NamedFormula {
+    /// Имя.
+    pub id: FormulaId,
+    /// Дерево.
+    pub node: MathNode,
+}
+
+/// Показатель качества.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum IndicatorId {
+    /// Частота среза ωс.
+    GainCrossover,
+    /// Фаза на частоте среза.
+    PhaseAtCrossover,
+    /// Запас по фазе γ.
+    PhaseMargin,
+    /// Частота перехода фазы ω180.
+    PhaseCrossover,
+    /// Запас по модулю Gm.
+    GainMargin,
+    /// Модуль Φ в нуле.
+    ZeroGain,
+    /// Показатель колебательности M.
+    ResonancePeak,
+    /// Резонансная частота.
+    ResonanceFrequency,
+    /// Полоса пропускания.
+    Bandwidth,
+    /// Установившееся значение.
+    SteadyState,
+    /// Наибольшее значение.
+    Maximum,
+    /// Перерегулирование σ.
+    Overshoot,
+    /// Время первого максимума.
+    PeakTime,
+    /// Время нарастания.
+    RiseTime,
+    /// Время регулирования.
+    SettlingTime,
+    /// Число колебаний до входа в полосу.
+    Oscillations,
+    /// Статическая ошибка ε.
+    SteadyError,
+    /// Интеграл ошибки I₁.
+    Integral1,
+    /// Интеграл ошибки I₂.
+    Integral2,
+    /// Степень устойчивости η.
+    StabilityDegree,
+    /// Степень колебательности μ.
+    OscillationIndex,
+    /// Степень затухания ψ.
+    Damping,
+    /// Критическое значение буквы A.
+    CriticalA,
+    /// Критическая частота.
+    CriticalFrequency,
+    /// Амплитуда автоколебаний.
+    CycleAmplitude,
+    /// Частота автоколебаний.
+    CycleFrequency,
+}
+
+/// Откуда взято значение: опора y∞, источник интегралов.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum IndicatorSource {
+    /// Точный предел Φ(0).
+    ExactLimit,
+    /// Хвост кривой.
+    Tail,
+    /// Интеграл по состояниям процесса.
+    States,
+    /// Прямоугольники по точкам, как в 1.1.
+    Archive,
+}
+
+/// Куда поставить курсор по щелчку на показателе.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlotPlace {
+    /// Диаграмма.
+    pub diagram: DiagramKind,
+    /// Абсцисса.
+    pub x: f64,
+    /// Ордината.
+    pub y: f64,
+}
+
+/// Показатель. Либо `value`, либо `reason`: молчаливого «нет» не бывает
+/// (NFR-ACC-004).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Indicator {
+    /// Какой.
+    pub id: IndicatorId,
+    /// Значение.
+    pub value: Option<Value>,
+    /// Почему его нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reason: Option<Problem>,
+    /// Место на диаграмме.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub at: Option<PlotPlace>,
+    /// Опора или источник.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub source: Option<IndicatorSource>,
+}
+
+/// Показатели одной кривой или системы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IndicatorGroup {
+    /// При каких A, B.
+    pub subject: Vec<Subject>,
+    /// Показатели, порядок — как на экране.
+    pub items: Vec<Indicator>,
+}
+
+/// Вид таблицы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum TableKind {
+    /// Таблица корней.
+    Roots,
+    /// Таблица Рауса A×B.
+    Routh,
+    /// Определители Гурвица.
+    Hurwitz,
+    /// Таблица частот.
+    Frequencies,
+    /// Результаты поиска минимума.
+    Minimum,
+}
+
+/// Столбец таблицы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ColumnSpec {
+    /// Величина столбца.
+    pub quantity: Quantity,
+    /// Единица.
+    pub unit: Unit,
+    /// Значение в заголовке: у Рауса столбцы — значения B.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub value: Option<Value>,
+}
+
+/// Клетка без числа.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CellCode {
+    /// Правых корней нет, но есть корни на оси: « 0*» (FR-RTH-003).
+    Border,
+    /// Старшие коэффициенты вырождены: «В» (FR-RTH-004).
+    Degenerate,
+    /// Устойчива.
+    Stable,
+    /// Неустойчива.
+    Unstable,
+    /// Лучший вариант по критерию.
+    Best,
+}
+
+/// Клетка таблицы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "t", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Cell {
+    /// Число.
+    Value {
+        /// Значение.
+        value: Value,
+        /// Пометка к числу.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        code: Option<CellCode>,
+    },
+    /// Знак вместо числа.
+    Code {
+        /// Какой.
+        code: CellCode,
+    },
+    /// Значения нет, и вот почему.
+    Empty {
+        /// Причина.
+        reason: Problem,
+    },
+}
+
+/// Строка таблицы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Row {
+    /// Клетки: столько же, сколько столбцов.
+    pub cells: Vec<Cell>,
+    /// При каких A, B: «Принять» берёт значения отсюда.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Subject>>"))]
+    pub subject: Vec<Subject>,
+}
+
+/// Таблица.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Table {
+    /// Вид.
+    pub kind: TableKind,
+    /// Столбцы.
+    pub columns: Vec<ColumnSpec>,
+    /// Строки.
+    pub rows: Vec<Row>,
+    /// Что стоит над таблицей: при каких A, B и диапазонах построена.
+    pub preamble: Vec<Subject>,
+}
+
+/// Результат расчёта.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StudyResult {
+    /// Сводка: только у `summary`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub summary: Option<Summary>,
+    /// Диаграммы.
+    pub diagrams: Vec<Diagram>,
+    /// Таблицы.
+    pub tables: Vec<Table>,
+    /// Показатели.
+    pub indicators: Vec<IndicatorGroup>,
+    /// Замечания: «запаздывание заменено дробью Паде».
+    pub notes: Vec<Problem>,
+    /// Формулы.
+    pub formulas: Vec<NamedFormula>,
+    /// `false` — прервано, показана готовая часть.
+    pub complete: bool,
+    /// Путь процесса для «Продолжить».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub path: Option<ProcessPath>,
+}
+
+/// Новые точки кривой. Столбцы — в обёртке куска.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChunkPoints {
+    /// Имя кривой.
+    pub curve: String,
+    /// Номер первой новой точки.
+    pub from: u32,
+    /// Столбец x.
+    pub x: Col,
+    /// Столбец y.
+    pub y: Col,
+    /// Столбец параметра.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub param: Option<Col>,
+    /// Особые участки, номера — от начала кривой.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<PointRun>>"))]
+    pub runs: Vec<PointRun>,
+    /// Скачки, номера — от начала кривой.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Jump>>"))]
+    pub jumps: Vec<Jump>,
+}
+
+/// Новые строки таблицы.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChunkRows {
+    /// Таблица.
+    pub table: TableKind,
+    /// Номер первой новой строки.
+    pub from: u32,
+    /// Строки.
+    pub rows: Vec<Row>,
+}
+
+/// Кусок долгого счёта: только прибавка к `begin`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Chunk {
+    /// Новые кривые: варианты минимума. Столбцы новой кривой — в обёртке.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Curve>>"))]
+    pub curves: Vec<Curve>,
+    /// Новые точки.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ChunkPoints>>"))]
+    pub points: Vec<ChunkPoints>,
+    /// Новые строки.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ChunkRows>>"))]
+    pub rows: Vec<ChunkRows>,
+    /// Исходная область выросла.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub home: Option<Viewport>,
+}

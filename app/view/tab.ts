@@ -1,0 +1,325 @@
+import type { Clock, CoreClient, Envelope, JobRequest, Priority, StudyResult, SyncCore } from '../contract';
+import { envelope } from '../contract';
+import type { Rich } from '../i18n';
+import { parseRich, richText } from '../i18n';
+import type { Plotted } from '../plot';
+import { PlotController, plotted } from '../plot';
+import type { SessionClient, Snapshot } from '../session';
+import { systemOf } from '../session';
+import type { CommandId } from './command-ids';
+import { settingField } from './fields';
+import type { ProblemModel, TabModel, TabStatus, TableModel } from './models';
+import { Runner } from './runner';
+import { Store } from './store';
+import type { TabSpec, ViewId, ViewSpec } from './studies';
+import { isProblem } from './studies';
+import type { Words } from './words';
+
+/** Закреплённые кривые вида. */
+interface Pin extends Plotted {
+  data: Envelope<StudyResult>;
+  caption: Rich;
+}
+
+const NO_PINS: Pin[] = [];
+
+export interface TabOwner {
+  readonly core: SyncCore;
+  readonly client: CoreClient;
+  readonly clock: Clock;
+  readonly session: SessionClient;
+  /** Без автопересчёта, даже при первом показе. */
+  readonly careful: boolean;
+  words(): Words;
+  explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
+  changed(): void;
+}
+
+/** Обёртка запроса: вся система, параметры счёта и что считать. */
+export function jobRequest(snapshot: Snapshot, study: JobRequest['study']): Envelope<JobRequest> {
+  const { mode, pade, step, digits } = snapshot.params;
+  return envelope({
+    system: systemOf(snapshot.variant),
+    calc: { mode, pade, step, digits, historyMb: 192 },
+    study,
+  });
+}
+
+/** Вкладка: виды, их задачи, диаграммы и закрепления. */
+export class Tab {
+  readonly spec: TabSpec;
+  readonly model: Store<TabModel>;
+  readonly #owner: TabOwner;
+  readonly #runners = new Map<string, Runner>();
+  readonly #plots = new Map<string, PlotController>();
+  readonly #pins = new Map<string, Pin[]>();
+  #view: ViewId;
+  #snapshot: Snapshot;
+  kept = false;
+
+  constructor(spec: TabSpec, owner: TabOwner) {
+    this.spec = spec;
+    this.#owner = owner;
+    this.#view = spec.views[0]?.id ?? '';
+    this.#snapshot = owner.session.snapshot;
+    this.model = new Store(this.#build());
+  }
+
+  get view(): ViewSpec {
+    return this.spec.views.find((v) => v.id === this.#view) as ViewSpec;
+  }
+
+  get plot(): PlotController {
+    const { place } = this.view;
+    let plot = this.#plots.get(place);
+    if (!plot) {
+      plot = new PlotController(this.#owner.core, this.#owner.words().plot, () => this.refresh());
+      this.#plots.set(place, plot);
+    }
+    return plot;
+  }
+
+  get runner(): Runner {
+    const { place } = this.view;
+    let runner = this.#runners.get(place);
+    if (!runner) {
+      const { client, clock } = this.#owner;
+      runner = new Runner(place, client, clock, () => this.#owner.changed());
+      this.#runners.set(place, runner);
+    }
+    return runner;
+  }
+
+  /** Чем кончился счёт по нынешнему запросу; `null` — считается или не нужен. */
+  get outcome(): 'done' | 'failed' | null {
+    const key = this.#wanted()?.key;
+    const { runner } = this;
+    if (key === undefined || runner.running?.key === key) return null;
+    if (runner.failure?.key === key) return 'failed';
+    return runner.answer?.key === key ? 'done' : null;
+  }
+
+  select(view: ViewId): void {
+    if (this.spec.views.some((v) => v.id === view)) this.#view = view;
+  }
+
+  /** Соседний вид: Ctrl+PageDown и PageUp. */
+  turn(step: 1 | -1): void {
+    const { views } = this.spec;
+    const at = views.findIndex((v) => v.id === this.#view);
+    this.#view = views[(at + step + views.length) % views.length]?.id ?? this.#view;
+  }
+
+  #wanted(): { key: string; request: Envelope<JobRequest> } | null {
+    const study = this.view.study(this.#snapshot.params, this.#snapshot.variant);
+    if (isProblem(study)) return null;
+    const request = jobRequest(this.#snapshot, study);
+    return { key: JSON.stringify(request.meta), request };
+  }
+
+  /**
+   * Новый снимок или показ вкладки: посчитать то, что видно. Долгое и при
+   * выключенном автопересчёте — только `force` (F9) и первый показ.
+   */
+  sync(snapshot: Snapshot, priority: Priority | null, force = false): void {
+    this.#snapshot = snapshot;
+    if (priority !== null || force) {
+      const wanted = this.#wanted();
+      const { runner, view } = this;
+      const demand = view.demand?.(snapshot.params) ?? false;
+      const manual =
+        demand ||
+        this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
+      if (wanted && (force || !manual)) {
+        const sliding = snapshot.sliding !== null;
+        runner.want({ ...wanted, priority: priority ?? 'active', sliding, force });
+      } else if (runner.running && (!wanted || runner.running.key !== wanted.key)) {
+        // Модель изменилась, а новый счёт не нужен: прежний прерывается
+        runner.stop();
+      }
+    }
+    this.refresh();
+  }
+
+  /** Другой вариант: ответы, область и закрепления — от прежнего. */
+  reset(): void {
+    for (const runner of this.#runners.values()) runner.forget();
+    // Поле остаётся тем же: размер компонент сообщает только при изменении
+    for (const plot of this.#plots.values()) plot.reset();
+    this.#pins.clear();
+  }
+
+  hold(): boolean {
+    const { answer } = this.runner;
+    const source = answer && plotted(answer.data);
+    if (!answer || !source || source.diagram.curves.length === 0) return false;
+    const words = this.#owner.words();
+    const pins = this.#pins.get(this.view.place) ?? [];
+    const subject = source.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
+    const caption = parseRich(words.subject(subject) || words.t('curve.variant', { n: pins.length + 1 }));
+    this.#pins.set(this.view.place, [...pins, { ...source, data: answer.data, caption }]);
+    return true;
+  }
+
+  clearHeld(): void {
+    this.#pins.delete(this.view.place);
+  }
+
+  get pins(): Pin[] {
+    return this.#pins.get(this.view.place) ?? NO_PINS;
+  }
+
+  /** Перечитать слова и подписи: сменился язык. */
+  relabel(): void {
+    for (const plot of this.#plots.values()) plot.setTexts(this.#owner.words().plot);
+  }
+
+  refresh(): void {
+    this.model.set(this.#build());
+  }
+
+  get status(): TabStatus {
+    const wanted = this.#wanted();
+    const { runner } = this;
+    const sliding = this.#snapshot.sliding !== null;
+    if (!wanted) return 'empty';
+    if (runner.running && !sliding) return 'computing';
+    if (runner.failure?.key === wanted.key) return 'error';
+    if (runner.answer?.key === wanted.key) return runner.answer.data.meta.complete ? 'ready' : 'partial';
+    // Пока ползунок движется, прежняя кривая устаревшей не считается
+    if (runner.answer) return sliding ? 'ready' : 'stale';
+    return 'empty';
+  }
+
+  #build(): TabModel {
+    const { core, session } = this.#owner;
+    const words = this.#owner.words();
+    const { view, runner, plot } = this;
+    const { params, settings } = this.#snapshot;
+    const status = this.status;
+    const study = view.study(params, this.#snapshot.variant);
+    const refused = isProblem(study) ? study : status === 'error' ? runner.failure?.problem : undefined;
+    const demand = view.demand?.(params) ?? false;
+    const data = runner.answer?.data;
+
+    plot.setOptions({ marginArc: params.marginArc, indicatorMarks: settings.indicatorMarks });
+    plot.show(data && view.show === 'plot' ? plotted(data) : null, this.pins);
+    const drawing = view.show === 'plot' ? plot.model() : undefined;
+    const { progress } = runner;
+    const statusText =
+      status === 'empty'
+        ? words.t(refused ? 'state.noLetters' : demand ? 'state.emptyDemand' : 'state.empty')
+        : words.t(`state.${status}`);
+    return {
+      id: this.spec.id,
+      status,
+      statusText,
+      ...(progress &&
+        progress.total > 0 && { progress: { ...progress, text: words.t('state.progress', progress) } }),
+      ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? ['calc.recalc'] : []) }),
+      notes: (data?.meta.notes ?? []).map((note) => {
+        const { title, text } = words.problem(note);
+        return [title, text].filter(Boolean).join('. ');
+      }),
+      settings: view.settings.map((spec) =>
+        settingField(words, core, spec, spec.read(params), (draft) => {
+          // Черновик проверяет поле; сеанс получает хранимую запись
+          const text = spec.rule ? storedText(core, draft, spec) : draft;
+          if (text !== null) {
+            void session.send({ t: 'params.set', patch: spec.write(text, session.snapshot.params) });
+          }
+        }),
+      ),
+      views: this.spec.views.map((v) => ({ id: v.id, label: words.t(v.label) })),
+      activeView: this.#view,
+      ...(drawing && { plot: drawing }),
+      legend: (drawing?.curves ?? []).map(({ style, caption, held }, i) => {
+        const pin = held ? this.#pinOf(i) : null;
+        // Подпись кривой уже может называть значения букв
+        const named = !pin || richText(caption).includes(richText(pin.caption));
+        return { style, held, text: named ? caption : [...caption, ...parseRich(' — '), ...pin.caption] };
+      }),
+      ...(data && view.show === 'table' && this.#table(data)),
+      ...(data && view.show === 'formulas' && { formulas: this.#formulas(data) }),
+      input: plot,
+      onDemand: demand,
+      kept: this.kept,
+    };
+  }
+
+  /** Закрепление, которому принадлежит кривая с номером `index`. */
+  #pinOf(index: number): Pin | null {
+    let rest = index - (this.runner.answer?.data.meta.diagrams[0]?.curves.length ?? 0);
+    for (const pin of this.pins) {
+      if (rest < pin.diagram.curves.length) return pin;
+      rest -= pin.diagram.curves.length;
+    }
+    return null;
+  }
+
+  #table(data: Envelope<StudyResult>): { table: TableModel } | null {
+    const table = data.meta.tables[0];
+    if (!table) return null;
+    const words = this.#owner.words();
+    const { session } = this.#owner;
+    const { letters } = this.#snapshot.variant;
+    const numbers = words.numbers([
+      ...table.columns.flatMap((c) => c.value ?? []),
+      ...table.rows.flatMap((r) => r.cells.flatMap((c) => (c.t === 'value' ? [c.value] : []))),
+    ]);
+    const next = () => numbers.shift() ?? '';
+    const columns = table.columns.map((c, i) => {
+      const unit = words.unit(c.unit).trim();
+      const name = [...words.quantity(c.quantity), ...parseRich(unit && `, ${unit}`)];
+      return {
+        label: c.value ? [...name, ...parseRich(` = ${next()}`)] : name,
+        align: i === 0 ? ('left' as const) : ('right' as const),
+      };
+    });
+    const rows = table.rows.map((row) => {
+      const { subject = [] } = row;
+      return {
+        cells: row.cells.map((cell) => {
+          if (cell.t === 'empty') {
+            const { title, text } = words.problem(cell.reason);
+            return { text: '—', hint: [title, text].filter(Boolean).join('. ') };
+          }
+          const code = cell.code;
+          const text = cell.t === 'value' ? next() : words.t(`table.${cell.code}`);
+          const hint = code === 'border' || code === 'degenerate' || code === 'best';
+          return {
+            text,
+            ...(code && { code }),
+            ...(hint && { hint: words.t(`table.${code}Hint`) }),
+          };
+        }),
+        current: subject.length > 0 && subject.every((s) => letters[s.letter] === s.text),
+        ...(subject.length > 0 && {
+          accept: () => {
+            const values = subject.map(({ letter, text }) => ({ letter, text }));
+            void session.send({ t: 'letters.accept', values });
+          },
+        }),
+      };
+    });
+    return { table: { columns, rows } };
+  }
+
+  #formulas(data: Envelope<StudyResult>) {
+    const { core } = this.#owner;
+    const words = this.#owner.words();
+    return data.meta.formulas.map(({ id, node }) => {
+      const write = (style: 'latex' | 'text') => {
+        const answer = core.ask({ kind: 'formulaText', node, style, lang: words.lang });
+        return answer.ok ? answer.reply.text : '';
+      };
+      return { name: words.rich(`formula.${id}`), latex: write('latex'), text: write('text') };
+    });
+  }
+}
+
+function storedText(core: SyncCore, draft: string, spec: ViewSpec['settings'][number]): string | null {
+  if (!spec.rule) return draft;
+  const answer = core.ask({ kind: 'checkField', draft: draft.replace('\u2212', '-'), rule: spec.rule });
+  return answer.ok ? answer.reply.value.stored : null;
+}

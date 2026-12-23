@@ -1,0 +1,162 @@
+# Приложение (app, crates/api, crates/node, crates/wasm): типы контракта и
+# образцы свежие, слои, сеанс, диспетчер, витрина без окна, Electron с
+# невидимым окном. Команды те же, что в docs/architecture/dev-setup.md.
+name: app
+
+on:
+  push:
+    paths:
+      - 'app/**'
+      - 'crates/**'
+      - 'fixtures/delphi/UC*.json'
+      - 'oracle/**'
+      - 'docs/design/tokens/**'
+      - 'docs/requirements/fr/output-shell.md'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - 'clippy.toml'
+      - 'rustfmt.toml'
+      - '.github/workflows/app.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'crates/**'
+      - 'fixtures/delphi/UC*.json'
+      - 'oracle/**'
+      - 'docs/design/tokens/**'
+      - 'docs/requirements/fr/output-shell.md'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - 'clippy.toml'
+      - 'rustfmt.toml'
+      - '.github/workflows/app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  contract:
+    name: контракт (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustc -vV
+      - name: Clippy со всеми признаками сборки
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: generated.ts и образцы свежие, проверки api
+        run: cargo test --locked -p tay4-api -p tay4-wasm --features tay4-api/ts
+      - uses: actions/setup-python@v5
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          python-version: '3.13'
+      - name: Числа оракула для образцов свежие
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          pip install -r tools/requirements.txt
+          python crates/api/scripts/staged_oracle.py --check
+
+  app:
+    name: приложение (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: app/.nvmrc
+
+      - name: Пакеты по замку
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+
+      - name: Ядро с проверочными задачами и свежий WASM
+        working-directory: app
+        run: |
+          npm run core:probe
+          node scripts/build-core.mjs wasm "$PWD/native/fresh.wasm"
+          echo "TAY4_WASM=$PWD/native/fresh.wasm" >> "$GITHUB_ENV"
+
+      # Байты сверяются на одной ОС: на ней файл и собирает тот, кто сливает
+      - name: WASM в репозитории собран из этих исходников
+        if: matrix.os == 'windows-latest'
+        working-directory: app
+        run: cmp contract/tay4.wasm native/fresh.wasm
+
+      - name: Линтер и типы
+        working-directory: app
+        run: |
+          npm run lint
+          npm run types
+
+      - name: Тесты модулей, N-API и WASM
+        working-directory: app
+        run: npm test
+
+      - name: Витрина в безоконном Chromium
+        working-directory: app
+        run: |
+          npx playwright install --with-deps chromium-headless-shell
+          npm run test:e2e
+
+      - name: Electron с невидимым окном
+        working-directory: app
+        run: |
+          node node_modules/electron/install.js
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a npm run test:electron
+          else
+            npm run test:electron
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: app-${{ matrix.os }}
+          path: app/test-results/
+          if-no-files-found: ignore
+
+  release-module:
+    name: модуль для поставки без проверочных задач
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: app/.nvmrc
+      - run: |
+          cd app
+          npm run core:native
+          node -e "
+            const names = Object.keys(require('./native/tay4_node.node')).sort().join();
+            if (names !== 'CancelFlag,start,sync,version') throw new Error(names);
+          "
