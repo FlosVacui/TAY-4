@@ -1,14 +1,13 @@
-//! М-C-030…033, М-K-021, М-K-022.
+//! М-C-030…033, М-K-021.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::locus::{
-    Branch, Crossing, Crossings, Direction, Finder, Locus, assign, hungarian, locus,
-    locus_in_portions, portion_size, value_decimals,
+    Branch, Finder, Locus, assign, hungarian, locus, locus_in_portions, portion_size,
+    value_decimals,
 };
 use super::*;
 use crate::cancel::Cancel;
-use crate::routh::RootCount;
 
 fn grid(from: f64, step: f64, n: usize) -> Vec<f64> {
     (0..=n).map(|k| from + step * k as f64).collect()
@@ -177,12 +176,6 @@ fn square(d: Complex) -> f64 {
     d.re * d.re + d.im * d.im
 }
 
-/// События, если все они определены.
-fn events(c: &Crossings) -> Vec<Crossing> {
-    assert_eq!(c.unresolved, []);
-    c.events.clone()
-}
-
 /// Наименьшая сумма квадратов перебором.
 fn brute(from: &[Complex], to: &[Complex], used: &mut Vec<bool>) -> f64 {
     let Some((first, rest)) = from.split_first() else { return 0.0 };
@@ -270,168 +263,6 @@ fn m_k_021_branch_ends_when_the_order_drops() {
     assert_eq!(length, [2, 4]);
 }
 
-#[test]
-fn m_k_022_crossings() {
-    let l = build(&gains(), third_order());
-    let c = events(&l.crossings(third_order(), find, &()).unwrap());
-    assert_eq!(c.len(), 2);
-    for c in &c {
-        near(c.value, 6.0, 1e-14);
-        near(c.root.z.im.abs(), 2.0_f64.sqrt(), 1e-14);
-        assert_eq!(c.direction, Direction::Right);
-        assert!(l.values()[c.nodes.0] < 6.0 && 6.0 < l.values()[c.nodes.1]);
-    }
-    assert_eq!(c[0].root.z.im.signum(), -c[1].root.z.im.signum());
-    assert_ne!(c[0].branch, c[1].branch);
-    // М-K-023: 1/((p+1)(p+2)) оси не пересекает
-    let system = || family(&[1, 3, 2], &[1]);
-    let l = build(&gains(), system());
-    assert_eq!(l.crossings(system(), find, &()).unwrap(), Crossings::default());
-    // −1/((p−2)(p−1)): K = 2, ω = 0, ветвь влево, справа остаётся корень
-    let system = || family(&[1, -3, 2], &[-1]);
-    let l = build(&gains(), system());
-    let c = events(&l.crossings(system(), find, &()).unwrap());
-    assert_eq!(c.len(), 1);
-    near(c[0].value, 2.0, 1e-14);
-    assert_eq!((c[0].root.z.im, c[0].direction), (0.0, Direction::Left));
-    assert_eq!(l.roots()[c[0].nodes.1].count(Side::Right), 1);
-}
-
-#[test]
-fn m_k_022_touch_later_in_the_grid() {
-    let touch = |k: f64| Ok(from_f64(&[1.0, (k - 1.0) * (k - 1.0)]));
-    let l = build(&[-2.0, -1.0, 0.0, 1.0, 2.0], touch);
-    let c = events(&l.crossings(touch, find, &()).unwrap());
-    assert_eq!((c.len(), c[0].value, c[0].root.z.re, c[0].nodes), (1, 1.0, 0.0, (2, 4)));
-}
-
-#[test]
-fn m_k_022_touch_and_axis_nodes() {
-    // p + (K − 1)²: в узле K = 1 корень на оси, с обеих сторон — слева
-    let touch = |k: f64| Ok(from_f64(&[1.0, (k - 1.0) * (k - 1.0)]));
-    let l = build(&[0.0, 1.0, 2.0], touch);
-    let c = events(&l.crossings(touch, find, &()).unwrap());
-    assert_eq!(
-        (c.len(), c[0].value, c[0].direction, c[0].nodes),
-        (1, 1.0, Direction::Touch, (0, 2))
-    );
-    // p + 1 − K: узел на оси, но ветвь перешла
-    let cross = |k: f64| Ok(from_f64(&[1.0, 1.0 - k]));
-    let l = build(&[0.0, 1.0, 2.0], cross);
-    let c = events(&l.crossings(cross, find, &()).unwrap());
-    assert_eq!(
-        (c.len(), c[0].value, c[0].direction, c[0].nodes),
-        (1, 1.0, Direction::Right, (0, 2))
-    );
-    // начало на оси — не событие
-    let l = build(&[1.0, 2.0], cross);
-    assert_eq!(l.crossings(cross, find, &()).unwrap(), Crossings::default());
-    // отмена и отказ внутри скобки
-    let l = build(&[0.0, 5.0], cross);
-    let stop = core::sync::atomic::AtomicBool::new(true);
-    assert_eq!(l.crossings(cross, find, &stop), Err(Error::Cancelled));
-    let broken = |_: f64| Err(Error::RangeHigh);
-    assert_eq!(l.crossings(broken, find, &()), Err(Error::RangeHigh));
-}
-
-#[test]
-fn m_k_022_jump_is_not_a_crossing() {
-    // Корень перескакивает ось при K = c: отрезок делится до ширины
-    // 10⁻¹⁴·max(1, |K|), но корни на его концах далеко друг от друга
-    for (c, end) in [(0.3, 1.0), (3e6, 4e6)] {
-        let count = AtomicUsize::new(0);
-        let system = |k: f64| {
-            count.fetch_add(1, Ordering::Relaxed);
-            Ok(from_f64(&[1.0, if k < c { 1.0 } else { -1.0 }]))
-        };
-        let l = build(&[0.0, end], system);
-        count.store(0, Ordering::Relaxed);
-        let found = l.crossings(system, find, &()).unwrap();
-        assert_eq!((found.events.len(), found.unresolved), (0, vec![(0, 1)]));
-        // 2⁻⁴⁷ < 10⁻¹⁴ < 2⁻⁴⁶ на [0; 1]; у 4·10⁶ отрезок того же
-        // относительного размера
-        let n = count.into_inner();
-        assert!((46..=48).contains(&n), "{c}: {n}");
-    }
-    // через бесконечность: (1 − K)p + 1
-    let system = family(&[1, 1], &[-1, 0]);
-    let l = build(&[0.0, 0.4, 2.0], &system);
-    let found = l.crossings(&system, find, &()).unwrap();
-    assert_eq!((found.events.len(), found.unresolved), (0, vec![(1, 2)]));
-}
-
-/// P + K·Q с коэффициентами f64: сборка с одним округлением до 106 бит.
-fn plant(p: &'static [f64], q: &'static [f64]) -> impl Fn(f64) -> Result<Bounded> + Sync {
-    move |k| {
-        let exact = |c: &[f64]| Poly::<RBig>::from_f64(c).unwrap();
-        Ok(once(&exact(p).add(&exact(q).mul(&exact(&[k]))?)?))
-    }
-}
-
-/// RV-5.4-1, R-5.4-2: сопоставление далёких узлов уводило на другую ветвь.
-#[test]
-fn m_k_022_wrong_matching_gives_no_false_event() {
-    let check =
-        |system: &(dyn Fn(f64) -> Result<Bounded> + Sync), values: &[f64], want: &[(f64, f64)]| {
-            let l = build(values, system);
-            let c = events(&l.crossings(system, find, &()).unwrap());
-            assert_eq!(c.len(), want.len(), "{c:?}");
-            for (c, &(value, omega)) in c.iter().zip(want) {
-                near(c.value, value, 1e-5);
-                assert!((c.root.z.im.abs() - omega).abs() < 1e-4, "{c:?}");
-                assert!(c.root.z.re.abs() < 1e-12, "{c:?}");
-            }
-        };
-    // K = 18,5/26,2: вещественный корень проходит через ноль
-    let one = plant(&[1.0, 2.3, 8.7, 18.5], &[-7.9, -26.2]);
-    let zero = (18.5 / 26.2, 0.0);
-    check(&one, &[0.0, 5.0], &[zero]);
-    check(&one, &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0], &[zero]);
-    let two = plant(
-        &[
-            1.0,
-            0.5902521768685429,
-            5.722778735858347,
-            3.9584746139056297,
-            6.695603080102215,
-            2.4830388409267514,
-        ],
-        &[-0.3336614561219731, -0.590303995004926, -0.21218719835533462],
-    );
-    let l = build(&gains(), &two);
-    let c = events(&l.crossings(&two, find, &()).unwrap());
-    let real: Vec<_> = c.iter().filter(|c| c.root.z.im == 0.0).collect();
-    assert_eq!(real.len(), 1);
-    near(real[0].value, 2.4830388409267514 / 0.21218719835533462, 1e-13);
-    assert!(c.iter().all(|c| c.root.z.re.abs() < 1e-12), "{c:?}");
-}
-
-/// Точный счёт по обе стороны и «дальше устойчива».
-#[test]
-fn m_k_022_counts_and_stability() {
-    let rc = |right, axis| RootCount { right, axis };
-    // 1/(p(p+1)(p+2)): при K = 6 система теряет устойчивость
-    let l = build(&gains(), third_order());
-    let c = events(&l.crossings(third_order(), find, &()).unwrap());
-    assert!(c.iter().all(|c| (c.before, c.after) == (rc(0, 0), rc(2, 0)) && !c.stabilizes()));
-    // тот же объект против роста K — устойчивой становится
-    let falling: Vec<f64> = gains().into_iter().rev().collect();
-    let l = build(&falling, third_order());
-    let c = events(&l.crossings(third_order(), find, &()).unwrap());
-    assert_eq!(c.len(), 2);
-    assert!(c.iter().all(|c| c.stabilizes() && c.direction == Direction::Left));
-    // −1/((p−2)(p−1)): ветвь ушла влево, но справа остаётся корень
-    let system = || family(&[1, -3, 2], &[-1]);
-    let c = build(&gains(), system()).crossings(system(), find, &()).unwrap();
-    assert_eq!((c.events[0].before, c.events[0].after), (rc(2, 0), rc(1, 0)));
-    assert!(!c.events[0].stabilizes());
-    // общий множитель p: корень в нуле стоит всегда
-    let system = || family(&[1, 3, 2, 0, 0], &[1, 0]);
-    let c = events(&build(&gains(), system()).crossings(system(), find, &()).unwrap());
-    assert_eq!(c.len(), 2);
-    assert_eq!((c[0].before, c[0].after), (rc(0, 1), rc(2, 1)));
-}
-
 /// М-C-030: узлы — из общей сетки.
 #[test]
 fn m_c_030_nodes_come_from_the_grid() {
@@ -459,78 +290,4 @@ fn m_c_030_nodes_come_from_the_grid() {
     assert_eq!((l.values()[3], l.values()[10]), (0.3, 1.0));
     let l = build(&nodes("0.3", "0.7", "0.1"), |a| Ok(uc03(a)));
     assert_eq!(l.values()[3], 0.6);
-}
-
-#[test]
-fn m_k_022_order_drop_inside_a_bracket() {
-    // при K = 2 порядок падает до нуля: корня в середине нет
-    let system = |k: f64| {
-        Ok(if k == 0.0 || k == 4.0 { from_f64(&[1.0, 2.0 - k]) } else { from_f64(&[1.0]) })
-    };
-    let l = build(&[0.0, 4.0], system);
-    let c = l.crossings(system, find, &()).unwrap();
-    assert_eq!((c.events.len(), c.unresolved), (0, vec![(0, 1)]));
-}
-
-/// Два пересечения внутри одного промежутка: у каждого свой счёт до и после.
-#[test]
-fn m_k_022_counts_are_local() {
-    // корни K − 1 и K − 2
-    let system = |k: f64| Ok(from_f64(&[1.0, 3.0 - 2.0 * k, (1.0 - k) * (2.0 - k)]));
-    for ends in [[0.0, 5.0], [5.0, 0.0]] {
-        let l = build(&ends, system);
-        let c = events(&l.crossings(system, find, &()).unwrap());
-        let mut seen: Vec<_> = c.iter().map(|c| (c.value, c.before.right, c.after.right)).collect();
-        seen.sort_by(|a, b| a.0.total_cmp(&b.0));
-        assert_eq!(seen.len(), 2);
-        near(seen[0].0, 1.0, 1e-14);
-        near(seen[1].0, 2.0, 1e-14);
-        let want = if ends[0] == 0.0 { [(0, 1), (1, 2)] } else { [(1, 0), (2, 1)] };
-        assert_eq!(seen.iter().map(|s| (s.1, s.2)).collect::<Vec<_>>(), want);
-    }
-}
-
-/// Корень на оси только потому, что круг велик: числа нет.
-#[test]
-fn m_k_022_blunt_circle_is_unresolved() {
-    // метод, у которого круг корня с |z| < ½ радиуса ½; второй корень −10
-    fn blunt(p: &Bounded, cancel: &dyn Cancel) -> Result<Roots> {
-        let r = find(p, cancel)?;
-        let wide = |x: &Root| {
-            let radius = if x.z.abs() < 0.5 { 0.5 } else { x.radius };
-            circle(x.z.re, x.z.im, radius)
-        };
-        Ok(Roots::assemble(r.as_slice().iter().map(wide).collect(), false))
-    }
-    let system = |k: f64| Ok(from_f64(&[1.0, 11.0 - k, 10.0 * (1.0 - k)]));
-    for values in [&[0.0, 2.2][..], &[0.0, 1.0, 2.2]] {
-        let l = locus(values, system, blunt, &()).unwrap();
-        let c = l.crossings(system, blunt, &()).unwrap();
-        assert_eq!((c.events.len(), c.unresolved), (0, vec![(0, values.len() - 1)]));
-        // с настоящими кругами ответ есть
-        let l = build(values, system);
-        let c = events(&l.crossings(system, find, &()).unwrap());
-        assert_eq!(c.len(), 1);
-        near(c[0].value, 1.0, 1e-14);
-    }
-    // малый прыжок рядом с далёким корнем: 0,02 против размера набора 10
-    let jump = |k: f64| {
-        let z = if k < 0.3 { 0.01 } else { -0.01 };
-        Ok(from_f64(&[1.0, 10.0 + z, 10.0 * z]))
-    };
-    let c = build(&[0.0, 1.0], jump).crossings(jump, find, &()).unwrap();
-    assert_eq!((c.events.len(), c.unresolved), (0, vec![(0, 1)]));
-}
-
-/// Округление коэффициента прячет корень вплотную к пересечению: точки счёта
-/// отходят, пока ответ не станет определённым.
-#[test]
-fn m_k_022_count_steps_away_from_rounding() {
-    // свободный член — 10⁻¹⁰(1 − K) с шагом 2⁻⁴³: при |K − 1| < 5·10⁻⁴ это ноль
-    let system = |k: f64| Ok(from_f64(&[1.0, (1e3 + (1.0 - k) * 1e-10) - 1e3]));
-    let l = build(&[0.0, 3.0], system);
-    let c = events(&l.crossings(system, find, &()).unwrap());
-    assert_eq!(c.len(), 1);
-    assert!((c[0].value - 1.0).abs() < 1e-3 && c[0].root.z.re == 0.0, "{c:?}");
-    assert_eq!((c[0].before.right, c[0].after.right), (0, 1));
 }

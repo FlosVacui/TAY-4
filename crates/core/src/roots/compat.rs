@@ -42,6 +42,7 @@ pub fn find(p: &Bounded, cancel: &dyn Cancel) -> Result<Roots> {
     solver.run(cancel)?;
     let (mut circles, mut failed) = estimate(&work, &solver.z);
     failed |= Removed::new(p, gamma, lead, 0).apply(&mut circles, None);
+    cover(&mut circles);
     Ok(Roots::assemble(circles, failed || solver.failed))
 }
 
@@ -371,6 +372,25 @@ impl Bairstow {
             }
         }
         self.a = rest;
+    }
+}
+
+/// Круг каждой записи расширяется на всю компоненту пересекающихся кругов.
+/// М-C-052, п. 1.
+///
+/// Компонента из k кругов содержит ровно k корней, но отдельный круг в ней
+/// бывает пуст: тогда ни «корень в круге», ни сторона оси для него не верны.
+fn cover(circles: &mut [Circle]) {
+    let old = circles.to_vec();
+    let gap = |i: usize, j: usize| (old[i].z - old[j].z).abs();
+    let label = components(old.len(), |i, j| gap(i, j) <= old[i].r + old[j].r);
+    for (i, c) in circles.iter_mut().enumerate() {
+        let members = (0..old.len()).filter(|&j| label[j] == label[i] && !old[j].same_group(c));
+        let r = members.fold(c.r, |r, j| r.max(gap(i, j) + old[j].r)).min(LIMIT);
+        // у записей одной группы круг общий: расширять нечего
+        if r > c.r {
+            (c.r, c.center_error) = (r, r);
+        }
     }
 }
 

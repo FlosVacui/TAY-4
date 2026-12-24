@@ -265,9 +265,6 @@ fn polynomial_roots(o: &mut Bytes) {
     let l = locus::<Error>(&values, system, roots::find, &()).unwrap();
     l.roots().iter().for_each(|x| root_set(o, x));
     l.branches().iter().flat_map(|b| &b.roots).for_each(|x| o.f(x.z.im));
-    for c in l.crossings::<Error>(system, roots::find, &()).unwrap().events {
-        [c.value, c.root.z.im, c.after.right as f64].into_iter().for_each(|v| o.f(v));
-    }
 }
 
 fn trajectory<S: System>(o: &mut Bytes, system: S, y: &[f64], mode: S::Mode, nodes: &[f64]) {

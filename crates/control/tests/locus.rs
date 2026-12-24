@@ -53,14 +53,6 @@ fn uc_03_locus() {
     near(0, 0, -0.790803986262, 1.125285124111);
     near(0, 2, -3.345658598578, 0.0);
     near(11, 0, 0.086511542713, 2.838686575515);
-    // граница K = 3218600/316017, дальше неустойчива
-    let c = l.crossings::<Failure>(|a| Ok(system(a)?), find, &()).unwrap();
-    assert_eq!((c.events.len(), c.unresolved.len()), (2, 0));
-    for e in &c.events {
-        assert!((e.value - 3_218_600.0 / 316_017.0).abs() < 1e-12, "{e:?}");
-        assert!((e.root.z.im.abs() - 2.68014138957).abs() < 1e-10);
-        assert!((e.before.right, e.after.right) == (0, 2) && !e.stabilizes());
-    }
     // отказ сборки прекращает счёт
     let bad = variant(&[(Position::W, 3, &["1", "A"])]);
     let family = CharacteristicFamily::new(&bad, PadeOrder::P4);

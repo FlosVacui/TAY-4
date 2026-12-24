@@ -2,6 +2,7 @@
 
     cargo build --release --example roots
     python crates/core/scripts/roots_check.py random      # свои многочлены, пара А
+    python crates/core/scripts/roots_check.py axis        # кратные корни у мнимой оси, корни известны
     python crates/core/scripts/roots_check.py fixtures    # окна roots, roots11, roottab, rootq, god
 
 Правила — `docs/testing/tolerances.md`, ПД-16…21, ПД-26, ПД-28. Вход обеих сторон — одни и
@@ -412,6 +413,62 @@ KINDS = ["контуры с Паде", "кратные", "близкие", "сл
          "у мнимой оси", "Уилкинсон и малые степени", "масштабы корней"]
 
 
+def axis_cases(count):
+    """Кратные и близкие корни у мнимой оси. Корни — двоичные дроби, коэффициенты точны в
+    double-double, поэтому эталон известен без счёта (R-5.4-11)."""
+    rnd, out = random.Random(542), []
+    while len(out) < 2 * count:
+        roots = []
+        for _ in range(rnd.randint(1, 2)):           # кратные пары у оси
+            e = F(rnd.choice([-1, 1]), 2 ** rnd.randint(4, 14)) * rnd.choice([0, 1, 1, 1, 1, 1])
+            w, m = F(rnd.randint(1, 40), 8), rnd.randint(1, 5)
+            roots += [((-e, w), m), ((-e, -w), m)]
+            if e and rnd.random() < 0.3:             # зеркальная пара по другую сторону
+                roots += [((e, w), m), ((e, -w), m)]
+        for _ in range(rnd.randint(0, 3)):
+            sign = 1 if rnd.random() < 0.2 else -1
+            roots.append(((sign * F(rnd.randint(1, 40), 8), F(0)), rnd.randint(1, 2)))
+        known = Counter()
+        for z, m in roots:
+            known[z] += m
+        p = [F(1)]
+        for (re, im), m in known.items():
+            if im >= 0:
+                p = product([p] + [[F(1), -re] if im == 0 else [F(1), -2 * re, re * re + im * im]] * m)
+        cases = [Case(f"у оси {len(out) // 2}", p, None, f"кратные у оси, {name}", mode)
+                 for mode, name in (("main", "основной"), ("compat", "совместимость"))]
+        if len(p) > 13 or cases[0].poly != p:        # не поместился в 106 бит
+            continue
+        for c in cases:
+            c.known = [((re, im), m) for (re, im), m in known.items()]
+        out += cases
+    return out
+
+
+def check_axis(rep, case):
+    """Сторона оси по каждой записи и счётчики; ровно свои корни в компонентах; непустые круги."""
+    w, name = case.window, case.name
+    exact = [(mp.mpc(mp.mpf(re.numerator) / re.denominator, mp.mpf(im.numerator) / im.denominator), m)
+             for (re, im), m in case.known]
+    rep.flag(f"{w}: число корней", len(case.roots) == len(case.poly) - 1, name)
+    if case.status != "Ready":
+        rep.notes[f"{w}: НетСходимости"] += 1
+    ref = type("Known", (), {"z": [z for z, _ in exact], "mult": [m for _, m in exact]})
+    union(rep, f"{w}: ровно свои корни в компонентах", case, ref)
+    for z, r, _, _, _ in case.roots:
+        inside = [x for x in ref.z if abs(x - mp.mpc(z)) <= r * (1 + 1e-9)]
+        rep.flag(f"{w}: круг не пуст", bool(inside), (name, z, r))
+        if abs(z.real) > r:
+            rep.flag(f"{w}: сторона оси", bool(inside) and all((x.real > 0) == (z.real > 0) and x.real != 0
+                                                             for x in inside), (name, z, r))
+    count = lambda v, side: sum(m for x, m in v if side * x.real > 0)      # noqa: E731
+    for side, text in ((-1, "слева"), (1, "справа")):
+        mine = sum(1 for z, r, *_ in case.roots if side * z.real > r)
+        rep.flag(f"{w}: не больше настоящих {text}", mine <= count(exact, side), (name, mine))
+    if case.status == "Ready" and case.mode == "main":
+        rep.notes[f"{w}: все корни отнесены к стороне"] += all(abs(z.real) > r for z, r, *_ in case.roots)
+
+
 def quadratic(rnd):
     if rnd.random() < 0.5:
         return [F(1), F(rnd.randint(1, 50), 10)]
@@ -422,6 +479,10 @@ def quadratic(rnd):
 def random_pair(cases):
     """Оба режима на одном многочлене: эталон считается один раз."""
     rep = Report()
+    if hasattr(cases[0], "known"):
+        for case in cases:
+            check_axis(rep, case)
+        return rep
     roots = oracle(strip(cases[0].poly))
     for case in cases:
         rep.merge(random_one(case, roots))
@@ -589,13 +650,17 @@ def fixture_one(args):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("set", choices=["random", "fixtures"])
+    ap.add_argument("set", choices=["random", "axis", "fixtures"])
     ap.add_argument("--exe", default=str(ROOT / "target/release/examples/roots"))
     ap.add_argument("--count", type=int, default=800)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--only", default="*")
     args = ap.parse_args()
-    if args.set == "random":
+    if args.set == "axis":
+        cases, run = axis_cases(max(args.count, 2400)), random_pair
+        solve(cases, args.exe)
+        jobs = list(zip(cases[::2], cases[1::2]))
+    elif args.set == "random":
         cases, run = random_cases(args.count) + removed_cases(args.count // 2), random_pair
         solve(cases, args.exe)
         jobs = list(zip(cases[::2], cases[1::2]))

@@ -445,3 +445,31 @@ fn m_d_009_axis_groups() {
     assert_eq!(axis_groups(&p, 1, &()), None);
     assert_eq!(axis_groups(&degree48(false), 0, &()), None);
 }
+
+/// Круг группы не задевает чужой круг, а не только чужой центр.
+#[test]
+fn m_c_018_strangers_count_with_their_radius() {
+    // p²(p − 10); шум только в T₀: R₀ = (3·ε₀/10)^½ = 1,2
+    let noise = 1.44 * 10.0 / 3.0;
+    let m = [1.0, 10.0, 0.0, noise / (32.0 * U_DD)];
+    let run = |stranger: f64| {
+        let a = [1.0, -10.0, 0.0, 0.0].map(Dd::from);
+        let w = Work::new(&a, &m, 32.0).unwrap();
+        let nodes = Nodes {
+            z: [(0.0, 1.0), (0.0, -1.0), (10.0, 0.0)]
+                .map(|(re, im)| Complex::new(re, im).into())
+                .to_vec(),
+            r: vec![1.1, 1.1, stranger],
+            isolated: false,
+            failed: false,
+            coincident: false,
+            passes: [0; 2],
+        };
+        let (c, failed) = circles(&w, &nodes);
+        assert!(!failed && c[0].multiplicity == 2, "{c:?}");
+        c[0].r
+    };
+    // до чужого круга 9: хватает R₀; до чужого круга 1,1 < R₀: радиус покрытия
+    near(run(1.0), 1.2, 1e-9);
+    near(run(8.9), 2.1, 1e-12);
+}

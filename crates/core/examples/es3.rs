@@ -1,5 +1,5 @@
 //! Замер ЭС-3 (NFR-PRF): 10 000 точек годографа системы порядка 10 вместе со
-//! сборкой, а также худший узел и поиск пересечений.
+//! сборкой, а также ветви и худший узел.
 //!
 //!     cargo run --release --features parallel --example es3 [потоки…]
 //!     cargo run --release --example es3 poll     # промежутки между опросами отмены
@@ -193,9 +193,6 @@ fn main() {
     show("из них сборка 10 000 систем, 1 поток", measure(|| assert_eq!(assembly(), 100_000)));
     let l = run(find);
     show("ветви 10 000 узлов", measure(|| assert_eq!(l.branches().len(), 10)));
-    let crossings = || l.crossings::<Error>(system, find, &()).unwrap();
-    println!("пересечений: {}", crossings().events.len());
-    show("пересечения оси", measure(|| assert!(!crossings().events.is_empty())));
 
     // Худший узел: между опросами отмены проходит не больше времени одного узла
     let power = |c: &[f64], k: usize| product(&vec![c; k]);

@@ -125,7 +125,7 @@ fn bits_and_course_are_frozen() {
     }
     assert_eq!(
         (main.0, old.0),
-        (0xc77f_890b_d8c8_f62a, 0xfee7_4ee0_d288_5482),
+        (0xc77f_890b_d8c8_f62a, 0xc6f6_d042_eb80_60d7),
         "{:#018x}, {:#018x}",
         main.0,
         old.0

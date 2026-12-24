@@ -263,6 +263,26 @@ mod tests {
         assert!(same(&v, PadeOrder::P4, &letters(["0.3", "0", "0", "0"])));
     }
 
+    /// Предел порядка L = 60 проверяется и в узле, и у постоянных звеньев.
+    #[test]
+    fn m_b_032_order_limit() {
+        use Position::{H, R, W};
+        let refusal = |cells: &[crate::testing::Cell<'_>]| {
+            let v = variant(cells);
+            let l = letters(["2", "0", "0", "0"]);
+            let full = LinearModel::build(&v, &l, PadeOrder::P4).map(|m| m.d);
+            let family = CharacteristicFamily::new(&v, PadeOrder::P4).at(&l);
+            assert_eq!(family, full);
+            family.err()
+        };
+        let w = (W, 21, &["1/(p+A)^30"][..]);
+        let order = |r| refusal(&[w, (R, 21, &[r]), (H, 21, &["1/(p+2)^20"])]);
+        assert_eq!(order("1/(p+1)^10"), None);
+        assert_eq!(order("1/(p+1)^11"), Some(BuildError::OrderTooHigh { order: 61 }));
+        let fixed = [(W, 21, &["1/(p+1)^40"][..]), (H, 21, &["1/(p+2)^21"][..])];
+        assert_eq!(refusal(&fixed), Some(BuildError::OrderTooHigh { order: 61 }));
+    }
+
     #[test]
     fn refusals_keep_their_reason() {
         use Position::{G, R, W};

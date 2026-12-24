@@ -168,3 +168,35 @@ fn m_c_052_groups_equal_after_rounding() {
     let r = Roots::assemble(circles, failed);
     assert_eq!((r.as_slice().len(), r.groups().len()), (4, 2));
 }
+
+/// RV-5.4-2, R-5.4-11: отдельный круг компоненты бывает пуст, и сторона оси по
+/// нему ложна.
+#[test]
+fn m_c_052_circle_covers_its_component() {
+    // (p² + p/128 + 1/256² + (13/8)²)³(p + 5/2)(p + 11/4)(p + 4): коэффициенты
+    // точны, все корни слева. Два круга Бэрстоу стояли справа.
+    let part = |n: i64, d: i64| RBig::from(n) / RBig::from(d);
+    let (e, w) = (part(1, 256), part(13, 8));
+    let pair = Poly::new(vec![RBig::ONE, part(1, 128), &e * &e + &w * &w]).unwrap();
+    let real = [part(5, 2), part(11, 4), part(4, 1)].map(plus);
+    let p = Poly::product(&[power(&pair, 3), Poly::product(&real).unwrap()]).unwrap();
+    assert_eq!(p.to_dd().unwrap().to_exact(), p);
+    let p = once(&p);
+    let r = find(&p, &()).unwrap();
+    assert_eq!((r.status(), r.as_slice().len(), r.count(Side::Right)), (Status::Ready, 9, 0));
+    // значения метода прежние: они правее оси и с меткой
+    let far = r.as_slice()[0];
+    assert!(far.z.re > 0.1 && far.doubtful && far.side() == Side::Axis, "{far:?}");
+    assert_eq!(r.groups()[0].center_error, far.radius);
+    // круг каждой записи компоненты накрывает все её корни
+    let truth =
+        [(-1.0 / 256.0, 1.625), (-1.0 / 256.0, -1.625), (-2.5, 0.0), (-2.75, 0.0), (-4.0, 0.0)];
+    let inside = |x: &Root| {
+        truth.iter().filter(|z| (x.z - Complex::new(z.0, z.1)).abs() <= x.radius).count()
+    };
+    assert!(r.as_slice().iter().all(|x| inside(x) >= 1));
+    assert!(inside(&far) >= 2, "{far:?}");
+    // раздельные круги не меняются
+    let r = find(&wilkinson(5, -1), &()).unwrap();
+    assert!(r.as_slice().iter().all(|x| x.radius < 1e-9));
+}
