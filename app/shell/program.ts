@@ -16,6 +16,7 @@ import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
 import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
+import { unanswered } from './disk';
 import { Documents } from './documents';
 import { folders, programFolder } from './folders';
 import { Journal, faultName } from './journal';
@@ -620,7 +621,20 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   quit().catch(caught);
 });
-app.on('will-quit', () => {
+/** Сколько ждать последние ответы диска при выходе, мс: уборка временных файлов. */
+const LAST_WAIT = 1000;
+let waited = false;
+app.on('will-quit', (event) => {
+  // Обычный выход Node ждёт все потоки, а поток с повисшим вызовом не кончится
+  // никогда. Electron на Windows не ждёт, про другие ОС не обещано: остался бы
+  // процесс без окон. Всё нужное к этому времени записано, поэтому он снимается
+  if (unanswered() > 0 && !waited) {
+    event.preventDefault();
+    waited = true;
+    setTimeout(() => app.quit(), LAST_WAIT);
+    return;
+  }
   supervisor.stop();
   journal.write({ e: 'quit' });
+  if (unanswered() > 0) process.kill(process.pid, 'SIGKILL');
 });

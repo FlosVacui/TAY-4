@@ -856,6 +856,71 @@ test('только для чтения: строка состояния, а по
   chmodSync(path, 0o666);
 });
 
+/**
+ * Диск замолчал по-настоящему: вызов `open` к файлу с `mark` в пути занимает поток
+ * Node и не кончается. Ещё четыре потока заняты заранее: столько их всего обычно.
+ */
+const silence = (mark: string) =>
+  program.evaluate(
+    async (_, { mark: name, folder }) => {
+      const fs = process.getBuiltinModule('node:fs');
+      const files = process.getBuiltinModule('node:fs/promises');
+      const net = process.getBuiltinModule('node:net');
+      const { execFileSync } = process.getBuiltinModule('node:child_process');
+      let count = 0;
+      const block = async () => {
+        count += 1;
+        if (process.platform !== 'win32') {
+          // Канал, в который никто не пишет: open ждёт
+          const fifo = `${folder}/${count}.fifo`;
+          execFileSync('mkfifo', [fifo]);
+          fs.open(fifo, 'r', () => undefined);
+          return;
+        }
+        const pipe = `\\\\.\\pipe\\tay4-${process.pid}-${count}`;
+        await new Promise<void>((done) => void net.createServer(() => undefined).listen(pipe, done));
+        fs.read(fs.openSync(pipe, 'r'), Buffer.alloc(1), 0, 1, null, () => undefined);
+      };
+      for (let i = 0; i < 4; i += 1) await block();
+      const { open } = files;
+      files.open = ((path: string, ...rest: [string]) =>
+        path.includes(name) ? new Promise(() => void block()) : open(path, ...rest)) as typeof open;
+      process.getBuiltinModule('node:module').syncBuiltinESMExports();
+    },
+    { mark, folder: profile },
+  );
+
+test('диск замолчал: окно говорит об этом, вариант пишется на другой, программа закрывается', async () => {
+  const path = example('uc-03a.json', 'сеть.json');
+  const before = readFileSync(path, 'utf8');
+  await openFile(path);
+  await expect(status()).toContainText('сеть.json');
+  await silence('сеть.json');
+  await letterA().fill('3');
+  await letterA().press('Enter');
+  await expect(status()).toContainText(/Диск не отвечает|disk is not responding/, { timeout: 30_000 });
+  await expect(letterA()).toHaveValue('3');
+  // Живой диск отвечает, хотя повисших вызовов больше, чем потоков у Node обычно
+  const live = join(profile, 'живой.json');
+  await pick('save', live);
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'file.saveAs' }),
+  );
+  await expect(status()).toContainText('живой.json');
+  await expect(status()).not.toContainText(/Диск не отвечает|disk is not responding/);
+  expect(readFileSync(live, 'utf8')).toContain('"A": "3"');
+  const gone = program.waitForEvent('close');
+  const from = Date.now();
+  await program.evaluate(({ app: a }) => void setTimeout(() => a.quit()));
+  await gone;
+  await expect.poll(() => child.exitCode !== null || child.signalCode !== null).toBe(true);
+  expect(Date.now() - from).toBeLessThan(10_000);
+  expect(readFileSync(path, 'utf8')).toBe(before);
+  expect(journal()).toContain('"e":"quit"');
+  expect(leftovers()).toEqual([]);
+  await again();
+});
+
 test('выход с несохранённым вариантом спрашивает; «Отмена» оставляет окно', async () => {
   await input(page, FIRST).fill('5');
   await input(page, FIRST).press('Enter');

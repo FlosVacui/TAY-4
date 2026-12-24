@@ -10,10 +10,11 @@ import type { CommandReply, FileCommand, SessionHost, Snapshot, Variant } from '
 import { Autosave } from '../session';
 import type { Notice } from './bridge';
 import type { Hooks } from './disk';
-import { diskProblem, realPath, removeStale } from './disk';
-import type { ReadFile, Saved } from './document';
+import { DiskError, MAX_FILE, ask, diskProblem, readBytes, realPath, removeStale } from './disk';
+import type { Late, ReadFile, Saved } from './document';
 import { Document, fileProblem, numbered, readVariant } from './document';
 import { Names } from './names';
+import { patient } from './pulse';
 
 /** Что умеет только оболочка. `id` — номер сеанса. */
 export interface Screen {
@@ -53,6 +54,9 @@ interface Claim {
   id: number;
 }
 
+/** Владелец файла, в который ещё не закончилась брошенная запись. Номера сеансов — с единицы. */
+const LATE = 0;
+
 const refusedNow: CommandReply = { ok: false, problem: problem('MSG-034', 'notReady', { severity: 'info' }) };
 /** Столько сбоев подряд терпит спасение, потом вариант пишется без вопросов. */
 const FAILURES = 3;
@@ -72,6 +76,10 @@ export class Documents {
   readonly #names: Names;
   /** Файлы, которые окна открывают или пишут прямо сейчас, по порядку. */
   readonly #claims: Claim[] = [];
+  /** Брошенные записи: диск их ещё не закончил и может закончить когда угодно. */
+  readonly #late = new Set<Late>();
+  /** Пути, о которых диск ещё не ответил. */
+  readonly #asked = new Map<string, Promise<string>>();
 
   constructor(
     host: SessionHost,
@@ -94,7 +102,19 @@ export class Documents {
   attach(id: number): void {
     const document = new Document(
       this.#core,
-      (path, work) => this.#hold(path, id, async (owner) => (owner === null || owner === id) && (await work())),
+      {
+        clock: this.#clock,
+        hold: (path, work) =>
+          this.#hold(path, id, async (owner) => (owner === null || owner === id) && (await work())),
+        silent: (silent) => this.#silent(id, silent),
+        late: (late) => {
+          this.#late.add(late);
+          void late.done.finally(() => this.#late.delete(late));
+        },
+        landed: async (path) => {
+          for (const { done } of await this.#lateOn(path)) await done;
+        },
+      },
       this.#hooks,
     );
     const autosave = new Autosave(
@@ -118,6 +138,7 @@ export class Documents {
     const held = this.#held.get(id);
     held?.off();
     held?.autosave.stop();
+    held?.document.close();
     this.#held.delete(id);
   }
 
@@ -205,7 +226,7 @@ export class Documents {
     for (;;) {
       const [session, held] = [this.#host.get(id), this.#held.get(id)];
       if (!session || !held) return null;
-      await this.#flush(id);
+      await held.document.patiently(this.#flush(id));
       // О чужой версии уже спрашивают: ответ может всё решить
       if (held.asking) await held.asking;
       const { variant, file } = session.snapshot;
@@ -219,7 +240,8 @@ export class Documents {
       }
       // Правку сделали, пока шла запись: файл есть, помех нет — дописать
       if (file.path !== undefined && !file.problem && held.autosave.pending) continue;
-      const reason = problem('MSG-062', undefined, { args: { name: this.#nameOf(id) } });
+      const why = held.document.silent ? 'disk_silent' : undefined;
+      const reason = problem('MSG-062', why, { args: { name: this.#nameOf(id) } });
       const answer = await this.#screen.ask(id, reason, buttons);
       // Именно тот, о котором спросили: пока окно думало, его могли поправить
       if (answer === 'dlg.dontSave') return variant;
@@ -251,27 +273,58 @@ export class Documents {
     return this.#host.get(id)?.snapshot.file.name ?? this.#screen.words().t('status.unnamed');
   }
 
-  async #autosave(id: number): Promise<Problem | null> {
+  /** Записать нынешний вариант и отметить итог в снимке, когда бы диск ни ответил. */
+  async #write(id: number, replace = false): Promise<{ saved: Saved; refused: Problem | null }> {
     const [session, held] = [this.#host.get(id), this.#held.get(id)];
-    if (!session || !held) return null;
-    const { variant } = session.snapshot;
-    const saved = await held.document.save(variant);
-    const refused = this.#settle(id, saved, variant);
+    if (!session || !held) return { saved: { t: 'gone' }, refused: null };
+    const { opened } = session.snapshot;
+    for (;;) {
+      const { variant } = session.snapshot;
+      const saved = await held.document.save(variant, replace);
+      // Пока писали, вариант ушёл в другой файл: последняя правка нужна там. А
+      // если в окне открыли другой вариант, писать больше нечего
+      const same = this.#host.get(id) === session && session.snapshot.opened === opened;
+      if (saved.t === 'gone' && same) {
+        replace = false;
+        continue;
+      }
+      return { saved, refused: same ? this.#settle(id, saved, variant) : null };
+    }
+  }
+
+  async #autosave(id: number): Promise<Problem | null> {
+    const { saved, refused } = await this.#write(id);
     if (saved.t === 'external') void this.#external(id);
     return refused;
   }
 
+  /** Диск замолчал посреди записи или снова ответил. Правка всё это время в окне. */
+  #silent(id: number, silent: boolean): void {
+    const session = this.#host.get(id);
+    if (!session) return;
+    const reason = problem('MSG-073', undefined, { args: { name: this.#nameOf(id) }, severity: 'warning' });
+    if (silent) {
+      this.#screen.log('write', 'disk_silent');
+      session.setFile({ problem: reason });
+      this.#say(id, reason, 'warn', ['file.saveAs']);
+    } else if (session.snapshot.file.problem?.msg === reason.msg) session.setFile({ problem: undefined });
+  }
+
   /** Ctrl+S: отказ — окном, а не строкой состояния. */
   async #save(id: number, replace = false): Promise<void> {
-    const [session, held] = [this.#host.get(id), this.#held.get(id)];
-    if (!session || !held) return;
-    const { variant } = session.snapshot;
-    const saved = await held.document.save(variant, replace);
-    if (saved.t === 'unnamed') {
+    const held = this.#held.get(id);
+    if (!held) return;
+    if (held.document.path === null) {
       await this.#saveAs(id, false);
       return;
     }
-    const refused = this.#settle(id, saved, variant);
+    const writing = this.#write(id, replace);
+    // Диск молчит: запись идёт дальше сама, а ответ пользователю — сейчас
+    if (!(await held.document.patiently(writing))) {
+      await this.#failed(id, problem('MSG-073', undefined, { args: { name: this.#nameOf(id) }, severity: 'warning' }));
+      return;
+    }
+    const { saved, refused } = await writing;
     // Вопрос уже задан: на новую чужую версию ответит он же
     if (saved.t === 'external') await (held.asking ? undefined : this.#external(id));
     else if (refused) await this.#failed(id, refused);
@@ -386,7 +439,8 @@ export class Documents {
   async openPath(id: number, picked: string, where: 'same' | 'new'): Promise<void> {
     let path: string;
     try {
-      path = await realPath(picked);
+      path = await this.#real(picked);
+      await this.#landed(path);
     } catch (error) {
       this.#screen.log('read', diskProblem(error).reason);
       await this.#screen.ask(id, fileProblem('MSG-027', picked, error));
@@ -427,7 +481,8 @@ export class Documents {
   }
 
   async #read(id: number, path: string): Promise<ReadFile | null> {
-    const file = await readVariant(this.#core, path);
+    const read = (from: string) => patient(this.#clock, (task) => readBytes(from, MAX_FILE, task));
+    const file = await readVariant(this.#core, path, read);
     if ('problem' in file) {
       this.#screen.log('read', file.problem.reason ?? 'unknown');
       // Прежний вариант и его файл остаются
@@ -498,15 +553,15 @@ export class Documents {
   async #free(id: number): Promise<string | null> {
     let folder: string;
     try {
-      await mkdir(this.#folder, { recursive: true });
-      folder = await realPath(this.#folder);
+      await this.#ready();
+      folder = await this.#real(this.#folder);
     } catch {
       return null;
     }
     for (const path of numbered(join(folder, 'Вариант 1.json'))) {
       if (await this.#taken(path, id)) continue;
       try {
-        await stat(path);
+        await patient(this.#clock, (task) => ask(task, stat(path)));
       } catch (error) {
         return (error as NodeJS.ErrnoException).code === 'ENOENT' ? path : null;
       }
@@ -526,8 +581,46 @@ export class Documents {
 
   async #owner(path: string, id: number | null, claims: readonly Claim[]): Promise<number | null> {
     const others = claims.filter((claim) => claim.id !== id).map((claim) => [claim.path, claim.id] as const);
-    const owners = await this.#names.owners(path, [...this.#host.held, ...others]);
+    const late = [...this.#late].map((one) => [one.path, LATE] as const);
+    const owners = await this.#names.owners(path, [...late, ...this.#host.held, ...others]);
     return owners.find((owner) => owner !== id) ?? owners[0] ?? null;
+  }
+
+  /**
+   * Дождаться брошенной записи в этот файл: иначе она легла бы поверх новой. Диск
+   * всё ещё молчит — отказ.
+   */
+  async #landed(path: string): Promise<void> {
+    for (const { pulse, done } of await this.#lateOn(path)) {
+      await Promise.race([done, pulse.silence()]);
+      if (pulse.silent) throw new DiskError('disk_silent');
+    }
+  }
+
+  /** Брошенные записи в этот файл, каким бы путём его ни назвали. */
+  async #lateOn(path: string): Promise<Late[]> {
+    const found: Late[] = [];
+    for (const late of [...this.#late]) {
+      if ((await this.#names.owners(path, [[late.path, LATE]])).length > 0) found.push(late);
+    }
+    return found;
+  }
+
+  /** Настоящий путь. На один и тот же путь второй раз не спрашивают, пока не ответили на первый. */
+  #real(path: string): Promise<string> {
+    let answer = this.#asked.get(path);
+    if (!answer) {
+      answer = realPath(path);
+      this.#asked.set(path, answer);
+      void answer.catch(() => undefined).then(() => this.#asked.delete(path));
+    }
+    const same = answer;
+    return patient(this.#clock, () => same);
+  }
+
+  /** Папка данных на месте. */
+  async #ready(): Promise<void> {
+    await patient(this.#clock, (task) => ask(task, mkdir(this.#folder, { recursive: true })));
   }
 
   async #taken(path: string, id: number): Promise<boolean> {
@@ -561,15 +654,13 @@ export class Documents {
       const picked = await this.#screen.pickSave(id, suggested, export2 ? 'control2' : 'own');
       if (picked === null) return false;
       const { path: typed, format } = formatOf(picked, export2);
-      if (typed !== picked && (await exists(typed))) {
-        // О замене этого файла система не спрашивала: пусть спросит
-        suggested = typed;
-        continue;
-      }
       suggested = typed;
       let path: string;
       try {
-        path = await realPath(typed);
+        // О замене этого файла система не спрашивала: пусть спросит
+        if (typed !== picked && (await this.#exists(typed))) continue;
+        path = await this.#real(typed);
+        await this.#landed(path);
       } catch (error) {
         if ((await this.#screen.ask(id, fileProblem('MSG-060', typed, error))) !== 'dlg.saveAs') return false;
         continue;
@@ -599,7 +690,7 @@ export class Documents {
         if (answer !== 'dlg.otherName') return false;
         continue;
       }
-      if (saved.t === 'cancelled' || saved.t === 'unnamed') return false;
+      if (saved.t === 'cancelled' || saved.t === 'unnamed' || saved.t === 'gone') return false;
       const name = basename(path);
       // Прежний файл сеанса тут ни при чём: его состояние не меняется
       const refused =
@@ -616,15 +707,27 @@ export class Documents {
       const title = snapshot?.variant.title.replace(FORBIDDEN, ' ').trim().slice(0, 80);
       return join(await this.#start(id), `${title || 'Вариант'}.json`);
     }
+    // Системный диалог в папке, которая не отвечает, сам бы ждал её
+    if (this.#held.get(id)?.document.silent) return join(await this.#start(id), basename(path));
     if (!export2) return path;
     return join(dirname(path), `${basename(path, extname(path))} — CONTROL 2.json`);
+  }
+
+  async #exists(path: string): Promise<boolean> {
+    try {
+      await patient(this.#clock, (task) => ask(task, stat(path)));
+      return true;
+    } catch (error) {
+      if (error instanceof DiskError) throw error;
+      return false;
+    }
   }
 
   /** С какой папки начать диалог: где лежит файл окна, иначе папка данных. */
   async #start(id: number): Promise<string> {
     const path = this.#host.get(id)?.snapshot.file.path;
-    if (path !== undefined) return dirname(path);
-    await mkdir(this.#folder, { recursive: true }).catch(() => undefined);
+    if (path !== undefined && !this.#held.get(id)?.document.silent) return dirname(path);
+    await this.#ready().catch(() => undefined);
     return this.#folder;
   }
 
@@ -641,12 +744,6 @@ export class Documents {
     return problem('MSG-059', undefined, { args: { items }, severity: 'warning' });
   }
 }
-
-const exists = (path: string): Promise<boolean> =>
-  stat(path).then(
-    () => true,
-    () => false,
-  );
 
 /** Формат — по расширению; без него или с чужим дописывается `.json`. */
 export function formatOf(path: string, export2: boolean): { path: string; format: FileFormat } {

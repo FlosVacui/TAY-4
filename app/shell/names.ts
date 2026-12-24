@@ -5,10 +5,13 @@ import { stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Clock } from '../contract';
-import { realPath } from './disk';
+import { ask, realPath } from './disk';
 
 /** Сколько ждать ответа диска, мс. Диск одного окна не держит остальные. */
 export const LIMIT = 1000;
+
+/** За этими вопросами следит свой срок, `LIMIT`. */
+const QUIET = { beat: () => undefined, needed: true, silences: 0 };
 
 /** Место файла: по папке его узнают и до первой записи, и после замены новым. */
 export interface Place {
@@ -24,7 +27,7 @@ export async function locate(path: string): Promise<Place> {
   const real = await realPath(path).catch(() => path);
   try {
     // bigint: номера файлов NTFS и ReFS в обычное число не помещаются
-    const { dev, ino } = await stat(dirname(real), { bigint: true });
+    const { dev, ino } = await ask(QUIET, stat(dirname(real), { bigint: true }));
     return { path: real, volume: dev, folder: ino === 0n ? null : `${dev}:${ino}` };
   } catch {
     return { path: real, volume: null, folder: null };
@@ -35,7 +38,7 @@ export async function locate(path: string): Promise<Place> {
 const loose = (name: string): string => name.normalize('NFC').toUpperCase();
 
 const entry = (path: string): Promise<string | null> =>
-  stat(path, { bigint: true }).then(
+  ask(QUIET, stat(path, { bigint: true })).then(
     ({ dev, ino }) => `${dev}:${ino}`,
     () => null,
   );
@@ -44,9 +47,9 @@ const entry = (path: string): Promise<string | null> =>
 type Ask = (path: string) => Promise<string | null | undefined>;
 
 /** Имена одной папки отличаются только регистром или записью букв. */
-export async function sameEntry(a: string, b: string, ask: Ask = entry): Promise<boolean> {
+export async function sameEntry(a: string, b: string, number: Ask = entry): Promise<boolean> {
   for (const ms of [20, 50, 0]) {
-    const [x, y] = await Promise.all([ask(a), ask(b)]);
+    const [x, y] = await Promise.all([number(a), number(b)]);
     // Нет обоих или диск молчит. Лишний отказ безопасен, два окна на файл — нет
     if (x === y || x === undefined || y === undefined) return true;
     // Между двумя вопросами файл могли заменить новым: спросить ещё раз
@@ -55,12 +58,12 @@ export async function sameEntry(a: string, b: string, ask: Ask = entry): Promise
   return false;
 }
 
-export async function samePlace(a: Place, b: Place, ask: Ask = entry): Promise<boolean> {
+export async function samePlace(a: Place, b: Place, number: Ask = entry): Promise<boolean> {
   if (a.path === b.path) return true;
   if (a.folder === null || b.folder === null) return loose(a.path) === loose(b.path);
   const [x, y] = [basename(a.path), basename(b.path)];
   if (a.folder !== b.folder || loose(x) !== loose(y)) return false;
-  return x === y || sameEntry(join(dirname(a.path), x), join(dirname(a.path), y), ask);
+  return x === y || sameEntry(join(dirname(a.path), x), join(dirname(a.path), y), number);
 }
 
 /** Вопрос диску, на который ещё нет ответа. */
