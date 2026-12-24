@@ -175,21 +175,22 @@ describe('ползунок', () => {
 });
 
 describe('список сеансов', () => {
-  const host = () => new SessionHost(core, (path) => path.toLowerCase());
+  const host = () => new SessionHost(core);
 
   it('один файл — один сеанс', () => {
     const h = host();
     const variant = make().snapshot.variant;
-    const file = { name: 'r.json', path: 'C:/Doc/R.json' };
+    const file = { name: 'r.json', path: 'C:/Doc/r.json' };
     expect(h.open({ variant, file })?.id).toBe(1);
-    expect(h.open({ variant, file: { ...file, path: 'c:/doc/r.JSON' } })).toBeNull();
+    expect(h.open({ variant, file })).toBeNull();
+    expect(h.held).toEqual([['C:/Doc/r.json', 1]]);
     const second = h.open();
-    expect(h.claim(second?.id ?? 0, 'C:/doc/r.json', 'r.json')).toMatchObject({
+    expect(h.claim(second?.id ?? 0, 'C:/Doc/r.json', 'r.json')).toMatchObject({
       problem: { msg: 'MSG-071', args: { name: 'r.json' } },
     });
     h.close(1);
-    expect(h.claim(second?.id ?? 0, 'C:/doc/r.json', 'r.json').ok).toBe(true);
-    expect(h.ownerOf('C:/DOC/r.json')).toBe(second?.id);
+    expect(h.claim(second?.id ?? 0, 'C:/Doc/r.json', 'r.json').ok).toBe(true);
+    expect(h.ownerOf('C:/Doc/r.json')).toBe(second?.id);
   });
 
   it('сеансы независимы, настройки общие, чужой номер — отказ', () => {

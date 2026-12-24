@@ -248,8 +248,9 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install && rustc -vV
       - run: cargo install --locked cargo-llvm-cov
+      # tay4-py: тестов нет, а его проверочная программа на Linux просит функции Python
       - run: |
-          cargo llvm-cov --locked --workspace --lib --tests --summary-only --fail-under-lines 90 | tee cov.txt
+          cargo llvm-cov --locked --workspace --exclude tay4-py --lib --tests --summary-only --fail-under-lines 90 | tee cov.txt
           { echo '```'; cat cov.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   mutants:

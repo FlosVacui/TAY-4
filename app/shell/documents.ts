@@ -13,6 +13,7 @@ import type { Hooks } from './disk';
 import { diskProblem, realPath, removeStale } from './disk';
 import type { ReadFile, Saved } from './document';
 import { Document, fileProblem, numbered, readVariant } from './document';
+import { Names } from './names';
 
 /** Что умеет только оболочка. `id` — номер сеанса. */
 export interface Screen {
@@ -46,6 +47,12 @@ interface Held {
   asking: Promise<void> | null;
 }
 
+/** Окно занялось файлом: открывает его или пишет под этим именем. */
+interface Claim {
+  path: string;
+  id: number;
+}
+
 const refusedNow: CommandReply = { ok: false, problem: problem('MSG-034', 'notReady', { severity: 'info' }) };
 /** Столько сбоев подряд терпит спасение, потом вариант пишется без вопросов. */
 const FAILURES = 3;
@@ -62,8 +69,9 @@ export class Documents {
   readonly #folder: string;
   readonly #hooks: Hooks | undefined;
   readonly #held = new Map<number, Held>();
-  /** Имена, в которые идёт «Сохранить как»: до записи их держит оно. */
-  readonly #reserved = new Set<string>();
+  readonly #names: Names;
+  /** Файлы, которые окна открывают или пишут прямо сейчас, по порядку. */
+  readonly #claims: Claim[] = [];
 
   constructor(
     host: SessionHost,
@@ -76,6 +84,7 @@ export class Documents {
     this.#host = host;
     this.#core = core;
     this.#clock = clock;
+    this.#names = new Names(clock);
     this.#screen = screen;
     this.#folder = folder;
     this.#hooks = hooks;
@@ -83,7 +92,11 @@ export class Documents {
 
   /** Начать следить за сеансом. */
   attach(id: number): void {
-    const document = new Document(this.#core, (path) => this.#busyPath(path, id), this.#hooks);
+    const document = new Document(
+      this.#core,
+      (path, work) => this.#hold(path, id, async (owner) => (owner === null || owner === id) && (await work())),
+      this.#hooks,
+    );
     const autosave = new Autosave(
       this.#clock,
       () => this.#autosave(id),
@@ -276,7 +289,16 @@ export class Documents {
     if (saved.t === 'saved') {
       this.#screen.log('write', 'ok');
       const name = basename(saved.path);
-      if (session.snapshot.file.path !== saved.path) this.#host.claim(id, saved.path, name);
+      if (session.snapshot.file.path !== saved.path) {
+        const claimed = this.#host.claim(id, saved.path, name);
+        if (!claimed.ok) {
+          // Файл уже у другого окна: писать в него дальше нельзя, вариант — «без имени»
+          held.document.assign(null);
+          this.#host.release(id);
+          session.setFile({ name: null, path: undefined, dirty: true, problem: claimed.problem });
+          return claimed.problem;
+        }
+      }
       // Пока шла запись, вариант могли поправить ещё раз
       const dirty = session.snapshot.variant !== variant;
       session.setFile({ dirty, problem: undefined });
@@ -370,11 +392,14 @@ export class Documents {
       await this.#screen.ask(id, fileProblem('MSG-027', picked, error));
       return;
     }
-    const owner = this.#host.ownerOf(path);
-    if (owner !== null && (owner !== id || where === 'new')) {
-      this.#screen.activate(owner);
-      return;
-    }
+    await this.#hold(path, id, async (owner) => {
+      if (owner !== null && (owner !== id || where === 'new')) this.#screen.activate(owner);
+      else await this.#take(id, path, where);
+    });
+  }
+
+  /** Файл ничей: прочитать и показать. */
+  async #take(id: number, path: string, where: 'same' | 'new'): Promise<void> {
     const file = await this.#read(id, path);
     if (!file) return;
     if (where === 'new') {
@@ -447,20 +472,26 @@ export class Documents {
   async #create(id: number): Promise<void> {
     const [session, held] = [this.#host.get(id), this.#held.get(id)];
     if (!session || !held) return;
-    let path: string | null;
-    let left: Variant | null;
-    do {
-      left = await this.leave(id);
+    for (let done = false; !done; ) {
+      const left = await this.leave(id);
       if (left === null) return;
-      path = await this.#free(id);
-      // Пока искали имя, прежний вариант могли поправить
-    } while (!this.settled(id, left));
-    held.document.assign(path);
-    const file = path === null ? { name: null } : { name: basename(path), path };
-    if (path !== null) this.#host.claim(id, path, basename(path));
-    else this.#host.release(id);
-    session.reset(file);
-    this.#resume(held);
+      const path = await this.#free(id);
+      const start = (): boolean => {
+        // Пока искали имя, прежний вариант могли поправить
+        if (!this.settled(id, left)) return false;
+        if (path === null) this.#host.release(id);
+        else if (!this.#host.claim(id, path, basename(path)).ok) return false;
+        held.document.assign(path);
+        session.reset(path === null ? { name: null } : { name: basename(path), path });
+        this.#resume(held);
+        return true;
+      };
+      // Имя могло занять и другое окно: тогда ищем следующее
+      done =
+        path === null
+          ? start()
+          : await this.#hold(path, id, (owner) => Promise.resolve((owner === null || owner === id) && start()));
+    }
   }
 
   /** Наименьший свободный номер в папке данных; `null` — папка недоступна. */
@@ -473,7 +504,7 @@ export class Documents {
       return null;
     }
     for (const path of numbered(join(folder, 'Вариант 1.json'))) {
-      if (this.#busyPath(path, id)) continue;
+      if (await this.#taken(path, id)) continue;
       try {
         await stat(path);
       } catch (error) {
@@ -483,12 +514,43 @@ export class Documents {
     return null;
   }
 
-  // --------------------------------------------------------- сохранить как
+  // ----------------------------------------------------------- чей это файл
 
-  #busyPath(path: string, id: number): boolean {
-    const owner = this.#host.ownerOf(path);
-    return (owner !== null && owner !== id) || this.#reserved.has(this.#host.same(path));
+  /**
+   * Чей это файл, каким бы путём его ни назвали. Другое окно важнее своего: `id`
+   * — только если больше ничей.
+   */
+  async ownerOf(path: string, id: number | null = null): Promise<number | null> {
+    return this.#owner(path, id, this.#claims);
   }
+
+  async #owner(path: string, id: number | null, claims: readonly Claim[]): Promise<number | null> {
+    const others = claims.filter((claim) => claim.id !== id).map((claim) => [claim.path, claim.id] as const);
+    const owners = await this.#names.owners(path, [...this.#host.held, ...others]);
+    return owners.find((owner) => owner !== id) ?? owners[0] ?? null;
+  }
+
+  async #taken(path: string, id: number): Promise<boolean> {
+    const owner = await this.ownerOf(path, id);
+    return owner !== null && owner !== id;
+  }
+
+  /**
+   * Занять файл на время работы и узнать, чей он. Ответ диска приходит не сразу,
+   * поэтому сначала занять, потом спросить: из двух окон файл получит первое.
+   */
+  async #hold<T>(path: string, id: number, work: (owner: number | null) => Promise<T>): Promise<T> {
+    const claim: Claim = { path, id };
+    const earlier = [...this.#claims];
+    this.#claims.push(claim);
+    try {
+      return await work(await this.#owner(path, id, earlier));
+    } finally {
+      this.#claims.splice(this.#claims.indexOf(claim), 1);
+    }
+  }
+
+  // --------------------------------------------------------- сохранить как
 
   /** Вариант записан под новым именем? */
   async #saveAs(id: number, export2: boolean): Promise<boolean> {
@@ -512,35 +574,30 @@ export class Documents {
         if ((await this.#screen.ask(id, fileProblem('MSG-060', typed, error))) !== 'dlg.saveAs') return false;
         continue;
       }
-      if (this.#busyPath(path, id)) {
-        const name = basename(path);
-        const answer = await this.#screen.ask(id, problem('MSG-071', undefined, { args: { name } }));
-        const owner = this.#host.ownerOf(path);
-        if (answer === 'dlg.goTo' && owner !== null) this.#screen.activate(owner);
-        if (answer !== 'dlg.otherName') return false;
-        continue;
-      }
-      const { variant } = session.snapshot;
-      const key = this.#host.same(path);
-      this.#reserved.add(key);
-      let saved: Saved;
-      try {
+      const saved = await this.#hold(path, id, async (owner): Promise<Saved | { t: 'taken'; owner: number }> => {
+        if (owner !== null && owner !== id) return { t: 'taken', owner };
+        // Вариант — нынешний: пока спрашивали диск, его могли поправить
+        const { variant } = session.snapshot;
         const confirm = async (losses: Problem[]) =>
           (await this.#screen.ask(id, this.#lossesOf(losses))) === 'dlg.save';
-        const own = this.#host.ownerOf(path) === id;
-        saved = await held.document.saveAs(path, format, variant, confirm, { keep: export2, own });
-      } finally {
-        this.#reserved.delete(key);
-      }
-      if (saved.t === 'saved' && export2) {
-        this.#screen.log('write', 'ok');
-        for (const note of saved.notes) this.#say(id, note, 'warn');
-        return true;
-      }
-      if (saved.t === 'saved') {
-        held.autosave.resume();
-        this.#settle(id, saved, variant);
-        return true;
+        const done = await held.document.saveAs(path, format, variant, confirm, { keep: export2, own: owner === id });
+        if (done.t !== 'saved') return done;
+        if (export2) {
+          this.#screen.log('write', 'ok');
+          for (const note of done.notes) this.#say(id, note, 'warn');
+        } else {
+          held.autosave.resume();
+          this.#settle(id, done, variant);
+        }
+        return done;
+      });
+      if (saved.t === 'saved') return true;
+      if (saved.t === 'taken') {
+        const name = basename(path);
+        const answer = await this.#screen.ask(id, problem('MSG-071', undefined, { args: { name } }));
+        if (answer === 'dlg.goTo') this.#screen.activate(saved.owner);
+        if (answer !== 'dlg.otherName') return false;
+        continue;
       }
       if (saved.t === 'cancelled' || saved.t === 'unnamed') return false;
       const name = basename(path);
