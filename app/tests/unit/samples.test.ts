@@ -53,9 +53,9 @@ describe('выбор образца', () => {
   });
 
   it('вторая кривая процесса — у запроса с ней', () => {
-    const curves = (second?: 'u') =>
+    const curves = (second?: 'x') =>
       ask('uc-07', { kind: 'process', band: 'five', ...(second && { second }) }, '1')?.result?.meta.diagrams[0]?.curves;
     expect(curves()?.map((c) => c.role)).toEqual(['main']);
-    expect(curves('u')?.map((c) => c.role)).toEqual(['main', 'second']);
+    expect(curves('x')?.map((c) => c.role)).toEqual(['main', 'second']);
   });
 });

@@ -1,10 +1,13 @@
 //! Исследования, которые считает ядро. Здесь выбор вида и общее для видов;
 //! чего здесь нет, отвечает «ещё не подключено».
 
+mod cycle;
 mod frequency;
 mod functions;
 mod partition;
 mod plot;
+mod process;
+mod response;
 mod roots;
 mod routh;
 mod summary;
@@ -69,6 +72,9 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
             | Study::FreqTable { .. }
             | Study::Nichols { .. }
             | Study::Sensitivity { .. }
+            | Study::Process { .. }
+            | Study::Weight {}
+            | Study::PhasePortrait {}
     );
     if !connected {
         return Outcome::Failed(Problem::not_ready(), None);
@@ -91,6 +97,16 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
         Study::PoleZero { open } => roots::pole_zero(&task, *open),
         Study::RootLocus { a } => return roots::by_letter(&task, a, sink),
         Study::RootLocusK { open } => return roots::by_gain(&task, *open, sink),
+        Study::Process { from, to, second, band, resume } => {
+            // Без левой границы окно начинается с нуля, без правой его подбирает ядро
+            let from = from.as_deref().unwrap_or("0");
+            let window = to.as_deref().map(|to| (from, to));
+            let (second, band) = (*second, *band);
+            let wish = process::Wish { window, second, band, resume: resume.as_ref() };
+            return process::process(&task, request, &wish, sink);
+        }
+        Study::Weight {} => response::weight(&task),
+        Study::PhasePortrait {} => response::phase_portrait(&task),
         other => return frequency_answer(&task, other),
     };
     finished(answer)

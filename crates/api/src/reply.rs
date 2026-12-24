@@ -164,6 +164,8 @@ pub enum IndicatorId {
     CycleAmplitude,
     /// Частота автоколебаний.
     CycleFrequency,
+    /// Середина размаха автоколебаний, если она не ноль.
+    CycleMean,
     /// Ms — наибольший модуль функции чувствительности S.
     SensitivityPeak,
     /// Частота Ms.
@@ -180,6 +182,16 @@ pub enum IndicatorId {
     GainMarginBound,
     /// Нижняя оценка запаса по фазе по Ms.
     PhaseMarginBound,
+    /// Переходная функция в конце окна.
+    StepEnd,
+    /// Площадь под весовой функцией.
+    WeightArea,
+    /// Наибольшее |w|.
+    WeightPeak,
+    /// Когда |w| наибольший.
+    WeightPeakTime,
+    /// Масштаб начальных состояний портрета u.
+    PortraitScale,
 }
 
 /// Откуда взято значение: опора y∞, источник интегралов.

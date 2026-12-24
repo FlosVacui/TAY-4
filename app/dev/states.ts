@@ -232,6 +232,47 @@ const specials: StateSpec[] = [
     },
   },
   {
+    id: 'special-continued',
+    group: 'Особые случаи',
+    title: 'процесс после «Продолжить»: окно 50…100 с (UC-07)',
+    options: { scenario: 'uc-07', tab: 'process' },
+    prepare: async ({ view }, pause) => {
+      await pause(200);
+      view.run('calc.continue');
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-sliding',
+    group: 'Особые случаи',
+    title: 'скользящий режим: счёт остановлен, часть готова',
+    options: { scenario: 'sliding', tab: 'process' },
+  },
+  {
+    id: 'special-sensitive',
+    group: 'Особые случаи',
+    title: 'частые переключения: точность кривой названа, выход реле — второй кривой',
+    options: { scenario: 'sensitive', tab: 'process' },
+    prepare: async ({ session }, pause) => {
+      session.run({ t: 'params.set', patch: { second: 'x' } });
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-band',
+    group: 'Особые случаи',
+    title: 'закреплённый процесс и полоса ±2 % (UC-05)',
+    options: { scenario: 'uc-05', tab: 'process' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'letters.set', letter: 'A', text: '4.07396' });
+      await pause(200);
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '2.03698' });
+      session.run({ t: 'params.set', patch: { band: 'two' } });
+      await pause(200);
+    },
+  },
+  {
     id: 'special-stale-summary',
     group: 'Особые случаи',
     title: 'строка состояния: устойчивость прежней системы',

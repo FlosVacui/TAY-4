@@ -362,6 +362,8 @@ pub enum MarkKind {
     UnstableCycle,
     /// Текущие значения A, B.
     Current,
+    /// Начало траектории.
+    Start,
 }
 
 /// Отметка.

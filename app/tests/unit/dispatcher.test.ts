@@ -352,6 +352,41 @@ describe('сторона окна', () => {
     expect(seen).toEqual([refusal, refusal]);
   });
 
+  it('порт мёртвого ядра после «расчёты выключены» отказа не снимает (R-4.3c-26)', () => {
+    const client = new CoreClient();
+    const version = { hash: CONTRACT_HASH, core: '0' };
+    const off = problem('MSG-063', 'coreDisabled');
+    const seen: TaskEvent[] = [];
+    const start = () =>
+      client.start({ place: 'p', priority: 'active', replace: 'cancel', request: job(), on: (e) => seen.push(e) });
+    // Окно было занято: ядро поднялось и упало в третий раз, а порт пришёл после новости
+    client.lose(off, true);
+    const [dead, gone] = channel();
+    let closed = false;
+    gone.onClose(() => (closed = true));
+    client.connect(dead);
+    start();
+    expect(seen).toEqual([{ t: 'failed', problem: off }]);
+    expect(closed).toBe(true);
+    // «Перезапустить расчёт»: новость, порт, «готово»
+    client.expect();
+    const [near, far] = channel();
+    const got: ToCore[] = [];
+    far.listen((m) => got.push(m));
+    client.connect(near);
+    start();
+    far.post({ t: 'ready', version });
+    expect([seen.length, got.length]).toEqual([1, 1]);
+    // Чужая версия порт не закрывает: следующий может быть своим
+    client.lose(problem('MSG-064', 'contractMismatch'), true);
+    expect(seen).toHaveLength(2);
+    const [own, core] = channel();
+    client.connect(own);
+    core.post({ t: 'ready', version });
+    start();
+    expect(seen).toHaveLength(2);
+  });
+
   it('до готовности ядра задачи ждут и уходят по порядку', () => {
     const client = new CoreClient();
     const [near, far]: [PortLike<ToCore, FromCore>, PortLike<FromCore, ToCore>] = channel();

@@ -122,6 +122,60 @@ fn limit(s: &Signal, end: f64) -> Indicator {
     }
 }
 
+/// С какого момента воздействие постоянно на окне [0; `end`]; причина — оно меняется
+/// и в конце окна. У экспоненты (тип 2) — когда до предела осталось e⁻¹⁰.
+fn constant_from(s: &Signal, end: f64) -> Indicator {
+    limit(s, end)?;
+    let p = s.params().map(|x| x.value());
+    let passed = |at: f64| if at <= end { at.max(0.0) } else { 0.0 };
+    match s.kind() {
+        1 => Ok(s.limit_edges().into_iter().filter(|t| *t <= end).fold(0.0, f64::max)),
+        2 if p[0] != 0.0 && p[1] > 0.0 && 10.0 / p[1] > end => Err(Missing::NoInputLimit),
+        2 if p[0] != 0.0 && p[1] > 0.0 => Ok(10.0 / p[1]),
+        4 => Ok(passed(p[0])),
+        6 => Ok(passed(p[1])),
+        9 => Ok(passed(p[2]).max(passed(p[2] + p[1]))),
+        _ => Ok(0.0),
+    }
+}
+
+/// С какого момента все четыре воздействия постоянны до конца окна [0; `end`].
+/// Только с него колебания выхода — свои, а не вынужденные. М-F-006, R-4.3c-31.
+///
+/// # Errors
+/// [`Missing::NoInputLimit`] — воздействие меняется и в конце окна.
+pub fn inputs_constant_from(process: &ProcessModel, end: f64) -> Indicator {
+    let signals = Position::SIGNALS.into_iter().filter_map(|p| process.signal(p));
+    signals
+        .filter(|s| !silent(s, end))
+        .try_fold(0.0, |all: f64, s| Ok(all.max(constant_from(s, end)?)))
+}
+
+/// Система на границе устойчивости: правых корней нет, но есть корни на оси.
+/// Установившегося значения у неё нет, как и у неустойчивой, но выход не растёт сам
+/// собой. По дроби Паде порядка `pade`. М-K-090, R-4.3c-33.
+///
+/// # Errors
+/// Как у [`steady_state`].
+pub fn is_on_boundary(
+    process: &ProcessModel,
+    pade: PadeOrder,
+    cancel: &dyn Cancel,
+) -> Result<bool, Error> {
+    let r = routh(&Loop::new(process, pade)?.d, cancel)?;
+    Ok(r.count.right == 0 && r.count.axis > 0)
+}
+
+/// Обратная связь единичная: H(0) = 1. Только тогда f∞ − y∞ — ошибка регулирования,
+/// а не просто отличие выхода от задания. R-4.3c-32.
+#[must_use]
+pub fn has_unit_feedback(process: &ProcessModel) -> bool {
+    let [_, _, h, _] = process.links();
+    let last = |p: &tay4_core::Poly<Dd>| p.coeffs().last().copied().unwrap_or(Dd::ZERO);
+    let (num, den) = (last(h.num()), last(h.den()));
+    !den.is_zero() && num == den
+}
+
 /// Воздействие тождественно нулевое на окне: в переходный процесс не входит.
 fn silent(s: &Signal, end: f64) -> bool {
     let p = s.params().map(|x| x.value());

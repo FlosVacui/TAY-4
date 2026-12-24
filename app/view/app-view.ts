@@ -80,6 +80,11 @@ export interface FocusWish {
   areas: readonly Area[];
   /** Только если фокус потерян: элемент, где он был, перестроен. */
   lost: boolean;
+  /**
+   * Не потерян, но попал в эту область сам, пока у вкладки не было содержимого: оттуда
+   * его тоже можно увести.
+   */
+  from?: Area;
 }
 
 /** Нынешний или только что законченный жест ползунка: что откатывать. */
@@ -147,7 +152,11 @@ export class AppView {
   /** Кто переносит фокус: корневой компонент окна. */
   #focus: ((wish: FocusWish) => void) | null = null;
   /** После смены вкладки фокус был в её теле: какой вид его держит. */
-  #bodyFocus: { areas: readonly Area[]; tab: TabId; content: string } | null = null;
+  #bodyFocus: { areas: readonly Area[]; tab: TabId; content: string; empty: boolean } | null = null;
+  /** Нажатий, без Ctrl, Shift и Alt. */
+  #presses = 0;
+  /** Последняя смена вкладки клавишей: откуда был фокус и какое это нажатие. */
+  #turned: { from: Area; press: number } | null = null;
   /** Система, для которой нужна сводка сейчас. */
   #summaryKey = '';
   /** Сводка, которую уже повторили после перезапуска ядра. */
@@ -235,6 +244,8 @@ export class AppView {
 
   /** Клавиша из области `area`: `true` — занята программой. */
   press(press: KeyPress, area: Area): boolean {
+    // Сама Ctrl — ещё не другая клавиша
+    if (!/^(Control|Shift|Alt|Meta|OS)/.test(press.code)) this.#presses += 1;
     if (press.code === 'Escape' && !press.mod && !press.alt) {
       if (press.shift) this.#registry.run('calc.stopAll');
       else this.escape(area);
@@ -292,9 +303,20 @@ export class AppView {
   keepFocus(area: Area): void {
     const body: readonly Area[] = ['plot', 'table', 'settings', 'tabs'];
     if (!body.includes(area)) return;
-    const areas = [area, ...(['plot', 'table', 'tabs'] as const).filter((a) => a !== area)];
-    this.#bodyFocus = { areas, tab: this.#active, content: this.#content };
-    this.#focus?.({ areas, lost: true });
+    // В «Системе» ни диаграммы, ни таблицы: фокус ушёл на кнопку вкладки сам. Следующая
+    // такая клавиша возвращает его туда, откуда он пришёл
+    const last = this.#turned;
+    const back = area === 'tabs' && last?.press === this.#presses - 1 ? last.from : null;
+    const from = back ?? area;
+    this.#turned = { from, press: this.#presses };
+    const areas = [from, ...(['plot', 'table', 'tabs'] as const).filter((a) => a !== from)];
+    const empty = from !== 'tabs' && !this.#hasBody;
+    this.#bodyFocus = { areas, tab: this.#active, content: this.#content, empty };
+    this.#focus?.({ areas, lost: back === null });
+  }
+
+  get #hasBody(): boolean {
+    return this.#content === 'plot' || this.#content === 'table';
   }
 
   get #content(): string {
@@ -307,7 +329,8 @@ export class AppView {
     if (!kept) return;
     if (kept.tab === this.#active && kept.content !== this.#content) {
       kept.content = this.#content;
-      this.#focus?.({ areas: kept.areas, lost: true });
+      this.#focus?.({ areas: kept.areas, lost: true, ...(kept.empty && { from: 'tabs' as const }) });
+      kept.empty = !this.#hasBody;
     }
     // Ответ пришёл: дальше разметка тела не меняется
     if (kept.tab !== this.#active || this.tab.outcome !== null) this.#bodyFocus = null;
@@ -443,7 +466,7 @@ export class AppView {
 
   /** Пересчитать активную вкладку и сводку: F9. */
   recalc(): void {
-    this.tab.sync(this.#snapshot, 'active', true);
+    this.tab.repeat(this.#snapshot);
     this.#sync(true);
   }
 
@@ -628,7 +651,11 @@ export class AppView {
           id,
           label: this.t(label),
           status: status in marks ? marks[status as keyof typeof marks] : 'none',
-          select: () => this.selectTab(id),
+          select: () => {
+            // Мышью вкладку выбрали сами: фокус на её кнопке — намеренный
+            this.#turned = null;
+            this.selectTab(id);
+          },
         };
       }),
     };

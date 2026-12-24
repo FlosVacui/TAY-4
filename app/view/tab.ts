@@ -6,6 +6,7 @@ import type {
   JobRequest,
   Priority,
   Problem,
+  ProcessPath,
   StudyResult,
   Subject,
   SyncCore,
@@ -45,6 +46,22 @@ export interface Named extends Pin {
 }
 
 const NO_PINS: Pin[] = [];
+
+/** Что нажать при отказе. Скользящий режим повтор не посчитает, а режим 1.1 — да (IMP-004). */
+const remedy = ({ reason }: Problem): CommandId[] => (reason === 'slidingMode' ? ['calc.compat'] : ['calc.recalc']);
+
+/** «Продолжить»: откуда и какой процесс. Другая схема или параметры его отменяют. */
+interface Resume {
+  base: string;
+  path: ProcessPath;
+}
+
+/** Процесс, каким его задают схема и параметры: полоса на кривую не влияет. */
+function processOf({ system, calc, study }: JobRequest): string | null {
+  if (study.kind !== 'process') return null;
+  const { from, to, second } = study;
+  return JSON.stringify([system, calc, from, to, second]);
+}
 
 /** Семейство, которое считается: по задаче на кривую, кроме последней. */
 interface Family {
@@ -104,6 +121,9 @@ export class Tab {
   readonly #plots = new Map<string, PlotController>();
   readonly #pins = new Map<string, Pin[]>();
   readonly #families = new Map<string, Family>();
+  readonly #resumes = new Map<string, Resume>();
+  /** Закрепления, которые сейчас пересчитываются на другую полосу. */
+  readonly #bands = new Map<string, string>();
   #view: ViewId;
   #snapshot: Snapshot;
   kept = false;
@@ -176,7 +196,36 @@ export class Tab {
     const study = this.#study();
     if (!study) return null;
     const request = jobRequest(this.#snapshot, study);
+    const from = this.#resumes.get(this.view.place);
+    if (from && study.kind === 'process' && from.base === processOf(request.meta)) {
+      request.meta.study = { ...study, resume: from.path };
+    }
     return { key: JSON.stringify(request.meta), request };
+  }
+
+  /** Откуда процесс можно продолжить: ответ на экране — по нынешнему запросу. */
+  get resumable(): ProcessPath | null {
+    const { answer, running, failure } = this.runner;
+    const key = this.#wanted()?.key;
+    if (!answer || running || answer.key !== key || failure?.key === key) return null;
+    return answer.data.meta.path ?? null;
+  }
+
+  /** «Продолжить»: досчитать прерванное окно или сдвинуть готовое (FR-PRC-006). */
+  resume(): void {
+    const path = this.resumable;
+    const wanted = this.#wanted();
+    const base = wanted && processOf(wanted.request.meta);
+    if (!path || !base) return;
+    this.#resumes.set(this.view.place, { base, path });
+    this.sync(this.#snapshot, 'active', true);
+    this.#owner.changed();
+  }
+
+  /** «Повторить»: посчитать заново, процесс — с начала. */
+  repeat(snapshot: Snapshot): void {
+    this.#resumes.delete(this.view.place);
+    this.sync(snapshot, 'active', true);
   }
 
   /**
@@ -186,6 +235,8 @@ export class Tab {
   sync(snapshot: Snapshot, priority: Priority | null, force = false): void {
     this.#snapshot = snapshot;
     this.#dropFamily();
+    this.#dropResume();
+    if (priority !== null) this.#reband();
     if (priority !== null || force) {
       const wanted = this.#wanted();
       const { runner, view } = this;
@@ -213,11 +264,14 @@ export class Tab {
     for (const plot of this.#plots.values()) plot.reset();
     this.#pins.clear();
     this.#families.clear();
+    this.#resumes.clear();
+    this.#bands.clear();
   }
 
   /** Ядро перезапущено: см. `Runner.revive`. */
   revive(): void {
     for (const runner of this.#runners.values()) runner.revive();
+    this.#bands.clear();
   }
 
   hold(): boolean {
@@ -237,6 +291,70 @@ export class Tab {
   #base(): string {
     const { system, calc } = jobRequest(this.#snapshot, { kind: 'summary' }).meta;
     return JSON.stringify({ system: { ...system, letters: { ...system.letters, A: null } }, calc });
+  }
+
+  /** Процесс изменился: вернуться к прежней букве — не значит вернуться в то же окно. */
+  #dropResume(): void {
+    for (const spec of this.spec.views) {
+      const from = this.#resumes.get(spec.place);
+      if (!from) continue;
+      const study = spec.study(this.#snapshot.params, this.#snapshot.variant);
+      const now = isProblem(study) ? null : processOf(jobRequest(this.#snapshot, study).meta);
+      if (from.base !== now) this.#resumes.delete(spec.place);
+    }
+  }
+
+  /** Полоса tр словами: «±5 %». */
+  get band(): string {
+    return this.#owner.words().t(this.#snapshot.params.band === 'two' ? 'set.band2' : 'set.band5');
+  }
+
+  /** Закрепления, у которых tр и N — ещё по прежней полосе. */
+  #offBand(): Pin[] {
+    const { band } = this.#snapshot.params;
+    return this.pins.filter(({ request: { study } }) => study.kind === 'process' && study.band !== band);
+  }
+
+  /** Числа закреплений ещё по прежней полосе. */
+  get banding(): boolean {
+    return this.#offBand().length > 0;
+  }
+
+  /**
+   * Сменили полосу — tр и N закреплённых кривых тоже по ней (FR-QLT-002). Считает
+   * ядро, поэтому точный предел остаётся точным, а кривая — той же.
+   */
+  #reband(): void {
+    const { band } = this.#snapshot.params;
+    const { place } = this.view;
+    for (const pin of this.#offBand()) {
+      const { study } = pin.request;
+      const part = `band-${pin.n}`;
+      if (study.kind !== 'process' || this.#bands.get(`${place} ${part}`) === band) continue;
+      this.#bands.set(`${place} ${part}`, band);
+      const meta: JobRequest = { ...pin.request, study: { ...study, band } };
+      this.#owner.client.start({
+        place,
+        part,
+        priority: 'visible',
+        replace: 'cancel',
+        request: envelope(meta),
+        on: (event) => {
+          // Отказ не повторяется сам: до другой полосы или перезапуска числа закрепления
+          // остаются под пометкой
+          if (event.t !== 'done') return;
+          if (this.#bands.get(`${place} ${part}`) === band) this.#bands.delete(`${place} ${part}`);
+          const source = plotted(event.result);
+          const all = this.#pins.get(place) ?? [];
+          // Закрепление могли уже снять: тогда заменять нечего
+          if (source) {
+            const fresh = { ...pin, ...source, data: event.result, request: meta };
+            this.#pins.set(place, all.map((p) => (p === pin ? fresh : p)));
+          }
+          this.#owner.changed();
+        },
+      });
+    }
   }
 
   /** Схему изменили, пока семейство считалось: половина кривых была бы от прежней. */
@@ -319,9 +437,10 @@ export class Tab {
   get named(): Named[] {
     const words = this.#owner.words();
     return this.pins.map((pin) => {
-      const now = jobRequest(this.#snapshot, this.#study() ?? pin.request.study).meta;
+      // С «Продолжить»: сдвинутое окно — тоже другое
+      const now = this.#wanted()?.request.meta ?? jobRequest(this.#snapshot, pin.request.study).meta;
       const subject = pin.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
-      const rest = differences(words, pin.request, now, pin.n).join(', ');
+      const rest = differences(words, pin.request, now, pin.n, pin.diagram.home.x).join(', ');
       const text = [words.subject(subject), rest].filter(Boolean).join(', ');
       return { ...pin, rest, caption: parseRich(text || words.t('curve.variant', { n: pin.n })) };
     });
@@ -389,7 +508,7 @@ export class Tab {
       statusText,
       ...(progress &&
         progress.total > 0 && { progress: { ...progress, text: words.t('state.progress', progress) } }),
-      ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? ['calc.recalc'] : []) }),
+      ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? remedy(refused) : []) }),
       notes: [
         ...(subject ? [subject] : []),
         ...(data?.meta.notes ?? []).map((note) => {
@@ -425,6 +544,7 @@ export class Tab {
       ...(data && view.show === 'table' && this.#table(data)),
       ...(data && view.show === 'formulas' && { formulas: this.#formulas(data) }),
       input: plot,
+      actions: this.resumable ? ['calc.continue'] : [],
       onDemand: demand,
       kept: this.kept,
     };

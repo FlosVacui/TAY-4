@@ -97,7 +97,7 @@ jobs:
       - name: Тесты с признаком parallel
         run: |
           cargo test --locked -p tay4-core --features parallel
-          cargo test --locked -p tay4-control --features parallel --test minimum
+          cargo test --locked -p tay4-control --features parallel --test minimum --test minimum_table
 
       - name: Скорость ЭС-3 (справочно)
         run: cargo run --locked --release -p tay4-core --features parallel --example es3 -- 1 4
