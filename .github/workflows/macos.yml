@@ -126,9 +126,15 @@ jobs:
         with:
           python-version: '3.13'
       - id: state
-        run: python tools/ci/verdict.py macos
+        run: python tools/ci/verdict.py macos --need ядро программа
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      # Второй признак, без API: задания на обычных машинах успешны и по мнению GitHub
+      - name: Задания на обычных машинах успешны
+        if: always()
+        run: test "$RESULTS" = 'success success success'
+        env:
+          RESULTS: ${{ needs.due.result }} ${{ needs.sample.result }} ${{ needs.bits.result }}
 
   # Зелёный — проверено, красный — сломано, серый (пропущен) — машины не было, macOS
   # не проверена. По этому заданию расписание узнаёт, нужен ли повтор
@@ -139,6 +145,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$KIND" = ok
+      - run: test "$ANSWER" = 'ok success'
         env:
-          KIND: ${{ needs.verdict.outputs.kind }}
+          ANSWER: ${{ needs.verdict.outputs.kind }} ${{ needs.verdict.result }}

@@ -2,8 +2,9 @@
 
     python tools/ci/verdict.py check       обязательный итог: любое непроверенное задание — код 1
     python tools/ci/verdict.py spare       нехватка машин macOS и arm64 — не ошибка и не успех: kind=no-machine
-    python tools/ci/verdict.py macos       то же; нет ответа больше трёх суток — код 1
+    python tools/ci/verdict.py macos       то же; машины нет больше трёх суток подряд — код 1
     python tools/ci/verdict.py macos-due   нужен ли повтор macOS для этого коммита (due=true/false)
+    … --need ядро программа                у каждого вызванного файла в списке есть хотя бы одно задание
     … --file ответ.json                    взять готовый ответ API вместо запроса
 
 В GITHUB_OUTPUT идут state (строка итога) и kind: ok, broken (упало или остановлено), no-machine (не выполнялось).
@@ -30,7 +31,7 @@ SELF = ("итог ", "разбор ")
 SCARCE = re.compile(r"macos|-arm\b")
 MACOS = "итог macOS"
 PAUSES = (5, 15, 30)
-LONG = 3  # суток без ответа macOS — пора смотреть самим
+LONG = 3  # суток подряд без машины macOS — пора смотреть самим
 
 
 def state(job: dict) -> tuple[str, str]:
@@ -54,14 +55,15 @@ def ours(jobs: list[dict]) -> list[dict]:
     return [job for job in jobs if not job["name"].startswith(SELF)]
 
 
-def verdict(jobs: list[dict], spare: bool) -> tuple[str, str, str]:
+def verdict(jobs: list[dict], spare: bool, need: tuple[str, ...] = ()) -> tuple[str, str, str]:
     """Вид итога (ok, broken, no-machine), строка и таблица. `spare` — нехватка редких машин не ошибка."""
+    lost = [name for name in need if not any(job["name"].startswith(f"{name} / ") for job in jobs)]
     rows = [(job["name"], *state(job)) for job in ours(jobs)]
     by = lambda *kinds: [name for name, kind, _ in rows if kind in kinds]  # noqa: E731
     broken, none, rest = by(BROKEN), by(NO_MACHINE), by(STOPPED, SKIPPED)
     notes = [f"{name} — {note}" for name, kind, note in rows if kind == OK and note]
-    if not rows:
-        kind, line = "broken", "ошибка: заданий нет"
+    if not rows or lost:
+        kind, line = "broken", f"ошибка: заданий нет{': ' * bool(lost)}{', '.join(lost)}"
     elif broken:
         kind, line = "broken", f"ошибка: {', '.join(broken)}"
     elif rest:
@@ -99,13 +101,21 @@ def get(path: str) -> dict:
 
 
 def pages(path: str, key: str) -> list[dict]:
-    items, page = [], 1
-    while True:
-        data = get(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
-        items += data[key]
-        if len(items) >= data["total_count"] or not data[key]:
-            return items
-        page += 1
+    """Все страницы ответа. Пришло меньше, чем обещано, — спросить снова, а потом упасть: по части итога не бывает."""
+    for pause in (*PAUSES, None):
+        items, page = [], 1
+        while True:
+            data = get(f"{path}?per_page=100&page={page}")
+            items += data[key]
+            if len(items) >= data["total_count"]:
+                return items
+            if not data[key]:
+                break
+            page += 1
+        if pause is None:
+            raise RuntimeError(f"ответ API неполный: {len(items)} из {data['total_count']}")
+        time.sleep(pause)
+    raise AssertionError
 
 
 def finished(read) -> list[dict]:
@@ -122,6 +132,23 @@ def age(date: str) -> float:
     return (datetime.now(timezone.utc) - datetime.fromisoformat(date)).total_seconds() / 86400
 
 
+def silent_days(runs: list[dict], jobs_of) -> float:
+    """Сколько суток подряд у macOS нет машины: от первого безответного запуска после последнего ответа.
+
+    `runs` — запуски macos.yml в main, новые первыми. Запуск, которому macOS была не нужна, — тоже ответ: он уже был.
+    """
+    days = 0.0
+    for run in runs:
+        ends = {job["name"]: job["conclusion"] for job in jobs_of(run)}
+        if ends.get(MACOS) in ("success", "failure") or ends.get("разбор macOS") == "skipped":
+            break
+        if ends.get(MACOS) == "skipped":
+            days = age(run["created_at"])
+            if days > LONG:
+                break
+    return days
+
+
 def write(variable: str, text: str) -> None:
     if path := os.environ.get(variable):
         with Path(path).open("a", encoding="utf-8") as file:
@@ -133,6 +160,7 @@ def main() -> int:
     args = sys.argv[1:]
     what = args[0] if args else ""
     ready = json.loads(Path(args[2]).read_text(encoding="utf-8")) if args[1:2] == ["--file"] else None
+    need = tuple(args[args.index("--need") + 1:]) if "--need" in args else ()
     if what == "macos-due":
         runs = ready["check_runs"] if ready else pages(f"commits/{os.environ['GITHUB_SHA']}/check-runs", "check_runs")
         due = macos_due(runs)
@@ -144,13 +172,15 @@ def main() -> int:
         return 2
     run = f"actions/runs/{os.environ.get('GITHUB_RUN_ID')}/attempts/{os.environ.get('GITHUB_RUN_ATTEMPT')}/jobs"
     jobs = ready["jobs"] if ready else finished(lambda: pages(run, "jobs"))
-    kind, line, table = verdict(jobs, spare=what != "check")
+    kind, line, table = verdict(jobs, spare=what != "check", need=need)
     code = 1 if kind == "broken" else 0
     if what == "macos" and kind == "no-machine" and os.environ.get("GITHUB_EVENT_NAME") == "schedule" and not ready:
-        days = age(get(f"commits/{os.environ['GITHUB_SHA']}")["commit"]["committer"]["date"])
+        runs = get("actions/workflows/macos.yml/runs?branch=main&per_page=100")["workflow_runs"]
+        past = [run for run in runs if str(run["id"]) != os.environ.get("GITHUB_RUN_ID")]
+        days = silent_days(past, lambda run: pages(f"actions/runs/{run['id']}/jobs", "jobs"))
         if days > LONG:
             # Вид прежний: повторы идут дальше. Красным становится сам запуск
-            code, line = 1, f"{line}; ответа нет {days:.0f} суток"
+            code, line = 1, f"{line}; машины нет {days:.0f} суток подряд"
     print(f"{table}\n\nИтог: {line}")
     write("GITHUB_STEP_SUMMARY", f"## Итог: {line}\n\n{table}")
     write("GITHUB_OUTPUT", f"state={line}\nkind={kind}")

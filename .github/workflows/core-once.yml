@@ -239,6 +239,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: cargo install --locked cargo-llvm-cov@0.9.4
+      # tay4-py: тестов нет, а его проверочная программа на Linux просит функции Python
       - run: |
-          cargo llvm-cov --locked --workspace --lib --tests --summary-only --fail-under-lines 90 | tee cov.txt
+          cargo llvm-cov --locked --workspace --exclude tay4-py --lib --tests --summary-only --fail-under-lines 90 | tee cov.txt
           { echo '```'; cat cov.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

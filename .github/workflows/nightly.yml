@@ -161,9 +161,15 @@ jobs:
           python-version: '3.13'
       # spare: нехватка машин arm64 и macOS — не ошибка
       - id: state
-        run: python tools/ci/verdict.py spare
+        run: python tools/ci/verdict.py spare --need ядро
         env:
           GITHUB_TOKEN: ${{ github.token }}
+      # Второй признак, без API: задания на обычных машинах успешны и по мнению GitHub
+      - name: Задания на обычных машинах успешны
+        if: always()
+        run: test "$RESULTS" = 'success success success'
+        env:
+          RESULTS: ${{ needs.bits.result }} ${{ needs.oracle.result }} ${{ needs.random.result }}
 
   # Как «итог macOS»: серый — какой-то машины не было, проверено не всё
   answer:
@@ -173,6 +179,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$KIND" = ok
+      - run: test "$ANSWER" = 'ok success'
         env:
-          KIND: ${{ needs.verdict.outputs.kind }}
+          ANSWER: ${{ needs.verdict.outputs.kind }} ${{ needs.verdict.result }}

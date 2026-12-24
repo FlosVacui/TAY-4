@@ -9,7 +9,8 @@
 
 Не входит (это делает CI, docs/architecture/ci.md): запуск на других ОС, биты отладки и потоков, FMA, оракул, покрытие,
 витрина в Chromium, Electron, снимки. Вывод команд — в .scratch/check. Окон не открывает.
-Код возврата: 0 — всё прошло, 1 — есть ошибки, 2 — ошибок нет, но часть не проверена.
+Код возврата: 0 — всё прошло, 1 — есть ошибки, 2 — ошибок нет, но часть не проверена. Без целей чужих ОС код 0, а
+строка «не проверено» остаётся; с ключом --strict и это — код 2.
 """
 import argparse
 import os
@@ -56,6 +57,8 @@ def missing(need: str | None) -> str | None:
     if need in ("cargo", "packages", *FOREIGN.values()) and not shutil.which("cargo"):
         return "не установлен Rust"
     if need in FOREIGN.values():
+        if not shutil.which("rustup"):
+            return f"нет rustup, а с ним и цели {need}"
         targets = subprocess.run(["rustup", "target", "list", "--installed"], cwd=ROOT, capture_output=True, text=True)
         return None if need in targets.stdout.split() else f"нет цели Rust: rustup target add {need}"
     if need == "packages" and not shutil.which("npm"):
@@ -76,7 +79,7 @@ def command(line: str) -> list[str]:
     return [shutil.which(first) or first, *rest]
 
 
-def run(steps) -> list[tuple[str, str, str]]:
+def run(steps, strict: bool = False) -> list[tuple[str, str, str]]:
     LOGS.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CARGO_TERM_COLOR="never", NO_COLOR="1", PYTHONIOENCODING="utf-8")
     env.pop("FORCE_COLOR", None)
@@ -86,7 +89,8 @@ def run(steps) -> list[tuple[str, str, str]]:
         reason = missing(need) or (stop if part == "программа" else "")
         if reason:
             print(f"не проверено: {reason}")
-            result.append((name, "не проверено", reason))
+            usual = need in FOREIGN.values() and not strict
+            result.append((name, "нет цели" if usual else "не проверено", reason))
             continue
         log = LOGS / f"{number:02}.txt"
         start = time.monotonic()
@@ -113,6 +117,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", choices=sorted({step[0] for step in STEPS}))
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--strict", action="store_true", help="чужие ОС не собрать — код 2")
     a = ap.parse_args()
     steps = [step for step in STEPS if a.only in (None, step[0])]
     if a.list:
@@ -123,17 +128,18 @@ def main() -> int:
     stored = WASM.read_bytes() if WASM.is_file() else None
     start = time.monotonic()
     try:
-        result = run(steps)
+        result = run(steps, a.strict)
     finally:
         if stored is not None and (not WASM.is_file() or WASM.read_bytes() != stored):
             WASM.write_bytes(stored)
     broken = [r for r in result if r[1] == "ОШИБКА"]
-    skipped = [r for r in result if r[1] == "не проверено"]
-    print(f"\nИтог за {time.monotonic() - start:.0f} с: прошло {len(result) - len(broken) - len(skipped)}, "
-          f"ошибок {len(broken)}, не проверено {len(skipped)}")
+    unseen = [r for r in result if r[1] in ("не проверено", "нет цели")]
+    skipped = [r for r in unseen if r[1] == "не проверено"]
+    print(f"\nИтог за {time.monotonic() - start:.0f} с: прошло {len(result) - len(broken) - len(unseen)}, "
+          f"ошибок {len(broken)}, не проверено {len(unseen)}")
     for name, _, detail in broken:
         print(f"  ОШИБКА: {name} ({detail})")
-    for name, _, reason in skipped:
+    for name, _, reason in unseen:
         print(f"  не проверено: {name} — {reason}")
     if not broken and not skipped:
         print("Быстрый набор прошёл." + (f" Проверена только часть «{a.only}»." if a.only else ""))

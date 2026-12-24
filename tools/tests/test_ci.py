@@ -7,7 +7,9 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 import urllib.error
 import zipfile
@@ -87,6 +89,7 @@ REQUIRED = {
     "core-once.yml": """
         cargo fmt --all --check
         cargo clippy --locked --workspace --all-targets -- -D warnings
+        cargo clippy --locked -p tay4-core -p tay4-control --all-targets --features tay4-control/parallel -- -D warnings
         cargo doc --locked --workspace --no-deps
         python crates/core/scripts/oracle_check.py control.txt | tee -a "$GITHUB_STEP_SUMMARY"
         python crates/core/scripts/roots_check.py random --count 80 | tee -a "$GITHUB_STEP_SUMMARY"
@@ -112,7 +115,7 @@ REQUIRED = {
         cargo test --locked --release -p tay4-core --test freq
         cargo test --locked --release -p tay4-core --test harmonic
         cargo test --locked --release -p tay4-control --test tables
-        cargo llvm-cov --locked --workspace --lib --tests --summary-only --fail-under-lines 90 | tee cov.txt""",
+        cargo llvm-cov --locked --workspace --exclude tay4-py --lib --tests --summary-only --fail-under-lines 90 | tee cov.txt""",
     "app.yml": """
         cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
         cargo test --locked -p tay4-api -p tay4-wasm --features tay4-api/ts
@@ -130,7 +133,12 @@ REQUIRED = {
         node scripts/check-wasm.mjs native/stored.wasm contract/tay4.wasm""",
     "app-once.yml": """
         if npm run test:visual; then answer=same; else answer=different; fi
-        npm run core:native""",
+        npm run core:native
+        if (names !== 'CancelFlag,start,sync,version') throw new Error(names);""",
+    "mutants.yml": """
+        shard=$(( part * 8 + ${{ matrix.job }} - 1 ))
+        cargo mutants -p tay4-core -p tay4-control -j 2 --timeout 120 --shard "$shard/64" \\
+        case $code in 0|2|3) ;; *) exit $code ;; esac""",
     "tools.yml": """
         python -m pytest tools/tests -q -p no:cacheprovider
         python tools/ci/crates.py --licenses
@@ -142,8 +150,8 @@ REQUIRED = {
         python tools/ci/verdict.py macos-due
         python tools/ci/bits.py make out --quick
         python tools/ci/bits.py compare all --must linux --want macos --min-runs 2 | tee -a "$GITHUB_STEP_SUMMARY"
-        python tools/ci/verdict.py macos
-        test "$KIND" = ok""",
+        python tools/ci/verdict.py macos --need ядро программа
+        test "$ANSWER" = 'ok success'""",
     "nightly.yml": """
         python tools/ci/bits.py compare all --must linux --want macos --min-runs 4 | tee -a "$GITHUB_STEP_SUMMARY"
         cargo test --locked --release -p tay4-core -p tay4-control
@@ -161,8 +169,8 @@ REQUIRED = {
         python crates/control/scripts/quality_check.py target/release/examples/quality_eval --random 600
         python crates/control/scripts/files_check.py target/release/examples/variant_files --random 200000 --seed "$SEED"
         python crates/core/scripts/ulp_check.py --jobs 4
-        python tools/ci/verdict.py spare
-        test "$KIND" = ok""",
+        python tools/ci/verdict.py spare --need ядро
+        test "$ANSWER" = 'ok success'""",
 }
 # Объёмы, заданные через env
 AMOUNTS = {
@@ -254,6 +262,11 @@ def test_a_failed_check_cannot_look_green():
         assert "run" not in step or shell == "bash", label
         assert "continue-on-error" not in step, label
         assert step.get("if") in CONDITIONS, label
+        # failure() у сверки пропускал бы её всегда, кроме падения соседа
+        assert step.get("if") != "failure()" or step.get("uses", "").startswith("actions/upload-artifact@"), label
+        assert "exit 0" not in run, label
+        # Другая ветка в checkout — проверка не того коммита
+        assert not step.get("uses", "").startswith("actions/checkout@") or step["with"] == {"persist-credentials": False}, label
         for line in run.splitlines():
             forgiving = re.search(r"\|\||;\s*(true|:|exit 0)\s*$|^\s*set \+", line)
             assert not forgiving or line.strip() in FORGIVEN, label
@@ -263,6 +276,10 @@ def test_a_failed_check_cannot_look_green():
         spare = "${{ inputs.spare }}" if name in ("core.yml", "app.yml") else None
         assert job.get("continue-on-error") == spare, (name, key)
         assert job.get("if") in CONDITIONS, (name, key)
+        # exclude убрал бы ОС незаметно
+        matrix = job.get("strategy", {}).get("matrix", {"os": None})
+        only = {("nightly.yml", "oracle"): {"include"}, ("mutants.yml", "mutants"): {"job"}}.get((name, key), {"os"})
+        assert set(matrix) == only, (name, key)
 
 
 def test_no_check_is_lost():
@@ -275,6 +292,8 @@ def test_no_check_is_lost():
             have = [int(step["env"][variable]) for file, _, step in steps() if file == name and variable in step.get("env", {})]
             assert have == values, (name, variable)
     assert "python tools/ci/crates.py ~/.cargo/registry/cache" in commands("action.yml")
+    doc = [step for _, _, step in steps() if "cargo doc" in step.get("run", "")]
+    assert [step["env"] for step in doc] == [{"RUSTDOCFLAGS": "-D warnings"}]
     # Условия нет: пропущенное по условию задание итог считает непроверенным, и он не был бы зелёным никогда
     for name in CALLED:
         assert all("if" not in job for job in FLOWS[name]["jobs"].values()), name
@@ -287,13 +306,29 @@ def test_check_covers_both_systems_and_everything():
                       "tools.yml": None}
     assert set(flow) == {"core", "core-once", "app", "app-once", "tools", "bits", "verdict"}
     assert flow["bits"]["if"] == flow["verdict"]["if"] == "always()"
-    second = flow["verdict"]["steps"][-1]
-    needs = flow["verdict"]["needs"]
-    assert second["if"] == "always()"
-    assert second["run"] == f"""test "$RESULTS" = '{' '.join(['success'] * len(needs))}'"""
-    assert second["env"]["RESULTS"] == " ".join(f"${{{{ needs.{name}.result }}}}" for name in needs)
     spare = {"os": '["macos-latest"]', "spare": True}
     assert [FLOWS["macos.yml"]["jobs"][key]["with"] for key in ("core", "app")] == [spare, spare]
+
+
+@pytest.mark.parametrize("name, needs", [
+    ("check.yml", ["core", "core-once", "app", "app-once", "tools", "bits"]),
+    ("macos.yml", ["due", "sample", "bits"]), ("nightly.yml", ["bits", "oracle", "random"])])
+def test_second_sign(name, needs):
+    """Ответ API может быть неполным: задания на обычных машинах сверяются ещё и по needs."""
+    flow = FLOWS[name]["jobs"]
+    second = flow["verdict"]["steps"][-1]
+    assert second["if"] == "always()"
+    assert second["run"] == f"""test "$RESULTS" = '{' '.join(['success'] * len(needs))}'"""
+    assert second["env"] == {"RESULTS": " ".join(f"${{{{ needs.{need}.result }}}}" for need in needs)}
+    called = [job["name"] for job in flow.values() if "uses" in job]
+    if name == "check.yml":
+        assert set(needs) == set(flow["verdict"]["needs"])
+        return
+    # Остальное — задания на редких машинах: они обязаны быть в списке
+    assert {flow[need]["name"] for need in set(flow["verdict"]["needs"]) - set(needs)} == set(called)
+    assert flow["verdict"]["steps"][-2]["run"].endswith(f"--need {' '.join(called)}")
+    assert flow["answer"]["steps"][-1]["env"] == {
+        "ANSWER": "${{ needs.verdict.outputs.kind }} ${{ needs.verdict.result }}"}
 
 
 def test_references_exist():
@@ -331,6 +366,8 @@ def test_names_are_unique():
     names = [job["name"] for name, _, job in jobs() if not set(on(FLOWS[name])) <= {"workflow_call"}]
     final = [name for name in names if name.startswith("итог")]
     assert sorted(final) == ["итог macOS", "итог ночи", "итог проверки"]
+    # Имена на «итог» и «разбор» сам итог не считает: другим заданиям они запрещены
+    assert {key for _, key, job in jobs() if job["name"].startswith(verdict.SELF)} == {"verdict", "answer"}
     commit = [job["name"] for name in ("check.yml", "macos.yml") for job in FLOWS[name]["jobs"].values() if "uses" not in job]
     assert len(commit) == len(set(commit)), commit
 
@@ -447,15 +484,27 @@ def test_macos_repeats_until_answered(runs, due):
     assert verdict.macos_due([{"name": n, "conclusion": c} for n, c in runs]) is due
 
 
-def run_verdict(monkeypatch, tmp_path, what, jobs, event="push", days=0):
+def ago(days):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def answered(end):
+    """Задания прошлого запуска macos.yml. `None` — macOS была не нужна: ответ уже есть."""
+    if end is None:
+        return [job("нужен ли запуск"), job("разбор macOS", "skipped"), job("итог macOS", "skipped")]
+    return [job("нужен ли запуск"), job("разбор macOS"), job("итог macOS", end)]
+
+
+def run_verdict(monkeypatch, tmp_path, what, jobs, event="push", past=()):
     """Код возврата и то, что ушло в GITHUB_OUTPUT."""
-    date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    monkeypatch.setattr(verdict, "pages", lambda path, key: jobs)
-    monkeypatch.setattr(verdict, "get", lambda path: {"commit": {"committer": {"date": date}}})
+    runs = [{"id": n, "created_at": ago(days)} for n, (days, _) in enumerate(past, 1)]
+    lists = {f"actions/runs/{n}/jobs": answered(end) for n, (_, end) in enumerate(past, 1)}
+    monkeypatch.setattr(verdict, "pages", lambda path, key: lists.get(path, jobs))
+    monkeypatch.setattr(verdict, "get", lambda path: {"workflow_runs": [{"id": 0, "created_at": ago(99)}, *runs]})
     monkeypatch.setattr(verdict.time, "sleep", lambda pause: None)
     monkeypatch.setattr(sys, "argv", ["verdict.py", what])
-    output = tmp_path / f"{what}-{event}-{days}-{len(jobs)}.txt"
-    for name, value in {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": event, "GITHUB_SHA": "0"}.items():
+    output = tmp_path / f"{len(list(tmp_path.iterdir()))}.txt"
+    for name, value in {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": event, "GITHUB_RUN_ID": "0"}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     code = verdict.main()
@@ -468,10 +517,38 @@ def test_verdict_exit_codes(monkeypatch, tmp_path):
     assert run("check", [job(), NO_MACHINE]) == (1, "kind=broken")
     assert run("macos", [job(), NO_MACHINE]) == (0, "kind=no-machine")
     assert run("macos", [job(conclusion="failure")]) == (1, "kind=broken")
-    # Трое суток без машины — запуск красный, но повторы идут дальше
-    assert run("macos", [job(), NO_MACHINE], "schedule", 1) == (0, "kind=no-machine")
-    assert run("macos", [job(), NO_MACHINE], "schedule", 4) == (1, "kind=no-machine")
-    assert run("spare", [job(), NO_MACHINE], "schedule", 4) == (0, "kind=no-machine")
+    # Трое суток подряд без машины — запуск красный, но повторы идут дальше
+    lost, silent = [job(), NO_MACHINE], "skipped"
+    for past, code in [
+        ([], 0), ([(1, silent)], 0), ([(1, silent), (4, silent)], 1),
+        # Машина была между ними
+        ([(1, silent), (2, "success"), (9, silent)], 0), ([(1, silent), (2, "failure"), (9, silent)], 0),
+        # Коммит давний, но его проверили, и повторы были не нужны: молчат только сегодня
+        ([(1, None), (5, None), (9, silent)], 0),
+        # Отменённый запуск ничего не говорит
+        ([(1, "cancelled"), (5, silent)], 1),
+    ]:
+        assert run("macos", lost, "schedule", past) == (code, "kind=no-machine"), past
+    assert run("macos", lost, "push", [(4, silent)]) == (0, "kind=no-machine")
+    assert run("spare", lost, "schedule", [(4, silent)]) == (0, "kind=no-machine")
+
+
+def test_every_called_file_is_seen():
+    done = [job("ядро / тесты"), job("образец битов (Linux)")]
+    assert verdict.verdict(done, True, ("ядро",))[0] == "ok"
+    assert verdict.verdict(done, True, ("ядро", "программа"))[:2] == ("broken", "ошибка: заданий нет: программа")
+
+
+def test_partial_answer_is_not_an_answer(monkeypatch):
+    pauses = []
+    monkeypatch.setattr(verdict.time, "sleep", pauses.append)
+    replies = [{"total_count": 3, "jobs": [1, 2]}, {"total_count": 3, "jobs": []}, {"total_count": 3, "jobs": [1, 2]},
+               {"total_count": 3, "jobs": [3]}]
+    monkeypatch.setattr(verdict, "get", lambda path: replies.pop(0))
+    assert verdict.pages("x", "jobs") == [1, 2, 3] and len(pauses) == 1
+    monkeypatch.setattr(verdict, "get", lambda path: {"total_count": 6, "jobs": [1] if path.endswith("page=1") else []})
+    with pytest.raises(RuntimeError, match="1 из 6"):
+        verdict.pages("x", "jobs")
 
 
 def test_api_is_asked_again(monkeypatch):
@@ -594,8 +671,40 @@ def test_exit_codes_are_not_lost(tmp_path, monkeypatch, capsys):
         assert crates.licenses() == code, text
 
 
-@pytest.mark.parametrize("codes, need, code", [((0, 0), None, 0), ((0, 1), None, 1), ((0, 0), "нет", 2), ((1, 0), "нет", 1)])
-def test_local_check_exit_code(tmp_path, monkeypatch, capsys, codes, need, code):
+def test_scripts_answer_by_exit_code(tmp_path):
+    """То же через запуск: main() без sys.exit вернул бы 0 всегда."""
+    def code(script, *args):
+        return subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "tools" / script), *map(str, args)], cwd=ROOT,
+                              stdin=subprocess.DEVNULL, capture_output=True, env={**os.environ, "GITHUB_OUTPUT": "", "GITHUB_STEP_SUMMARY": ""}).returncode
+
+    good, bad = tmp_path / "good.json", tmp_path / "bad.json"
+    good.write_text(json.dumps({"jobs": [job()]}), encoding="utf-8")
+    bad.write_text(json.dumps({"jobs": [job(conclusion="failure")]}), encoding="utf-8")
+    assert [code("ci/verdict.py", "check", "--file", file) for file in (good, bad)] == [0, 1]
+    assert code("ci/verdict.py", "macos", "--file", good, "--need", "программа") == 1
+    assert code("ci/bits.py", "compare", tmp_path, "--must", "linux") == 1
+    assert code("ci/wheel.py", "test", tmp_path) == 1
+    assert code("ci/crates.py") == 2
+    assert code("check_links.py", tmp_path) == 0
+    (tmp_path / "a.md").write_text("[нет](нет.md)", encoding="utf-8")
+    assert code("check_links.py", tmp_path) == 1
+    for script in ("ci/verdict.py", "ci/bits.py", "ci/wheel.py", "ci/crates.py", "check.py", "check_links.py"):
+        assert (ROOT / "tools" / script).read_text(encoding="utf-8").endswith("    sys.exit(main())\n"), script
+
+
+FAR = next(iter(check.FOREIGN.values()))
+
+
+def test_without_rustup(monkeypatch):
+    monkeypatch.setattr(check.shutil, "which", lambda name: None if name == "rustup" else name)
+    assert check.missing(FAR) == f"нет rustup, а с ним и цели {FAR}"
+
+
+@pytest.mark.parametrize("codes, need, code, strict", [
+    ((0, 0), None, 0, 0), ((0, 1), None, 1, 1), ((0, 0), "нет", 2, 2), ((1, 0), "нет", 1, 1),
+    # Целей чужих ОС нет почти ни у кого: строка есть, а код обычный
+    ((0, 0), FAR, 0, 2), ((1, 0), FAR, 1, 1)])
+def test_local_check_exit_code(tmp_path, monkeypatch, capsys, codes, need, code, strict):
     line = "python -c raise(SystemExit({}))"
     parts = [("ядро", f"шаг {n}", line.format(end), ROOT, None) for n, end in enumerate(codes)]
     parts += [("ядро", "нет программы", "нет-такой", ROOT, need)] if need else []
@@ -603,8 +712,11 @@ def test_local_check_exit_code(tmp_path, monkeypatch, capsys, codes, need, code)
     monkeypatch.setattr(check, "missing", lambda wanted: wanted)
     monkeypatch.setattr(check, "LOGS", ROOT / ".scratch/check-test")
     monkeypatch.setattr(check, "WASM", tmp_path / "нет.wasm")
+    monkeypatch.setattr(sys, "argv", ["check.py", "--strict"])
+    assert check.main() == strict
     monkeypatch.setattr(sys, "argv", ["check.py"])
     assert check.main() == code
+    assert not need or f"не проверено: нет программы — {need}" in capsys.readouterr().out
     # Программа не запускается — это ошибка шага, а не трассировка
     monkeypatch.setattr(check, "STEPS", [("ядро", "нет программы", "нет-такой", ROOT, None)])
     assert check.main() == 1
