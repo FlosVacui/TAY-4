@@ -87,6 +87,10 @@ export interface SessionParams {
   readonly partitionBTo: string;
   readonly partitionNodes1: number;
   readonly partitionNodes2: number;
+  /** Область автоколебаний: по усилению K или букве, и отрезок (FR-ANL-006). */
+  readonly cycleBy: 'K' | 'A' | 'B';
+  readonly cycleFrom: string;
+  readonly cycleTo: string;
   /** Защита от правки. */
   readonly locked: boolean;
 }
@@ -177,6 +181,8 @@ export const NUMBER_RULES = {
   partitionATo: { ...REQUIRED, empty: true },
   partitionBFrom: REQUIRED,
   partitionBTo: { ...REQUIRED, empty: true },
+  cycleFrom: REQUIRED,
+  cycleTo: REQUIRED,
   partitionNodes1: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 400 } },
   partitionNodes2: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 60 } },
 } as const satisfies Partial<Record<keyof SessionParams, FieldRule>>;
@@ -253,6 +259,9 @@ export const DEFAULT_PARAMS: SessionParams = {
   partitionBTo: '',
   partitionNodes1: 200,
   partitionNodes2: 40,
+  cycleBy: 'K',
+  cycleFrom: '0.1',
+  cycleTo: '10',
   locked: false,
 };
 

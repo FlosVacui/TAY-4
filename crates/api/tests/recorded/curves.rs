@@ -60,6 +60,19 @@ pub(super) fn compare(study: &Study, got: &Reply, wanted: &Reply, name: &str) {
             }
             return;
         }
+        Study::StepByRoots {} => {
+            close(got, wanted, "stepRoots", 1e-9, name);
+            return;
+        }
+        // Эталон — ручной расчёт без полосы реле: расходится в четвёртом знаке
+        Study::DescribingFunction {} => {
+            within(got, wanted, ("describingRe", "describing"), name, false, Some(2e-4));
+            return;
+        }
+        Study::Harmonic { .. } => {
+            cycles(got, wanted, name);
+            return;
+        }
         Study::PhasePortrait {} => {
             close(got, wanted, "trajectory", 1e-8, name);
             return;
@@ -73,6 +86,24 @@ pub(super) fn compare(study: &Study, got: &Reply, wanted: &Reply, name: &str) {
         }
     }
     indicators(got, wanted, name);
+}
+
+/// Те же автоколебания: устойчивость, амплитуда и частота. М-K-042.
+fn cycles(got: &Reply, wanted: &Reply, name: &str) {
+    for theirs in &wanted.meta.indicators {
+        let mine = got.meta.indicators.iter().find(|g| g.cycle == theirs.cycle);
+        let mine = mine.unwrap_or_else(|| panic!("{name}: нет {:?}", theirs.cycle));
+        for w in &theirs.items {
+            let g = mine.items.iter().find(|i| i.id == w.id).unwrap();
+            let (g, w_) = (g.value.unwrap().n, w.value.unwrap().n);
+            near(g, w_, 3e-4, &format!("{name}: {:?}", w.id));
+        }
+    }
+    for m in &wanted.meta.diagrams[0].marks {
+        let own = got.meta.diagrams[0].marks.iter().find(|o| o.kind == m.kind).unwrap();
+        near(own.x, m.x, 1e-3, name);
+        near(own.y, m.y, 1e-3, name);
+    }
 }
 
 fn number(cell: &Cell) -> Option<f64> {

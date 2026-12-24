@@ -1,5 +1,6 @@
 import type {
   Cell,
+  CellCode,
   Clock,
   CoreClient,
   Envelope,
@@ -14,7 +15,7 @@ import type {
   Table,
 } from '../contract';
 import { envelope } from '../contract';
-import type { Rich } from '../i18n';
+import type { Key, Rich } from '../i18n';
 import { parseRich, richText } from '../i18n';
 import type { Plotted } from '../plot';
 import { PlotController, plotted } from '../plot';
@@ -546,7 +547,7 @@ export class Tab {
     const subject = words.subject(data?.meta.subject ?? data?.meta.tables[0]?.preamble ?? []);
     const statusText =
       status === 'empty'
-        ? words.t(refused ? 'state.noLetters' : demand ? 'state.emptyDemand' : 'state.empty')
+        ? words.t(refused ? idle(refused) : demand ? 'state.emptyDemand' : 'state.empty')
         : words.t(`state.${status}`);
     return {
       id: this.spec.id,
@@ -692,8 +693,7 @@ export class Tab {
     if (cell.t === 'empty') return { text: '—', hint: why(cell.reason) };
     if (cell.t === 'code') {
       const { code, reason } = cell;
-      const known = code === 'border' || code === 'degenerate' || code === 'best' || code === 'doubtful';
-      const hint = reason ? why(reason) : known ? words.t(`table.${code}Hint`) : '';
+      const hint = reason ? why(reason) : HINTED.has(code) ? words.t(`table.${code as HintedCode}Hint`) : '';
       return { text: words.t(`table.${code}`), code, ...(hint && { hint }) };
     }
     const { code, near } = cell;
@@ -730,6 +730,22 @@ export class Tab {
     });
   }
 }
+
+/** Считать нечего: нет букв для перебора или схема исследованию не подходит. */
+const idle = ({ msg }: Problem): Key =>
+  msg === 'MSG-006' || msg === 'MSG-036' ? 'state.noLetters' : 'state.unsuitable';
+
+/** Знаки клеток, у которых есть пояснение. */
+type HintedCode = 'border' | 'degenerate' | 'best' | 'doubtful' | 'byFormula' | 'byLaw' | 'cycleAbsent';
+const HINTED: ReadonlySet<CellCode> = new Set<HintedCode>([
+  'border',
+  'degenerate',
+  'best',
+  'doubtful',
+  'byFormula',
+  'byLaw',
+  'cycleAbsent',
+]);
 
 function storedText(core: SyncCore, draft: string, spec: ViewSpec['settings'][number]): string | null {
   if (!spec.rule) return draft;

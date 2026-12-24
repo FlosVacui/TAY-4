@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { requireShell } from '../../scripts/shell-ready.mjs';
 import { area, indicator, input, part } from '../e2e/tools';
@@ -616,6 +616,24 @@ const setWindow = async (to: string) => {
   await expect(input(page, 'timeTo')).toHaveValue(to);
   await expect(tab()).toHaveAttribute('data-status', 'ready');
 };
+const setWindow07 = async () => {
+  await page.keyboard.press('Control+Digit5');
+  await setWindow('50');
+};
+/** Дойти курсором стрелками до узла с такой амплитудой. */
+const reach = async (cursor: Locator, a: number) => {
+  const now = async () =>
+    Number((/a = (\S+)/.exec((await cursor.textContent()) ?? '')?.[1] ?? 'NaN').replace(',', '.'));
+  await area(page, 'plot').focus();
+  await page.keyboard.press('ArrowRight');
+  for (let i = 0; i < 1500; i += 1) {
+    const at = await now();
+    if (Math.abs(at - a) < 1e-6) return;
+    const far = Math.abs(at - a) > 0.05;
+    await page.keyboard.press(`${far ? 'Shift+' : ''}${at < a || Number.isNaN(at) ? 'ArrowRight' : 'ArrowLeft'}`);
+  }
+  throw new Error(`до a = ${a} не дойти: ${await now()}`);
+};
 /** Команда из меню: окна у неё нет, а клавиша есть. */
 const continued = () => page.keyboard.press('Shift+F9');
 /** Число клетки: `4,451` — 4.451. */
@@ -760,6 +778,50 @@ test('UC-07: автоколебания реле при шести τ; Esc, «П
   await page.keyboard.press('ArrowRight');
   // Курсор — на точке второго окна, 50…100 с
   await expect(part(page, 'cursor')).toContainText(/t = ([5-9]\d|100)([.,]\d+)?\s/);
+  expect(errors).toEqual([]);
+});
+
+test('UC-08: гармоническая линеаризация, процесс рядом и область по τ', async () => {
+  await openExample('uc-07.json');
+  await setWindow07();
+  await setA('2.15');
+  await page.keyboard.press('Control+Digit7');
+  // N(a): курсор по узлам доходит до a = 3 и показывает N(3)
+  await view(/Описывающая функция|Describing function/i);
+  await expect(quality('gainPeak')).toContainText(shown('0.74272'));
+  await expect(quality('gainPeakAmplitude')).toContainText(shown('2.5456'));
+  const cursor = part(page, 'cursor');
+  for (const [a, n] of [
+    ['3', '0.713014'],
+    ['4.425', '0.551998'],
+  ] as const) {
+    await reach(cursor, Number(a));
+    await expect(cursor).toContainText(shown(`a = ${a}\\D`));
+    const [, seen = ''] = /N = (\S+)/.exec((await cursor.textContent()) ?? '') ?? [];
+    expect(Math.abs(Number(seen.replace(',', '.')) - Number(n)), a).toBeLessThan(6e-5);
+  }
+  // Два решения: сначала меньшая частота, это неустойчивое
+  await view(/Гармоническая линеаризация|Harmonic linearization/i);
+  for (const [row, a, omega] of [
+    [0, '1.9703', '0.90794'],
+    [1, '4.4252', '0.90802'],
+  ] as const) {
+    await expect(quality('cycleInput', row)).toContainText(shown(`^${a}`));
+    await expect(quality('cycleFrequency', row)).toContainText(shown(`^${omega}`));
+  }
+  await expect(area(page, 'indicators')).toContainText(/неустойчивое|unstable/);
+  // Процесс — рядом и в пределах процента
+  const text = (await quality('cycleAmplitude', 2).textContent()) ?? '';
+  expect(Math.abs(Number(text.replace(',', '.')) / 4.4252 - 1)).toBeLessThan(0.01);
+  await expect(tab()).toContainText(/Метод против процесса|Method against process/);
+  // Область существования по τ
+  await tab().getByRole('tab', { name: /Область автоколебаний|Limit cycle region/ }).click();
+  await send({ t: 'params.set', patch: { cycleBy: 'A', cycleFrom: '0.01', cycleTo: '10' } });
+  await page.keyboard.press('F9');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  for (const border of ['0.5838', '5.6526', '0.58368', '5.6538']) {
+    await expect(rows().filter({ hasText: /граница|border/ }).filter({ hasText: shown(border) })).not.toHaveCount(0);
+  }
   expect(errors).toEqual([]);
 });
 

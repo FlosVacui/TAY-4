@@ -223,6 +223,18 @@ fn law(variant: &Variant, letters: &LetterValues) -> Result<Nonlinearity> {
     })
 }
 
+/// N(a) закона схемы: линейная часть не нужна и может не собираться. FR-ANL-005.
+///
+/// # Errors
+/// MSG-007 с параметром N; MSG-035 — N не включена или N(a) не определён.
+pub fn describing(variant: &Variant, letters: &LetterValues) -> Result<Describing> {
+    let law = law(variant, letters)?;
+    if law.is_linear() {
+        return Err(HarmonicError::NotIncluded);
+    }
+    Describing::new(&law).ok_or(HarmonicError::Undefined)
+}
+
 /// Канал точки x: в основном режиме запаздывания точные.
 fn channel(
     variant: &Variant,
@@ -250,11 +262,7 @@ impl HarmonicModel {
         mode: Mode,
         pade: PadeOrder,
     ) -> Result<Self> {
-        let law = law(variant, letters)?;
-        if law.is_linear() {
-            return Err(HarmonicError::NotIncluded);
-        }
-        let describing = Describing::new(&law).ok_or(HarmonicError::Undefined)?;
+        let describing = describing(variant, letters)?;
         // C и D в звене линейная сборка заменяет нулём, а процесс — значением
         let letter = |v: &Value| matches!(v.letter(), Some(Letter::C | Letter::D));
         let other_scheme =

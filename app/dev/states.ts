@@ -105,11 +105,14 @@ const viewStates: StateSpec[] = (
     ['uc-07', 'process', 'process'],
     ['uc-05', 'minimum', 'minimum'],
     ['uc-05', 'minimum', 'minimumTable'],
-    ...(['poleZero', 'nichols', 'phasePortrait', 'closedBode', 'sensitivity', 'weight', 'stepByRoots'] as const).map(
+    ...(['poleZero', 'nichols', 'phasePortrait', 'closedBode', 'sensitivity', 'weight', 'stepByRoots', 'stepFormula'] as const).map(
       (view) => ['uc-05', 'analysis', view] as const,
     ),
     ['uc-08', 'analysis', 'harmonic'],
     ['uc-08', 'analysis', 'describingFunction'],
+    ['uc-08', 'analysis', 'cycleRegion'],
+    ['doubt', 'analysis', 'harmonic'],
+    ['uc-05', 'analysis', 'harmonic'],
     ['uc-03b', 'analysis', 'rootLocusK'],
     ['holes', 'freq', 'bode'],
     ['holes', 'freq', 'nyquist'],

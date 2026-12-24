@@ -31,7 +31,11 @@ function section(tab: Tab, held: boolean, words: Words): Section {
       group,
       current,
       index,
-      caption: captionOf(caption, words.subject(group.subject)) || words.t('ind.current'),
+      // Строка гармонической линеаризации названа своим словом: «устойчивое», «процесс»
+      caption:
+        [captionOf(caption, words.subject(group.subject)), group.cycle ? words.t(`cycle.${group.cycle}`) : '']
+          .filter(Boolean)
+          .join(' — ') || words.t('ind.current'),
     })),
   );
   const ids = [...new Set(lines.flatMap((line) => line.group.items.map((item) => item.id)))];

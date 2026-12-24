@@ -49,6 +49,10 @@ const CURVES: Record<string, Key> = {
   trackHalf: 'curve.trackHalf',
   trackOne: 'curve.trackOne',
   describing: 'curve.describing',
+  describingRe: 'curve.describingRe',
+  describingIm: 'curve.describingIm',
+  stepRoots: 'curve.stepRoots',
+  stepNumeric: 'curve.stepNumeric',
   boundary: 'curve.boundary',
   stableNodes: 'curve.stableNodes',
   eta: 'curve.eta',
@@ -83,6 +87,7 @@ const NUMBERS: ReadonlySet<string> = new Set([
   'second',
   'settling',
   'change',
+  'amplitude',
 ]);
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */

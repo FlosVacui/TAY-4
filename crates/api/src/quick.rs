@@ -547,7 +547,10 @@ fn nodes(g: Option<&StepGrid>) -> usize {
 pub fn lane(request: &JobRequest) -> Lane {
     use crate::request::Study;
     match &request.study {
-        Study::Minimum { .. } | Study::DPartition2 { .. } | Study::DPartition1 { .. } => Lane::Long,
+        Study::Minimum { .. }
+        | Study::DPartition2 { .. }
+        | Study::DPartition1 { .. }
+        | Study::CycleRegion { .. } => Lane::Long,
         Study::RouthGrid { a, b } if nodes(a.as_ref()) * nodes(b.as_ref()) > FAST_CELLS => {
             Lane::Long
         }

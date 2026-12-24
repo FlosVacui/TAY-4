@@ -94,13 +94,6 @@ describe('UC-03 на настоящем ядре', () => {
     expect(p.model().problem?.text.text).toMatch(/Отказ — в узле сетки A = 0\.$/);
   });
 
-  it('что не подключено — так и говорит', async () => {
-    const p = open(UC03, 'analysis');
-    p.view.selectView('analysis', 'stepByRoots');
-    await p.live();
-    expect(p.model()).toMatchObject({ status: 'error', problem: { problem: { reason: 'notReady' } } });
-  });
-
   it('вариант по умолчанию: ошибка названа на схеме, устойчивость — «не собрана»', async () => {
     const p = open(DEFAULT_VARIANT, 'routh');
     await p.live();

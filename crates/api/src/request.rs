@@ -184,6 +184,18 @@ pub struct Decades {
     pub to: i32,
 }
 
+/// По чему ищется область автоколебаний.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum RegionBy {
+    /// Усиление линейной части, во сколько раз против схемы.
+    K,
+    /// Буква A.
+    A,
+    /// Буква B.
+    B,
+}
+
 /// Полоса установления.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -335,7 +347,21 @@ pub enum Study {
     /// Описывающая функция.
     DescribingFunction {},
     /// Гармоническая линеаризация.
-    Harmonic {},
+    Harmonic {
+        /// Правая граница окна процесса для сравнения; нет — 50 с.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        to: Option<String>,
+    },
+    /// Область автоколебаний по усилению или букве (FR-ANL-006).
+    CycleRegion {
+        /// Что меняется.
+        by: RegionBy,
+        /// Начало отрезка.
+        from: String,
+        /// Конец.
+        to: String,
+    },
     /// Фазовый портрет.
     PhasePortrait {},
     /// D-разбиение по A и B.

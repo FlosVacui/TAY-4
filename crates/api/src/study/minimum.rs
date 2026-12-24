@@ -554,6 +554,7 @@ fn indicators(task: &Task<'_>, best: &Best) -> IndicatorGroup {
     let one = |id, x| crate::reply::Indicator { source, ..item(id, five(x, Unit::None)) };
     IndicatorGroup {
         subject: letters_of(task, best.letters),
+        cycle: None,
         items: vec![one(IndicatorId::Integral1, first), one(IndicatorId::Integral2, second)],
     }
 }

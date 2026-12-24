@@ -25,7 +25,7 @@ impl From<OpenAt> for Opening {
     }
 }
 
-fn sym(text: &str) -> MathNode {
+pub(super) fn sym(text: &str) -> MathNode {
     MathNode::Sym { text: text.into() }
 }
 
@@ -33,20 +33,20 @@ fn num(text: impl Into<String>) -> MathNode {
     MathNode::Num { text: text.into() }
 }
 
-fn power(base: MathNode, exp: MathNode) -> MathNode {
+pub(super) fn power(base: MathNode, exp: MathNode) -> MathNode {
     MathNode::Pow { base: Box::new(base), exp: Box::new(exp) }
 }
 
 /// Модуль числа множителями: `1.5·10⁻⁷`.
-fn number(x: f64) -> Vec<MathNode> {
-    let value = Value::significant(x.abs(), Unit::None, DIGITS);
+pub(super) fn number(x: f64, digits: u32) -> Vec<MathNode> {
+    let value = Value::significant(x.abs(), Unit::None, digits);
     let text = format_value(&value, Lang::En).unwrap_or_default().replace('\u{2212}', "-");
     let Some((mantissa, exponent)) = text.split_once('E') else { return vec![num(text)] };
     let ten = power(num("10"), num(exponent));
     if mantissa == "1" { vec![ten] } else { vec![num(mantissa), ten] }
 }
 
-fn product(mut items: Vec<MathNode>) -> MathNode {
+pub(super) fn product(mut items: Vec<MathNode>) -> MathNode {
     match (items.pop(), items.is_empty()) {
         (Some(one), true) => one,
         (Some(last), false) => {
@@ -67,7 +67,7 @@ fn polynomial(p: &Poly<Dd>) -> MathNode {
         if c == 0.0 {
             continue;
         }
-        let mut factors = number(c);
+        let mut factors = number(c, DIGITS);
         let base = match top - i {
             0 => None,
             1 => Some(sym("p")),
@@ -110,7 +110,7 @@ pub(crate) fn link_formula(tf: &Tf) -> MathNode {
     if tf.delay() == 0.0 {
         return rational;
     }
-    let mut shift = number(tf.delay());
+    let mut shift = number(tf.delay(), DIGITS);
     if shift == [num("1")] {
         shift.clear();
     }

@@ -484,6 +484,88 @@ reasons! {
     FeedbackNotUnit = "feedbackNotUnit",
     /// N включена: w — производная отклика, а не импульсная характеристика.
     WeightNonlinear = "weightNonlinear",
+    /// Наибольшего N(a) внутри оси нет.
+    GainPeakAtEdge = "gainPeakAtEdge",
+    /// Тип N — 1.
+    HarmonicNotIncluded = "harmonicNotIncluded",
+    /// У закона нет первой гармоники.
+    HarmonicUndefined = "harmonicUndefined",
+    /// Закон несимметричен: метод неприменим.
+    HarmonicShifted = "harmonicShifted",
+    /// C или D в звене: процесс считает другую схему.
+    HarmonicOtherScheme = "harmonicOtherScheme",
+    /// Метод считает при f = 0, процесс — на своём окне.
+    HarmonicZeroInput = "harmonicZeroInput",
+    /// Автоколебаний нет: доказано.
+    CyclesAbsent = "cyclesAbsent",
+    /// Не найдены, но отсутствие не доказано.
+    CyclesUndetermined = "cyclesUndetermined",
+    /// Список решений может быть неполным.
+    CyclesPartly = "cyclesPartly",
+    /// Проверены не все частоты.
+    CyclesChecked = "cyclesChecked",
+    /// Кривые касаются в пределах ошибки счёта.
+    CyclesTouch = "cyclesTouch",
+    /// Решение неотличимо от порога срабатывания.
+    CyclesAtThreshold = "cyclesAtThreshold",
+    /// Решения заполняют линию.
+    CyclesContinuum = "cyclesContinuum",
+    /// Поиск остановлен: слишком долго.
+    CyclesBudget = "cyclesBudget",
+    /// Показаны первые решения.
+    CyclesMany = "cyclesMany",
+    /// У линейной части правые полюсы.
+    CycleUnstablePlant = "cycleUnstablePlant",
+    /// Есть и другая растущая составляющая.
+    CycleOtherMode = "cycleOtherMode",
+    /// Амплитуда устойчивости не меняет.
+    CycleNoChange = "cycleNoChange",
+    /// Правые корни не сосчитать.
+    CycleNoCount = "cycleNoCount",
+    /// Рядом другое решение или порог.
+    CycleCrowded = "cycleCrowded",
+    /// Мера больше порога.
+    CycleApproximate = "cycleApproximate",
+    /// Мера ничего не подтверждает.
+    CycleMeasureUseless = "cycleMeasureUseless",
+    /// Процесс для сравнения считается слишком долго.
+    CycleProcessLong = "cycleProcessLong",
+    /// Метод ищет колебания вокруг нуля.
+    CycleAroundZero = "cycleAroundZero",
+    /// Величина метода: у процесса её нет.
+    CycleMethodOnly = "cycleMethodOnly",
+    /// Разница метода и процесса.
+    CycleCompared = "cycleCompared",
+    /// Процесс колеблется, а метод решений не нашёл.
+    CycleOnlyProcess = "cycleOnlyProcess",
+    /// Буква — параметр N.
+    RegionLetterInLaw = "regionLetterInLaw",
+    /// Буквы нет в линейной части.
+    RegionNoLetter = "regionNoLetter",
+    /// Усиление не положительно.
+    RegionGainPositive = "regionGainPositive",
+    /// Наименьшее усиление с автоколебаниями.
+    RegionLeast = "regionLeast",
+    /// На отрезке автоколебаний нет.
+    RegionAbsent = "regionAbsent",
+    /// К какому отрезку относится ответ.
+    RegionLimits = "regionLimits",
+    /// Метод считает при f = 0.
+    RegionZeroInput = "regionZeroInput",
+    /// N включена.
+    StepNonlinear = "stepNonlinear",
+    /// В звене запаздывание.
+    StepDelay = "stepDelay",
+    /// Дробь не строго правильная.
+    StepImproper = "stepImproper",
+    /// Полюс в нуле.
+    StepPoleAtZero = "stepPoleAtZero",
+    /// Полюсы кратные или близкие.
+    StepClosePoles = "stepClosePoles",
+    /// По точкам — только процесс.
+    PointsOnlyProcess = "pointsOnlyProcess",
+    /// У кривой нет ошибки e.
+    PointsNoError = "pointsNoError",
     /// На каком интервале времени построен портрет.
     PortraitWindow = "portraitWindow",
     /// Траектория портрета не посчиталась.

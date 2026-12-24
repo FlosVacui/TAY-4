@@ -23,7 +23,7 @@ use super::cycle::{Swing, swing};
 use super::plot::{Columns, axis, curve, fitted, mark, number_text};
 use super::roots::{absent, five, item, why};
 use super::routh::grid_number;
-use super::{Task, subject};
+use super::{Task, done, subject};
 use crate::Envelope;
 use crate::diagram::{
     Curve, CurveRole, Diagram, DiagramKind, Frame, Guide, Jump, JumpNode, Mark, MarkKind,
@@ -35,7 +35,7 @@ use crate::reply::{
     Chunk, ChunkPoints, Indicator, IndicatorGroup, IndicatorId, IndicatorSource, PlotPlace,
     ProcessPath, StudyResult,
 };
-use crate::request::{Band, CalcMode, JobRequest, Signal, SystemInput};
+use crate::request::{Band, CalcMode, JobRequest, Signal, SteadyRef, SystemInput};
 use crate::run::{Outcome, Sink};
 use crate::system::from_build;
 
@@ -467,7 +467,7 @@ pub(super) fn process(
     let stored = wish.resume.and_then(|path| recall(&Key::new(request, second, path.clone())));
     let mut run = match stored {
         Some(run) => run,
-        None => match begin(task, request, &setup, second) {
+        None => match begin(task, &setup, second, full(request)) {
             Ok(run) => run,
             Err(e) => return Outcome::Failed(refusal(&e, false), None),
         },
@@ -492,11 +492,28 @@ pub(super) fn process(
     outcome
 }
 
+/// Предел запроса — на историю; плотному выводу — ещё треть сверх неё.
+fn full(request: &JobRequest) -> Options {
+    let history = (request.calc.history_mb as usize).max(1) << 20;
+    Options { max_bytes: history / 3 * 4, ..Options::default() }
+}
+
+/// Пределы процесса, который считается попутно, для сравнения. У автоколебаний на 50 с
+/// переключений сотни; у дрожи около порога — сотни тысяч, и ждать её нечего. На числа
+/// пределы не влияют.
+const BRIEF: Options = Options {
+    rtol: 1e-9,
+    atol: 1e-12,
+    max_steps: 1_000_000,
+    max_bytes: 96 << 20,
+    max_switches: 5_000,
+};
+
 fn begin(
     task: &Task<'_>,
-    request: &JobRequest,
     setup: &Setup,
     second: Option<Signal>,
+    options: Options,
 ) -> Result<Run, ProcessError> {
     let mut outputs = vec![Output::Y];
     outputs.extend(second.map(|s| signal(s).1));
@@ -510,13 +527,11 @@ fn begin(
             BlockOrder::NR => Output::X,
         });
     }
-    // Предел запроса — на историю; плотному выводу — ещё треть сверх неё
-    let history = (request.calc.history_mb as usize).max(1) << 20;
     let settings = Settings {
         outputs,
         integrals: true,
         dense: task.mode == CalcMode::Main,
-        options: Options { max_bytes: history / 3 * 4, ..Options::default() },
+        options,
         ..setup.settings.clone()
     };
     let process = Process::new(&setup.model, &setup.grid, &settings)?;
@@ -661,7 +676,7 @@ fn shown(
     };
     let meta = StudyResult {
         diagrams: vec![d],
-        indicators: vec![IndicatorGroup { subject: own.clone(), items }],
+        indicators: vec![IndicatorGroup { subject: own.clone(), cycle: None, items }],
         notes,
         subject: own,
         complete,
@@ -1033,6 +1048,91 @@ fn between_nodes(t: &[f64], y: &[f64], at: f64) -> Option<f64> {
     }
     let (t0, y0) = (t[k - 1], y[k - 1]);
     Some(y0 + (y1 - y0) * (at - t0) / (t1 - t0))
+}
+
+/// Автоколебания процесса той же схемы на 0…`to`: те же числа и причины, что в окне
+/// «Процесс». Для сравнения с гармонической линеаризацией, FR-ANL-006.
+pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Vec<Indicator>, Problem> {
+    use IndicatorId as I;
+    struct Silent;
+    impl Sink for Silent {
+        fn begin(&mut self, _: Envelope<StudyResult>) {}
+        fn progress(&mut self, _: u32, _: u32) {}
+        fn chunk(&mut self, _: Envelope<Chunk>) {}
+    }
+    let setup = Setup::new(task, Some(("0", to)), None, None)?;
+    let lines = [Line { id: "y", role: CurveRole::Main }];
+    let failed = |e: ProcessError| match e.halt() {
+        Some(Halt::StepBudget | Halt::Memory | Halt::Event) => {
+            Problem::note(ReasonCode::CycleProcessLong)
+        }
+        _ => refusal(&e, false),
+    };
+    let mut run = begin(task, &setup, None, BRIEF).map_err(failed)?;
+    advance(task, &setup, &mut run, 0, &lines, &mut Silent).map_err(failed)?;
+    let track = Shown::new(&run.out, 1, run.start()).track;
+    let grid = run.process.grid();
+    let window = Range { from: grid.from().to_f64().value(), to: grid.to().to_f64().value() };
+    let panel = Panel::new(task, &run, &track, Band::Five, window);
+    let own = [I::CycleAmplitude, I::CycleMean, I::CycleFrequency];
+    let mut items: Vec<_> = panel.items.into_iter().filter(|i| own.contains(&i.id)).collect();
+    if items.is_empty() {
+        // Процесс установился: колебаний нет
+        let none = |id| absent(id, Problem::note(ReasonCode::NoCycle));
+        items.extend([I::CycleAmplitude, I::CycleFrequency].map(none));
+    }
+    Ok(items)
+}
+
+/// Показатели готовой кривой без модели: столбцы 0 (t) и 1 (y). Скачок — две точки с
+/// одним t. Опора — предел, с которым кривая посчитана, или хвост. FR-QLT-001.
+pub(super) fn of_points(
+    diagram: DiagramKind,
+    band: Band,
+    steady: SteadyRef,
+    columns: &[Vec<f64>],
+) -> Result<Envelope<StudyResult>, Problem> {
+    if diagram != DiagramKind::Process {
+        return Err(Problem::new(MsgCode::M034).because(ReasonCode::PointsOnlyProcess));
+    }
+    let [t, y, ..] = columns else { return Err(Problem::bad_request()) };
+    let known = t.iter().chain(y).all(|v| v.is_finite()) && t.is_sorted();
+    let basis = match steady {
+        SteadyRef::Exact { value } if value.is_finite() => Steady::Exact(value),
+        SteadyRef::Exact { .. } => return Err(Problem::bad_request()),
+        SteadyRef::Tail => Steady::Tail,
+    };
+    if t.len() != y.len() || t.len() < 2 || !known {
+        return Err(Problem::bad_request());
+    }
+    // Правая точка скачка — узел, левая — нет
+    let nodes: Vec<bool> = (0..t.len()).map(|k| t.get(k + 1) != Some(&t[k])).collect();
+    let curve = quality::Curve::with_nodes(t, y, &nodes).map_err(from_core)?;
+    let width = match band {
+        Band::Five => quality::Band::FIVE,
+        Band::Two => quality::Band::TWO,
+    };
+    // Без начала опыта вершина могла остаться левее первой точки
+    let basis = if t[0] == 0.0 { basis } else { Steady::Absent(Missing::NotOnCurve) };
+    let q = step_quality(&curve, basis, width, None);
+    let none = Err(Missing::NotOnCurve);
+    let limits = SteadyState {
+        output: if let Steady::Exact(v) = basis { Ok(v) } else { none },
+        reference: none,
+        error: none,
+    };
+    let mut panel =
+        Panel { items: Vec::new(), marks: Vec::new(), guides: Vec::new(), notes: Vec::new() };
+    let window = Range { from: t[0], to: t[t.len() - 1] };
+    let words = Words { border: false, unit: true, cycle: false };
+    panel.fill(&q, &limits, width, &|at| between_nodes(t, y, at), window, words);
+    panel.tail(&q);
+    let no_error = |id| absent(id, Problem::note(ReasonCode::PointsNoError));
+    panel.items.retain(|i| i.id != IndicatorId::SteadyError);
+    use IndicatorId as I;
+    panel.items.extend([I::SteadyError, I::Integral1, I::Integral2].map(no_error));
+    let group = IndicatorGroup { subject: Vec::new(), cycle: None, items: panel.items };
+    Ok(done(StudyResult { indicators: vec![group], notes: panel.notes, ..StudyResult::default() }))
 }
 
 #[cfg(test)]
