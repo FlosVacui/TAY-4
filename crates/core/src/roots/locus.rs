@@ -146,7 +146,11 @@ pub struct AxisLimits {
 /// Непрерывная ветвь годографа. М-K-021.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Branch {
-    /// Корни в узлах 0, 1, 2… Ветвь короче годографа, если порядок упал.
+    /// Номер узла, с которого ветвь начинается: ноль или узел, где вырос
+    /// порядок.
+    pub start: usize,
+    /// Корни в узлах start, start + 1… Ветвь кончается раньше годографа, если
+    /// порядок упал.
     pub roots: Vec<Root>,
 }
 
@@ -192,25 +196,30 @@ impl Locus {
     }
 
     /// Ветви: соседние наборы сопоставлены по наименьшей сумме квадратов
-    /// расстояний. Ветвей столько, сколько корней в нулевом узле; если порядок
-    /// упал, лишние заканчиваются, новые не начинаются. М-K-021.
+    /// расстояний. Порядок упал — лишние ветви заканчиваются, вырос — корни без
+    /// пары начинают новые. Каждый корень каждого узла лежит ровно на одной
+    /// ветви. М-K-021.
     #[must_use]
     pub fn branches(&self) -> Vec<Branch> {
-        let Some((first, others)) = self.roots.split_first() else { return Vec::new() };
-        let mut branches: Vec<Branch> =
-            first.as_slice().iter().map(|&r| Branch { roots: vec![r] }).collect();
-        let mut alive: Vec<usize> = (0..branches.len()).collect();
-        for next in others {
+        let mut branches: Vec<Branch> = Vec::new();
+        let mut alive: Vec<usize> = Vec::new();
+        for (start, next) in self.roots.iter().enumerate() {
             let next = next.as_slice();
             let ends: Vec<Complex> =
                 alive.iter().filter_map(|&b| branches[b].roots.last()).map(|r| r.z).collect();
             let target = assign(&ends, &places(next));
-            let mut still = Vec::with_capacity(alive.len());
+            let mut still = Vec::with_capacity(next.len());
+            let mut free = vec![true; next.len()];
             for (&b, t) in alive.iter().zip(target) {
                 if let Some(t) = t {
                     branches[b].roots.push(next[t]);
+                    free[t] = false;
                     still.push(b);
                 }
+            }
+            for (&root, _) in next.iter().zip(&free).filter(|(_, free)| **free) {
+                still.push(branches.len());
+                branches.push(Branch { start, roots: vec![root] });
             }
             alive = still;
         }

@@ -198,6 +198,58 @@ fn phase_line(omega: &[f64], readings: &[Reading], delayed: bool) -> PhaseLine {
     line
 }
 
+/// Клеток по 90° в поле фазы: FR-GRF-015, FR-FRQ-016.
+const PHASE_FIELD: f64 = 450.0;
+
+/// Исходное поле фазы и замечание, если в него вошло не всё. Вся фаза, когда она
+/// помещается в пять клеток, иначе пять клеток от её верха, то есть обычно
+/// −450…0°; `turn` — уровень критической частоты: он обязан быть виден.
+fn phase_field(full: diagram::Range, turn: Option<f64>) -> (diagram::Range, Option<Problem>) {
+    if full.to - full.from <= PHASE_FIELD {
+        return (full, None);
+    }
+    let top = ((full.to / 90.0).ceil() * 90.0).min(180.0);
+    let seen = |t: &f64| (top - PHASE_FIELD..=top).contains(t);
+    let top = turn.filter(|t| !seen(t)).map_or(top, |t| t + 270.0);
+    let field = diagram::Range { from: top - PHASE_FIELD, to: top };
+    let text = |x: f64| super::plot::number_text(x, 5);
+    let note = Problem::note(ReasonCode::PhaseClipped)
+        .text("from", text(full.from))
+        .text("to", text(full.to));
+    (field, Some(note))
+}
+
+/// Крайние конечные значения столбца.
+fn extent(values: &[f64]) -> diagram::Range {
+    let finite = values.iter().copied().filter(|v| v.is_finite());
+    let (from, to) =
+        finite.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    diagram::Range { from, to }
+}
+
+/// Поле фазы на готовой диаграмме ЛАЧХ: вторая ось y.
+fn clip_phase(
+    home: &mut Viewport,
+    curves: &[diagram::Curve],
+    c: &Columns,
+    turn: Option<f64>,
+) -> Option<Problem> {
+    let full = extent(c.get(curves[1].y));
+    let (field, note) = phase_field(full, turn);
+    if note.is_some() {
+        home.y[1] = field;
+    }
+    note
+}
+
+/// События, которых в окне частот нет: в панели они есть, и это сказано.
+fn outside(events: &[(&str, f64)], inside: impl Fn(f64) -> bool) -> Vec<Problem> {
+    let note = |&(name, omega): &(&str, f64)| {
+        Problem::note(ReasonCode::EventOutside).text("name", name).text("omega", omega_text(omega))
+    };
+    events.iter().filter(|e| !inside(e.1)).map(note).collect()
+}
+
 fn steep_note(steep: Option<f64>) -> Option<Problem> {
     steep.map(|w| Problem::note(ReasonCode::PhaseTooFast).text("from", omega_text(w)))
 }
@@ -301,7 +353,13 @@ impl Reserve {
     }
 
     fn omegas(&self) -> Vec<f64> {
-        self.cut.iter().map(|c| c.omega).chain(self.critical.iter().map(|c| c.omega)).collect()
+        self.events().iter().map(|e| e.1).collect()
+    }
+
+    /// События с именами для замечаний.
+    fn events(&self) -> Vec<(&'static str, f64)> {
+        let cut = self.cut.iter().map(|c| ("cut", c.omega));
+        cut.chain(self.critical.iter().map(|c| ("critical", c.omega))).collect()
     }
 
     /// Те же события отметками; `place` — координаты на кривой `on`.
@@ -343,26 +401,31 @@ impl Hump {
         }];
         if let Some(p) = top.value() {
             let at = place(p.omega);
-            items.push(Indicator { at, ..item(I::PeakModulus, five(p.value, Unit::None)) });
+            // Есть непроверенный участок: больший модуль мог остаться там
+            let doubt = (!top.is_complete()).then(|| why_none(&top, ReasonCode::NotDefined));
+            let reason = doubt.clone();
+            items.push(Indicator { at, reason, ..item(I::PeakModulus, five(p.value, Unit::None)) });
             if level {
                 items.push(item(I::PeakLevel, five(20.0 * log10(p.value), Unit::DB)));
             }
-            items.push(match p.ratio {
+            items.push(match (p.ratio, &doubt) {
                 // Глобальность не доказана: M за показатель не выдаётся
-                _ if !top.is_complete() => {
-                    absent(I::ResonancePeak, why_none(&top, ReasonCode::NotDefined))
-                }
-                Some(ratio) => item(I::ResonancePeak, five(ratio, Unit::None)),
-                None => missing(I::ResonancePeak, ReasonCode::ZeroAtOrigin),
+                (_, Some(doubt)) => absent(I::ResonancePeak, doubt.clone()),
+                (Some(ratio), None) => item(I::ResonancePeak, five(ratio, Unit::None)),
+                (None, None) => missing(I::ResonancePeak, ReasonCode::ZeroAtOrigin),
             });
-            items.push(match p.place {
-                PeakPlace::Inside => {
+            items.push(match (p.place, doubt) {
+                // И «резонанса нет» тоже не сказать
+                (_, Some(doubt)) => absent(I::ResonanceFrequency, doubt),
+                (PeakPlace::Inside, None) => {
                     let at = place(p.omega);
                     let value = five(p.omega, Unit::RadPerS);
                     Indicator { at, ..item(I::ResonanceFrequency, value) }
                 }
-                PeakPlace::Origin => missing(I::ResonanceFrequency, ReasonCode::NoResonance),
-                PeakPlace::Edge => missing(I::ResonanceFrequency, ReasonCode::PeakAtEdge),
+                (PeakPlace::Origin, None) => {
+                    missing(I::ResonanceFrequency, ReasonCode::NoResonance)
+                }
+                (PeakPlace::Edge, None) => missing(I::ResonanceFrequency, ReasonCode::PeakAtEdge),
             });
             if p.trust == Trust::Unreliable {
                 say(&mut notes, [span(ReasonCode::ModulusDoubtful, p.omega, p.omega)]);
@@ -382,7 +445,12 @@ impl Hump {
     }
 
     fn omegas(&self) -> Vec<f64> {
-        self.peak.iter().map(|p| p.omega).chain(self.band).collect()
+        self.events().iter().map(|e| e.1).collect()
+    }
+
+    fn events(&self) -> Vec<(&'static str, f64)> {
+        let peak = self.peak.iter().map(|p| ("peak", p.omega));
+        peak.chain(self.band.map(|w| ("band", w))).collect()
     }
 
     /// Свои точки кривой: события и подробности пика.
@@ -634,6 +702,9 @@ pub(super) fn bode(task: &Task<'_>, open: OpenAt, decades: Option<Decades>) -> A
     let built = pair(task, &phase, is_delayed(&response), &grid, names, |_| 0.0, &mut c)?;
     let mut home = fitted(&built.curves, &c, 2, Scale::Log10);
     home.x = diagram::Range { from, to };
+    // Уровень события — по опоре ЛФЧХ, а не панели
+    let turn = reserve.critical.as_ref().map(|c| c.turn - phase.panel_shift());
+    let clipped = clip_phase(&mut home, &built.curves, &c, turn);
     let (x, y) = bode_axes();
     // Событие за краем окна отметки не получает, но в панели оно есть
     let inside = |w: f64| (from..=to).contains(&w);
@@ -653,9 +724,11 @@ pub(super) fn bode(task: &Task<'_>, open: OpenAt, decades: Option<Decades>) -> A
         marks,
         guides: vec![Guide::Level { axis: 0, y: 0.0 }, Guide::Level { axis: 1, y: -180.0 }],
         home,
-        zoom: Zoom::None,
+        zoom: Zoom::Levels,
     };
-    let mut notes = built.notes;
+    let mut notes = outside(&reserve.events(), inside);
+    notes.extend(clipped);
+    say(&mut notes, built.notes);
     say(&mut notes, reserve.notes);
     let (items, complete) = (reserve.items, built.complete);
     Ok(task.answer(Parts { diagram, columns: c, notes, items, complete }))
@@ -688,13 +761,16 @@ pub(super) fn closed_bode(task: &Task<'_>) -> Answer {
     let mut home = fitted(&built.curves, &c, 2, Scale::Log10);
     let (from, to) = (1e-3, 1e3);
     home.x = diagram::Range { from, to };
+    let clipped = clip_phase(&mut home, &built.curves, &c, None);
     let (x, y) = bode_axes();
     let inside = |w: f64| (from..=to).contains(&w);
     let marks = hump.marks(names[0], |w| Some((w, level(w).filter(|_| inside(w))?)));
     for i in &mut hump.items {
         i.at = i.at.filter(|p| inside(p.x));
     }
-    let mut notes = built.notes;
+    let mut notes = outside(&hump.events(), inside);
+    notes.extend(clipped);
+    say(&mut notes, built.notes);
     if need > MOST {
         notes.push(Problem::note(ReasonCode::GridTooCoarse));
     }
@@ -708,7 +784,7 @@ pub(super) fn closed_bode(task: &Task<'_>) -> Answer {
         marks,
         guides: vec![Guide::Level { axis: 0, y: 0.0 }],
         home,
-        zoom: Zoom::None,
+        zoom: Zoom::Levels,
     };
     let (items, complete) = (hump.items, built.complete);
     Ok(task.answer(Parts { diagram, columns: c, notes, items, complete }))
@@ -749,7 +825,8 @@ pub(super) fn magnitude(task: &Task<'_>, log: bool) -> Answer {
     let built = moduli(&response, &grid, task.cancel).map_err(from_core)?;
     let omega: Vec<f64> = built.points.iter().map(|p| p.omega).collect();
     let (values, runs) = column(&built.points.iter().map(modulus_of).collect::<Vec<_>>());
-    let mut notes = run_notes(&omega, &runs);
+    let mut notes = outside(&hump.events(), |w| w <= last);
+    say(&mut notes, run_notes(&omega, &runs));
     say(&mut notes, core::mem::take(&mut hump.notes));
     // Исходное поле — 5 на 2,5; отметки в нём должны быть видны
     let right = hump.omegas().iter().fold(5.0, |m, w| f64::max(m, 1.2 * w)).min(EDGE);
@@ -916,6 +993,19 @@ pub(super) fn nichols(task: &Task<'_>, open: OpenAt) -> Answer {
     let subject = task.subject();
     let curves = vec![diagram::Curve { param: Some(param), runs: line.runs, subject, ..own }];
     let mut home = fitted(&curves, &c, 1, Scale::Linear);
+    let turn = reserve.critical.as_ref().map(|c| c.turn);
+    let (field, clipped) = phase_field(extent(c.get(x)), turn);
+    if clipped.is_some() {
+        // Уровень — только той части кривой, что попала в поле
+        let part =
+            c.get(x).iter().zip(c.get(y)).filter(|(d, _)| (field.from..=field.to).contains(*d));
+        let level = extent(&part.map(|(_, l)| *l).collect::<Vec<_>>());
+        let gap = 0.05 * (level.to - level.from);
+        home.x = field;
+        home.y[0] = diagram::Range { from: level.from - gap, to: level.to + gap };
+    }
+    notes.extend(clipped);
+    say(&mut notes, outside(&reserve.events(), inside));
     home.x.from = home.x.from.min(-200.0);
     home.x.to = home.x.to.max(-160.0);
     home.y[0].from = home.y[0].from.min(-5.0);
@@ -1016,10 +1106,18 @@ pub(super) fn sensitivity(task: &Task<'_>, open: OpenAt) -> Answer {
     let mut complete = true;
     let kind = DiagramKind::Sensitivity;
     let names = [
-        ("sensitivity", CurveRole::Main, [I::SensitivityPeak, I::SensitivityFrequency]),
-        ("complementary", CurveRole::Second, [I::ComplementaryPeak, I::ComplementaryFrequency]),
+        (
+            "sensitivity",
+            CurveRole::Main,
+            [I::SensitivityPeak, I::SensitivityLevel, I::SensitivityFrequency],
+        ),
+        (
+            "complementary",
+            CurveRole::Second,
+            [I::ComplementaryPeak, I::ComplementaryLevel, I::ComplementaryFrequency],
+        ),
     ];
-    for (response, (id, role, [height, place])) in both.iter().zip(names) {
+    for (response, (id, role, [height, level, place])) in both.iter().zip(names) {
         let phase = task.phase(response, 1e3)?;
         let proof = horizon(response);
         let top = peak(response, proof.map_or(TOP, |p| p.0), task.cancel).map_err(from_core)?;
@@ -1046,6 +1144,7 @@ pub(super) fn sensitivity(task: &Task<'_>, open: OpenAt) -> Answer {
                 at: shown.then_some(spot),
                 ..item(height, five(p.value, Unit::None))
             });
+            items.push(item(level, five(at.1, Unit::DB)));
             items.push(match p.place {
                 PeakPlace::Edge => missing(place, ReasonCode::PeakAtEdge),
                 _ => item(place, five(p.omega, Unit::RadPerS)),
@@ -1055,13 +1154,18 @@ pub(super) fn sensitivity(task: &Task<'_>, open: OpenAt) -> Answer {
             }
         } else {
             let why = why_none(&top, ReasonCode::NotDefined);
-            items.extend([height, place].map(|i| absent(i, why.clone())));
+            items.extend([height, level, place].map(|i| absent(i, why.clone())));
+        }
+        let sure = |p: &Peak| {
+            let beyond = proof.is_some_and(|(_, beyond)| beyond <= p.value);
+            top.is_complete() && beyond && p.trust == Trust::Reliable
+        };
+        if own.as_ref().is_some_and(|p| !sure(p)) {
+            // Полнота поиска — FR-ANL-011
+            let to = omega_text(proof.map_or(TOP, |p| p.0));
+            say(&mut notes, [Problem::note(ReasonCode::PeakSearchLimited).text("to", to)]);
         }
         if height == I::SensitivityPeak {
-            let sure = |p: &Peak| {
-                let beyond = proof.is_some_and(|(_, beyond)| beyond <= p.value);
-                top.is_complete() && beyond && p.trust == Trust::Reliable
-            };
             items.extend(bounds(own.filter(sure).map(|p| p.value)));
         }
     }

@@ -6,9 +6,9 @@
 //! соседним точкам ядра (кубический многочлен).
 
 use tay4_api::Envelope;
-use tay4_api::diagram::MarkKind;
+use tay4_api::diagram::{DiagramKind, MarkKind};
 use tay4_api::problem::ReasonCode;
-use tay4_api::reply::{Cell, StudyResult, Table};
+use tay4_api::reply::{Cell, IndicatorId, StudyResult, Table};
 use tay4_api::request::Study;
 
 type Reply = Envelope<StudyResult>;
@@ -174,14 +174,19 @@ fn marks(got: &Reply, wanted: &Reply, name: &str) {
 fn indicators(got: &Reply, wanted: &Reply, name: &str) {
     let items = |r: &Reply| r.meta.indicators.first().map_or(Vec::new(), |g| g.items.clone());
     let mine = items(got);
-    // У годографа первая группа — первый A, у эталона — выбранный
-    if got
-        .meta
-        .diagrams
-        .first()
-        .is_some_and(|d| d.kind == tay4_api::diagram::DiagramKind::RootLocus)
-    {
-        assert_eq!(mine[0].reason.as_ref().unwrap().reason, Some(ReasonCode::NotReady));
+    // У годографа первая группа — первый A, а η, μ и ψ эталона — у выбранного.
+    // Kкр эталона — линейная интерполяция между узлами (М-K-113)
+    let locus = got.meta.diagrams.first().is_some_and(|d| d.kind == DiagramKind::RootLocus);
+    if locus {
+        let critical = [IndicatorId::CriticalA, IndicatorId::CriticalFrequency];
+        for w in items(wanted).iter().filter(|w| critical.contains(&w.id)) {
+            let g = mine.iter().find(|g| g.id == w.id).unwrap();
+            match (g.value, w.value) {
+                (Some(g), Some(w)) => near(g.n, w.n, 5e-3 * w.n.abs(), name),
+                (None, None) => {}
+                other => panic!("{name}: {:?} {other:?}", w.id),
+            }
+        }
         return;
     }
     for w in items(wanted) {
@@ -198,6 +203,11 @@ fn indicators(got: &Reply, wanted: &Reply, name: &str) {
             (Some(_), None) => {
                 let why = w.reason.as_ref().unwrap().reason;
                 assert_eq!(why, Some(ReasonCode::Unstable), "{name}: {:?}", w.id);
+            }
+            // Без колебаний периода нет: Delphi писала ψ = 0 (М-K-112)
+            (None, Some(v)) if w.id == IndicatorId::Damping && v.n == 0.0 => {
+                let why = g.reason.as_ref().unwrap().reason;
+                assert_eq!(why, Some(ReasonCode::NoOscillation), "{name}");
             }
             (None, Some(v)) => panic!("{name}: {:?} = {}, а в ядре {:?}", w.id, v.n, g.reason),
         }

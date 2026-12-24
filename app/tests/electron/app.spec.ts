@@ -288,7 +288,23 @@ test('три остановки за минуту: расчёты выключе
     await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
     await page.waitForTimeout(300);
     process.kill(pid);
-    await expect.poll(corePid, { timeout: 15_000 }).not.toBe(pid);
+    try {
+      await expect.poll(corePid, { timeout: 15_000 }).not.toBe(pid);
+    } catch (error) {
+      // Сбой видели один раз и не объяснили (R-4.3c-14): что было с процессом
+      const cores = await program.evaluate(({ app: a }) =>
+        a.getAppMetrics().filter((m) => m.name === 'tay4-core').map(({ pid: id, creationTime }) => ({ id, creationTime })),
+      );
+      const alive = (() => {
+        try {
+          return process.kill(pid, 0);
+        } catch {
+          return false;
+        }
+      })();
+      const facts = { round: i, killed: pid, alive, now: Date.now(), cores };
+      throw new Error(`${JSON.stringify(facts)}\n${journal()}`, { cause: error });
+    }
   }
   await expect(status()).toContainText(/Расчёты остановлены|Calculations stopped/);
   expect(await corePid()).toBe(0);
@@ -546,6 +562,11 @@ test('UC-03: Kкр по АФХ и по годографу, схемы А и Б',
     expect(1 / Number(found)).toBeCloseTo(gain, 2);
     await page.keyboard.press('Control+Digit2');
     await view(/годограф|locus/i);
+    // Kкр и ω — в панели, событие — словами над графиком
+    await type('locusA.to', '12');
+    await expect(quality('criticalA')).toContainText(shown(String(Number(gain.toPrecision(5)))));
+    await expect(quality('criticalFrequency')).toContainText(shown(omega));
+    await expect(tab()).toContainText(/дальше система неустойчива|unstable beyond it/);
     // На границе устойчивости вещественная часть меняет знак
     await view(/Таблица корней|Root table/i);
     for (const [a, sign] of [[gain - 0.001, /\u2212\d/], [gain + 0.001, /^\d/]] as const) {
@@ -587,6 +608,54 @@ test('UC-04: запасы по запаздыванию, закреплённы�
     await expect(tab()).toContainText(new RegExp(`(Паде|Pad).*${pade}`));
   }
   expect(errors).toEqual([]);
+});
+
+test('годограф порядка 60 на 10 001 узле: окно отвечает, Esc действует сразу', async () => {
+  /** На занятой машине CI сроки растягиваются. */
+  const slack = process.env.CI ? 5 : 1;
+  await openExample('uc-03a.json');
+  await page.keyboard.press('Control+Digit2');
+  await send({ t: 'params.set', patch: { locusA: { from: '0', to: '1', step: '1' } } });
+  await send({ t: 'edit.type', position: 'W', type: 21 });
+  // Вместе с R — порядок 60, предел сборки
+  await send({ t: 'edit.formula', position: 'W', text: 'A/((p+1)^19*(p+2)^20*(p^2+p+3)^10)' });
+  await expect(tab()).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await page.evaluate(() => {
+    const probe = { worst: 0, last: performance.now(), on: true };
+    Object.assign(window, { probe });
+    const step = () => {
+      const now = performance.now();
+      probe.worst = Math.max(probe.worst, now - probe.last);
+      probe.last = now;
+      if (probe.on) setTimeout(step);
+    };
+    step();
+  });
+  await send({ t: 'params.set', patch: { locusA: { from: '0', to: '10', step: '0.001' } } });
+  await expect(tab()).toHaveAttribute('data-status', 'computing');
+  await page.waitForTimeout(2000);
+  const reaction = await page.evaluate(async () => {
+    const part = document.querySelector('[data-part="tab"]') as HTMLElement;
+    if (part.dataset.status !== 'computing') return -1;
+    (document.querySelector('[data-area="plot"]') as HTMLElement).focus();
+    const from = performance.now();
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    while (part.dataset.status === 'computing') await new Promise((done) => setTimeout(done, 1));
+    return performance.now() - from;
+  });
+  expect(reaction).toBeGreaterThanOrEqual(0);
+  expect(reaction).toBeLessThan(150 * slack);
+  await expect(tab()).toHaveAttribute('data-status', 'partial');
+  const worst = await page.evaluate(() => {
+    const { probe } = window as unknown as { probe: { worst: number; on: boolean } };
+    probe.on = false;
+    return probe.worst;
+  });
+  // До правки здесь было 166 с (R-4.3c-3)
+  expect(worst).toBeLessThan(400 * slack);
+  // Готовая часть на экране: точки есть, Kкр честно не назван
+  expect(Number(await area(page, 'plot').getAttribute('data-points'))).toBeGreaterThan(100);
+  await expect(quality('criticalA')).toContainText(/Счёт прерван|interrupted/i);
 });
 
 test('испорченный файл: причина и место окном, прежний вариант остаётся', async () => {

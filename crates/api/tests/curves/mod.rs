@@ -38,6 +38,12 @@ fn line<'a>(r: &'a Envelope<StudyResult>, id: &str) -> (&'a [f64], &'a [f64], &'
     (&r.columns[c.x as usize], &r.columns[c.y as usize], &c.runs)
 }
 
+/// Замечание с этой причиной.
+fn named(r: &Envelope<StudyResult>, code: ReasonCode) -> &Problem {
+    let found = r.meta.notes.iter().find(|n| n.reason == Some(code));
+    found.unwrap_or_else(|| panic!("{code:?}: {:?}", r.meta.notes))
+}
+
 fn marks(d: &Diagram, kind: MarkKind) -> Vec<&Mark> {
     d.marks.iter().filter(|m| m.kind == kind).collect()
 }
@@ -167,7 +173,7 @@ fn uc02_families() {
     let all = marks(&r.meta.diagrams[0], MarkKind::Frequency);
     assert_eq!(all.len(), 14);
     let w: Vec<f64> = all[..7].iter().map(|m| m.value.unwrap().value.n).collect();
-    assert_eq!(w, [1e-6, 0.250001, 0.500001, 0.750001, 1.000001, 1.250001, 1.500001]);
+    assert_eq!(w, [1e-6, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5]);
     for (m, (a, phase)) in all[1..7].iter().zip([
         (4.4972, -12.995),
         (5.4866, -33.275),
@@ -244,8 +250,23 @@ fn uc03_root_table_and_locus() {
     // Правых корней при 10 нет, при 11 — пара
     let right = |k: usize| d.curves.iter().filter(|c| r.columns[c.x as usize][k] > 0.0).count();
     assert_eq!((right(10), right(11)), (0, 2));
-    assert!(reasons(&r.meta.notes).contains(&ReasonCode::CriticalNotReady));
-    assert_eq!(absent(&r, I::CriticalA), ReasonCode::NotReady);
+    // Kкр и пересечения оси. FR-QLT-006
+    let gain = 1.90 * 1.54 * 1.10 / (1.17 * 0.73 * 0.37);
+    near(value(&r, I::CriticalA), gain, 1e-12, "Kкр");
+    near(value(&r, I::CriticalFrequency), 2.680141389571, 1e-11, "ωкр");
+    let crossing = marks(d, MarkKind::Critical);
+    assert_eq!(crossing.len(), 2, "пара ±jω");
+    assert_eq!((crossing[0].x, crossing[0].y), (0.0, -crossing[1].y));
+    near(crossing[0].value.unwrap().value.n, gain, 1e-12, "подпись отметки");
+    let event = named(&r, ReasonCode::AxisCrossed);
+    let text = |k: &str| match &event.args[k] {
+        ArgValue::Text(t) => t.clone(),
+        ArgValue::Number(n) => n.to_string(),
+    };
+    assert_eq!(
+        ["name", "value", "omega", "direction", "next", "right"].map(text),
+        ["A", "10.1849", "2.68014", "right", "unstable", "2"]
+    );
     // Показатели — для первого и последнего A
     let subjects: Vec<_> = r.meta.indicators.iter().map(|g| g.subject[0].text.as_str()).collect();
     assert_eq!(subjects, ["0", "12"]);
@@ -345,10 +366,7 @@ fn holes_are_named() {
         assert!(hole.empty && w[hole.from as usize] == 1.0, "{id}: {hole:?}");
         assert!(y[hole.from as usize].is_nan());
     }
-    let note = |r: &Envelope<StudyResult>, code| {
-        let found = r.meta.notes.iter().find(|n| n.reason == Some(code));
-        found.unwrap_or_else(|| panic!("{code:?}: {:?}", r.meta.notes)).args.clone()
-    };
+    let note = |r: &Envelope<StudyResult>, code| named(r, code).args.clone();
     assert_eq!(note(&r, ReasonCode::CurvePole)["from"], ArgValue::Text("1".into()));
     let r = ask(formula("1/(p^2+1)"), NYQUIST).unwrap();
     note(&r, ReasonCode::CurvePole);
@@ -606,4 +624,432 @@ fn cancelled_curves() {
         }
     }
     assert!(parts > 50, "{parts}");
+}
+
+// ----------------------------------------- все корни на годографе (R-4.3c-1)
+
+/// Точки годографа узел за узлом: узел точки — по её A.
+fn drawn(r: &Envelope<StudyResult>) -> std::collections::BTreeMap<u64, Vec<(f64, f64)>> {
+    let mut nodes = std::collections::BTreeMap::new();
+    for c in &r.meta.diagrams[0].curves {
+        let col = |i: u32| &r.columns[i as usize];
+        let a = col(c.param.unwrap().col);
+        assert_eq!((col(c.x).len(), col(c.y).len()), (a.len(), a.len()));
+        for ((a, x), y) in a.iter().zip(col(c.x)).zip(col(c.y)) {
+            nodes.entry(a.to_bits()).or_insert_with(Vec::new).push((*x, *y));
+        }
+    }
+    nodes
+}
+
+fn sorted(mut z: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    z.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    z
+}
+
+/// Корни замкнутой системы из таблицы корней.
+fn tabled(system: SystemInput) -> Vec<(f64, f64)> {
+    let mut asked = request(system, Study::RootTable { of: RootsOf::Closed });
+    asked.meta.calc.digits = 17;
+    let Outcome::Done(r) = run(&asked, &mut Log::default(), &()) else { panic!() };
+    let number = |c: &Cell| if let Cell::Value { value, .. } = c { Some(value.n) } else { None };
+    let row =
+        |r: &tay4_api::reply::Row| Some((number(&r.cells[2])?, number(&r.cells[3]).unwrap_or(0.0)));
+    r.meta.tables[0].rows.iter().filter_map(row).collect()
+}
+
+/// Порядок растёт вдоль A: τ = A и T₁ = A от нуля.
+#[test]
+fn locus_keeps_the_roots_when_the_order_grows() {
+    let points = |system, grid| {
+        let r = ask(system, Study::RootLocus { a: grid }).unwrap();
+        drawn(&r).values().map(Vec::len).sum::<usize>()
+    };
+    // При τ = 0 порядок 3, дальше — с дробью Паде 4 — 7
+    assert_eq!(points(uc04("0"), step("0", "10", "1")), 3 + 10 * 7);
+    let w: &[&str] = &["1", "0", "A", "0.37"];
+    let inertia = system(&[(Position::W, 5, w), (Position::R, 1, &["1"])], "1", "");
+    assert_eq!(points(inertia.clone(), step("0", "1", "0.1")), 1 + 10 * 2);
+    assert_eq!(points(inertia, step("0.1", "1", "0.1")), 10 * 2);
+}
+
+/// Сколько корней нашло ядро в узле, столько на графике и в таблице — и те же
+/// самые. Случайные варианты: A стоит в усилении, постоянной времени,
+/// запаздывании, в разных звеньях и в нескольких сразу; сетка — от нуля и через
+/// ноль, в обе стороны.
+#[test]
+fn every_root_is_drawn_and_tabled() {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut next = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let mut seen = [0_usize; 4];
+    for _ in 0..250 {
+        let mut pick = |list: &[&'static str]| list[next(list.len() as u64) as usize];
+        let gain: &[&str] = &["A", "1", "2.5", "-0.7", "A"];
+        let time: &[&str] = &["A", "0", "0.73", "0.2", "1.17"];
+        let delay: &[&str] = &["0", "0", "A", "0.3"];
+        let w = [pick(gain), pick(delay), pick(time), pick(time)];
+        let r = [pick(gain), pick(time)];
+        let g = [pick(&["0", "0", "0.4", "A"]), pick(delay), pick(time), pick(&["0", "0.5"])];
+        let own = [(Position::W, 5, &w[..]), (Position::R, 3, &r[..]), (Position::G, 5, &g[..])];
+        let grid = [("0", "2", "0.25"), ("-1", "1", "0.5"), ("2", "0", "-0.5"), ("0", "3", "1")];
+        let (from, to, by) = grid[next(4) as usize];
+        let make = |a: &str| system(&own, a, "");
+        if !w.contains(&"A") && !r.contains(&"A") && !g.contains(&"A") {
+            continue;
+        }
+        // Отрицательные T и τ ядро отвергает: такой годограф отказывает целиком
+        let Ok(r) = ask(make("1"), Study::RootLocus { a: step(from, to, by) }) else {
+            seen[0] += 1;
+            continue;
+        };
+        let nodes = drawn(&r);
+        let counts: Vec<usize> = nodes.values().map(Vec::len).collect();
+        seen[1] += 1;
+        seen[2] += usize::from(counts.iter().any(|n| *n != counts[0]));
+        for (a, points) in nodes {
+            let a = f64::from_bits(a);
+            let table = tabled(make(&a.to_string()));
+            assert_eq!(sorted(points), sorted(table), "{w:?} {r:?} {g:?}, A = {a}", r = own[1]);
+            seen[3] += 1;
+        }
+    }
+    // Проверка не пуста: порядок меняется у многих, узлов — сотни
+    assert!(seen[1] > 80 && seen[2] > 25 && seen[3] > 500, "{seen:?}");
+}
+
+/// То же по ходу счёта: облако из кусков и готовый ответ — одни и те же точки.
+#[test]
+fn chunks_and_the_answer_hold_the_same_roots() {
+    let mut log = Log::default();
+    let study = Study::RootLocus { a: step("0", "10", "1") };
+    let Outcome::Done(r) = run(&request(uc04("0"), study), &mut log, &()) else { panic!() };
+    let mut cloud = Vec::new();
+    for part in &log.chunks {
+        for p in &part.meta.points {
+            let col = |i: u32| part.columns[i as usize].iter().copied();
+            cloud.extend(col(p.x).zip(col(p.y)));
+        }
+    }
+    let all: Vec<_> = drawn(&r).into_values().flatten().collect();
+    assert_eq!(sorted(cloud), sorted(all));
+}
+
+// ------------------------------------------- показатели по корням, Kкр (R-2)
+
+#[test]
+fn root_quality_says_what_is_absent() {
+    let closed = Study::RootTable { of: RootsOf::Closed };
+    // Правый корень и ни одного левого
+    let r = ask(formula("0.5/(p-1)"), closed.clone()).unwrap();
+    near(value(&r, I::StabilityDegree), -0.5, 1e-15, "η");
+    assert_eq!(absent(&r, I::OscillationIndex), ReasonCode::NoLeftRoots);
+    assert_eq!(absent(&r, I::Damping), ReasonCode::NoLeftRoots);
+    // Вещественные левые: колебаний нет, и ψ не ноль, а не определена
+    let r = ask(formula("0.1/((p+1)*(p+2))"), closed.clone()).unwrap();
+    assert_eq!(value(&r, I::OscillationIndex), 0.0);
+    assert_eq!(absent(&r, I::Damping), ReasonCode::NoOscillation);
+    // На границе η — точный ноль, а не шум
+    let r = ask(formula("8/(p+1)^3"), closed).unwrap();
+    assert_eq!(value(&r, I::StabilityDegree), 0.0);
+    // Первый узел годографа UC-03: A = 0, корни вещественные
+    let r = ask(uc03("1"), Study::RootLocus { a: step("0", "10", "1") }).unwrap();
+    let psi = r.meta.indicators[0].items.iter().find(|i| i.id == I::Damping).unwrap();
+    assert_eq!(psi.reason.as_ref().unwrap().reason, Some(ReasonCode::NoOscillation));
+}
+
+/// Кратный корень определяет η: число с пометкой.
+#[test]
+fn doubtful_root_marks_the_number() {
+    let r = ask(formula("0/(p+1)^4"), Study::RootTable { of: RootsOf::Closed }).unwrap();
+    let eta = indicator(&r, I::StabilityDegree);
+    near(eta.value.unwrap().n, 1.0, 1e-9, "η");
+    assert_eq!(eta.reason.as_ref().unwrap().reason, Some(ReasonCode::RootDoubtful));
+}
+
+#[test]
+fn crossings_are_named_and_classified() {
+    let locus = |text: &str, grid: StepGrid| {
+        let mut own = formula(text);
+        own.letters.a = Some("1".into());
+        ask(own, Study::RootLocus { a: grid }).unwrap()
+    };
+    let text = |p: &Problem, k: &str| match &p.args[k] {
+        ArgValue::Text(t) => t.clone(),
+        ArgValue::Number(n) => n.to_string(),
+    };
+    // М-K-023: ветвь уходит влево, а система остаётся неустойчивой
+    let r = locus("-A/((p-2)*(p-1))", step("1", "3", "0.5"));
+    let event = named(&r, ReasonCode::AxisCrossed);
+    let said = ["value", "omega", "direction", "next", "right"].map(|k| text(event, k));
+    assert_eq!(said, ["2", "0", "left", "same", "1"]);
+    near(value(&r, I::CriticalA), 2.0, 1e-14, "Kкр");
+    // Вещественный корень в нуле — одна отметка
+    assert_eq!(marks(&r.meta.diagrams[0], MarkKind::Critical).len(), 1);
+    // Сетка по убыванию — те же события, «дальше» — при росте A
+    let back = locus("-A/((p-2)*(p-1))", step("3", "1", "-0.5"));
+    assert_eq!(named(&back, ReasonCode::AxisCrossed), event);
+    // Пересечений нет
+    let r = locus("A/((p+1)*(p+2))", step("0", "5", "1"));
+    assert_eq!(absent(&r, I::CriticalA), ReasonCode::NoCriticalValue);
+    // Граница на краю: (p + 1)³ + A, A до 8
+    let r = locus("A/(p+1)^3", step("0", "8", "1"));
+    let reason = indicator(&r, I::CriticalA).reason.clone().unwrap();
+    assert_eq!(reason.reason, Some(ReasonCode::CriticalAtEdge));
+    assert_eq!(text(&reason, "value"), "8");
+    named(&r, ReasonCode::AxisHeld);
+    // Интегратор при A = 0 стоит в нуле: это начало, а не событие
+    let r = ask(uc03_astatic("1"), Study::RootLocus { a: step("0", "6", "0.5") }).unwrap();
+    near(value(&r, I::CriticalA), 1.10 / (0.73 * 0.37), 1e-12, "Kкр схемы Б");
+    assert!(!reasons(&r.meta.notes).contains(&ReasonCode::AxisHeld));
+    // Незатухающая пара: границы устойчивости нет
+    let r = locus("(p^2+4)*A/((p+1)*(p^2+4)*(p+3))", step("0", "3", "1"));
+    assert_eq!(absent(&r, I::CriticalA), ReasonCode::UndampedPair);
+    named(&r, ReasonCode::UndampedAt);
+    // В совместимости — линейная интерполяция между узлами
+    let r = compat(uc03("1"), Study::RootLocus { a: step("0", "12", "1") }, 4);
+    near(value(&r, I::CriticalA), 10.189582440688, 1e-9, "Kкр по узлам");
+}
+
+/// М-K-022, М-K-023.
+#[test]
+fn gain_locus_names_the_critical_gain() {
+    let study = |open| Study::RootLocusK { open };
+    let r = ask(formula("1/(p*(p+1)*(p+2))"), study(OpenAt::H)).unwrap();
+    near(value(&r, I::CriticalGain), 6.0, 1e-13, "Kкр");
+    near(value(&r, I::CriticalFrequency), 2.0_f64.sqrt(), 1e-13, "ω");
+    named(&r, ReasonCode::SystemStable);
+    assert_eq!(marks(&r.meta.diagrams[0], MarkKind::Critical)[0].subject, []);
+    // Точка x с местной связью — другой разомкнутый канал и другой Kкр
+    let w: &[&str] = &["1", "0", "1", "0.5"];
+    let g = (Position::G, 5, &["2", "0", "1", "0"][..]);
+    let own = system(&[(Position::W, 5, w), (Position::R, 5, &["1", "0", "1", "0"]), g], "", "");
+    let own = |open| {
+        let r = ask(own.clone(), study(open)).unwrap();
+        marks(&r.meta.diagrams[0], MarkKind::Pole).iter().map(|m| (m.x, m.y)).collect::<Vec<_>>()
+    };
+    // Полюсы разомкнутой: в точке h в неё входит местная связь, в x — нет
+    let (h, x) = (own(OpenAt::H), own(OpenAt::X));
+    assert!(h.iter().any(|z| z.1 != 0.0), "{h:?}");
+    assert!(x.iter().all(|z| z.1 == 0.0), "{x:?}");
+}
+
+/// Прерваны и корни, и поиск событий: неполный ответ говорит об этом.
+#[test]
+fn interrupted_search_is_not_an_answer() {
+    let study = Study::RootLocus { a: step("0", "12", "0.01") };
+    let mut searching = 0;
+    for polls in (0..40_000).step_by(997) {
+        let stopped =
+            run(&request(uc03("1"), study.clone()), &mut Log::default(), &After(polls.into()));
+        match stopped {
+            Outcome::Cancelled(Some(r)) => {
+                assert!(!r.meta.complete);
+                assert_eq!(absent(&r, I::CriticalA), ReasonCode::Interrupted);
+                let a = &r.columns[r.meta.diagrams[0].curves[0].param.unwrap().col as usize];
+                searching += usize::from(a.len() == 1201);
+            }
+            Outcome::Cancelled(None) => {}
+            Outcome::Done(r) => {
+                assert_eq!(indicator(&r, I::CriticalA).reason, None);
+                break;
+            }
+            Outcome::Failed(p, _) => panic!("{p:?}"),
+        }
+    }
+    assert!(searching > 0, "отмена во время поиска событий не встретилась");
+}
+
+// ------------------------------------------------ исходные области (R-7, R-13)
+
+#[test]
+fn phase_field_shows_the_margin() {
+    let home = |study| ask(uc04("0.7020"), study).unwrap().meta.diagrams[0].home.clone();
+    let phase = home(BODE).y[1];
+    assert_eq!((phase.from, phase.to), (-450.0, 0.0));
+    let nichols = home(Study::Nichols { open: OpenAt::H });
+    assert_eq!((nichols.x.from, nichols.x.to), (-450.0, 0.0));
+    // Уровень — по видимой части: край фазы −450° лежит около −30 дБ, а не −170
+    assert!(nichols.y[0].from > -60.0 && nichols.y[0].to >= 5.0, "{nichols:?}");
+    let closed = home(Study::ClosedBode {}).y[1];
+    assert_eq!(closed.to - closed.from, 450.0);
+    let r = ask(uc04("0.7020"), BODE).unwrap();
+    named(&r, ReasonCode::PhaseClipped);
+    // Вся фаза помещается — поле прежнее и говорить не о чем
+    let r = ask(uc04("0"), BODE).unwrap();
+    assert!(!reasons(&r.meta.notes).contains(&ReasonCode::PhaseClipped));
+    let phase = r.meta.diagrams[0].home.y[1];
+    assert!(phase.from > -300.0, "{phase:?}");
+    // Критическая частота видна, где бы она ни лежала: фаза начинается с −450°,
+    // проходит −540° и поднимается до нуля
+    let own = formula("0.001*(0.01*p+1)^8/(p^5*(p+1)^3*(0.00001*p+1))");
+    let r = ask(own, Study::Nichols { open: OpenAt::H }).unwrap();
+    named(&r, ReasonCode::PhaseClipped);
+    let d = &r.meta.diagrams[0];
+    let mark = marks(d, MarkKind::PhaseCrossover)[0];
+    assert!((d.home.x.from..=d.home.x.to).contains(&mark.x), "{:?} {}", d.home, mark.x);
+}
+
+#[test]
+fn event_outside_the_window_is_said() {
+    let r = ask(formula("5000/(p+1)"), BODE).unwrap();
+    let note = named(&r, ReasonCode::EventOutside);
+    assert_eq!(note.args["name"], ArgValue::Text("cut".into()));
+    assert_eq!(note.args["omega"], ArgValue::Text("5000".into()));
+    assert!(marks(&r.meta.diagrams[0], MarkKind::GainCrossover).is_empty());
+    let r = ask(uc01("1"), BODE).unwrap();
+    assert!(!reasons(&r.meta.notes).contains(&ReasonCode::EventOutside));
+}
+
+/// FR-ANL-002: вывод об устойчивости — у карты корней.
+#[test]
+fn map_says_whether_the_system_is_stable() {
+    let map = |a: &str| ask(uc03(a), Study::PoleZero { open: OpenAt::H }).unwrap();
+    named(&map("1"), ReasonCode::SystemStable);
+    let note = map("11");
+    assert_eq!(named(&note, ReasonCode::SystemUnstable).args["count"], ArgValue::Number(2.0));
+    let r = ask(formula("8/(p+1)^3"), Study::PoleZero { open: OpenAt::H }).unwrap();
+    assert_eq!(named(&r, ReasonCode::SystemOnBorder).args["count"], ArgValue::Number(2.0));
+}
+
+// ----------------------------------------------------- S и T: точка x и Паде
+
+/// S и T в обеих точках и обоих режимах — против прямого счёта по звеньям.
+#[test]
+fn sensitivity_at_both_points_and_modes() {
+    use tay4_core::Complex;
+    let (kw, tw, tau) = (3.0, 0.8, 0.4);
+    let w: &[&str] = &["3", "0.4", "0.8", "0"];
+    let g: &[&str] = &["0.5", "0", "0.3", "0"];
+    let own =
+        system(&[(Position::W, 5, w), (Position::R, 1, &["1.5"]), (Position::G, 5, g)], "", "");
+    let one = Complex::new(1.0, 0.0);
+    let jw = |w: f64, k: f64| Complex::new(1.0, k * w);
+    let exact = |w: f64| {
+        let turn = -w * tau;
+        Complex::new(tay4_core::math::cos(turn), tay4_core::math::sin(turn))
+    };
+    // Паде 2: (1 − x/2 + x²/12)/(1 + x/2 + x²/12), x = jωτ
+    let pade = |w: f64| {
+        let x = w * tau;
+        Complex::new(1.0 - x * x / 12.0, -x / 2.0) / Complex::new(1.0 - x * x / 12.0, x / 2.0)
+    };
+    for (open, x) in [(OpenAt::H, false), (OpenAt::X, true)] {
+        for main in [true, false] {
+            let study = Study::Sensitivity { open };
+            let r =
+                if main { ask(own.clone(), study).unwrap() } else { compat(own.clone(), study, 2) };
+            let (omega, s, _) = line(&r, "sensitivity");
+            let (_, t, _) = line(&r, "complementary");
+            for k in (0..omega.len().min(t.len())).step_by(97) {
+                let o = omega[k];
+                let delay = if main { exact(o) } else { pade(o) };
+                let direct = Complex::new(1.5 * kw, 0.0) * delay / jw(o, tw);
+                let inner = Complex::new(1.5 * 0.5, 0.0) / jw(o, 0.3);
+                let loop_w = if x { direct + inner } else { direct / (one + inner) };
+                let level = |z: Complex| 20.0 * log10(z.abs());
+                near(
+                    s[k],
+                    level(one / (one + loop_w)),
+                    1e-9,
+                    &format!("S {open:?} {main} ω = {o}"),
+                );
+                let at = line(&r, "complementary").0.iter().position(|w| *w == o);
+                let Some(at) = at else { continue };
+                near(
+                    t[at],
+                    level(loop_w / (one + loop_w)),
+                    1e-9,
+                    &format!("T {open:?} {main} ω = {o}"),
+                );
+            }
+            assert_eq!(reasons(&r.meta.notes).contains(&ReasonCode::PadeUsed), !main);
+            near(
+                value(&r, I::SensitivityLevel),
+                20.0 * log10(value(&r, I::SensitivityPeak)),
+                1e-12,
+                "Ms, дБ",
+            );
+            // С точным запаздыванием глобальность не доказана — и это сказано
+            let limited = reasons(&r.meta.notes).contains(&ReasonCode::PeakSearchLimited);
+            assert_eq!(limited, main);
+        }
+    }
+}
+
+/// Поиск неполный: ни M, ни «резонанса нет» сказать нельзя.
+#[test]
+fn incomplete_peak_is_not_an_answer() {
+    // Усиление на резонансе 10⁻³¹·10³⁰ = 0,1, а в нуле — 10⁻³¹
+    let r = ask(formula("1e-31/(p^2+0.1*p+1)^30"), MAGNITUDE).unwrap();
+    for id in [I::ResonancePeak, I::ResonanceFrequency] {
+        assert_eq!(absent(&r, id), ReasonCode::SearchIncomplete, "{id:?}");
+    }
+    let top = indicator(&r, I::PeakModulus);
+    assert!(top.value.is_some());
+    assert_eq!(top.reason.as_ref().unwrap().reason, Some(ReasonCode::SearchIncomplete));
+}
+
+/// Модуль на ω180 недостоверен: запас — число с пометкой, а не просто число.
+#[test]
+fn doubtful_gain_margin_is_marked() {
+    let r = ask(formula("1/(p^2+0.02*p+1)^16"), BODE).unwrap();
+    let margin = indicator(&r, I::GainMargin);
+    assert!(margin.value.is_some());
+    assert_eq!(margin.reason.as_ref().unwrap().reason, Some(ReasonCode::ModulusDoubtful));
+}
+
+/// Оценка запасов — только если дальше предела поиска |S| заведомо меньше.
+#[test]
+fn margin_bound_needs_the_tail() {
+    // Ms = 1,0004: хвост ограничен числом 1,006, и глобальность не доказана
+    let r = ask(formula("0.005/(p+1)^3"), Study::Sensitivity { open: OpenAt::H }).unwrap();
+    let ms = value(&r, I::SensitivityPeak);
+    assert!(ms > 1.0 && ms < 1.002, "{ms}");
+    assert_eq!(absent(&r, I::GainMarginBound), ReasonCode::PeakNotProven);
+    named(&r, ReasonCode::PeakSearchLimited);
+}
+
+/// Поле АЧХ расширяется до резонанса; дробь Паде на годографе названа.
+#[test]
+fn magnitude_field_and_the_locus_note() {
+    let r = ask(formula("0.1/(0.0025*p^2+0.01*p+1)"), MAGNITUDE).unwrap();
+    let omega = value(&r, I::ResonanceFrequency);
+    let home = &r.meta.diagrams[0].home;
+    assert!(omega > 19.0 && home.x.to >= omega && home.x.to < 50.0, "{omega} {home:?}");
+    let locus = Study::RootLocus { a: step("0", "0.5", "0.1") };
+    let r = ask(uc04("0"), locus).unwrap();
+    assert_eq!(named(&r, ReasonCode::PadeUsed).args["order"], ArgValue::Number(4.0));
+}
+
+/// Очередь годографа — по порядку и числу узлов: дешёвый не ждёт поиска
+/// минимума, тяжёлый не держит остальных. R-4.3c-11.
+#[test]
+fn cheap_locus_stays_in_the_fast_lane() {
+    use tay4_api::quick::lane;
+    let of = |order: usize, nodes: &str| {
+        let mut own = formula(&format!("A/((p+1)*(p+2)^{})", order - 1));
+        own.letters.a = Some("1".into());
+        lane(&request(own, Study::RootLocus { a: step("0", nodes, "1") }).meta)
+    };
+    for (order, nodes) in [(4, "10000"), (10, "10000"), (20, "3000"), (30, "900"), (60, "10")] {
+        assert_eq!(of(order, nodes), Lane::Fast, "{order}, {nodes}");
+    }
+    for (order, nodes) in [(20, "10000"), (30, "1500"), (60, "100")] {
+        assert_eq!(of(order, nodes), Lane::Long, "{order}, {nodes}");
+    }
+    // Порядок растёт вдоль A: у τ = 0 он 3, дальше — 7
+    let grid = || Study::RootLocus { a: step("0", "10", "0.001") };
+    assert_eq!(lane(&request(uc04("0"), grid()).meta), Lane::Fast);
+    // Цена — по наибольшему порядку: в нуле он 20, дальше — 32
+    let mut grows = formula("1/((p+1)^20*(A*p+1)^12)");
+    grows.letters.a = Some("1".into());
+    let long = lane(&request(grows, Study::RootLocus { a: step("0", "2", "0.001") }).meta);
+    assert_eq!(long, Lane::Long);
+    // Система не собирается: отказ придёт сразу, ждать его незачем
+    assert_eq!(lane(&request(system(&[], "", ""), grid()).meta), Lane::Fast);
 }

@@ -10,6 +10,7 @@ mod routh;
 mod summary;
 
 pub(crate) use functions::link_formula;
+pub(crate) use roots::heavy_locus;
 pub(crate) use routh::steps;
 pub(crate) use summary::trial;
 
@@ -20,7 +21,7 @@ use tay4_control::{Letter, LetterValues, LinearModel, Scalar, Variant};
 use tay4_core::cancel::Cancel;
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::Bounded;
-use tay4_core::roots::{Status, axis_groups, find};
+use tay4_core::roots::{axis_groups, find};
 use tay4_core::routh::{Degeneracy, NodePoly, RootGroup};
 
 use crate::Envelope;
@@ -173,9 +174,9 @@ impl<'a> Task<'a> {
 
     /// η = −max Re корней; `None` — корни не разделены. М-K-012.
     fn stability_degree(&self, d: &Bounded) -> Option<f64> {
-        let roots = find(d, self.cancel).ok().filter(|r| r.status() == Status::Ready)?;
-        // первый корень — самый правый (М-C-021); «+ 0» убирает минус нуль
-        roots.as_slice().first().map(|r| -r.z.re + 0.0)
+        let roots = find(d, self.cancel).ok()?;
+        // «+ 0» убирает минус нуль; на границе устойчивости η — точный ноль
+        roots::qualities(&roots)?.eta.ok().map(|e| e.value + 0.0)
     }
 
     /// A и B, которые есть в звеньях W, R, H, G. М-V-005, FR-RTH-001.

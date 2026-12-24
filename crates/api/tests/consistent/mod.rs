@@ -181,10 +181,6 @@ fn locus(r: &Reply, d: &Diagram, name: &str) {
             }
         }
     }
-    // Kкр ещё не подключён (5.8): сравнивать не с чем
-    if reason(r, I::CriticalA) == Some(ReasonCode::NotReady) {
-        return;
-    }
     match (value(r, I::CriticalA), crossing) {
         (Some(k), Some((a, b))) => assert!((a..=b).contains(&k), "{name}: Kкр = {k} вне {a}…{b}"),
         (None, None) => {}

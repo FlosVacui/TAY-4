@@ -1,29 +1,35 @@
 //! Корни: таблица, карта нулей и полюсов, годографы по A и по K (FR-ROO-001…014,
 //! FR-ANL-002, FR-ANL-003). Корни ищет `core::roots`.
 
+use tay4_control::quality::{QualityError, critical_gain};
 use tay4_control::slider::shortest_text;
 use tay4_control::{Channel, CharacteristicFamily, Letter, LetterValues, Scalar};
 use tay4_core::grid::LOCUS_LAST;
-use tay4_core::math::{exp10, expm1};
+use tay4_core::math::exp10;
 use tay4_core::poly::{Bounded, Poly};
-use tay4_core::roots::locus::{Finder, Locus, locus_in_portions};
+use tay4_core::quality::{
+    Boundary, Critical, Crossing, Direction, Estimate, LocusNode, Missing, RootPoint, RootQuality,
+    critical, root_quality,
+};
+use tay4_core::roots::locus::{Branch, Finder, Locus, locus_in_portions};
 use tay4_core::roots::{Root, Roots, Side, Status, compat, find};
+use tay4_core::routh::{NodePoly, Stability};
 use tay4_core::{Complex, Dd};
 
 use super::plot::{Columns, complex_plane, curve, fitted, mark};
 use super::{Task, done, routh, subject};
 use crate::Envelope;
 use crate::diagram::{
-    Curve, CurveRole, DiagramKind, Guide, Join, Mark, MarkKind, Param, Quantity, Range, Scale,
-    Subject, Viewport,
+    Curve, CurveRole, DiagramKind, Guide, Join, Mark, MarkKind, MarkValue, Param, Quantity, Range,
+    Scale, Subject, Viewport,
 };
 use crate::number::{Unit, Value};
 use crate::problem::{MsgCode, Problem, ReasonCode, Severity, from_core};
 use crate::reply::{
-    Cell, CellCode, Chunk, ChunkPoints, ColumnSpec, Indicator, IndicatorGroup, IndicatorId, Row,
-    StudyResult, Table, TableKind,
+    Cell, CellCode, Chunk, ChunkPoints, ColumnSpec, Indicator, IndicatorGroup, IndicatorId,
+    PlotPlace, Row, StudyResult, Table, TableKind,
 };
-use crate::request::{CalcMode, OpenAt, RootsOf, StepGrid};
+use crate::request::{CalcMode, JobRequest, OpenAt, RootsOf, StepGrid};
 use crate::run::{Outcome, Sink};
 use crate::system::{NodeError, from_build};
 
@@ -59,27 +65,78 @@ pub(super) fn absent(id: IndicatorId, reason: Problem) -> Indicator {
     Indicator { id, value: None, reason: Some(reason), at: None, source: None }
 }
 
-/// η, μ и ψ по корням D. М-K-012, М-K-110…112: μ — по левым корням, поэтому она
-/// есть и у неустойчивой системы. Когда вольётся `core::quality`
-/// (5.8), формулы переедут туда.
+/// Почему показателя нет — словами контракта. Показатели процесса подключит
+/// 4.3в, часть Б: их причины здесь уже названы.
+fn why(missing: Missing) -> ReasonCode {
+    use Missing as M;
+    match missing {
+        M::NoRoots => ReasonCode::NoRootsAtAll,
+        M::NoLeftRoots => ReasonCode::NoLeftRoots,
+        M::NoOscillation => ReasonCode::NoOscillation,
+        M::NoCrossing => ReasonCode::NoCriticalValue,
+        M::BoundaryAtEdge => ReasonCode::CriticalAtEdge,
+        M::Unresolved => ReasonCode::CriticalUnresolved,
+        M::UndampedPair => ReasonCode::UndampedPair,
+        M::NotFinite => ReasonCode::Overflow,
+        M::Unstable => ReasonCode::Unstable,
+        M::NoOvershoot => ReasonCode::NoOvershoot,
+        M::LateExit | M::Drift | M::Departing => ReasonCode::NotSettled,
+        M::TooFewPoints
+        | M::TimeNotIncreasing
+        | M::NearZero
+        | M::Interrupted
+        | M::LevelNotReached
+        | M::MaximumAtEdge
+        | M::Nonlinear
+        | M::NoInputLimit
+        | M::ZeroReference
+        | M::NotOnCurve => ReasonCode::NotDefined,
+    }
+}
+
+/// Показатели по корням; `None` — корни не разделены. М-K-110…112.
+pub(super) fn qualities(roots: &Roots) -> Option<RootQuality> {
+    if roots.status() == Status::NotConverged {
+        return None;
+    }
+    let points: Vec<RootPoint> = roots.groups().iter().map(RootPoint::from).collect();
+    root_quality(&points).ok()
+}
+
+/// η, μ и ψ для панели. FR-QLT-005.
 fn quality(roots: &Roots) -> Vec<Indicator> {
     use IndicatorId as I;
-    let all = [I::StabilityDegree, I::OscillationIndex, I::Damping];
-    if roots.status() != Status::Ready {
+    let Some(q) = qualities(roots) else {
+        let all = [I::StabilityDegree, I::OscillationIndex, I::Damping];
         return all.map(|id| missing(id, ReasonCode::RootsNotSeparated)).into();
-    }
-    // Первый корень — самый правый (М-C-021)
-    let Some(first) = roots.as_slice().first() else {
-        return all.map(|id| missing(id, ReasonCode::NoRootsAtAll)).into();
     };
-    let left = roots.as_slice().iter().filter(|r| r.side() == Side::Left);
-    let mu = left.map(|r| (r.z.im / r.z.re).abs()).fold(0.0, f64::max);
-    let psi = if mu > 0.0 { -expm1(-core::f64::consts::TAU / mu) } else { 0.0 };
+    let one = |id, found: Result<Estimate, Missing>, unit| match found {
+        // «+ 0» убирает минус нуль; у корня с «?» — пометка к числу
+        Ok(e) => Indicator {
+            reason: e.doubtful.then(|| Problem::note(ReasonCode::RootDoubtful)),
+            ..item(id, five(e.value + 0.0, unit))
+        },
+        Err(m) => missing(id, why(m)),
+    };
     vec![
-        item(I::StabilityDegree, five(-first.z.re + 0.0, Unit::PerS)),
-        item(I::OscillationIndex, five(mu, Unit::None)),
-        item(I::Damping, five(psi, Unit::None)),
+        one(I::StabilityDegree, q.eta, Unit::PerS),
+        one(I::OscillationIndex, q.mu, Unit::None),
+        one(I::Damping, q.psi, Unit::None),
     ]
+}
+
+/// Вывод об устойчивости по корням замкнутой системы. FR-ANL-002, М-K-023.
+fn verdict(roots: &Roots) -> Option<Problem> {
+    let q = qualities(roots)?;
+    Some(match q.stability.ok()? {
+        Stability::Stable => Problem::note(ReasonCode::SystemStable),
+        Stability::Boundary => {
+            Problem::note(ReasonCode::SystemOnBorder).count("count", q.counts.axis)
+        }
+        Stability::Unstable(right) => {
+            Problem::note(ReasonCode::SystemUnstable).count("count", right)
+        }
+    })
 }
 
 /// Замечания о самом поиске: не разделены или известны неточно.
@@ -209,6 +266,7 @@ pub(super) fn pole_zero(task: &Task<'_>, open: OpenAt) -> Result<Envelope<StudyR
         );
         super::plot::say(&mut notes, doubts(&roots));
         if kind == MarkKind::Root {
+            notes.extend(verdict(&roots));
             let items = quality(&roots);
             indicators.push(IndicatorGroup { subject: task.subject(), items });
         }
@@ -321,37 +379,82 @@ fn trace(
     found.map_err(|e| e.problem())
 }
 
-/// Ветви кривыми: у каждой свой параметр, ветвь может кончиться раньше, если
-/// порядок упал. М-K-021.
+/// Ветви кривыми: у каждой свой параметр. Ветвь кончается раньше, если порядок
+/// упал, и начинается позже, если вырос: на рисунке все корни всех узлов.
+/// М-K-021, FR-ROO-003.
 fn branches(locus: &Locus, quantity: Option<Quantity>, c: &mut Columns) -> Vec<Curve> {
-    let all = locus.branches();
-    let longest = all.iter().map(|b| b.roots.len()).max().unwrap_or(0);
-    let shared = c.add(locus.values()[..longest].to_vec());
-    let one = |(j, branch): (usize, &tay4_core::roots::locus::Branch)| {
+    let whole = locus.values().len();
+    let shared = c.add(locus.values().to_vec());
+    let one = |(j, branch): (usize, &Branch)| {
         let part = |f: fn(&Root) -> f64| branch.roots.iter().map(f).collect::<Vec<_>>();
         let (x, y) = (c.add(part(|r| r.z.re)), c.add(part(|r| r.z.im)));
         let n = branch.roots.len();
-        let col = if n == longest { shared } else { c.add(locus.values()[..n].to_vec()) };
+        let own = branch.start..branch.start + n;
+        let col = if n == whole { shared } else { c.add(locus.values()[own].to_vec()) };
         let param = quantity.map(|quantity| Param { quantity, col });
         let id = format!("branch-{}", j + 1);
         Curve { param, ..curve(&id, CurveRole::Branch, x, y) }
     };
-    all.iter().enumerate().map(one).collect()
+    locus.branches().iter().enumerate().map(one).collect()
 }
+
+/// Все точки одной кривой, без ветвей: так выглядит прерванный годограф.
+fn cloud(locus: &Locus, quantity: Option<Quantity>, c: &mut Columns) -> Vec<Curve> {
+    let mut points = [const { Vec::new() }; 3];
+    for (_, a, r) in locus.points() {
+        points[0].push(r.z.re);
+        points[1].push(r.z.im);
+        points[2].push(a);
+    }
+    let [x, y, col] = points.map(|p| c.add(p));
+    let param = quantity.map(|quantity| Param { quantity, col });
+    vec![Curve { param, join: Join::None, ..curve(CLOUD, CurveRole::Branch, x, y) }]
+}
+
+/// Работа по назначению ветвей (узлы × порядок²), после которой ответ на Esc
+/// опоздал бы: у прерванного годографа вместо ветвей — точки.
+const BRANCH_WORK: usize = 4_000_000;
+
+/// События на мнимой оси и узлы, между которыми их искали.
+struct Events {
+    critical: Critical,
+    /// По возрастанию.
+    nodes: Vec<f64>,
+}
+
+/// События или причина, по которой их нет. М-K-113, М-K-114.
+type Found = Result<Events, Problem>;
+
+/// С этого порядка шаг поиска событий стоит десятки миллисекунд: корни у границы
+/// точности, и он ищет их заново.
+const COSTLY_ORDER: usize = 31;
+/// Шагов поиска на таком порядке. Событие уточняется делением пополам, от шага
+/// его значение не зависит, а то, чего поиск не решил, он называет сам.
+const COSTLY_STEPS: usize = 250;
 
 /// Ответ годографа: готовый или прерванный. FR-ROO-008.
 fn answer(
     task: &Task<'_>,
     along: Along<'_>,
     locus: &Locus,
+    found: &Found,
     extra: impl FnOnce(&Locus, &mut StudyResult),
 ) -> Outcome {
     if locus.values().is_empty() {
         return Outcome::Cancelled(None);
     }
-    let complete = locus.values().len() == along.values.len();
+    let whole = locus.values().len() == along.values.len();
+    // Корни посчитаны все, а поиск событий прерван: ответ тоже неполный
+    let interrupted = |p: &Problem| p.reason == Some(ReasonCode::Interrupted);
+    let complete = whole && !found.as_ref().is_err_and(interrupted);
     let mut c = Columns::default();
-    let mut curves = branches(locus, along.quantity, &mut c);
+    let order = locus.roots().iter().map(|r| r.as_slice().len()).max().unwrap_or(0);
+    let work = locus.values().len() * order * order;
+    let mut curves = if complete || work <= BRANCH_WORK {
+        branches(locus, along.quantity, &mut c)
+    } else {
+        cloud(locus, along.quantity, &mut c)
+    };
     for k in &mut curves {
         k.subject.clone_from(&along.subject);
     }
@@ -367,17 +470,17 @@ fn answer(
             );
         }
     }
-    let mut diagram = complex_plane(along.kind, curves, limits(locus));
-    diagram.marks = marks;
-    diagram.guides = vec![Guide::Vertical { x: 0.0 }];
     let mut notes = Vec::new();
     if !locus.converged() {
         notes.push(Problem::note(ReasonCode::RootsNotSeparated));
     }
-    if along.quantity.is_some() {
-        // Пересечения оси и Kкр ищет `core::quality::critical` (5.8)
-        notes.push(Problem::note(ReasonCode::CriticalNotReady));
+    if let (Some(quantity), Ok(events)) = (along.quantity, found) {
+        marks.extend(event_marks(&events.critical, quantity));
+        notes.extend(event_notes(events, quantity));
     }
+    let mut diagram = complex_plane(along.kind, curves, limits(locus));
+    diagram.marks = marks;
+    diagram.guides = vec![Guide::Vertical { x: 0.0 }];
     let mut meta = StudyResult {
         diagrams: vec![diagram],
         notes,
@@ -389,6 +492,201 @@ fn answer(
     meta.complete = complete;
     let result = Envelope { meta, columns: c.0, blobs: Vec::new() };
     if complete { Outcome::Done(result) } else { Outcome::Cancelled(Some(result)) }
+}
+
+// --------------------------------------------------------------------- Kкр
+
+/// Узлы для поиска событий: значения — по возрастанию, хотя сетку можно задать и
+/// по убыванию.
+fn locus_nodes(locus: &Locus) -> Vec<LocusNode> {
+    let pairs = locus.values().iter().zip(locus.roots());
+    let mut nodes: Vec<_> = pairs.map(|(&a, roots)| LocusNode::new(a, roots)).collect();
+    if nodes.len() > 1 && nodes[0].value > nodes[nodes.len() - 1].value {
+        nodes.reverse();
+    }
+    nodes
+}
+
+/// Узлы для дорогого поиска: не больше [`COSTLY_STEPS`] шагов, края на месте.
+fn thinned(nodes: Vec<LocusNode>) -> Vec<LocusNode> {
+    let last = nodes.len().saturating_sub(1);
+    let order = |n: &LocusNode| n.roots.iter().map(|r| r.multiplicity).sum::<usize>();
+    if last <= COSTLY_STEPS || nodes.iter().map(order).max() < Some(COSTLY_ORDER) {
+        return nodes;
+    }
+    let kept = |k: usize| k * last / COSTLY_STEPS;
+    let mut wanted = (0..=COSTLY_STEPS).map(kept).peekable();
+    let all = nodes.into_iter().enumerate();
+    all.filter(|(i, _)| wanted.next_if(|k| k == i).is_some()).map(|(_, n)| n).collect()
+}
+
+/// События оси. `refine` ищет их по самой системе; совместимость 1.1 — линейно
+/// между узлами (М-K-113). Прерванный годограф событий не ищет.
+fn events(
+    task: &Task<'_>,
+    along: &Along<'_>,
+    locus: &Locus,
+    refine: impl FnOnce(&[LocusNode]) -> Result<Critical, QualityError>,
+) -> Found {
+    if locus.values().len() < along.values.len() {
+        return Err(Problem::note(ReasonCode::Interrupted));
+    }
+    let mut nodes = locus_nodes(locus);
+    let found = match task.mode {
+        CalcMode::Main => {
+            nodes = thinned(nodes);
+            refine(&nodes)
+        }
+        CalcMode::Compat11 => tay4_core::quality::compat::critical(&nodes).map_err(Into::into),
+    };
+    let nodes = nodes.iter().map(|n| n.value).collect();
+    found.map(|critical| Events { critical, nodes }).map_err(|e| match e {
+        QualityError::Build(e) => from_build(&e).severity(Severity::Info),
+        QualityError::Core(e) => from_core(e).severity(Severity::Info),
+    })
+}
+
+/// Показатели Kкр и ω. FR-QLT-006.
+fn critical_items(found: &Found, letter: bool) -> Vec<Indicator> {
+    use IndicatorId as I;
+    let gain = if letter { I::CriticalA } else { I::CriticalGain };
+    let ids = [gain, I::CriticalFrequency];
+    let reason = match found.as_ref().map(|e| (&e.critical, e.critical.first())) {
+        Err(problem) => problem.clone(),
+        Ok((_, Ok(e))) => {
+            let kind = if letter { DiagramKind::RootLocus } else { DiagramKind::RootLocusK };
+            let at = Some(PlotPlace { diagram: kind, x: 0.0, y: e.omega });
+            let values = [five(e.value, Unit::None), five(e.omega, Unit::RadPerS)];
+            return ids
+                .into_iter()
+                .zip(values)
+                .map(|(id, v)| Indicator { at, ..item(id, v) })
+                .collect();
+        }
+        Ok((c, Err(m))) => {
+            let note = Problem::note(why(m));
+            match c.edge() {
+                Some(e) if m == Missing::BoundaryAtEdge => note.text("value", plain(e.value)),
+                _ => note,
+            }
+        }
+    };
+    ids.map(|id| absent(id, reason.clone())).into()
+}
+
+/// Число сообщения: шесть цифр окна «Анализ» (М-K-121).
+fn plain(x: f64) -> String {
+    super::plot::number_text(x, 6)
+}
+
+fn event_marks(critical: &Critical, quantity: Quantity) -> Vec<Mark> {
+    let mut marks = Vec::new();
+    for e in critical.events.iter().filter(|e| e.is_critical()) {
+        let value = Some(MarkValue { quantity, value: five(e.value, Unit::None) });
+        let own = if quantity == Quantity::LetterA {
+            vec![subject(Letter::A, &shortest_text(e.value))]
+        } else {
+            Vec::new()
+        };
+        let at =
+            |y, value| Mark { value, subject: own.clone(), ..mark(MarkKind::Critical, 0.0, y) };
+        marks.push(at(e.omega, value));
+        if e.omega > 0.0 {
+            // Подпись — у верхней точки пары
+            marks.push(at(-e.omega, None));
+        }
+    }
+    marks
+}
+
+/// Столько событий названо словами; остальные — числом и отметками.
+const EVENTS: usize = 6;
+
+/// События словами: значение, частота, направление и что дальше с системой.
+/// М-K-022, М-K-023, М-K-114.
+fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
+    let Events { critical, nodes } = events;
+    let name = if quantity == Quantity::LetterA { "A" } else { "K" };
+    // Нулевой корень при нулевом значении — начало годографа любого интегратора
+    let start = |e: &Crossing| e.value == 0.0 && e.omega == 0.0 && !e.is_critical();
+    let named: Vec<_> = critical.events.iter().filter(|e| !start(e)).collect();
+    let mut notes: Vec<Problem> = named
+        .iter()
+        .take(EVENTS)
+        .map(|e| {
+            let reason = match e.direction {
+                Direction::Right | Direction::Left => ReasonCode::AxisCrossed,
+                Direction::Touch => ReasonCode::AxisTouched,
+                Direction::OnAxis => ReasonCode::AxisHeld,
+            };
+            let side = if e.direction == Direction::Left { "left" } else { "right" };
+            let next = match e.boundary() {
+                Some(Boundary::Destabilizes) => "unstable",
+                Some(Boundary::Stabilizes) => "stable",
+                None => "same",
+            };
+            Problem::note(reason)
+                .text("name", name)
+                .text("value", plain(e.value))
+                .text("omega", plain(e.omega))
+                .text("direction", side)
+                .text("next", next)
+                .count("right", e.after.right)
+        })
+        .collect();
+    if named.len() > EVENTS {
+        notes.push(Problem::note(ReasonCode::MoreEvents).count("count", named.len() - EVENTS));
+    }
+    // Соседние нерешённые шаги — один участок
+    for (steps, reason) in [
+        (&critical.unresolved, ReasonCode::CriticalUnresolvedAt),
+        (&critical.undamped, ReasonCode::UndampedAt),
+    ] {
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        for &(a, b) in steps {
+            match parts.last_mut() {
+                Some(last) if last.1 >= a => last.1 = b,
+                _ => parts.push((a, b)),
+            }
+        }
+        notes.extend(parts.iter().take(3).map(|&(a, b)| {
+            Problem::note(reason)
+                .text("name", name)
+                .text("from", plain(nodes[a]))
+                .text("to", plain(nodes[b]))
+        }));
+    }
+    notes
+}
+
+/// Цена узла годографа порядка `n` в одном потоке, мкс: корни и поиск событий.
+/// Замер 24.12.2026 (i9-14900HX): порядок 4 — 7, 10 — 20, 15 — 40, 20 — 215,
+/// 30 — 560; с порядка около 30 корни у границы точности, и поиск событий ищет их
+/// заново — порядок 60 стоит 47 000.
+fn node_cost(n: usize) -> usize {
+    match n {
+        0..=15 => 2 + n * n / 5,
+        16..=30 => n * n * n / 40,
+        _ => n * n * n / 5,
+    }
+}
+
+/// Дольше 0,2 с в четырёх потоках быстрой очереди — в долгую. ADR-0003, раздел 3,
+/// п. 8.
+pub(crate) fn heavy_locus(request: &JobRequest, a: &StepGrid) -> bool {
+    // 0,2 с на три с половиной потока: порции делятся неровно
+    const BUDGET: usize = 700_000;
+    let Ok(grid) = routh::steps(a, LOCUS_LAST) else { return false };
+    let task = Task::new(request, &());
+    let Ok(task) = task else { return false };
+    // Порядок бывает разным на концах: τ или T = A от нуля
+    let order = |k: usize| {
+        let a = Scalar::try_from(grid.node(k).ok()?).ok()?;
+        let model = task.build(&LetterValues { a, ..task.values }).ok()?;
+        Some(model.characteristic().reduce_degree().degree())
+    };
+    let order = order(0).max(order(grid.last())).unwrap_or(0);
+    (grid.last() + 1) * node_cost(order) > BUDGET
 }
 
 /// Корневой годограф по A. FR-ROO-001…008. Буквы A в звеньях нет — один набор
@@ -431,29 +729,33 @@ pub(super) fn by_letter(task: &Task<'_>, a: &StepGrid, sink: &mut dyn Sink) -> O
         // Отказ в узле: годографа нет (FR-ROO-007)
         Err(problem) => return Outcome::Failed(problem, None),
     };
-    answer(task, along, &locus, |locus, meta| {
-        meta.indicators = letter_groups(locus, has_a, meta.subject.clone());
+    let found = events(task, &along, &locus, |nodes| {
+        critical_gain(&task.variant, &task.values, task.pade, nodes, task.cancel)
+    });
+    let critical = if has_a { critical_items(&found, true) } else { Vec::new() };
+    answer(task, along, &locus, &found, |locus, meta| {
+        meta.indicators = letter_groups(locus, has_a, &critical, &meta.subject);
     })
 }
 
 /// Панель годографа: Kкр, затем показатели по корням для первого и последнего A.
 /// FR-QLT-007.
-fn letter_groups(locus: &Locus, has_a: bool, base: Vec<Subject>) -> Vec<IndicatorGroup> {
-    use IndicatorId as I;
+fn letter_groups(
+    locus: &Locus,
+    has_a: bool,
+    critical: &[Indicator],
+    base: &[Subject],
+) -> Vec<IndicatorGroup> {
     let nodes = locus.values().iter().zip(locus.roots());
     let last = locus.values().len() - 1;
     nodes
         .enumerate()
         .filter(|(k, _)| *k == 0 || *k == last)
         .map(|(_, (&a, roots))| {
-            let mut own = base.clone();
-            let mut items = Vec::new();
+            let mut own = base.to_vec();
+            let mut items = critical.to_vec();
             if has_a {
                 own.insert(0, subject(Letter::A, &shortest_text(a)));
-                items.extend(
-                    [I::CriticalA, I::CriticalFrequency]
-                        .map(|id| missing(id, ReasonCode::NotReady)),
-                );
             }
             items.extend(quality(roots));
             IndicatorGroup { subject: own, items }
@@ -506,7 +808,14 @@ pub(super) fn by_gain(task: &Task<'_>, open: OpenAt, sink: &mut dyn Sink) -> Out
         Ok(locus) => locus,
         Err(problem) => return Outcome::Failed(problem, None),
     };
-    answer(task, along, &locus, |locus, meta| {
+    let found = events(task, &along, &locus, |nodes| {
+        let system = |k: f64| {
+            let gain = Bounded::from(Poly::new(vec![Dd::from(k)])?);
+            Ok(NodePoly::Poly(den.add(&num.mul(&gain)?)?))
+        };
+        critical(nodes, system, task.cancel).map_err(|e: tay4_core::Error| e.into())
+    });
+    answer(task, along, &locus, &found, |locus, meta| {
         let marks = &mut meta.diagrams[0].marks;
         let mut put = |kind, roots: &[Root]| {
             marks.extend(roots.iter().map(|r| {
@@ -520,8 +829,13 @@ pub(super) fn by_gain(task: &Task<'_>, open: OpenAt, sink: &mut dyn Sink) -> Out
         if let Some(now) = locus.values().iter().position(|&k| k == 1.0) {
             let roots = &locus.roots()[now];
             put(MarkKind::Root, roots.as_slice());
-            let items = quality(roots);
+            let mut items = critical_items(&found, false);
+            items.extend(quality(roots));
             meta.indicators = vec![IndicatorGroup { subject: meta.subject.clone(), items }];
+            // «При K = 1 система…» — сразу после того, что такое K (М-K-023)
+            if let Some(verdict) = verdict(roots) {
+                meta.notes.insert(0, verdict);
+            }
         }
         meta.notes.insert(0, Problem::note(ReasonCode::GainMeaning));
     })
@@ -541,5 +855,22 @@ mod tests {
         assert!(
             (k[one - 1] - 0.982_836_33).abs() < 1e-8 && (k[one + 1] - 1.017_463_4).abs() < 1e-7
         );
+    }
+
+    /// Дорогой поиск идёт по 250 шагам, края диапазона остаются.
+    #[test]
+    fn costly_search_keeps_the_ends() {
+        let nodes = |n: usize, order: usize| -> Vec<LocusNode> {
+            let root = RootPoint { multiplicity: order, ..RootPoint::simple(-1.0, 0.0, 0.0) };
+            (0..n).map(|k| LocusNode { value: k as f64, roots: vec![root] }).collect()
+        };
+        let kept = thinned(nodes(10_001, 60));
+        assert_eq!((kept.len(), kept[0].value, kept[250].value), (251, 0.0, 10_000.0));
+        assert!(kept.windows(2).all(|w| w[1].value - w[0].value == 40.0));
+        assert_eq!(thinned(nodes(300, 31)).last().unwrap().value, 299.0);
+        // Дешёвому порядку и короткой сетке прореживание ни к чему
+        assert_eq!(thinned(nodes(10_001, 30)).len(), 10_001);
+        assert_eq!(thinned(nodes(251, 60)).len(), 251);
+        assert!(thinned(Vec::new()).is_empty());
     }
 }

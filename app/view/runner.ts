@@ -12,8 +12,15 @@ import type {
 
 /** Не чаще раза в 100 мс при движении ползунка (М-K-135). */
 export const PERIOD_MS = 100;
-/** Счёт дольше этого — «медленный вид»: до конца жеста ждёт (М-K-136). */
+/** Счёт дольше этого — медленный (М-K-136). */
 export const SLOW_MS = 150;
+/**
+ * О скорости вида судят по стольким последним счётам, по медиане: один выброс
+ * вид не выключает. Недостающие считаются быстрыми.
+ */
+const SAMPLES = 3;
+/** Показанный ответ отстал от ползунка на столько — он уже устарел. */
+export const LAG_MS = 300;
 
 /** Отказы выключенного ядра, а не самой задачи. */
 const OFF: ReadonlySet<ReasonCode | undefined> = new Set<ReasonCode>(['coreDisabled', 'startTimeout']);
@@ -51,9 +58,16 @@ export class Runner {
   progress: { done: number; total: number } | null = null;
   /** Прервано пользователем: этот запрос сам снова не считается. */
   #halted: string | null = null;
-  #slow = false;
+  /** Последние времена счёта, мс. */
+  #times: number[] = [];
   #started = -Infinity;
   #timer: unknown = null;
+  #lag: unknown = null;
+  /**
+   * Ползунок движется, а ответ на экране — от давнего значения: вид ждёт
+   * отпускания или считает дольше `LAG_MS`.
+   */
+  behind = false;
 
   constructor(place: string, client: CoreClient, clock: Clock, changed: () => void) {
     this.place = place;
@@ -75,9 +89,16 @@ export class Runner {
   want(wish: Wish): void {
     this.#clock.clearTimeout(this.#timer);
     this.#timer = null;
+    if (!wish.sliding) this.#caughtUp();
     if (!wish.force && this.settled(wish.key)) return;
     if (wish.sliding) {
-      if (this.#slow) return;
+      // Медленный вид ждёт отпускания, и это видно сразу (М-K-136, п. 5)
+      if (this.#slow) {
+        this.#caughtUp();
+        this.behind = true;
+        return;
+      }
+      this.#watch();
       const wait = this.#started + PERIOD_MS - this.#clock.now();
       if (wait > 0) {
         this.#timer = this.#clock.setTimeout(() => this.#start(wish), wait);
@@ -87,10 +108,38 @@ export class Runner {
     this.#start(wish);
   }
 
-  /** Esc: готовая часть останется на экране. */
+  get #slow(): boolean {
+    return this.#times.filter((ms) => ms > SLOW_MS).length > SAMPLES / 2;
+  }
+
+  /** Ответа на нынешнее значение ещё нет: дать ему срок. */
+  #watch(): void {
+    if (this.#lag !== null || this.behind) return;
+    this.#lag = this.#clock.setTimeout(() => {
+      this.#lag = null;
+      this.behind = true;
+      this.#changed();
+    }, LAG_MS);
+  }
+
+  #caughtUp(): void {
+    this.#clock.clearTimeout(this.#lag);
+    this.#lag = null;
+    this.behind = false;
+  }
+
+  /**
+   * Esc: готовая часть останется на экране. Окно отвечает сразу, а ядро
+   * заканчивает узел, который считает, и присылает последнюю часть само.
+   */
   stop(): void {
     this.#clock.clearTimeout(this.#timer);
     this.#client.stop(this.place);
+    if (!this.running) return;
+    this.#halted = this.running.key;
+    this.running = null;
+    this.progress = null;
+    this.#changed();
   }
 
   /**
@@ -109,7 +158,8 @@ export class Runner {
     this.running = null;
     this.progress = null;
     this.#halted = null;
-    this.#slow = false;
+    this.#times = [];
+    this.#caughtUp();
   }
 
   #start({ key, request, priority, sliding }: Wish): void {
@@ -127,14 +177,14 @@ export class Runner {
       request,
       on: (event) => {
         refused ||= event.t === 'failed';
-        this.#receive(key, mine, event);
+        this.#receive(key, mine, event, sliding);
       },
     });
     mine.id = ticket.id;
     if (!refused) this.#changed();
   }
 
-  #receive(key: string, mine: { key: string; id: number }, event: TaskEvent): void {
+  #receive(key: string, mine: { key: string; id: number }, event: TaskEvent, sliding: boolean): void {
     const last = event.t === 'done' || event.t === 'cancelled' || event.t === 'failed';
     if (last && this.running === mine) {
       if (event.t === 'cancelled') this.#halted = key;
@@ -143,13 +193,16 @@ export class Runner {
     }
     switch (event.t) {
       case 'progress':
-        this.progress = { done: event.done, total: event.total };
+        if (this.running === mine) this.progress = { done: event.done, total: event.total };
         break;
       case 'partial':
         this.answer = { key, data: event.result };
         break;
       case 'done':
-        this.#slow = event.coreMs > SLOW_MS;
+        this.#times = [...this.#times, event.coreMs].slice(-SAMPLES);
+        this.#caughtUp();
+        // Этот ответ уже позади: следующий, по новому значению, ещё считается
+        if (this.running && sliding) this.#watch();
         this.answer = { key, data: event.result };
         this.failure = null;
         break;

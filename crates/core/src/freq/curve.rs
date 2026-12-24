@@ -16,7 +16,7 @@ use crate::tf::Trust;
 
 /// Наибольшее число интервалов ряда отметок. FR-INP-018, ОМ-E-1.
 pub const MARK_LIMIT: usize = 10_000;
-/// Наименьшая частота отметки, рад/с: меньшая начальная заменяется ею.
+/// Наименьшая частота отметки, рад/с: меньшая первая заменяется ею.
 /// FR-INP-018, ОМ-E-7.
 pub const MIN_MARK: f64 = 1e-6;
 /// Предел числа точек Найквиста: столько рисует окно (NFR-PRF-002).
@@ -346,29 +346,34 @@ impl Tracer<'_> {
 /// Ряд отметок частоты: частоты a + kh, k = 0…N. М-E-008, FR-INP-018.
 ///
 /// Границы и шаг — точные дроби текста ввода; величина без текста — точное
-/// значение своего f64. Убывающий ряд разворачивается, начальная частота меньше
-/// 10⁻⁶ заменяется на f64(10⁻⁶). N — ближайшее целое к (b − a)/h, половина — к
-/// чётному, от 0 до [`MARK_LIMIT`]; при |h| ≤ 10⁻¹⁰ N = 0.
+/// значение своего f64. Убывающий ряд разворачивается, отрицательное начало —
+/// ноль. N — ближайшее целое к (b − a)/h, половина — к чётному, от 0 до
+/// [`MARK_LIMIT`]; при |h| ≤ 10⁻¹⁰ N = 0. Первая частота меньше 10⁻⁶ заменяется
+/// на f64(10⁻⁶), остальные остаются a + kh; если и они не больше 10⁻⁶, их нет.
 ///
 /// # Errors
 /// [`Error::RangeHigh`] — частота не помещается в f64.
 pub fn mark_series(from: &RBig, to: &RBig, step: &RBig) -> Result<Vec<f64>> {
-    let exact = |x: f64| RBig::try_from(x).map_err(|_| Error::NotFinite);
     let abs = |x: &RBig| if *x < RBig::ZERO { -x.clone() } else { x.clone() };
     let h = abs(step);
     let (mut a, b) = if to < from { (to.clone(), from) } else { (from.clone(), to) };
-    let least = exact(MIN_MARK)?;
-    if a < least {
-        a = least;
+    if a < RBig::ZERO {
+        a = RBig::ZERO;
     }
     let tiny = RBig::ONE / RBig::from(10_u8).pow(10);
     let n = if h <= tiny { 0 } else { round_count(&((b - &a) / &h)) };
-    (0..=n)
-        .map(|k| {
-            let omega = (&a + &h * RBig::from(k)).to_f64().value();
-            if omega.is_finite() { Ok(omega) } else { Err(Error::RangeHigh) }
-        })
-        .collect()
+    let mut marks: Vec<f64> = Vec::with_capacity(n + 1);
+    for k in 0..=n {
+        let omega = (&a + &h * RBig::from(k)).to_f64().value();
+        if !omega.is_finite() {
+            return Err(Error::RangeHigh);
+        }
+        let omega = omega.max(MIN_MARK);
+        if marks.last().is_none_or(|&last| omega > last) {
+            marks.push(omega);
+        }
+    }
+    Ok(marks)
 }
 
 /// Ближайшее целое, половина — к чётному, в пределах 0…[`MARK_LIMIT`].

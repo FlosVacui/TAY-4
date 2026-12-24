@@ -185,6 +185,38 @@ const specials: StateSpec[] = [
     },
   },
   {
+    id: 'special-pins',
+    group: 'Особые случаи',
+    title: 'закреплённые кривые названы отличиями: режим, точка, звено (UC-04)',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'params.set', patch: { mode: 'compat11', pade: 2 } });
+      await pause(200);
+      view.run('curves.hold');
+      session.run({ t: 'params.set', patch: { mode: 'main', pade: 4 } });
+      await pause(200);
+      view.run('curves.hold');
+      session.run({ t: 'edit.param', position: 'R', type: 3, index: 0, text: '2' });
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-waiting',
+    group: 'Особые случаи',
+    title: 'медленный вид ждёт отпускания ползунка: устарел вместе с показателями',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: async ({ view, session, engine }, pause) => {
+      engine.behaviour = { ...NORMAL, delay: 200 };
+      for (let i = 0; i < 3; i += 1) {
+        view.recalc();
+        await pause(300);
+      }
+      session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+      session.run({ t: 'slider.move', gesture: 1, text: '2' });
+      await pause(100);
+    },
+  },
+  {
     id: 'special-unstable',
     group: 'Особые случаи',
     title: 'неустойчивая система: показатели с причиной (UC-04)',

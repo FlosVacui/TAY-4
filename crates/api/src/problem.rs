@@ -282,6 +282,12 @@ reasons! {
     PhaseTooFast = "phaseTooFast",
     /// Сетка редка для фазы: запаздывание слишком велико.
     GridTooCoarse = "gridTooCoarse",
+    /// Показана часть фазы: вся кривая — масштабом.
+    PhaseClipped = "phaseClipped",
+    /// Событие есть, но лежит за окном частот.
+    EventOutside = "eventOutside",
+    /// Максимумы S и T найдены до предела поиска, дальше не доказаны.
+    PeakSearchLimited = "peakSearchLimited",
     /// Чем фаза Николса отличается от ЛФЧХ.
     UnwrappedPhase = "unwrappedPhase",
     /// Поиск частот неполный: участок не разрешён.
@@ -322,8 +328,36 @@ reasons! {
     MapZeros = "mapZeros",
     /// Корни замкнутой системы.
     MapRoots = "mapRoots",
-    /// Пересечения оси и критическое значение ещё не подключены.
-    CriticalNotReady = "criticalNotReady",
+    /// Колебаний нет: μ = 0, и у затухания за период нет периода.
+    NoOscillation = "noOscillation",
+    /// Слева от мнимой оси корней нет.
+    NoLeftRoots = "noLeftRoots",
+    /// Число определяет корень с меткой «?».
+    RootDoubtful = "rootDoubtful",
+    /// Замкнутая система устойчива.
+    SystemStable = "systemStable",
+    /// Замкнутая система неустойчива: правых корней.
+    SystemUnstable = "systemUnstable",
+    /// Замкнутая система на границе устойчивости: корней на оси.
+    SystemOnBorder = "systemOnBorder",
+    /// Корни пересекают мнимую ось: значение, частота, направление, что дальше.
+    AxisCrossed = "axisCrossed",
+    /// Корни касаются мнимой оси и возвращаются.
+    AxisTouched = "axisTouched",
+    /// Корень стоит на мнимой оси.
+    AxisHeld = "axisHeld",
+    /// Остальные события — только числом.
+    MoreEvents = "moreEvents",
+    /// Граница устойчивости — на краю диапазона.
+    CriticalAtEdge = "criticalAtEdge",
+    /// Пересечение возможно, но не определено.
+    CriticalUnresolved = "criticalUnresolved",
+    /// То же с границами участка.
+    CriticalUnresolvedAt = "criticalUnresolvedAt",
+    /// Незатухающая пара не сходит с оси: границы устойчивости нет.
+    UndampedPair = "undampedPair",
+    /// То же с границами участка.
+    UndampedAt = "undampedAt",
     /// Что такое K на годографе по K.
     GainMeaning = "gainMeaning",
     /// Файл больше 4 МиБ.

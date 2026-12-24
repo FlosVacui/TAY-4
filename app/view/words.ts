@@ -54,6 +54,9 @@ const POINTS: ReadonlySet<PointCode> = new Set<NamedPoint>([
   'modulusUnreliable',
 ]);
 
+/** Подстановки, которые ядро присылает числом в виде текста. */
+const NUMBERS: ReadonlySet<string> = new Set(['from', 'to', 'value', 'omega']);
+
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */
 export class Words {
   readonly dict: Dictionary;
@@ -98,10 +101,10 @@ export class Words {
     return list.map(({ letter, text }) => `${letter} = ${this.stored(text)}`).join(', ');
   }
 
-  /** Границы участка частот приходят текстом с точкой: знак ставит язык. */
+  /** Числа замечаний приходят текстом с точкой: знак ставит язык. */
   problem = (problem: Problem): MessageText => {
     const args = Object.entries(problem.args ?? {}).map(([name, value]) => {
-      const number = (name === 'from' || name === 'to') && typeof value === 'string';
+      const number = NUMBERS.has(name) && typeof value === 'string';
       return [name, number ? this.stored(value).replace('e-', 'e\u2212') : value];
     });
     return this.dict.message({ ...problem, args: Object.fromEntries(args) });

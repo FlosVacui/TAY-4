@@ -154,12 +154,14 @@ export function familyForm(
 export function limitsForm(context: FormContext, plot: PlotController): void {
   const { words, core } = context;
   const view = plot.viewport;
-  const [y] = view?.y ?? [];
-  if (!view || !y) return;
+  if (!view) return;
+  // Окно частот ЛАЧХ задаёт настройка: здесь — только уровень и фаза
+  const levels = plot.source?.diagram.zoom === 'levels';
+  const ranges = [...(levels ? [] : [view.x]), ...view.y];
   // Начальный текст — кратчайшая запись границ: её даёт ядро, с точкой
   const answer = core.ask({
     kind: 'formatNumber',
-    values: [view.x.from, view.x.to, y.from, y.to].map((n) => ({
+    values: ranges.flatMap((r) => [r.from, r.to]).map((n) => ({
       n,
       unit: 'none',
       format: { kind: 'significant', digits: 6 },
@@ -167,7 +169,10 @@ export function limitsForm(context: FormContext, plot: PlotController): void {
     lang: 'en',
   });
   const texts = answer.ok ? answer.reply.texts.map((t) => t.replace('\u2212', '-')) : [];
-  const ids = ['xmin', 'xmax', 'ymin', 'ymax'] as const;
+  const ids = [...(levels ? [] : (['xmin', 'xmax'] as const)), 'ymin', 'ymax', 'ymin2', 'ymax2'].slice(
+    0,
+    2 * ranges.length,
+  ) as ('xmin' | 'xmax' | 'ymin' | 'ymax' | 'ymin2' | 'ymax2')[];
   const start = Object.fromEntries(ids.map((id, i) => [id, texts[i] ?? '']));
   form(
     context,
@@ -184,15 +189,13 @@ export function limitsForm(context: FormContext, plot: PlotController): void {
       ),
     (draft) => {
       // Неизменённая граница остаётся точной (М-H-011, диалог, п. 5)
-      const exact = [view.x.from, view.x.to, y.from, y.to];
-      const [a = 0, b = 0, c = 0, d = 0] = ids.map((id, i) =>
+      const exact = ranges.flatMap((r) => [r.from, r.to]);
+      const wanted = ids.map((id, i) =>
         draft[id] === start[id] ? (exact[i] ?? 0) : Number(draft[id]),
       );
-      const next: Viewport = {
-        x: { from: a, to: b },
-        y: [{ from: c, to: d }, ...view.y.slice(1)],
-      };
-      const same = exact.every((v, i) => v === [a, b, c, d][i]);
+      const [x, ...y] = [...(levels ? [view.x] : []), ...ranges.map((_, i) => ({ from: wanted[2 * i] ?? 0, to: wanted[2 * i + 1] ?? 0 }))];
+      const next: Viewport = { x: x ?? view.x, y };
+      const same = exact.every((v, i) => v === wanted[i]);
       return same || plot.limits(next)
         ? null
         : { reason: 'emptyRange', args: {}, severity: 'error' };

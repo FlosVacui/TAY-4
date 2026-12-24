@@ -156,6 +156,8 @@ pub enum IndicatorId {
     Damping,
     /// Критическое значение буквы A.
     CriticalA,
+    /// Критический множитель усиления Kкр: годограф по K.
+    CriticalGain,
     /// Критическая частота.
     CriticalFrequency,
     /// Амплитуда автоколебаний.
@@ -166,8 +168,12 @@ pub enum IndicatorId {
     SensitivityPeak,
     /// Частота Ms.
     SensitivityFrequency,
+    /// Ms, дБ.
+    SensitivityLevel,
     /// Mt — наибольший модуль функции T.
     ComplementaryPeak,
+    /// Mt, дБ.
+    ComplementaryLevel,
     /// Частота Mt.
     ComplementaryFrequency,
     /// Нижняя оценка запаса по модулю по Ms.

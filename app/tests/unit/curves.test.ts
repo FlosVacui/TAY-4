@@ -5,6 +5,7 @@ import type { SyncReply } from '../../contract';
 import type { SessionParams, Variant } from '../../session';
 import type { TabModel } from '../../view';
 import { richText } from '../../view';
+import { TABS } from '../../view/studies';
 import { UC03, cells, core, open, read } from './real';
 import { EXAMPLES } from './schemas';
 
@@ -168,8 +169,11 @@ describe('UC-03', () => {
 
     const locus = await show(p, 'rootLocus', { locusA: { from: '0', to: '12', step: '1' } });
     expect(locus.plot?.curves).toHaveLength(3);
-    expect(locus.notes.join()).toContain('Пересечения мнимой оси и критическое значение ещё не подключены');
-    expect(panel(p, 1)).toMatchObject({ criticalA: 'Этот расчёт ещё не подключён.' });
+    expect(locus.notes.join()).toContain('Aкр = 10,1849, ω = 2,68014 рад/с: корни уходят вправо; дальше система неустойчива.');
+    expect(panel(p, 1)).toMatchObject({ criticalA: '10,185', criticalFrequency: '2,6801\u00a0рад/с' });
+    // У A = 0 все корни вещественные: затухания нет, а не «ноль»
+    expect(panel(p, 0).damping).toBe('Все левые корни вещественные: периода у затухания нет.');
+    expect(labels(locus)).toContain('A = 10,185');
 
     await letter(p, '10.1849');
     const table = await show(p, 'rootTable');
@@ -278,5 +282,164 @@ describe('чего на кривой нет', () => {
     expect(map.notes).toContain('Полюсы разомкнутой: 3 (слева 3, на оси 0, справа 0).');
     const nichols = await show(p, 'nichols');
     expect(nichols.plot?.guides.filter((g) => g.kind === 'criticalPoint')).toHaveLength(1);
+  });
+});
+
+describe('что именно просит каждый вид', () => {
+  /** Запрос вида при этих параметрах сеанса. */
+  const study = (view: string, params: Partial<SessionParams>) => {
+    const { snapshot } = open(UC03, 'freq').session;
+    const spec = TABS.flatMap((tab) => tab.views).find((v) => v.id === view);
+    return spec?.study({ ...snapshot.params, ...params }, snapshot.variant);
+  };
+
+  it('точка размыкания: у Николса, S и T — от ЛАЧХ, у карты и годографа по K — от Найквиста', () => {
+    const points = { openNyquist: 'h', openBode: 'x', openSystem: 'h' } as const;
+    for (const view of ['bode', 'freqTable', 'nichols', 'sensitivity']) {
+      expect(study(view, points), view).toMatchObject({ open: 'x' });
+      expect(study(view, { ...points, openNyquist: 'x', openBode: 'h' }), view).toMatchObject({ open: 'h' });
+    }
+    for (const view of ['nyquist', 'poleZero', 'rootLocusK']) {
+      expect(study(view, points), view).toMatchObject({ open: 'h' });
+      expect(study(view, { ...points, openNyquist: 'x', openBode: 'h' }), view).toMatchObject({ open: 'x' });
+    }
+  });
+
+  it('окно ЛАЧХ: четыре декады до 10ˢ (FR-FRQ-014), и подпись говорит то же', () => {
+    const window = (bodeShift: SessionParams['bodeShift']) => study('bode', { bodeShift });
+    expect(window('1')).toMatchObject({ decades: { from: -3, to: 1 } });
+    expect(window('2')).toMatchObject({ decades: { from: -2, to: 2 } });
+    expect(window('3')).toMatchObject({ decades: { from: -1, to: 3 } });
+    expect(window('auto')).not.toHaveProperty('decades');
+    const p = open(UC03, 'freq');
+    p.view.selectView('freq', 'bode');
+    const field = p.model('freq').settings.find((f) => f.id === 'bodeShift');
+    expect(field?.choices?.map((c) => c.label)).toEqual(['авто', '0,001…10', '0,01…100', '0,1…1000']);
+  });
+
+  it('окно на экране — то, что выбрано', async () => {
+    const p = open(UC03, 'freq');
+    const m = await show(p, 'bode', { bodeShift: '1' });
+    const labels = m.plot?.xTicks.map((t) => t.label).filter(Boolean);
+    expect([labels?.[0], labels?.at(-1)]).toEqual(['0,001', '10']);
+  });
+});
+
+describe('подпись закреплённой кривой называет отличия', () => {
+  const legend = (p: Page, tab: 'freq' | 'roots' = 'freq') => p.model(tab).legend.map((l) => richText(l.text));
+
+  it('точка размыкания, режим и Паде, параметр звена', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await letter(p, '0.702');
+    await show(p, 'nyquist');
+    p.view.run('curves.hold');
+    // Пока ничего не изменено, кроме букв, отличий нет
+    expect(legend(p)[1]).toBe('Wраз(jω), A = 0,702');
+    p.session.run({ t: 'params.set', patch: { mode: 'compat11', pade: 2 } });
+    await p.live();
+    expect(legend(p)[1]).toBe('Wраз(jω), A = 0,702, точное запаздывание');
+    p.view.run('curves.hold');
+    p.session.run({ t: 'params.set', patch: { mode: 'main', pade: 4 } });
+    p.session.run({ t: 'edit.param', position: 'R', type: 3, index: 0, text: '2' });
+    p.session.run({ t: 'params.set', patch: { openNyquist: 'x' } });
+    await p.live();
+    const [, first, second] = legend(p);
+    expect(first).toBe('Wраз(jω), A = 0,702, R: K = 4,07396, точка h');
+    expect(second).toBe('Wраз(jω), A = 0,702, R: K = 4,07396, точка h, метод 1.1, Паде 2');
+    // В панели — те же слова: три строки «A = 0,702» больше не сливаются
+    const rows = read(p.view.indicators).sections[0]?.rows.map((r) => richText(r.caption));
+    expect(rows).toEqual([
+      'A = 0,702',
+      'A = 0,702, R: K = 4,07396, точка h',
+      'A = 0,702, R: K = 4,07396, точка h, метод 1.1, Паде 2',
+    ]);
+    // Вернули всё как было — отличий снова нет
+    p.session.run({ t: 'edit.param', position: 'R', type: 3, index: 0, text: '4.07396' });
+    p.session.run({ t: 'params.set', patch: { openNyquist: 'h' } });
+    await p.live();
+    expect(legend(p)[1]).toBe('Wраз(jω), A = 0,702');
+  });
+
+  it('другой тип звена, много отличий и другой порядок', async () => {
+    const p = open(UC03, 'freq');
+    await show(p, 'bode');
+    p.view.run('curves.hold');
+    p.session.run({ t: 'edit.type', position: 'R', type: 1 });
+    p.session.run({ t: 'edit.param', position: 'R', type: 1, index: 0, text: '1' });
+    await p.live();
+    expect(legend(p)[2]).toContain('A = 1, R: тип 10');
+    for (const [index, text] of [[1, '0.1'], [2, '0.5'], [3, '0.2']] as const) {
+      p.session.run({ t: 'edit.param', position: 'W', type: 5, index, text });
+    }
+    await p.live();
+    expect(legend(p)[2]).toContain('A = 1, прежняя схема');
+  });
+
+  it('годограф: диапазон A в подписи, своё A у каждой строки показателей', async () => {
+    const p = open(UC03, 'roots');
+    await show(p, 'rootLocus', { locusA: { from: '0', to: '10', step: '1' } });
+    p.view.run('curves.hold');
+    p.session.run({ t: 'params.set', patch: { locusA: { from: '0', to: '4', step: '0.5' } } });
+    await p.live();
+    expect(legend(p, 'roots')[3]).toBe('ветвь 1 — A = 0…10, шаг 1');
+    const rows = read(p.view.indicators).sections[0]?.rows.map((r) => richText(r.caption));
+    expect(rows).toEqual(['A = 0', 'A = 4', 'A = 0…10, шаг 1 — A = 0', 'A = 0…10, шаг 1 — A = 10']);
+  });
+
+  it('схему изменили, пока семейство считалось: оно прервано, чужих кривых нет', async () => {
+    const p = open(example('uc-02.json'), 'freq');
+    await show(p, 'magnitude');
+    p.view.tab.family(['0.2', '0.4', '0.6', '0.8']);
+    p.session.run({ t: 'edit.param', position: 'W', type: 9, index: 0, text: '1' });
+    await p.live();
+    expect(p.model('freq').legend).toHaveLength(1);
+    expect(p.model('freq').status).toBe('ready');
+    expect(read(p.view.notices).map((n) => n.text.title)).toEqual(['Семейство по A: Счёт прерван.']);
+  });
+
+  it('пока семейство считается, вкладка занята', async () => {
+    const p = open(example('uc-02.json'), 'freq');
+    await show(p, 'magnitude');
+    p.view.tab.family(['0.2', '0.4', '0.6', '0.8']);
+    expect(p.model('freq')).toMatchObject({ status: 'computing', progress: { done: 0, total: 3 } });
+    expect(p.view.tab.busy).toBe(true);
+    await p.live();
+    expect(p.view.tab.busy).toBe(false);
+    // Каждая закреплённая кривая — от своего ξ: M сверена с формулой UC-02
+    const m = (row: number) => panel(p, row).resonancePeak;
+    expect([m(1), m(2), m(3)]).toEqual(['2,5516', '1,3639', '1,0417']);
+  });
+});
+
+describe('диаграмма', () => {
+  it('курсор держит частоту, а не номер точки', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await letter(p, '0');
+    await show(p, 'nyquist');
+    read(p.view.indicators).sections[0]?.rows[0]?.cells[0]?.goTo?.();
+    const omega = () => /ω = ([\d,]+)/.exec(p.model('freq').plot?.cursors[0]?.text ?? '')?.[1];
+    expect(omega()).toBe('1,6714');
+    for (const tau of ['0.1', '0.351', '0.702', '0']) {
+      await letter(p, tau);
+      expect(omega(), tau).toBe('1,6714');
+    }
+  });
+
+  it('фаза ЛАЧХ с запаздыванием: поле пять клеток, вся — колесом; частоты на месте', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await letter(p, '0.702');
+    const m = await show(p, 'bode');
+    const phase = () => p.model('freq').plot?.yTicks[1]?.map((t) => t.label).filter(Boolean) ?? [];
+    expect([phase()[0], phase().at(-1)]).toEqual(['\u2212450', '0']);
+    expect(m.notes.join()).toContain('показана часть');
+    const left = m.plot?.xTicks[0]?.at;
+    m.input.wheel(300, 0, 8);
+    expect(p.model('freq').plot?.zoomed).toBe(true);
+    expect(p.model('freq').plot?.xTicks[0]?.at).toBe(left);
+    expect(Number(phase()[0]?.replace('\u2212', '-').replace(/\s/g, ''))).toBeLessThan(-1500);
+    // «Выбор области»: уровень и фаза, частоты задаёт настройка
+    p.view.open('limits');
+    const form = read(p.view.dialog);
+    expect(form?.kind === 'form' && form.fields.map((f) => f.id)).toEqual(['ymin', 'ymax', 'ymin2', 'ymax2']);
   });
 });

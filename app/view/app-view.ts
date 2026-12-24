@@ -127,6 +127,8 @@ export class AppView {
   #coreState: CoreState = { t: 'starting' };
   #noticeId = 0;
   #busy = false;
+  /** Обновить и схему со свойствами: на каждом куске счёта это сотни мс вёрстки. */
+  #panels = true;
   #again = false;
   #slide: Slide | null = null;
   /** Об откате сказано: за сеанс — один раз (М-K-137). */
@@ -143,8 +145,10 @@ export class AppView {
     this.#snapshot = session.snapshot;
     this.#words = new Words(new Dictionary(this.#snapshot.settings.lang), core);
     const changed = () => this.#sync();
+    // Ход счёта вкладки: схема, свойства и меню букв от него не меняются
+    const moved = () => this.#sync(false, false);
     this.#summary = new Runner('summary', client, clock, changed);
-    this.#sliders = new Sliders(session, core, () => this.#publish());
+    this.#sliders = new Sliders(session, core, () => this.#redraw());
     const owner: TabOwner = {
       core,
       client,
@@ -154,7 +158,7 @@ export class AppView {
       words: () => this.#words,
       explain: (reason, actions) => this.#explain(reason, actions),
       refused: (at, reason) => this.#refuse(at, reason),
-      changed,
+      changed: moved,
     };
     this.#tabs = new Map(TABS.map((spec) => [spec.id, new Tab(spec, owner)]));
     this.#outputs = new Outputs(deps, () => this.#words, (reason) => this.notify(reason));
@@ -405,7 +409,8 @@ export class AppView {
   }
 
   /** Посчитать видимое и обновить модели. Повторный вход откладывается. */
-  #sync(forceSummary = false): void {
+  #sync(forceSummary = false, panels = true): void {
+    this.#panels ||= panels;
     if (this.#busy) {
       this.#again = true;
       return;
@@ -497,7 +502,7 @@ export class AppView {
       selected: this.#selected,
       select: (position) => {
         this.#selected = position;
-        this.#publish();
+        this.#redraw();
       },
       explain,
       slider: (target, value) => this.#sliders.model(target, value, this.#words, explain),
@@ -515,12 +520,21 @@ export class AppView {
     };
   }
 
+  /** Всё окно, вместе с панелями. */
+  #redraw(): void {
+    this.#panels = true;
+    this.#publish();
+  }
+
   #publish(): void {
     const s = this.#stores;
-    const context = this.#context();
-    s.scheme.set(schemeModel(context));
-    s.properties.set(propertiesModel(context));
-    s.values.set(valuesModel(context));
+    if (this.#panels) {
+      const context = this.#context();
+      s.scheme.set(schemeModel(context));
+      s.properties.set(propertiesModel(context));
+      s.values.set(valuesModel(context));
+    }
+    this.#panels = false;
     s.tabs.set(this.#tabsModel());
     s.indicators.set(indicatorsModel(this.tab, this.#kept(), this.#words));
     s.status.set(this.#statusModel());

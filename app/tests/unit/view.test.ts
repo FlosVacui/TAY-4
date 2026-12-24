@@ -156,11 +156,15 @@ describe('пересчёт', () => {
     expect(tab().status).toBe('ready');
   });
 
-  it('медленный вид ждёт отпускания ползунка (М-K-136)', async () => {
-    const { tab, session, engine, view, live } = await open();
+  it('медленный вид ждёт отпускания ползунка и сразу помечен вместе с панелью (М-K-136)', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
     engine.behaviour = { ...NORMAL, delay: 200 };
-    view.run('calc.recalc');
-    await live(300);
+    for (let i = 0; i < 2; i += 1) {
+      view.run('calc.recalc');
+      await live(300);
+    }
+    expect([tab().status, stale()]).toEqual(['ready', false]);
     let asked = 0;
     engine.onAnswer = (study) => {
       if (study.kind === 'nyquist') asked += 1;
@@ -169,12 +173,118 @@ describe('пересчёт', () => {
     for (let i = 1; i <= 30; i += 1) {
       session.run({ t: 'slider.move', gesture: 1, text: String(1 + i / 100) });
       await live(10);
+      expect([tab().status, stale()]).toEqual(['stale', true]);
     }
     expect(asked).toBe(0);
     session.run({ t: 'slider.end', gesture: 1 });
     await live(400);
     expect(asked).toBe(1);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+  });
+
+  it('один выброс счёта вид до конца жеста не выключает', async () => {
+    const { tab, session, engine, view, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 400 };
+    view.run('calc.recalc');
+    await live(500);
+    engine.behaviour = { ...NORMAL, delay: 20 };
+    let asked = 0;
+    engine.onAnswer = (study) => {
+      if (study.kind === 'nyquist') asked += 1;
+    };
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    for (let i = 1; i <= 50; i += 1) {
+      // Посреди жеста — ещё один выброс
+      engine.behaviour = { ...NORMAL, delay: i === 20 ? 250 : 20 };
+      session.run({ t: 'slider.move', gesture: 1, text: String(1 + i / 100) });
+      await live(20);
+    }
+    expect(asked).toBeGreaterThan(5);
     expect(tab().status).toBe('ready');
+    session.run({ t: 'slider.end', gesture: 1 });
+    await live(300);
+    expect(tab().status).toBe('ready');
+  });
+
+  it('ответ отстал от ползунка на 0,3 с — помечен, пришёл новый — пометка снята', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
+    engine.behaviour = { ...NORMAL, delay: 1000 };
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    session.run({ t: 'slider.move', gesture: 1, text: '2' });
+    await live(200);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+    await live(200);
+    expect([tab().status, stale()]).toEqual(['stale', true]);
+    await live(800);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+  });
+
+  it('панель помечена, пока ответ не на нынешний запрос: счёт, отказ (FR-QLT-007)', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
+    expect(stale()).toBe(false);
+    engine.behaviour = { ...NORMAL, delay: 100 };
+    session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    await live(50);
+    expect([tab().status, stale()]).toEqual(['computing', true]);
+    await live(100);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+    engine.behaviour = { ...NORMAL, failure: problem('MSG-013') };
+    session.run({ t: 'letters.set', letter: 'A', text: '0' });
+    await live();
+    expect([tab().status, stale()]).toEqual(['error', true]);
+    // Числа те же, что были: без пометки их приняли бы за нынешние
+    expect(read(view.indicators).sections[0]?.rows.length).toBeGreaterThan(0);
+  });
+
+  it('показанный ответ уже позади следующего: отставание считается заново', async () => {
+    const { tab, session, engine, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 600 };
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    session.run({ t: 'slider.move', gesture: 1, text: '2' });
+    await live(150);
+    // Второе значение ждёт в очереди; ползунок стоит, но не отпущен
+    session.run({ t: 'slider.move', gesture: 1, text: '3' });
+    await live(500);
+    expect(tab().status).toBe('ready');
+    await live(350);
+    expect(tab().status).toBe('stale');
+    await live(400);
+    expect(tab().status).toBe('ready');
+  });
+
+  it('Esc: вкладка отвечает сразу, не дожидаясь ядра', async () => {
+    const { tab, view, engine, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 40, parts: 10, pauseAt: 4 };
+    view.run('calc.recalc');
+    await live(300);
+    expect(tab().status).toBe('computing');
+    view.run('calc.stop');
+    expect(tab().status).toBe('partial');
+    expect(tab().progress).toBeUndefined();
+    await live(100);
+    expect(tab().status).toBe('partial');
+  });
+
+  it('семейство: вкладка занята, пока считаются закрепляемые; новое снимает прежнее', async () => {
+    const { tab, view, engine, session, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 100 };
+    let asked = 0;
+    engine.onAnswer = (study) => {
+      if (study.kind === 'nyquist') asked += 1;
+    };
+    const now = session.snapshot.variant.letters.A ?? '';
+    // Последняя кривая уже на экране: считаются только остальные
+    view.tab.family(['2', '3', '4', '5', '6', '7', now]);
+    await live(50);
+    expect(tab()).toMatchObject({ status: 'computing', progress: { done: 0, total: 6 } });
+    view.tab.family(['2', now]);
+    await live(400);
+    expect(tab().status).toBe('ready');
+    expect(view.tab.pins).toHaveLength(1);
+    // Три части прежнего уже шли, три ещё ждали: ждавшие не посчитаны
+    expect(asked).toBeLessThanOrEqual(4);
   });
 
   it('прерванное до первой точки само снова не считается', async () => {

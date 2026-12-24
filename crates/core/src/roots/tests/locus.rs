@@ -14,7 +14,7 @@ fn grid(from: f64, step: f64, n: usize) -> Vec<f64> {
 }
 
 /// D(K) = d + K·n для целых коэффициентов.
-fn family(d: &'static [i64], n: &'static [i64]) -> impl Fn(f64) -> Result<Bounded> + Sync {
+fn family(d: &[i64], n: &[i64]) -> impl Fn(f64) -> Result<Bounded> + Sync {
     move |k| {
         let gain = Poly::new(vec![RBig::try_from(k).unwrap()]).unwrap();
         Ok(once(&ints(d).add(&ints(n).mul(&gain)?)?))
@@ -260,7 +260,49 @@ fn m_k_021_branch_ends_when_the_order_drops() {
     let b = l.branches();
     let mut length: Vec<usize> = b.iter().map(|b| b.roots.len()).collect();
     length.sort_unstable();
-    assert_eq!(length, [2, 4]);
+    // Вернувшийся корень начинает новую ветвь: в узле 3 корней снова два
+    assert_eq!(length, [1, 2, 4]);
+    assert_eq!(b[2].start, 3);
+}
+
+/// Каждый корень каждого узла — ровно на одной ветви, как бы ни менялся порядок.
+/// FR-ROO-003, R-4.3c-1.
+#[test]
+fn m_k_021_branches_keep_every_root() {
+    // Коэффициенты P и Q — от −3 до 3, старшие часто нулевые: порядок растёт,
+    // падает и меняется посреди сетки
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % 7) as i64 - 3
+    };
+    let grid: Vec<f64> = (0..9).map(|k| f64::from(k) - 2.0).collect();
+    let (mut grew, mut fell) = (0, 0);
+    for _ in 0..400 {
+        let p: Vec<i64> = (0..6).map(|_| next()).collect();
+        let mut q: Vec<i64> = (0..6).map(|_| next()).collect();
+        // при A = 0 порядок ниже, чем рядом
+        let p = [[0, 0].as_slice(), &p[2..]].concat();
+        q[0] = q[0].min(1);
+        let l = build(&grid, family(&p, &q));
+        let counts: Vec<usize> = l.roots().iter().map(|r| r.as_slice().len()).collect();
+        grew += usize::from(counts.windows(2).any(|w| w[1] > w[0]));
+        fell += usize::from(counts.windows(2).any(|w| w[1] < w[0]));
+        let branches = l.branches();
+        for (k, roots) in l.roots().iter().enumerate() {
+            let at = |b: &Branch| k.checked_sub(b.start).and_then(|i| b.roots.get(i).copied());
+            let mut drawn: Vec<Complex> = branches.iter().filter_map(at).map(|r| r.z).collect();
+            let mut found: Vec<Complex> = roots.as_slice().iter().map(|r| r.z).collect();
+            let order =
+                |a: &Complex, b: &Complex| a.re.total_cmp(&b.re).then(a.im.total_cmp(&b.im));
+            drawn.sort_by(order);
+            found.sort_by(order);
+            assert_eq!(drawn, found, "{p:?} {q:?}, узел {k}");
+        }
+    }
+    assert!(grew > 100 && fell > 100, "{grew} {fell}");
 }
 
 /// М-C-030: узлы — из общей сетки.

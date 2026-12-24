@@ -125,7 +125,12 @@ pub(super) fn runs(doubts: impl IntoIterator<Item = Option<Doubt>>) -> Vec<Point
 
 /// Частота текстом для сообщения: знак языка ставит словарь.
 pub(super) fn omega_text(omega: f64) -> String {
-    let value = Value::significant(omega, Unit::RadPerS, 5);
+    number_text(omega, 5)
+}
+
+/// Число текстом для сообщения, `digits` значащих цифр.
+pub(super) fn number_text(x: f64, digits: u32) -> String {
+    let value = Value::significant(x, Unit::None, digits);
     format_value(&value, Lang::En).unwrap_or_default().replace('\u{2212}', "-")
 }
 

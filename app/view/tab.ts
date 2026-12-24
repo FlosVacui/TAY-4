@@ -19,6 +19,7 @@ import { PlotController, plotted } from '../plot';
 import type { SessionClient, Snapshot } from '../session';
 import { systemOf } from '../session';
 import type { CommandId } from './command-ids';
+import { differences } from './pins';
 import { settingField } from './fields';
 import type { ProblemModel, TabModel, TabStatus, TableModel } from './models';
 import { Runner } from './runner';
@@ -30,16 +31,28 @@ import type { Words } from './words';
 /** Закреплённые кривые вида. */
 interface Pin extends Plotted {
   data: Envelope<StudyResult>;
+  /** По какому запросу посчитаны: чем они отличаются от нынешних, видно из него. */
+  request: JobRequest;
+  /** Номер закрепления: подпись, когда других отличий нет. */
+  n: number;
+}
+
+/** Закрепление с подписью: она зависит и от нынешней схемы. */
+export interface Named extends Pin {
   caption: Rich;
+  /** Подпись без букв: то, чего подпись самой кривой не скажет. */
+  rest: string;
 }
 
 const NO_PINS: Pin[] = [];
 
 /** Семейство, которое считается: по задаче на кривую, кроме последней. */
 interface Family {
+  /** Схема и параметры счёта, для которых его начали. */
+  base: string;
   total: number;
   left: number;
-  results: (Envelope<StudyResult> | null)[];
+  results: ({ data: Envelope<StudyResult>; request: JobRequest } | null)[];
 }
 
 export interface TabOwner {
@@ -64,6 +77,16 @@ export function jobRequest(snapshot: Snapshot, study: JobRequest['study']): Enve
     calc: { mode, pade, step, digits, historyMb: 192 },
     study,
   });
+}
+
+/** Закрепление, которому принадлежит закреплённая кривая с номером `index`. */
+function pinOf(pins: readonly Named[], index: number): Named | null {
+  let rest = index;
+  for (const pin of pins) {
+    if (rest < pin.diagram.curves.length) return pin;
+    rest -= pin.diagram.curves.length;
+  }
+  return null;
 }
 
 /** Вкладка: виды, их задачи, диаграммы и закрепления. */
@@ -112,6 +135,13 @@ export class Tab {
     return runner;
   }
 
+  /** На экране — ответ не на нынешний запрос: его числа недействительны (FR-QLT-007). */
+  get outdated(): boolean {
+    const { answer, behind } = this.runner;
+    if (!answer || answer.key === this.#wanted()?.key) return false;
+    return this.#snapshot.sliding === null || behind;
+  }
+
   /** Чем кончился счёт по нынешнему запросу; `null` — считается или не нужен. */
   get outcome(): 'done' | 'failed' | null {
     const key = this.#wanted()?.key;
@@ -134,8 +164,8 @@ export class Tab {
   }
 
   #wanted(): { key: string; request: Envelope<JobRequest> } | null {
-    const study = this.view.study(this.#snapshot.params, this.#snapshot.variant);
-    if (isProblem(study)) return null;
+    const study = this.#study();
+    if (!study) return null;
     const request = jobRequest(this.#snapshot, study);
     return { key: JSON.stringify(request.meta), request };
   }
@@ -146,6 +176,7 @@ export class Tab {
    */
   sync(snapshot: Snapshot, priority: Priority | null, force = false): void {
     this.#snapshot = snapshot;
+    this.#dropFamily();
     if (priority !== null || force) {
       const wanted = this.#wanted();
       const { runner, view } = this;
@@ -180,18 +211,31 @@ export class Tab {
 
   hold(): boolean {
     const { answer } = this.runner;
-    return answer !== null && this.#pin(this.view.place, answer.data);
+    return answer !== null && this.#pin(this.view.place, answer.data, JSON.parse(answer.key) as JobRequest);
   }
 
-  #pin(place: string, data: Envelope<StudyResult>): boolean {
+  #pin(place: string, data: Envelope<StudyResult>, request: JobRequest): boolean {
     const source = plotted(data);
     if (!source || source.diagram.curves.length === 0) return false;
-    const words = this.#owner.words();
     const pins = this.#pins.get(place) ?? [];
-    const subject = source.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
-    const caption = parseRich(words.subject(subject) || words.t('curve.variant', { n: pins.length + 1 }));
-    this.#pins.set(place, [...pins, { ...source, data, caption }]);
+    this.#pins.set(place, [...pins, { ...source, data, request, n: pins.length + 1 }]);
     return true;
+  }
+
+  /** Схема и параметры счёта, кроме буквы A: её меняет само семейство. */
+  #base(): string {
+    const { system, calc } = jobRequest(this.#snapshot, { kind: 'summary' }).meta;
+    return JSON.stringify({ system: { ...system, letters: { ...system.letters, A: null } }, calc });
+  }
+
+  /** Схему изменили, пока семейство считалось: половина кривых была бы от прежней. */
+  #dropFamily(): void {
+    for (const [place, family] of this.#families) {
+      if (family.base === this.#base()) continue;
+      this.#families.delete(place);
+      this.#owner.client.stopParts(place);
+      this.#owner.refused(this.#owner.words().t('pin.family'), { reason: 'interrupted', args: {}, severity: 'info' });
+    }
   }
 
   /**
@@ -205,7 +249,8 @@ export class Tab {
     if (last === undefined) return;
     const { client } = this.#owner;
     const held = texts.slice(0, -1);
-    const family: Family = { total: held.length, left: held.length, results: held.map(() => null) };
+    const base = this.#base();
+    const family: Family = { base, total: held.length, left: held.length, results: held.map(() => null) };
     // Прежнее семейство могло быть длиннее: лишние его части никому не нужны
     this.#families.delete(place);
     client.stopParts(place);
@@ -214,14 +259,14 @@ export class Tab {
     held.forEach((text, i) => {
       const own = { ...this.#snapshot, variant: { ...variant, letters: { ...variant.letters, A: text } } };
       const study = this.view.study(own.params, own.variant);
-      const finish = (result: Envelope<StudyResult> | null) => {
+      const finish = (result: Family['results'][number]) => {
         // Новое семейство или другой вариант: прежнее уже никому не нужно
         if (this.#families.get(place) !== family) return;
         family.results[i] = result;
         family.left -= 1;
         if (family.left === 0) {
           this.#families.delete(place);
-          for (const data of family.results) if (data) this.#pin(place, data);
+          for (const done of family.results) if (done) this.#pin(place, done.data, done.request);
         }
         this.#owner.changed();
       };
@@ -229,14 +274,15 @@ export class Tab {
         finish(null);
         return;
       }
+      const request = jobRequest(own, study);
       client.start({
         place,
         part: `family-${i}`,
         priority: 'visible',
         replace: 'cancel',
-        request: jobRequest(own, study),
+        request,
         on: (event) => {
-          if (event.t === 'done') finish(event.result);
+          if (event.t === 'done') finish({ data: event.result, request: request.meta });
           else if (event.t === 'cancelled') finish(null);
           else if (event.t === 'failed') {
             this.#owner.refused(`A = ${this.#owner.words().stored(text)}`, event.problem);
@@ -246,6 +292,8 @@ export class Tab {
       });
     });
     void this.#owner.session.send({ t: 'letters.set', letter: 'A', text: last });
+    // Последнее значение может быть нынешним: снимок тогда не придёт
+    this.#owner.changed();
   }
 
   clearHeld(): void {
@@ -254,6 +302,23 @@ export class Tab {
 
   get pins(): Pin[] {
     return this.#pins.get(this.view.place) ?? NO_PINS;
+  }
+
+  /** Закрепления с подписями: буквы и всё, чем кривая отличается от нынешней. */
+  get named(): Named[] {
+    const words = this.#owner.words();
+    return this.pins.map((pin) => {
+      const now = jobRequest(this.#snapshot, this.#study() ?? pin.request.study).meta;
+      const subject = pin.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
+      const rest = differences(words, pin.request, now).join(', ');
+      const text = [words.subject(subject), rest].filter(Boolean).join(', ');
+      return { ...pin, rest, caption: parseRich(text || words.t('curve.variant', { n: pin.n })) };
+    });
+  }
+
+  #study(): JobRequest['study'] | null {
+    const study = this.view.study(this.#snapshot.params, this.#snapshot.variant);
+    return isProblem(study) ? null : study;
   }
 
   /** Перечитать слова и подписи: сменился язык. */
@@ -278,8 +343,9 @@ export class Tab {
     if ((runner.running && !sliding) || this.#families.has(this.view.place)) return 'computing';
     if (runner.failure?.key === wanted.key) return 'error';
     if (runner.answer?.key === wanted.key) return runner.answer.data.meta.complete ? 'ready' : 'partial';
-    // Пока ползунок движется, прежняя кривая устаревшей не считается
-    if (runner.answer) return sliding ? 'ready' : 'stale';
+    // Пока ползунок движется и вид за ним успевает, прежняя кривая устаревшей не
+    // считается; вид, который ждёт отпускания, — устарел сразу (ADR-0003, 3.4)
+    if (runner.answer) return this.outdated ? 'stale' : 'ready';
     return 'empty';
   }
 
@@ -297,6 +363,8 @@ export class Tab {
     plot.setOptions({ marginArc: params.marginArc, indicatorMarks: settings.indicatorMarks });
     plot.show(data && view.show === 'plot' ? plotted(data) : null, this.pins);
     const drawing = view.show === 'plot' ? plot.model() : undefined;
+    const pins = drawing ? this.named : [];
+    const own = runner.answer?.data.meta.diagrams[0]?.curves.length ?? 0;
     const family = this.#families.get(view.place);
     const progress = family ? { done: family.total - family.left, total: family.total } : runner.progress;
     const subject = words.subject(data?.meta.subject ?? data?.meta.tables[0]?.preamble ?? []);
@@ -332,10 +400,16 @@ export class Tab {
       activeView: this.#view,
       ...(drawing && { plot: drawing }),
       legend: (drawing?.curves ?? []).map(({ style, caption, held }, i) => {
-        const pin = held ? this.#pinOf(i) : null;
+        const pin = held ? pinOf(pins, i - own) : null;
         // Подпись кривой уже может называть значения букв
-        const named = !pin || richText(caption).includes(richText(pin.caption));
-        return { style, held, text: named ? caption : [...caption, ...parseRich(' — '), ...pin.caption] };
+        const text = richText(caption);
+        const same = !pin || text.includes(richText(pin.caption));
+        const more = pin?.rest && text.includes(',') ? [...parseRich(`, ${pin.rest}`)] : null;
+        return {
+          style,
+          held,
+          text: same ? caption : [...caption, ...(more ?? [...parseRich(' — '), ...pin.caption])],
+        };
       }),
       ...(data && view.show === 'table' && this.#table(data)),
       ...(data && view.show === 'formulas' && { formulas: this.#formulas(data) }),
@@ -343,16 +417,6 @@ export class Tab {
       onDemand: demand,
       kept: this.kept,
     };
-  }
-
-  /** Закрепление, которому принадлежит кривая с номером `index`. */
-  #pinOf(index: number): Pin | null {
-    let rest = index - (this.runner.answer?.data.meta.diagrams[0]?.curves.length ?? 0);
-    for (const pin of this.pins) {
-      if (rest < pin.diagram.curves.length) return pin;
-      rest -= pin.diagram.curves.length;
-    }
-    return null;
   }
 
   #table(data: Envelope<StudyResult>): { table: TableModel } | null {

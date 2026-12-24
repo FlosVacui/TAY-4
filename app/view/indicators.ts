@@ -6,19 +6,23 @@ import type { Words } from './words';
 
 type Section = IndicatorsModel['sections'][number];
 
+/** У годографа группы — разные A одной кривой: значение буквы добавляется к подписи. */
+const captionOf = (pin: string, letters: string): string =>
+  pin === letters || pin.startsWith(`${letters}, `) ? pin : [pin, letters].filter(Boolean).join(' — ');
+
 /** Строка на кривую: текущая и закреплённые (3.2, раздел 3.6). */
 function section(tab: Tab, held: boolean, words: Words): Section {
   const { answer } = tab.runner;
   const sources: { data: Envelope<StudyResult>; caption: string; current: boolean }[] = [
     ...(answer ? [{ data: answer.data, caption: '', current: true }] : []),
-    ...tab.pins.map((pin) => ({ data: pin.data, caption: richText(pin.caption), current: false })),
+    ...tab.named.map((pin) => ({ data: pin.data, caption: richText(pin.caption), current: false })),
   ];
   const lines = sources.flatMap(({ data, caption, current }, index) =>
     data.meta.indicators.map((group: IndicatorGroup) => ({
       group,
       current,
       index,
-      caption: caption || words.subject(group.subject) || words.t('ind.current'),
+      caption: captionOf(caption, words.subject(group.subject)) || words.t('ind.current'),
     })),
   );
   const ids = [...new Set(lines.flatMap((line) => line.group.items.map((item) => item.id)))];
@@ -49,12 +53,12 @@ function section(tab: Tab, held: boolean, words: Words): Section {
       }),
     };
   });
-  const { status } = tab;
   return {
     tab: tab.spec.id,
     title: words.t(tab.spec.label),
     held,
-    stale: status === 'stale',
+    // И пока новый запрос считается или отклонён: прежние числа недействительны
+    stale: tab.outdated,
     // Посчитано, но показателей у этого вида нет — не то же, что «не посчитано»
     empty: rows.length > 0 ? '' : words.t(answer ? 'ind.none' : 'ind.notYet'),
     columns: ids.map((id) => ({
