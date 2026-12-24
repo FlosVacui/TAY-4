@@ -10,6 +10,10 @@ use tay4_control::{
     BlockOrder, Channel, Formula, Grid, LetterValues, LinearModel, Mode, NumberText, Position,
     Process, ProcessModel, Quantity, Settings, Side, Value, Variant, files, link,
 };
+use tay4_core::freq::{
+    Field, Phase, PointCode, Range, bandwidth, bode, bode_grid, frequency_table, magnitude,
+    margins, nyquist, peak,
+};
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::ode::{Options, Trajectory};
 use tay4_core::pade::PadeOrder;
@@ -112,6 +116,54 @@ fn systems(o: &mut Bytes) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Величина точки или причина её отсутствия.
+fn quantity(o: &mut Bytes, x: Result<f64, PointCode>) {
+    match x {
+        Ok(x) => o.f(x),
+        Err(e) => o.text(&format!("{e:?}")),
+    }
+}
+
+/// Кривые, фаза, таблица, запасы и показатели АЧХ. Группа считается и с
+/// признаком `parallel`: биты обязаны совпасть.
+fn frequency(o: &mut Bytes) {
+    let mut r = Rng(5);
+    let letters = LetterValues::default();
+    let grid: Vec<f64> = bode_grid(2).unwrap().into_iter().step_by(5).collect();
+    let field = Field { x: (-3.0, 2.0), y: (-2.0, 3.0), pixel: (0.01, 0.01) };
+    for i in 0..120 {
+        let v = random_variant(&mut r);
+        let Ok(m) = LinearModel::build(&v, &letters, PadeOrder::ALL[i % 5]) else { continue };
+        for (c, pade) in Channel::ALL.into_iter().zip([false, true, false]) {
+            let built = if pade { m.frequency_pade(c) } else { m.frequency(c) };
+            let Ok(ch) = built else { continue };
+            let f = Phase::track(&ch, 1e2, &()).unwrap();
+            for q in bode(&f, &grid, &()).unwrap().points {
+                quantity(o, q.level);
+                quantity(o, q.phase.degrees);
+            }
+            for q in magnitude(&ch, &grid, &()).unwrap().points {
+                quantity(o, q.value);
+            }
+            if i % 8 == 0 {
+                let axis = f.axis_points();
+                for q in
+                    nyquist(&ch, i % 16 == 8, 0.1, &field, &[0.5, 2.0], &axis, &()).unwrap().points
+                {
+                    o.f(q.omega);
+                    quantity(o, q.at.map(|z| z.re));
+                    quantity(o, q.at.map(|z| z.im));
+                }
+            }
+            // числа в Debug печатаются без потерь
+            o.text(&format!("{:?}", frequency_table(&f, Range::TABLE, &()).unwrap()));
+            o.text(&format!("{:?}", margins(&f, Range::TABLE, &()).unwrap()));
+            o.text(&format!("{:?}", peak(&ch, 1e2, &())));
+            o.text(&format!("{:?}", bandwidth(&ch, 1e2, &())));
         }
     }
 }
@@ -279,6 +331,7 @@ type Group = (&'static str, fn(&mut Bytes));
 fn main() {
     let groups: [Group; 6] = [
         ("control-systems", systems),
+        ("control-freq", frequency),
         ("control-formula", formulas),
         ("control-nonlin", nonlinearities),
         ("control-signals", signals),
