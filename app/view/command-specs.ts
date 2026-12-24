@@ -3,11 +3,27 @@ import { richText } from '../i18n';
 import type { Settings } from '../session';
 import type { AppView, ViewDeps } from './app-view';
 import type { CommandId } from './command-ids';
-import type { CommandSpec } from './registry';
+import type { Area, CommandSpec } from './registry';
+import { AREAS } from './registry';
 import { TABS } from './studies';
 
 /** Клавиши — 3.2, раздел 6. */
 export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
+  /** Сочетания, у которых и на macOS — Ctrl: Cmd+Tab занят системой. */
+  const ctrl = (key: string) => (mac ? [`Ctrl+${key}`, `Mod+${key}`] : [`Mod+${key}`]);
+  /** Область слева: Alt+1…3, на macOS — Ctrl+1…3. */
+  const focus = (to: 'scheme' | 'properties' | 'values', label: Key, digit: number): CommandSpec => ({
+    id: `focus.${to}`,
+    label,
+    keys: [`${mac ? 'Ctrl' : 'Alt'}+Digit${digit}`],
+    offered: () => view.focusing,
+    run: () => view.focus([to]),
+  });
+  /** Смена вкладки или вида: содержимое строится заново, фокус надо вернуть. */
+  const turning = (turn: () => void) => (area: Area) => {
+    turn();
+    view.keepFocus(area);
+  };
   const settings = () => view.snapshot.settings;
   const params = () => view.snapshot.params;
   const setting = (patch: Partial<Settings>) => () => view.send({ t: 'settings.set', patch });
@@ -153,27 +169,40 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
         label: 'cmd.tab',
         args: (words) => ({ name: words.t(label) }),
         keys: [`Mod+Digit${i + 1}`],
-        run: () => view.selectTab(id),
+        run: turning(() => view.selectTab(id)),
       }),
     ),
-    { id: 'tab.next', label: 'cmd.nextTab', keys: ['Mod+Tab'], run: () => view.turnTab(1) },
-    { id: 'tab.prev', label: 'cmd.prevTab', keys: ['Mod+Shift+Tab'], run: () => view.turnTab(-1) },
+    { id: 'tab.next', label: 'cmd.nextTab', keys: ctrl('Tab'), run: turning(() => view.turnTab(1)) },
+    { id: 'tab.prev', label: 'cmd.prevTab', keys: ctrl('Shift+Tab'), run: turning(() => view.turnTab(-1)) },
     {
       id: 'view.next',
       label: 'cmd.nextView',
-      keys: ['Mod+PageDown'],
-      run: () => {
+      keys: ctrl('PageDown'),
+      run: turning(() => {
         view.tab.turn(1);
         view.refresh();
-      },
+      }),
     },
     {
       id: 'view.prev',
       label: 'cmd.prevView',
-      keys: ['Mod+PageUp'],
-      run: () => {
+      keys: ctrl('PageUp'),
+      run: turning(() => {
         view.tab.turn(-1);
         view.refresh();
+      }),
+    },
+    focus('scheme', 'cmd.focusScheme', 1),
+    focus('properties', 'cmd.focusProperties', 2),
+    focus('values', 'cmd.focusValues', 3),
+    {
+      id: 'focus.next',
+      label: 'cmd.focusNext',
+      keys: ctrl('F6'),
+      offered: () => view.focusing,
+      run: (area) => {
+        const at = AREAS.indexOf(area) + 1;
+        view.focus([...AREAS.slice(at), ...AREAS.slice(0, at)]);
       },
     },
     {
@@ -184,7 +213,13 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
         view.selectTab('roots');
       },
     },
-    { id: 'study.family', label: 'cmd.family', enabled: hasPlot, run: () => view.open('family') },
+    {
+      id: 'study.family',
+      label: 'cmd.family',
+      // Годограф сам перебирает A, а долгое считается только по одному (FR-GRF-029)
+      enabled: () => hasPlot() && view.tab.view.id !== 'rootLocus' && !view.tab.view.demand,
+      run: () => view.open('family'),
+    },
     {
       id: 'study.limits',
       label: 'cmd.limits',
@@ -195,7 +230,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     {
       id: 'calc.stop',
       label: 'cmd.stop',
-      enabled: () => view.tab.runner.running !== null,
+      enabled: () => view.tab.busy,
       run: () => view.tab.runner.stop(),
     },
     { id: 'calc.stopAll', label: 'cmd.stopAll', keys: ['Shift+Escape'], run: () => view.stopAll() },

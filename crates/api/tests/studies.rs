@@ -21,6 +21,8 @@ use tay4_api::request::*;
 use tay4_api::{Envelope, Outcome, Sink, run, sync};
 use tay4_core::cancel::Cancel;
 
+mod curves;
+
 const POSITIONS: [Position; 9] = [
     Position::W,
     Position::R,
@@ -548,22 +550,11 @@ fn what_is_not_connected_says_so() {
     let band = Band::Five;
     let steady = SteadyRef::Tail;
     let studies = [
-        Study::RootLocus { a: step("0", "1", "1") },
-        Study::RootTable { of: RootsOf::Closed },
-        Study::Nyquist { open: OpenAt::H, marks: None, popov: false },
-        Study::Bode { open: OpenAt::H, decades: None },
-        Study::Magnitude { log: false },
-        Study::FreqTable { open: OpenAt::H },
         Study::Process { from: None, to: None, second: None, band, resume: None },
         Study::Minimum { a: step("0", "1", "1"), b: None, settling: String::new() },
-        Study::PoleZero {},
-        Study::RootLocusK {},
-        Study::Nichols { open: OpenAt::H },
         Study::DescribingFunction {},
         Study::Harmonic {},
         Study::PhasePortrait {},
-        Study::ClosedBode {},
-        Study::Sensitivity { open: OpenAt::H },
         Study::Weight {},
         Study::StepByRoots {},
         Study::CurveIndicators { diagram: tay4_api::diagram::DiagramKind::Process, band, steady },

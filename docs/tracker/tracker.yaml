@@ -346,6 +346,7 @@ items:
     owner: "Sonnet high"
     review: "Уровень 1"
     plan: {start: 2027-02-01, end: 2027-02-12}
+    fact: {8: "Выполнено"}
     comment: "Ворота 1.8 (12.12.2026): план 11.01–22.01 → 01.02–12.02; этап 1 закрыт 12.12 вместо 27.11 (+15 дней); 5.1 стартует 14.12 на общем ядре Rust, не дожидаясь Р-2."
   - id: "5.8"
     title: "Показатели качества"
@@ -897,6 +898,27 @@ history:
     rounds: 3
     tokens: 2672999
     link: "docs/reviews/RV-5.6-2.md"
+  - date: 2026-12-24
+    item: "4.3"
+    what: "4.3в, часть А: вкладки «Корни» и «Частотные» приняты"
+    who: "Opus 5.6 / high, субагенты"
+    rounds: 3
+    tokens: 2622416
+    link: "docs/reviews/RV-4.3c-3.md"
+  - date: 2026-12-24
+    item: "5.9"
+    what: "5.9б: таблицы, командная строка и Python приняты"
+    who: "Opus 5.6 / high, субагенты"
+    rounds: 2
+    tokens: 3010903
+    link: "docs/reviews/RV-5.9b-2.md"
+  - date: 2026-12-24
+    item: "5.7"
+    what: "Поиск минимума принят"
+    who: "Opus 5.6 / high, субагенты"
+    rounds: 3
+    tokens: 3270717
+    link: "docs/reviews/RV-5.7-2.md"
 
 reviews:
   - id: "R-0.2-1"

@@ -140,6 +140,8 @@ pub(crate) struct Flow {
     stepped: bool,
     /// u постоянно, пока постоянен выход N.
     shelf: bool,
+    /// У R есть прямой коэффициент: скачок на его входе — скачок на выходе.
+    through_r: bool,
     delays: Vec<Delay>,
     slots: Slots,
     /// Сигналы истории, которые кто-нибудь читает; их места — номера в `Delay`.
@@ -212,6 +214,7 @@ impl Flow {
             weights,
             stepped: drives.iter().all(Drive::is_level),
             shelf,
+            through_r: through(model.direct()[1].to_f64()),
             drives,
             delays,
             slots,
@@ -679,11 +682,11 @@ impl Delays<Phase> for Flow {
         }
     }
 
-    fn constant(&self, phase: &Phase) -> bool {
+    fn constant(&self, signal: usize, phase: &Phase) -> bool {
         // Выход N на площадке — одно число. До u он доходит без изменений, если N
         // стоит второй, а если первой — то через статическое R при ступенчатом v.
         let flat = phase.branch.line.is_some_and(|l| l.slope == 0.0);
-        flat && self.shelf && self.signals == [FROM_U]
+        flat && self.shelf && self.signals[signal] == FROM_U
     }
 
     fn terms(&self, at: &Point<'_, Phase>, out: &mut [f64]) {
@@ -707,8 +710,11 @@ impl Delays<Phase> for Flow {
 
     fn passes(&self, delay: usize, signal: usize) -> bool {
         // y зависит только от состояний и g, поэтому мимо R запаздывание в
-        // y + z не попадает. У скоростей люфта ответ — всегда «да».
-        self.lash || (self.delays[delay].direct && self.signals[signal] == FROM_U)
+        // y + z не попадает. До u оно доходит через R: без прямого коэффициента R —
+        // сглаженным, и эхо прошлых переключений гаснет. У скоростей люфта ответ —
+        // всегда «да».
+        let direct = self.delays[delay].direct && self.through_r;
+        self.lash || (direct && self.signals[signal] == FROM_U)
     }
 }
 
@@ -882,6 +888,15 @@ mod tests {
         assert_eq!((&f.signals[..], f.guards()), (&[FROM_U, FROM_Y][..], 1));
         assert_eq!([0, 1, 2].map(|i| f.passes(i, FROM_U)), [false, false, true]);
         assert!(!f.passes(2, FROM_Y) && f.events().is_none());
+        // R без прямого коэффициента сглаживает и прямые запаздывания
+        let g: Cell<'_> = (G, 20, &["0.5", "0.2"]);
+        let through = |r: &str| {
+            let f = flow(&[links[0], g, links[2], (R, 21, &[r])]);
+            assert_eq!(flags(&f), [(0, false), (0, true), (1, true)]);
+            [0, 1, 2].map(|i| f.passes(i, FROM_U))
+        };
+        assert_eq!(through("1/(0.1p+1)"), [false; 3]);
+        assert_eq!(through("(0.2p+1)/(0.1p+1)"), [false, true, true]);
         // Люфту нужны скорости входов с прямым проходом
         let f = flow(&[links[0], links[1], links[2], lash]);
         assert_eq!(flags(&f), [(0, true), (0, true), (1, true), (2, true)]);

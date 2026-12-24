@@ -15,7 +15,7 @@ use tay4_core::ode::compat::{
 };
 use tay4_core::ode::{
     Cause, Delay, Delays, Direction, Dopri5, ErrorSignal, Event, Events, Kind, Options, Point,
-    Probe, Sink, Surface, System, TimeLaw, Trajectory, WithIntegrals,
+    Probe, Sink, Step, Surface, System, TimeLaw, Trajectory, WithIntegrals,
 };
 use tay4_core::poly::RBig;
 use tay4_core::{Complex, Error, Result};
@@ -472,6 +472,94 @@ fn m_f_010_history_is_split_until_it_fits() {
     assert!(s.stats().rejected >= 20, "{:?}", s.stats());
     let mut s = start(Tape(delay, |t| 1.0 / (0.3 - t), TimeLaw::Polynomial), &[0.0], ());
     assert!(s.run(&[0.0, 0.3], &(), &mut ()).is_err());
+}
+
+/// Два сигнала истории. Первый постоянен всегда. Второй — 1 + k·(t − 1): до события в
+/// t = 1 наклон первый, после — второй. Само событие значений не меняет: биты
+/// сигналов слева и справа одни.
+///
+/// Второе запаздывание, 0,07, лишь ограничивает шаг: иначе он сам кончался бы в 1,3.
+struct Kink([Delay; 2], [f64; 2]);
+
+impl Kink {
+    fn slope(&self, late: bool) -> f64 {
+        self.1[usize::from(late)]
+    }
+}
+
+impl System for Kink {
+    type Mode = bool;
+    none!(polynomial events outputs);
+    fn dim(&self) -> usize {
+        1
+    }
+    fn rhs(&self, at: &Point<'_, bool>, dy: &mut [f64]) {
+        dy[0] = at.delayed[0];
+    }
+    fn next_known(&self, mode: &bool) -> Option<f64> {
+        (!mode).then_some(1.0)
+    }
+    fn switch(
+        &self,
+        _: &Point<'_, bool>,
+        at: &Point<'_, bool>,
+        cause: &Cause,
+        next: &mut bool,
+    ) -> bool {
+        *next |= matches!(cause, Cause::Jump { .. }) && at.t >= 1.0;
+        false
+    }
+    fn delays(&self) -> Option<&dyn Delays<bool>> {
+        Some(self)
+    }
+}
+
+impl Delays<bool> for Kink {
+    fn inputs(&self) -> &[Delay] {
+        &self.0
+    }
+    fn signals(&self) -> usize {
+        2
+    }
+    fn record(&self, at: &Point<'_, bool>, out: &mut [f64]) {
+        out.copy_from_slice(&[1.0, 1.0 + self.slope(*at.mode) * (at.t - 1.0)]);
+    }
+    fn constant(&self, signal: usize, late: &bool) -> bool {
+        signal == 0 || self.slope(*late) == 0.0
+    }
+}
+
+/// Концы шагов.
+struct Ends(Vec<f64>);
+
+impl Sink for Ends {
+    fn node(&mut self, _: f64, _: &[f64]) -> Result<()> {
+        Ok(())
+    }
+    fn event(&mut self, _: Event) -> Result<()> {
+        Ok(())
+    }
+    fn step(&mut self, step: &Step<'_>) -> Result<()> {
+        self.0.push(step.end());
+        Ok(())
+    }
+}
+
+#[test]
+fn m_f_010_kink_of_a_constant_signal_is_kept() {
+    let arrives = |slopes| {
+        let delays = [0.3, 0.07].map(|tau| Delay { signal: 1, tau, direct: false });
+        let kink = Kink(delays, slopes);
+        let mut ends = Ends(vec![]);
+        start(kink, &[0.0], false).run(&[0.0, 3.0], &(), &mut ends).unwrap();
+        // Начало истории отмечено всегда
+        assert!(ends.0.contains(&0.3) && ends.0.contains(&1.0), "{:?}", ends.0);
+        ends.0.contains(&1.3)
+    };
+    // Излом есть, хотя сигнал постоянен с одной из сторон: шаг в момент прихода режется
+    assert!(arrives([0.0, 2.0]) && arrives([2.0, 0.0]) && arrives([1.0, 2.0]));
+    // Постоянен с обеих сторон и не изменился: разрыва нет
+    assert!(!arrives([0.0, 0.0]));
 }
 
 /// Событие по запаздывающему сигналу sin(ωt): за один шаг читатель проходит
@@ -1293,6 +1381,9 @@ fn m_f_017_wrapper_passes_everything_through() {
         fn passes(&self, delay: usize, signal: usize) -> bool {
             (delay, signal) == (0, 1)
         }
+        fn constant(&self, signal: usize, (): &()) -> bool {
+            signal == 1
+        }
         fn signals(&self) -> usize {
             2
         }
@@ -1329,6 +1420,7 @@ fn m_f_017_wrapper_passes_everything_through() {
     let (e, d) = (s.events().unwrap(), s.delays().unwrap());
     assert_eq!((s.dim(), e.guards(), d.inputs().len(), d.signals()), (4, 2, 1, 2));
     assert_eq!((d.passes(0, 0), d.passes(0, 1)), (false, true));
+    assert_eq!((d.constant(0, &()), d.constant(1, &())), (false, true));
     let at = Point { t: 3.0, y: &[0.0; 4], delayed: &[0.0], mode: &() };
     let mut row = [0.0; 2];
     d.record(&at, &mut row);

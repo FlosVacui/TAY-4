@@ -21,7 +21,9 @@ mod integral;
 mod roots;
 mod step;
 
-pub use critical::{Boundary, Critical, Crossing, Direction, LocusNode, critical};
+pub use critical::{
+    Boundary, Critical, Crossing, Direction, LocusNode, StepView, critical, survey,
+};
 pub use curve::{Curve, Exit, Method, Model, ModelFn, Peak, Profile};
 pub use integral::{IntegralSource, Integrals, integrals_of_record, integrals_of_state};
 pub use roots::{Counts, Estimate, RootPoint, RootQuality, RootSide, damping, root_quality};

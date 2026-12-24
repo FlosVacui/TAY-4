@@ -6,7 +6,9 @@ import { SCENARIOS } from '../../dev/samples';
 import { createStand } from '../../dev/stand';
 import type { StandOptions } from '../../dev/stand';
 import type { TabId, TabModel } from '../../view';
-import { TAB_IDS, richText } from '../../view';
+import { DirectClient } from '../../session';
+import type { FocusWish } from '../../view';
+import { AppView, TAB_IDS, richText } from '../../view';
 import { FakeClock } from './tools';
 import { loadWasm } from './wasm';
 
@@ -156,11 +158,15 @@ describe('пересчёт', () => {
     expect(tab().status).toBe('ready');
   });
 
-  it('медленный вид ждёт отпускания ползунка (М-K-136)', async () => {
-    const { tab, session, engine, view, live } = await open();
+  it('медленный вид ждёт отпускания ползунка и сразу помечен вместе с панелью (М-K-136)', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
     engine.behaviour = { ...NORMAL, delay: 200 };
-    view.run('calc.recalc');
-    await live(300);
+    for (let i = 0; i < 2; i += 1) {
+      view.run('calc.recalc');
+      await live(300);
+    }
+    expect([tab().status, stale()]).toEqual(['ready', false]);
     let asked = 0;
     engine.onAnswer = (study) => {
       if (study.kind === 'nyquist') asked += 1;
@@ -169,12 +175,166 @@ describe('пересчёт', () => {
     for (let i = 1; i <= 30; i += 1) {
       session.run({ t: 'slider.move', gesture: 1, text: String(1 + i / 100) });
       await live(10);
+      expect([tab().status, stale()]).toEqual(['stale', true]);
     }
     expect(asked).toBe(0);
     session.run({ t: 'slider.end', gesture: 1 });
     await live(400);
     expect(asked).toBe(1);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+  });
+
+  it('один выброс счёта вид до конца жеста не выключает', async () => {
+    const { tab, session, engine, view, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 400 };
+    view.run('calc.recalc');
+    await live(500);
+    engine.behaviour = { ...NORMAL, delay: 20 };
+    let asked = 0;
+    engine.onAnswer = (study) => {
+      if (study.kind === 'nyquist') asked += 1;
+    };
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    for (let i = 1; i <= 50; i += 1) {
+      // Посреди жеста — ещё один выброс
+      engine.behaviour = { ...NORMAL, delay: i === 20 ? 250 : 20 };
+      session.run({ t: 'slider.move', gesture: 1, text: String(1 + i / 100) });
+      await live(20);
+    }
+    expect(asked).toBeGreaterThan(5);
     expect(tab().status).toBe('ready');
+    session.run({ t: 'slider.end', gesture: 1 });
+    await live(300);
+    expect(tab().status).toBe('ready');
+  });
+
+  it('ответ отстал от ползунка на 0,3 с — помечен, пришёл новый — пометка снята', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
+    engine.behaviour = { ...NORMAL, delay: 1000 };
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    session.run({ t: 'slider.move', gesture: 1, text: '2' });
+    await live(200);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+    await live(200);
+    expect([tab().status, stale()]).toEqual(['stale', true]);
+    await live(800);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+  });
+
+  it('панель помечена, пока ответ не на нынешний запрос: счёт, отказ (FR-QLT-007)', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
+    expect(stale()).toBe(false);
+    engine.behaviour = { ...NORMAL, delay: 140 };
+    session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    await live(80);
+    expect([tab().status, stale()]).toEqual(['computing', false]);
+    // Дольше 0,1 с — числа уже успевают прочесть
+    await live(40);
+    expect([tab().status, stale()]).toEqual(['computing', true]);
+    await live(100);
+    expect([tab().status, stale()]).toEqual(['ready', false]);
+    engine.behaviour = { ...NORMAL, failure: problem('MSG-013') };
+    session.run({ t: 'letters.set', letter: 'A', text: '0' });
+    await live();
+    expect([tab().status, stale()]).toEqual(['error', true]);
+    // Числа те же, что были: без пометки их приняли бы за нынешние
+    expect(read(view.indicators).sections[0]?.rows.length).toBeGreaterThan(0);
+  });
+
+  it('быстрый счёт пометкой не мелькает; правки подряд срок не продлевают', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const seen: (boolean | undefined)[] = [];
+    view.indicators.subscribe((m) => seen.push(m.sections[0]?.stale));
+    engine.behaviour = { ...NORMAL, delay: 60 };
+    for (let i = 1; i <= 12; i += 1) {
+      session.run({ t: 'letters.set', letter: 'A', text: String(i + 1) });
+      await live(80);
+    }
+    // Отпущенный ползунок досчитывает последнее значение — тоже без пометки
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    session.run({ t: 'slider.move', gesture: 1, text: '2' });
+    await live(20);
+    session.run({ t: 'slider.end', gesture: 1 });
+    await live(200);
+    expect(tab().status).toBe('ready');
+    expect(seen).not.toContain(true);
+    // Каждая правка отменяет прежний счёт: ответ на экране стареет, хотя счёт быстрый
+    for (let i = 1; i <= 6; i += 1) {
+      session.run({ t: 'letters.set', letter: 'A', text: String(20 + i) });
+      await live(30);
+    }
+    expect(read(view.indicators).sections[0]?.stale).toBe(true);
+    await live(100);
+    expect(read(view.indicators).sections[0]?.stale).toBe(false);
+  });
+
+  it('другая схема и медленный вид помечены сразу', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
+    session.run({ t: 'edit.type', position: 'H', type: 3 });
+    await live(20);
+    expect([tab().status, stale()]).toEqual(['computing', true]);
+    await live(300);
+    engine.behaviour = { ...NORMAL, delay: 200 };
+    for (let i = 0; i < 2; i += 1) {
+      view.run('calc.recalc');
+      await live(300);
+    }
+    expect(stale()).toBe(false);
+    session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    await live(20);
+    expect([tab().status, stale()]).toEqual(['computing', true]);
+  });
+
+  it('показанный ответ уже позади следующего: отставание считается заново', async () => {
+    const { tab, session, engine, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 600 };
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    session.run({ t: 'slider.move', gesture: 1, text: '2' });
+    await live(150);
+    // Второе значение ждёт в очереди; ползунок стоит, но не отпущен
+    session.run({ t: 'slider.move', gesture: 1, text: '3' });
+    await live(500);
+    expect(tab().status).toBe('ready');
+    await live(350);
+    expect(tab().status).toBe('stale');
+    await live(400);
+    expect(tab().status).toBe('ready');
+  });
+
+  it('Esc: вкладка отвечает сразу, не дожидаясь ядра', async () => {
+    const { tab, view, engine, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 40, parts: 10, pauseAt: 4 };
+    view.run('calc.recalc');
+    await live(300);
+    expect(tab().status).toBe('computing');
+    view.run('calc.stop');
+    expect(tab().status).toBe('partial');
+    expect(tab().progress).toBeUndefined();
+    await live(100);
+    expect(tab().status).toBe('partial');
+  });
+
+  it('семейство: вкладка занята, пока считаются закрепляемые; новое снимает прежнее', async () => {
+    const { tab, view, engine, session, live } = await open();
+    engine.behaviour = { ...NORMAL, delay: 100 };
+    let asked = 0;
+    engine.onAnswer = (study) => {
+      if (study.kind === 'nyquist') asked += 1;
+    };
+    const now = session.snapshot.variant.letters.A ?? '';
+    // Последняя кривая уже на экране: считаются только остальные
+    view.tab.family(['2', '3', '4', '5', '6', '7', now]);
+    await live(50);
+    expect(tab()).toMatchObject({ status: 'computing', progress: { done: 0, total: 6 } });
+    view.tab.family(['2', now]);
+    await live(400);
+    expect(tab().status).toBe('ready');
+    expect(view.tab.pins).toHaveLength(1);
+    // Три части прежнего уже шли, три ещё ждали: ждавшие не посчитаны
+    expect(asked).toBeLessThanOrEqual(4);
   });
 
   it('прерванное до первой точки само снова не считается', async () => {
@@ -270,13 +430,14 @@ describe('команды', () => {
   it('у каждой есть подпись на двух языках, сочетания не повторяются', async () => {
     const { view, read } = await open();
     const all = read(view.menu).sections.flatMap((s) => s.groups.flat());
-    // Команды вне меню: переход по вкладкам и видам
-    const hidden = ['tab.next', 'tab.prev', 'view.next', 'view.prev'];
+    // Команды вне меню: переход по вкладкам, видам и областям
+    const areas = ['focus.scheme', 'focus.properties', 'focus.values', 'focus.next'];
+    const hidden = ['tab.next', 'tab.prev', 'view.next', 'view.prev', ...areas];
     expect(all.map((c) => c.id).concat(hidden as never[]).sort()).toEqual([...view.commandIds].sort());
-    const keys = all.map((c) => c.key).filter(Boolean);
+    const keys = Object.values(read(view.commands)).map((c) => c.key).filter(Boolean);
     expect(new Set(keys).size).toBe(keys.length);
     view.run('lang.en');
-    const english = read(view.menu).sections.flatMap((s) => s.groups.flat());
+    const english = Object.values(read(view.commands));
     for (const { id, label } of english) {
       if (id !== 'lang.ru') expect(richText(label), id).not.toMatch(/[а-яё]/i);
     }
@@ -319,5 +480,161 @@ describe('все образцы', () => {
       }
     }
     expect(problems.filter((p) => p.msg === 'MSG-067')).toEqual([]);
+  });
+});
+
+describe('годограф UC-04 на стенде', () => {
+  it('два образца: весь путь и крупно; ответ — на ту сетку, которую спросили', async () => {
+    const { view, session, read, live } = await open({ scenario: 'uc-04', tab: 'roots' });
+    const seen = () => read(view.indicators).sections[0]?.rows.map((r) => [richText(r.caption), r.cells[0]?.text]);
+    view.selectView('roots', 'rootLocus');
+    await live();
+    expect(seen()).toEqual([['A = 0', '0,36223'], ['A = 0,702', '0,36223']]);
+    session.run({ t: 'params.set', patch: { locusA: { from: '0.34', to: '0.38', step: '0.002' } } });
+    await live();
+    expect(seen()).toEqual([['A = 0,34', '0,36223'], ['A = 0,38', '0,36223']]);
+  });
+});
+
+describe('команды по имени: действия уведомлений и ошибок', () => {
+  it('подпись, клавиша, доступность и запуск — у любой команды, даже вне меню', async () => {
+    const { view, read, live, tab } = await open();
+    const all = () => read(view.commands);
+    expect(Object.keys(all()).sort()).toEqual([...view.commandIds].sort());
+    const shown = read(view.menu);
+    const inMenu = [...shown.sections.flatMap((s) => s.groups.flat()), ...shown.toolbar.flat()].map((c) => c.id);
+    expect(inMenu).not.toContain('view.next');
+    expect(all()['view.next']).toMatchObject({ key: 'Ctrl+PgDn', enabled: true });
+    expect(richText(all()['view.next'].label)).toBe('Следующий вид');
+    const before = tab().activeView;
+    all()['view.next'].run();
+    expect(tab().activeView).not.toBe(before);
+    // Доступность меняется: хранилище сообщает новую
+    expect(all()['calc.restart'].enabled).toBe(false);
+    view.setCore({ t: 'lost', problem: problem('MSG-063', 'coreDisabled') });
+    expect(all()['calc.restart'].enabled).toBe(true);
+    await live();
+  });
+});
+
+describe('защита от правки (R-ui1-13)', () => {
+  it('поля звена и букв — только для чтения; настройки вкладки правятся', async () => {
+    const { view, session, read, tab } = await open();
+    const fields = () => [
+      ...(read(view.properties)?.params ?? []),
+      ...read(view.values).letters.map((row) => row.field),
+    ];
+    session.run({ t: 'edit.type', position: 'R', type: 21 });
+    read(view.scheme).select('R');
+    expect(fields().map((f) => f.kind)).toContain('formula');
+    expect(fields().every((f) => !f.readonly && !f.disabled)).toBe(true);
+    view.run('scheme.lock');
+    expect(fields().length).toBeGreaterThan(1);
+    // Кто признака не знает, видит `disabled` и правку не пропустит
+    expect(fields().every((f) => f.readonly && f.disabled)).toBe(true);
+    expect(tab().settings.length).toBeGreaterThan(0);
+    expect(tab().settings.every((f) => !f.readonly && !f.disabled)).toBe(true);
+  });
+});
+
+describe('фокус по областям (3.2, раздел 6)', () => {
+  const press = (view: AppView, code: string, area: Parameters<AppView['press']>[1], more = {}) =>
+    view.press({ code, mod: false, shift: false, alt: false, repeat: false, ...more }, area);
+
+  it('Alt+1…3 и Ctrl+F6 — когда есть кому переносить фокус', async () => {
+    const { view, read } = await open();
+    const keys = () => {
+      view.open('keys');
+      const dialog = read(view.dialog);
+      view.show(null);
+      return dialog?.kind === 'keys' ? dialog.list.map((k) => k.key) : [];
+    };
+    // Компонент ещё не подписан: клавиша свободна, в списке F2 её нет
+    expect(press(view, 'Digit3', 'plot', { alt: true })).toBe(false);
+    expect(keys()).not.toContain('Alt+3');
+    expect(read(view.commands)['focus.next'].enabled).toBe(false);
+
+    const wishes: FocusWish[] = [];
+    const off = view.onFocus((wish) => wishes.push(wish));
+    expect(keys()).toEqual(expect.arrayContaining(['Alt+1', 'Alt+2', 'Alt+3', 'Ctrl+F6']));
+    for (const digit of [1, 2, 3]) expect(press(view, `Digit${digit}`, 'plot', { alt: true })).toBe(true);
+    expect(wishes.splice(0)).toEqual(
+      ['scheme', 'properties', 'values'].map((area) => ({ areas: [area], lost: false })),
+    );
+    // По кругу: следующая область — первая, нынешняя — последняя
+    press(view, 'F6', 'values', { mod: true });
+    press(view, 'F6', 'indicators', { mod: true });
+    press(view, 'F6', 'other', { mod: true });
+    const rounds = wishes.splice(0).map((w) => [w.areas[0], w.areas.at(-1), w.areas.length]);
+    expect(rounds).toEqual([
+      ['tabs', 'values', 8],
+      ['scheme', 'indicators', 8],
+      ['scheme', 'indicators', 8],
+    ]);
+    // Из открытого диалога фокус не уходит
+    view.open('about');
+    press(view, 'Digit1', 'dialog', { alt: true });
+    expect(wishes).toEqual([]);
+    view.show(null);
+    off();
+    expect(press(view, 'Digit1', 'plot', { alt: true })).toBe(false);
+  });
+
+  it('вкладку сменили клавишей с диаграммы: фокус просят вернуть в тело новой', async () => {
+    const { view, live } = await open();
+    const wishes: FocusWish[] = [];
+    view.onFocus((wish) => wishes.push(wish));
+    press(view, 'Digit2', 'plot', { mod: true });
+    await live(300);
+    expect(wishes.splice(0)).toContainEqual({ areas: ['plot', 'table', 'tabs'], lost: true });
+    // Вид «Таблица частот» приходит с ответом: просьба повторяется, когда он есть
+    view.selectTab('freq');
+    view.selectView('freq', 'bode');
+    await live(300);
+    expect(wishes).toEqual([]);
+    press(view, 'PageDown', 'plot', { mod: true });
+    const first = wishes.length;
+    while (view.tab.view.show !== 'table') press(view, 'PageDown', 'plot', { mod: true });
+    await live(300);
+    expect(first).toBe(1);
+    expect(view.tab.model.value.table).toBeDefined();
+    expect(wishes.length).toBeGreaterThan(first);
+    // Ответ пришёл: дальше чужой фокус не трогают
+    wishes.length = 0;
+    view.run('calc.recalc');
+    await live(300);
+    expect(wishes).toEqual([]);
+    // Из поля «Значений» вкладку сменили — поле осталось на месте
+    press(view, 'Digit2', 'values', { mod: true });
+    await live(300);
+    expect(wishes).toEqual([]);
+  });
+
+  it('macOS: Ctrl+1 — область, Cmd+1 — вкладка, Ctrl+Tab — следующая вкладка', async () => {
+    const { session, client, clock } = await open();
+    const view = new AppView({
+      session: new DirectClient(session, () => ({ ok: true, version: 1 })),
+      core,
+      client,
+      clock,
+      mac: true,
+      version: '0',
+    });
+    const wishes: FocusWish[] = [];
+    view.onFocus((wish) => wishes.push(wish));
+    const active = () => {
+      let id = '';
+      view.tabs.subscribe((m) => (id = m.active))();
+      return id;
+    };
+    press(view, 'Digit1', 'other', { ctrl: true });
+    expect([wishes.length, active()]).toEqual([1, 'freq']);
+    press(view, 'Digit1', 'other', { mod: true });
+    expect(active()).toBe('system');
+    press(view, 'Tab', 'other', { ctrl: true });
+    expect(active()).toBe('roots');
+    // Прежний App.svelte сливает Ctrl и Cmd в `mod`: Ctrl+Tab работает и с ним
+    press(view, 'Tab', 'other', { mod: true });
+    expect(active()).toBe('routh');
   });
 });

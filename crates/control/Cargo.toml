@@ -9,8 +9,16 @@ publish.workspace = true
 
 [dependencies]
 tay4-core = { path = "../core" }
+rayon = { version = "1.12", optional = true }
+
+[features]
+# Перебор поиска минимума идёт в пуле потоков вызывающей стороны (ADR-0002,
+# правило 4). Результат от числа потоков не зависит.
+parallel = ["dep:rayon", "tay4-core/parallel"]
 
 [dev-dependencies]
+# Свои пулы в тестах и замере: ответ не зависит от числа потоков
+rayon = "1.12"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 serde_json = "1"
 sha2 = "0.11"

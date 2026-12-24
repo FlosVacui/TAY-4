@@ -30,6 +30,10 @@ const NAMES: Record<TabModel['status'], string> = {
 };
 export const STATUSES = Object.keys(NAMES) as TabModel['status'][];
 
+/** Длинный путь: на диске студента такие и бывают. */
+const LONG_PATH =
+  'D:\\Занятия\\Теория автоматического управления\\Группа АА-21-05\\Лабораторная работа 3\\Запаздывание и запасы устойчивости\\page07.png';
+
 const nudge = (stand: Stand) => {
   // Любая правка, от которой меняется запрос
   stand.session.run({ t: 'edit.seed', seed: (stand.session.snapshot.variant.randomSeed ?? 0) + 1 });
@@ -91,6 +95,7 @@ const viewStates: StateSpec[] = (
     ['uc-04', 'freq', 'bode'],
     ['uc-05', 'freq', 'magnitude'],
     ['uc-04', 'freq', 'freqTable'],
+    ['uc-04', 'roots', 'rootLocus'],
     ['uc-03a', 'roots', 'rootLocus'],
     ['uc-03a', 'roots', 'rootTable'],
     ['uc-03a', 'routh', 'routhGrid'],
@@ -105,7 +110,10 @@ const viewStates: StateSpec[] = (
     ),
     ['uc-08', 'analysis', 'harmonic'],
     ['uc-08', 'analysis', 'describingFunction'],
-    ['uc-05', 'analysis', 'rootLocusK'],
+    ['uc-03b', 'analysis', 'rootLocusK'],
+    ['holes', 'freq', 'bode'],
+    ['holes', 'freq', 'nyquist'],
+    ['holes', 'roots', 'rootTable'],
   ] as const
 ).map(([scenario, tab, view]) => ({
   id: `view-${scenario}-${view}`,
@@ -156,6 +164,61 @@ const specials: StateSpec[] = [
       session.run({ t: 'edit.param', position: 'H', type: 1, index: 0, text: '1' });
       view.selectView('freq', 'nyquist');
       await pause(200);
+    },
+  },
+  {
+    id: 'special-popov',
+    group: 'Особые случаи',
+    title: 'АФХ и кривая Попова (UC-03, схема Б)',
+    options: { scenario: 'uc-03b', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'params.set', patch: { popov: true } });
+      view.selectView('freq', 'nyquist');
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-family',
+    group: 'Особые случаи',
+    title: 'семейство по A: четыре ξ одним действием (UC-02)',
+    options: { scenario: 'uc-02', tab: 'freq' },
+    prepare: async ({ view }, pause) => {
+      view.selectView('freq', 'magnitude');
+      await pause(200);
+      view.tab.family(['0.2', '0.35', '0.55', '0.8']);
+      await pause(300);
+    },
+  },
+  {
+    id: 'special-pins',
+    group: 'Особые случаи',
+    title: 'закреплённые кривые названы отличиями: режим, точка, звено (UC-04)',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'params.set', patch: { mode: 'compat11', pade: 2 } });
+      await pause(200);
+      view.run('curves.hold');
+      session.run({ t: 'params.set', patch: { mode: 'main', pade: 4 } });
+      await pause(200);
+      view.run('curves.hold');
+      session.run({ t: 'edit.param', position: 'R', type: 3, index: 0, text: '2' });
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-waiting',
+    group: 'Особые случаи',
+    title: 'медленный вид ждёт отпускания ползунка: устарел вместе с показателями',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: async ({ view, session, engine }, pause) => {
+      engine.behaviour = { ...NORMAL, delay: 200 };
+      for (let i = 0; i < 3; i += 1) {
+        view.recalc();
+        await pause(300);
+      }
+      session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+      session.run({ t: 'slider.move', gesture: 1, text: '2' });
+      await pause(100);
     },
   },
   {
@@ -366,6 +429,44 @@ const specials: StateSpec[] = [
     },
   },
   {
+    id: 'special-notice-commands',
+    group: 'Особые случаи',
+    title: 'уведомление с командами: доступной и недоступной, путь длинный',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    // Ядро работает, поэтому «Перезапустить расчёт» недоступна
+    prepare: ({ view }) =>
+      view.notify(problem('MSG-021', undefined, { args: { name: LONG_PATH } }), 'ok', ['file.saveAs', 'calc.restart']),
+  },
+  {
+    id: 'special-notices-five',
+    group: 'Особые случаи',
+    title: 'пять уведомлений сразу: больше не копится',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: ({ view }) => {
+      const args = { count: 49, value: '2,5' };
+      // Первое из шести вытеснено
+      view.notify(problem('MSG-039'), 'info');
+      view.notify(problem('MSG-016', undefined, { args }), 'info');
+      view.notify(problem('MSG-021', undefined, { args: { name: LONG_PATH } }), 'ok', ['output.picture']);
+      view.notify({ reason: 'unknown_kept', args: { names: 'note, color (3)', more: 2 }, severity: 'info' }, 'info');
+      view.notify(problem('MSG-059', undefined, { args: { items: 'значения букв: A = 3' } }), 'warn', ['file.saveAs']);
+      view.notify(problem('MSG-067'), 'error', ['help.log', 'calc.restart']);
+    },
+  },
+  {
+    id: 'special-locus-critical',
+    group: 'Особые случаи',
+    title: 'годограф у потери устойчивости: τкр = 0,36223 (UC-04)',
+    options: { scenario: 'uc-04', tab: 'roots' },
+    prepare: async ({ view, session }, pause) => {
+      view.selectView('roots', 'rootLocus');
+      session.run({ t: 'params.set', patch: { locusA: { from: '0.34', to: '0.38', step: '0.002' } } });
+      await pause(200);
+      // Путь пары через ось — сотые доли: на всём поле его не видно
+      view.tab.plot.limits({ x: { from: -0.06, to: 0.06 }, y: [{ from: 1.64, to: 1.7 }] });
+    },
+  },
+  {
     id: 'special-type12',
     group: 'Особые случаи',
     title: 'двадцать параметров (тип 12)',
@@ -405,7 +506,9 @@ const dialogs: StateSpec[] = [
     group: 'Диалоги',
     title: 'family, отказ',
     options: { scenario: 'uc-05', tab: 'freq' },
-    prepare: async ({ view }, pause) => {
+    prepare: async ({ view, session }, pause) => {
+      // Двадцать одна кривая — больше предела
+      session.run({ t: 'params.set', patch: { locusA: { from: '0', to: '20', step: '1' } } });
       await pause(200);
       view.open('family');
       view.dialog.subscribe((d) => {

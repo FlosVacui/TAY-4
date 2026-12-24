@@ -91,7 +91,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         build::root_table(fx, 'c'),
     );
     add(Study::RootTable { of: RootsOf::OpenH }, "roottab.oden", build::root_table(fx, 'o'));
-    add(Study::PoleZero {}, "roottab.cden, roottab.cnum", build::pole_zero(fx));
+    add(Study::PoleZero { open: OpenAt::H }, "roottab.cden, roottab.cnum", build::pole_zero(fx));
     add(Study::Hurwitz {}, "routh.hurwitz", build::hurwitz(fx));
     if fx.has("god", "na") {
         add(Study::RootLocus { a: grid('A') }, "god", build::locus(fx));
@@ -216,7 +216,11 @@ pub(crate) fn all() -> Vec<Scenario> {
         scenario(
             "uc-04",
             "UC-04 запаздывание: запасы и τкр",
-            json!({ "marks": step("0.27857", "1.6714", "0.27857"), "marginArc": true }),
+            json!({
+                "marks": step("0.27857", "1.6714", "0.27857"),
+                "marginArc": true,
+                "locusA": step("0", "0.702", "0.0117"),
+            }),
             &[
                 ("UC04_0", 10.0),
                 ("UC04_1", 10.0),

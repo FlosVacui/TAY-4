@@ -103,7 +103,7 @@ fn diagram(d: &Diagram, columns: &[Vec<f64>]) -> Result<(), Violation> {
             Guide::Level { axis: a, y } => axis(a) && y.is_finite(),
             Guide::Band { axis: a, from, to } => axis(a) && range(Range { from, to }),
             Guide::Vertical { x } => x.is_finite(),
-            Guide::MarginArc { phase } => phase.is_finite(),
+            Guide::MarginArc { phase } | Guide::CriticalLevel { phase } => phase.is_finite(),
         };
         ensure(ok, || format!("опорная линия {g:?}"))?;
     }
@@ -147,7 +147,7 @@ fn curve(c: &Curve, columns: &[Vec<f64>]) -> Result<(), Violation> {
 fn finite(row: &Row) -> bool {
     row.cells.iter().all(|c| match c {
         Cell::Value { value, .. } => value.n.is_finite(),
-        Cell::Code { .. } | Cell::Empty { .. } => true,
+        Cell::Code { .. } | Cell::Empty { .. } | Cell::Blank {} => true,
     })
 }
 

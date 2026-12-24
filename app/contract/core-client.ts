@@ -97,6 +97,15 @@ export class CoreClient {
     }
   }
 
+  /**
+   * Ядро поднимают снова. Прежний отказ «расчёты выключены» больше не действует:
+   * задачи ждут порта. Новость «ядро готово» и сам порт приходят разными путями, и
+   * порт бывает вторым. Чужая версия ядра — отказ до нового порта: ждать нечего.
+   */
+  expect(): void {
+    if (this.#refusal?.reason !== 'contractMismatch') this.#refusal = null;
+  }
+
   start(options: StartOptions): Ticket {
     const id = this.#next++;
     const { place, part, priority, replace, request } = options;
@@ -120,6 +129,13 @@ export class CoreClient {
   stop(place: string): void {
     const ids = [...this.#live].filter(([, task]) => task.place === place).map(([id]) => id);
     for (const id of ids) this.#send({ t: 'cancel', id });
+  }
+
+  /** Прервать кривые семейства, а сам вид считать дальше. */
+  stopParts(place: string): void {
+    const parts = [...this.#live].filter(([, task]) => task.place === place && task.part !== undefined);
+    // С последних: иначе на место снятой задачи успела бы встать следующая ненужная
+    for (const [id] of parts.reverse()) this.#send({ t: 'cancel', id });
   }
 
   /** Перед новым семейством: всё, что было у места, больше не нужно. */

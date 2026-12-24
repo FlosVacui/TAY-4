@@ -65,7 +65,7 @@ jobs:
       - run: rustup toolchain install && rustc -vV
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo clippy --locked -p tay4-core --all-targets --features parallel -- -D warnings
+      - run: cargo clippy --locked -p tay4-core -p tay4-control --all-targets --features tay4-control/parallel -- -D warnings
       - name: Документация без битых ссылок
         run: cargo doc --locked --workspace --no-deps
         env:
@@ -95,7 +95,9 @@ jobs:
         run: cargo test --locked --workspace
 
       - name: Тесты с признаком parallel
-        run: cargo test --locked -p tay4-core --features parallel
+        run: |
+          cargo test --locked -p tay4-core --features parallel
+          cargo test --locked -p tay4-control --features parallel --test minimum
 
       - name: Скорость ЭС-3 (справочно)
         run: cargo run --locked --release -p tay4-core --features parallel --example es3 -- 1 4
@@ -106,7 +108,7 @@ jobs:
           LABEL=$(echo '${{ runner.os }}-${{ runner.arch }}' | tr '[:upper:]' '[:lower:]')
           for e in hashes control_hashes; do
             cargo run --locked --release --example $e >> "out/hashes-$LABEL-native.txt"
-            cargo run --locked --release --features tay4-core/parallel --example $e >> "out/hashes-$LABEL-parallel.txt"
+            cargo run --locked --release --features tay4-control/parallel --example $e >> "out/hashes-$LABEL-parallel.txt"
             cargo run --locked --example $e >> "out/hashes-$LABEL-debug.txt"
             cargo build --locked --release --example $e --target wasm32-wasip1
             node crates/core/scripts/run_wasi.mjs target/wasm32-wasip1/release/examples/$e.wasm >> "out/hashes-$LABEL-wasm.txt"
@@ -198,6 +200,13 @@ jobs:
           cargo build --locked --release --example variant_files
           python crates/control/scripts/files_check.py target/release/examples/variant_files | tee -a "$GITHUB_STEP_SUMMARY"
           FUZZ_ITER=250000 cargo test --locked --release -p tay4-control --test fuzz_files
+      - name: Командная строка и модуль Python — друг против друга до бита и против Delphi
+        run: |
+          python -m pip install pytest
+          cargo build --locked --release -p tay4-cli
+          python crates/py/build_ext.py
+          python -m pytest crates/py/tests -q -p no:cacheprovider
+          python crates/cli/scripts/cli_check.py target/release/control-cli --module target/pyext | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Раус, определители Гурвица, узлы сеток
         run: |
           cargo build --locked --release --example routh_eval
@@ -215,10 +224,16 @@ jobs:
         run: |
           cargo build --locked --release -p tay4-control --example process_dump
           python crates/control/scripts/process_check.py target/release/examples/process_dump | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Поиск минимума — выгрузка Delphi, модель метода 1.1, точный счёт
+        run: |
+          cargo build --locked --release -p tay4-control --example minimum_dump
+          python crates/control/scripts/minimum_check.py target/release/examples/minimum_dump | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Процесс — большой перебор случайных схем
         env:
           PROCESS_CASES: "8000"
         run: cargo test --locked --release -p tay4-control --test process_properties
+      - name: Таблицы — сетка в два миллиона узлов
+        run: cargo test --locked --release -p tay4-control --test tables
       - name: Ошибка функций не больше 1 ULP (выборка)
         run: |
           python crates/core/scripts/ulp_check.py --points 200000 --other 50000 --hard 10000 --jobs 4 | tee -a "$GITHUB_STEP_SUMMARY"

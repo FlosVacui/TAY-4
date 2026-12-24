@@ -558,9 +558,18 @@ fn rational(n: i64, d: i64) -> RBig {
 fn m_e_008_mark_series() {
     let marks = |a, b, h| mark_series(&a, &b, &h).unwrap();
     assert_eq!(marks(rational(1, 4), rational(1, 1), rational(1, 4)), [0.25, 0.5, 0.75, 1.0]);
-    // Ноль заменяется на 10⁻⁶ (ОМ-E-7)
+    // Ноль заменяется на 10⁻⁶ (ОМ-E-7), остальные частоты не сдвигаются. UC-02
+    let zero = marks(rational(0, 1), rational(3, 2), rational(1, 4));
+    assert_eq!(zero, [1e-6, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5]);
+    // Число интервалов — от введённых границ: q = 3,5 → 4, как у сетки по A
     let zero = marks(rational(0, 1), rational(35, 100), rational(1, 10));
-    assert_eq!(zero, [1e-6, 0.100_001, 0.200_001, 0.300_001]);
+    assert_eq!(zero, [1e-6, 0.1, 0.2, 0.3, 0.4]);
+    // Отрицательное начало — ноль; одна отметка в нуле
+    assert_eq!(marks(rational(-1, 1), rational(1, 1), rational(1, 2)), [1e-6, 0.5, 1.0]);
+    assert_eq!(marks(rational(0, 1), rational(0, 1), rational(1, 1)), [1e-6]);
+    // Мельче 10⁻⁶ отметок нет, и ряд возрастает
+    let tiny = marks(rational(0, 1), rational(3, 1_000_000), rational(1, 2_000_000));
+    assert_eq!(tiny, [1e-6, 1.5e-6, 2e-6, 2.5e-6, 3e-6]);
     // q = 3,5 — к чётному; третья отметка — f64(0,3)
     let five = marks(rational(1, 10), rational(45, 100), rational(1, 10));
     assert_eq!(five, [0.1, 0.2, 0.3, 0.4, 0.5]);

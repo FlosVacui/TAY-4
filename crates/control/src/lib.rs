@@ -14,9 +14,11 @@
 //!    [`LinearModel::build`] и [`ProcessModel::build`]: ответ «принять ли
 //!    значение» не расходится с настоящим счётом.
 //! 6. [`slider`] — ползунок: значение по положению и его запись.
-//! 7. [`harmonic`], [`step`] — исследования окна «Анализ»: автоколебания по
+//! 7. [`minimum`] — поиск минимума: перебор A × B по I₁, I₂ и tрег.
+//! 8. [`harmonic`], [`step`] — исследования окна «Анализ»: автоколебания по
 //!    гармонической линеаризации, переходная и весовая по корням.
-//! 8. [`files`] — чтение и запись вариантов: байты v3, `.vrt` и JSON CONTROL 2.
+//! 9. [`files`] — чтение и запись вариантов: байты v3, `.vrt` и JSON CONTROL 2.
+//! 10. [`tables`] — ряды чисел, CSV и `Control.tab` для командной строки и Python.
 //!
 //! Формулы — `docs/math/b_scheme.md`, `f_process.md`, `k_input_vrt.md`. Каждая
 //! публичная функция ссылается на свой блок М-x. Сборка — чистая функция входов
@@ -31,6 +33,7 @@ mod freq;
 pub mod harmonic;
 pub mod linear;
 pub mod link;
+pub mod minimum;
 pub mod process;
 pub mod quality;
 pub mod random;
@@ -39,6 +42,7 @@ pub mod scheme;
 pub mod signal;
 pub mod slider;
 pub mod step;
+pub mod tables;
 pub mod value;
 pub mod variant;
 

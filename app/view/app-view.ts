@@ -20,6 +20,7 @@ import { indicatorsModel } from './indicators';
 import type {
   DialogModel,
   IndicatorsModel,
+  CommandsModel,
   MenuModel,
   NoticeModel,
   ProblemModel,
@@ -39,7 +40,7 @@ import { Sliders } from './slider';
 import type { Readable } from './store';
 import { Store } from './store';
 import type { TabId } from './studies';
-import { TABS } from './studies';
+import { TABS, usedLetters } from './studies';
 import type { TabOwner } from './tab';
 import { Tab, jobRequest } from './tab';
 import { Words } from './words';
@@ -74,6 +75,13 @@ export interface OptionsModel {
   thickLines: boolean;
 }
 
+/** Куда перенести фокус: первая область списка, в которой есть что выбрать. */
+export interface FocusWish {
+  areas: readonly Area[];
+  /** Только если фокус потерян: элемент, где он был, перестроен. */
+  lost: boolean;
+}
+
 /** Нынешний или только что законченный жест ползунка: что откатывать. */
 interface Slide {
   /** Номер из снимка. */
@@ -94,6 +102,8 @@ export class AppView {
   readonly indicators: Readable<IndicatorsModel>;
   readonly status: Readable<StatusModel>;
   readonly menu: Readable<MenuModel>;
+  /** Любая команда по имени: действия уведомлений и ошибок. */
+  readonly commands: Readable<CommandsModel>;
   readonly options: Readable<OptionsModel>;
   readonly dialog: Readable<DialogModel | null>;
   readonly notices: Readable<NoticeModel[]>;
@@ -113,6 +123,7 @@ export class AppView {
     indicators: Store<IndicatorsModel>;
     status: Store<StatusModel>;
     menu: Store<MenuModel>;
+    commands: Store<CommandsModel>;
     options: Store<OptionsModel>;
   };
   readonly #dialog = new Store<DialogModel | null>(null);
@@ -127,10 +138,16 @@ export class AppView {
   #coreState: CoreState = { t: 'starting' };
   #noticeId = 0;
   #busy = false;
+  /** Обновить и схему со свойствами: на каждом куске счёта это сотни мс вёрстки. */
+  #panels = true;
   #again = false;
   #slide: Slide | null = null;
   /** Об откате сказано: за сеанс — один раз (М-K-137). */
   #saidRollback = false;
+  /** Кто переносит фокус: корневой компонент окна. */
+  #focus: ((wish: FocusWish) => void) | null = null;
+  /** После смены вкладки фокус был в её теле: какой вид его держит. */
+  #bodyFocus: { areas: readonly Area[]; tab: TabId; content: string } | null = null;
   /** Система, для которой нужна сводка сейчас. */
   #summaryKey = '';
   /** Сводка, которую уже повторили после перезапуска ядра. */
@@ -143,8 +160,10 @@ export class AppView {
     this.#snapshot = session.snapshot;
     this.#words = new Words(new Dictionary(this.#snapshot.settings.lang), core);
     const changed = () => this.#sync();
+    // Ход счёта вкладки: схема, свойства и меню букв от него не меняются
+    const moved = () => this.#sync(false, false);
     this.#summary = new Runner('summary', client, clock, changed);
-    this.#sliders = new Sliders(session, core, () => this.#publish());
+    this.#sliders = new Sliders(session, core, () => this.#redraw());
     const owner: TabOwner = {
       core,
       client,
@@ -153,13 +172,15 @@ export class AppView {
       careful: deps.careful ?? false,
       words: () => this.#words,
       explain: (reason, actions) => this.#explain(reason, actions),
-      changed,
+      refused: (at, reason) => this.#refuse(at, reason),
+      changed: moved,
     };
     this.#tabs = new Map(TABS.map((spec) => [spec.id, new Tab(spec, owner)]));
     this.#outputs = new Outputs(deps, () => this.#words, (reason) => this.notify(reason));
     this.#registry = new Registry(commandSpecs(this, deps), deps.mac);
     this.#start = new Store<StartModel | null>(this.#startModel());
     const context = this.#context();
+    const commands = this.#registry.commands(this.#words);
     this.#stores = {
       scheme: new Store(schemeModel(context)),
       properties: new Store(propertiesModel(context)),
@@ -167,7 +188,8 @@ export class AppView {
       tabs: new Store(this.#tabsModel()),
       indicators: new Store(indicatorsModel(this.tab, this.#kept(), this.#words)),
       status: new Store(this.#statusModel()),
-      menu: new Store(this.#registry.menu(this.#words)),
+      menu: new Store(this.#registry.menu(this.#words, commands)),
+      commands: new Store(commands),
       options: new Store(this.#optionsModel()),
     };
     const stores = this.#stores;
@@ -178,6 +200,7 @@ export class AppView {
     this.indicators = stores.indicators;
     this.status = stores.status;
     this.menu = stores.menu;
+    this.commands = stores.commands;
     this.options = stores.options;
     this.dialog = this.#dialog;
     this.notices = this.#notices;
@@ -186,6 +209,11 @@ export class AppView {
   }
 
   // ------------------------------------------------------------ для `ui`
+
+  /** macOS: команды — с Cmd, а Ctrl — отдельная клавиша (`KeyPress.ctrl`). */
+  get mac(): boolean {
+    return this.#deps.mac;
+  }
 
   t = (key: Key, args = {}): string => this.#words.t(key, args);
   rich = (key: Key, args = {}) => this.#words.rich(key, args);
@@ -227,12 +255,62 @@ export class AppView {
       return;
     }
     const inTab = area === 'plot' || area === 'table' || area === 'settings' || area === 'tabs';
-    if (inTab && this.tab.runner.running) this.tab.runner.stop();
+    if (inTab && this.tab.busy) this.tab.runner.stop();
     else this.tab.plot.clearCursor();
   }
 
   run(id: CommandId): void {
     this.#registry.run(id);
+  }
+
+  /**
+   * Кто умеет переносить фокус: до этого клавиш областей у программы нет. Вызов
+   * приходит, когда модели уже новые, а разметка — ещё нет. Возвращает отписку.
+   */
+  onFocus(run: (wish: FocusWish) => void): () => void {
+    this.#focus = run;
+    this.#publish();
+    return () => {
+      if (this.#focus === run) this.#focus = null;
+    };
+  }
+
+  get focusing(): boolean {
+    return this.#focus !== null;
+  }
+
+  /** Перенести фокус в первую подходящую область. Из диалога он не уходит. */
+  focus(areas: readonly Area[]): void {
+    if (!this.#dialog.value) this.#focus?.({ areas, lost: false });
+  }
+
+  /**
+   * Вкладку или вид сменили клавишей: её тело строится заново, и фокус, который был
+   * в нём, пропал бы. Таблица приходит вместе с ответом, поэтому просьба
+   * повторяется, когда сменится содержимое.
+   */
+  keepFocus(area: Area): void {
+    const body: readonly Area[] = ['plot', 'table', 'settings', 'tabs'];
+    if (!body.includes(area)) return;
+    const areas = [area, ...(['plot', 'table', 'tabs'] as const).filter((a) => a !== area)];
+    this.#bodyFocus = { areas, tab: this.#active, content: this.#content };
+    this.#focus?.({ areas, lost: true });
+  }
+
+  get #content(): string {
+    const { plot, table, formulas } = this.tab.model.value;
+    return table ? 'table' : formulas ? 'formulas' : plot ? 'plot' : 'none';
+  }
+
+  #restoreFocus(): void {
+    const kept = this.#bodyFocus;
+    if (!kept) return;
+    if (kept.tab === this.#active && kept.content !== this.#content) {
+      kept.content = this.#content;
+      this.#focus?.({ areas: kept.areas, lost: true });
+    }
+    // Ответ пришёл: дальше разметка тела не меняется
+    if (kept.tab !== this.#active || this.tab.outcome !== null) this.#bodyFocus = null;
   }
 
   get commandIds(): CommandId[] {
@@ -292,6 +370,15 @@ export class AppView {
     });
   }
 
+  /** Отказ одной кривой семейства: уведомление называет значение буквы. */
+  #refuse(at: string, reason: Problem): void {
+    const text = this.#words.problem(reason);
+    const id = ++this.#noticeId;
+    const close = () => this.#notices.update((all) => all.filter((n) => n.id !== id));
+    const title = `${at}: ${text.title}`;
+    this.#notices.update((all) => [...all.slice(-4), { id, kind: 'warn', text: { ...text, title }, actions: [], close }]);
+  }
+
   open(dialog: 'calc' | 'family' | 'limits' | 'about' | 'keys'): void {
     const close = () => this.show(null);
     const { session, core } = this.#deps;
@@ -306,7 +393,11 @@ export class AppView {
     else if (dialog === 'keys') {
       this.#dialog.set({ kind: 'keys', list: this.#registry.keys(this.#words), close });
     } else if (dialog === 'calc') calcForm(context);
-    else if (dialog === 'family') familyForm(context, this.#snapshot.params.locusA);
+    else if (dialog === 'family') {
+      // Буквы A в звеньях нет: строить семейство не по чему
+      if (!usedLetters(this.#snapshot.variant).includes('A')) this.notify(problem('MSG-030'));
+      else familyForm(context, this.#snapshot.params.locusA, (texts) => this.tab.family(texts));
+    }
     else limitsForm(context, this.tab.plot);
   }
 
@@ -357,7 +448,7 @@ export class AppView {
   }
 
   stopAll(): void {
-    for (const tab of this.#tabs.values()) if (tab.runner.running) tab.runner.stop();
+    for (const tab of this.#tabs.values()) if (tab.busy) tab.runner.stop();
   }
 
   turnTab(step: 1 | -1): void {
@@ -391,7 +482,8 @@ export class AppView {
   }
 
   /** Посчитать видимое и обновить модели. Повторный вход откладывается. */
-  #sync(forceSummary = false): void {
+  #sync(forceSummary = false, panels = true): void {
+    this.#panels ||= panels;
     if (this.#busy) {
       this.#again = true;
       return;
@@ -483,7 +575,7 @@ export class AppView {
       selected: this.#selected,
       select: (position) => {
         this.#selected = position;
-        this.#publish();
+        this.#redraw();
       },
       explain,
       slider: (target, value) => this.#sliders.model(target, value, this.#words, explain),
@@ -501,17 +593,29 @@ export class AppView {
     };
   }
 
+  /** Всё окно, вместе с панелями. */
+  #redraw(): void {
+    this.#panels = true;
+    this.#publish();
+  }
+
   #publish(): void {
     const s = this.#stores;
-    const context = this.#context();
-    s.scheme.set(schemeModel(context));
-    s.properties.set(propertiesModel(context));
-    s.values.set(valuesModel(context));
+    if (this.#panels) {
+      const context = this.#context();
+      s.scheme.set(schemeModel(context));
+      s.properties.set(propertiesModel(context));
+      s.values.set(valuesModel(context));
+    }
+    this.#panels = false;
     s.tabs.set(this.#tabsModel());
     s.indicators.set(indicatorsModel(this.tab, this.#kept(), this.#words));
     s.status.set(this.#statusModel());
-    s.menu.set(this.#registry.menu(this.#words));
+    const commands = this.#registry.commands(this.#words);
+    s.commands.set(commands);
+    s.menu.set(this.#registry.menu(this.#words, commands));
     s.options.set(this.#optionsModel());
+    this.#restoreFocus();
   }
 
   #tabsModel(): TabsModel {
