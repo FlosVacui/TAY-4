@@ -271,7 +271,7 @@ fn hex(data: &[u8]) -> String {
 type Group = (&'static str, fn(&mut Bytes));
 
 fn main() {
-    let groups: [Group; 5] = [
+    let groups: [Group; 6] = [
         ("control-systems", systems),
         ("control-freq", frequency),
         ("control-formula", formulas),
