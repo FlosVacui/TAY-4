@@ -9,7 +9,8 @@
 3. **`Control.tab` против Delphi.** Клетки таблиц корней и частот строятся здесь заново точной десятичной арифметикой
    из чисел Delphi и сверяются строками. Клетка годится и тогда, когда число Delphi лежит у самой половины (ПД-32).
 4. **Числа Python**: `step(0.1)`, `step("0.1")` и `-tmax 0.1` — одни и те же биты; буквы — так же.
-5. **Прерывание** и повторный запуск: код возврата, журнал, те же байты.
+5. **Поиск минимума**: `/min` против `System.minimum` до бита, одни байты при 1, 3 и 16 потоках, прерывание.
+6. **Прерывание** и повторный запуск: код возврата, журнал, те же байты.
 
     python crates/cli/scripts/cli_check.py ПРОГРАММА [--module ПАПКА] [--every N] [--jobs N]
 
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import warnings
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from decimal import ROUND_HALF_UP, Decimal, localcontext
@@ -288,6 +290,87 @@ def same_numbers(program, tay4):
     return not wrong
 
 
+def minimum(program, tay4, cases):
+    """Поиск минимума: файл `/min` и ряды Python — одни биты; одни байты при 1, 3 и 16 потоках."""
+    wrong, stats = [], Counter()
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        f = Path(folder)
+        for name, data, keys, _ in cases:
+            letters = {p for e in json.loads(data)["elements"] for p in e["params"] if p in ("A", "B")}
+            if not letters:
+                continue
+            (f / "v.json").write_bytes(data)
+            ranges = {"A": ("0.3", "2.7", "0.6"), "B": ("0.2", "0.8", "0.3")}
+            for mode in ("main", "1.1"):
+                files = []
+                args = [w for x in sorted(letters) for w in (f"-{x.lower()}range", ":".join(ranges[x]))]
+                args += ["-treg", "6"] if name.endswith(("1", "3", "5", "7", "9")) else []
+                for threads in (1, 3, 16):
+                    r = run(program, ["-calc", f / "v.json", "-pade", keys["pade"] if mode == "main" else 4, "-mode", mode, *args, "-force",
+                                      "-threads", threads, "-min", f / "m", "-minreport", f / "r", "-mincurve", f / "c"])
+                    files.append((r.returncode, *((f / x).read_bytes() if (f / x).exists() else b"" for x in "mrc"), r.stderr))
+                if len(set(files)) != 1:
+                    wrong.append(f"{name} {mode}: байты зависят от потоков")
+                csv = read_csv(f / "m") if files[0][1] else None
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        system = tay4.System(tay4.Variant.loads(data), pade=keys["pade"] if mode == "main" else 4, mode=mode,
+                                             letters={x: 1 for x in letters})
+                        got = system.minimum(**{x.lower(): ranges[x] for x in letters}, settling="6" if "-treg" in args else None, curves=True)
+                except tay4.Error as e:
+                    stats["отказов"] += 1
+                    if csv and e.msg != "MSG-007" and e.msg != "MSG-011":
+                        wrong.append(f"{name} {mode}: Python — {e}")
+                    csv = None
+                    continue
+                finally:
+                    for x in "mrc":
+                        (f / x).unlink(missing_ok=True)
+                if csv is None:
+                    wrong.append(f"{name} {mode}: файла нет, а Python посчитал")
+                    continue
+                for x in ("A", "B", "I1", "I2", "treg", "T"):
+                    mine = ["" if math.isnan(v) else v for v in got[x]]
+                    theirs = ["" if v == "" else float(v) for v in csv[x]]
+                    stats["чисел"] += len(mine)
+                    if mine != theirs:
+                        wrong.append(f"{name} {mode}: столбец {x}")
+                if csv["code"] != [c or "" for c in got["code"]] or (files[0][0] == 0) != (got["stop"] is None):
+                    wrong.append(f"{name} {mode}: коды")
+                stats["поисков"] += 1
+                stats["посчитано"] += got["count"]
+                stats["вариантов"] += got["total"]
+    print(f"поиск минимума: {dict(stats)}, {'совпал до бита' if not wrong else wrong[:9]}")
+    return not wrong
+
+
+def interrupted_minimum(program):
+    """Ctrl+C посреди перебора: код 3, строка на каждый вариант, лучший — среди посчитанных."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+        f = Path(folder)
+        args = [str(program), "-calc", str(ROOT / "schemas/examples/uc-04.json"), "-treg", "50", "-arange", "0:1:0.0001", "-min", str(f / "m"),
+                "-minreport", str(f / "r"), "-mincurve", str(f / "c"), "-log", str(f / "log")]
+        flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags)
+        time.sleep(1)
+        p.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGINT)
+        started = time.perf_counter()
+        _, err = p.communicate(timeout=60)
+        waited = time.perf_counter() - started
+        csv, report = read_csv(f / "m"), (f / "r").read_text(encoding="utf-8-sig")
+        done = [float(x) if x else math.inf for x in csv["I1"]]
+        best = min(range(len(done)), key=lambda i: (done[i], i))
+        lost = csv["code"].count("notCounted")
+        curve = {n for c, n in zip(*(read_csv(f / "c")[x] for x in ("criterion", "n"))) if c == "I1"}
+        ok = (p.returncode == 3 and "Счёт прерван." in err.decode("utf-8") and len(done) == 10001 and 0 < lost < 10001
+              and f"Лучший по I1: n = {best}," in report and "Лучшие — среди посчитанных" in report and curve == {str(best)}
+              and f"Просчитано вариантов: {10001 - lost} из 10001" in report)
+        print(f"прерывание поиска: код {p.returncode}, ответ через {waited * 1000:.0f} мс, не посчитано {lost} из 10001, "
+              f"{'верно' if ok else 'НЕВЕРНО'}")
+        return ok
+
+
 def interrupted(program):
     """Ctrl+C посреди долгого счёта: код 3, причина в журнале, начатых файлов нет."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -335,7 +418,7 @@ def main():
         print(f"  {k}: {n}")
     for p in problems[:20]:
         print("  !", p)
-    done = [same_numbers(program, tay4), interrupted(program), not problems]
+    done = [same_numbers(program, tay4), minimum(program, tay4, cases), interrupted(program), interrupted_minimum(program), not problems]
     return 0 if all(done) else 1
 
 

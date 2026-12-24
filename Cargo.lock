@@ -933,6 +933,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "ctrlc",
+ "rayon",
  "serde_json",
  "tay4-api",
  "tay4-control",
@@ -984,6 +985,7 @@ version = "0.1.0"
 dependencies = [
  "pyo3",
  "pyo3-build-config",
+ "rayon",
  "tay4-api",
  "tay4-control",
  "tay4-core",
