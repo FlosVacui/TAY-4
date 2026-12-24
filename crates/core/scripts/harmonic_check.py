@@ -348,8 +348,8 @@ class System:
 
 # -------------------------------------------------------------------- генератор
 
-def random_system(r):
-    k = r.choice([2, 2, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+def random_system(r, kinds=(2, 2, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)):
+    k = r.choice(kinds)
     c, a = round(r.uniform(.2, 3), 2), round(r.uniform(0, 2), 2)
     b = round(a + r.choice([0, 0, r.uniform(0, 2)]), 2)
     if k == 2:
@@ -525,20 +525,30 @@ def oracle(program, seed, count):
         scheme = {"W": {"num": [str(k)], "den": [str(x) for x in den], "tau": str(tau)}}
         s = System(5 if dead else 3, [b, c, c] if dead else [b, c], [(tau, [[k]])], [(0, [den])], 100.0)
         jobs.append((s, {"scheme": scheme, "relay": relay, "dps": 30, "wmin": "0.001", "wmax": "100"}))
-    bad = checked = 0
+    bad = checked = extra = 0
     for (s, q), x in zip(jobs, run(program, [s for s, _ in jobs])):
         want = [w for w in ask("harmonic", q)["solutions"] if float(w["omega"]) < x["checked"][1]]
         want.sort(key=lambda w: (float(w["omega"]), float(w["a"])))
-        same = len(want) == len(x["found"])
-        for w, f, d in zip(want, x["found"], x["details"]):
+        def is_near(w, f):
+            return all(abs(float(w[k]) - v) <= e + 1e-15 * v for k, v, e in (("a", f[0], f[1]), ("omega", f[2], f[3])))
+        pairs = [(w, f, d) for w in want for f, d in zip(x["found"], x["details"]) if is_near(w, f)]
+        same = len(pairs) == len(want)
+        for w, f, d in pairs:
             checked += 1
-            near = all(abs(float(w[k]) - v) <= e + 1e-15 * v for k, v, e in (("a", f[0], f[1]), ("omega", f[2], f[3])))
             stable = w["stability"] and w["stability"]["stable"]
-            same &= near and (stable is None or stable == (d[0] == "Stable"))
+            same &= stable is None or stable == (d[0] == "Stable")
+        # сетка оракула не видит цикла у самого порога реле: такое решение ядра
+        # подтверждает свой счёт в mpmath
+        for f in x["found"]:
+            if not any(f is g for _, g, _ in pairs):
+                z = s.refine(f[0], f[2])
+                own = z is not None and abs(z[0] - f[0]) <= f[1] + 1e-15 * f[0] and abs(z[1] - f[2]) <= f[3] + 1e-15 * f[2]
+                extra += own
+                same &= own
         if not same:
             bad += 1
             print("ОРАКУЛ", s.line(), [(w["a"], w["omega"]) for w in want], x["found"], x["details"])
-    print(f"оракул harmonic: схем {len(jobs)}, решений {checked}, расхождений {bad}")
+    print(f"оракул harmonic: схем {len(jobs)}, решений {checked}, сверх оракула и верных {extra}, расхождений {bad}")
     for tau in ("1", "2.15", "4"):
         den = np.polymul([2.2, 1], [1.5, 1])
         s = System(5, [2.1, 1.8, 1.8], [(0, [[15.0]])], [(0, [[2.2, 1], [1.5, 1], [float(tau), 1]])])
@@ -560,6 +570,7 @@ def main():
     ap.add_argument("program")
     ap.add_argument("--count", type=int, default=60)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--kind", type=int, action="append", help="только эти типы N; можно несколько")
     ap.add_argument("--touch", action="store_true")
     ap.add_argument("--oracle", action="store_true")
     o = ap.parse_args()
@@ -567,7 +578,7 @@ def main():
         return oracle(o.program, o.seed, min(o.count, 24))
     r = random.Random(o.seed)
     make = touching if o.touch else random_system
-    systems = [make(r) for _ in range(o.count)]
+    systems = [make(r, o.kind) if o.kind else make(r) for _ in range(o.count)]
     answers = run(o.program, systems)
     stat = check(systems, answers)
     if o.touch:

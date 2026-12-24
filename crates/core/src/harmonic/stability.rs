@@ -36,6 +36,9 @@ pub enum Doubt {
     /// среднего значения, и счёт корней здесь ничего не доказывает: режим надо
     /// проверить процессом. ОМ-K-13.
     UnstablePlant,
+    /// Закон несимметричен, и среднее на входе сдвигается больше чем на 0,1
+    /// амплитуды ([`Filtering::bias`]): N(a) взят не там, где идут колебания.
+    ShiftedMean,
     /// Правые корни есть по обе стороны решения: у контура есть и другая
     /// растущая составляющая.
     OtherGrowingMode,
@@ -133,7 +136,8 @@ fn judge(plant: Option<usize>, right: [Option<usize>; 2]) -> (CycleStability, Op
 /// ε_a = 10⁻² делится пополам, пока между a(1 − ε) и a(1 + ε) лежит амплитуда
 /// другого решения или неразобранной области либо N не определён; меньше 10⁻⁶ —
 /// «не определена». То же, если у канала есть правые полюсы: счёт корней тогда
-/// приводится, но выводом не служит ([`Doubt::UnstablePlant`]).
+/// приводится, но выводом не служит ([`Doubt::UnstablePlant`]). Так же — если
+/// несимметричный закон сдвигает среднее ([`Doubt::ShiftedMean`]).
 ///
 /// # Errors
 /// [`Error::OutOfDomain`] — нет решения с таким номером; [`Error::Cancelled`].
@@ -155,6 +159,7 @@ pub fn stability(
         .chain(cycles.unresolved.iter().map(|r| r.amplitude))
         .collect();
     let geometric = geometric(channel, law, cycle);
+    let shifted = || filtering(channel, law, cycle).is_some_and(|f| f.bias > TRUSTED_DISTORTION);
     // правые полюсы самой линейной части: N = 0
     let plant = right_roots(channel, Complex::ZERO, cycle.omega, cancel)?;
     let mut step = FIRST_STEP;
@@ -166,7 +171,10 @@ pub fn stability(
                 right_roots(channel, below, cycle.omega, cancel)?,
                 right_roots(channel, above, cycle.omega, cancel)?,
             ];
-            let (verdict, doubt) = judge(plant, right);
+            let (mut verdict, mut doubt) = judge(plant, right);
+            if doubt != Some(Doubt::UnstablePlant) && shifted() {
+                (verdict, doubt) = (CycleStability::Undetermined, Some(Doubt::ShiftedMean));
+            }
             return Ok(StabilityCheck { verdict, doubt, step, right, geometric });
         }
         step *= 0.5;

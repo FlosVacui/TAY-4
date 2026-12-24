@@ -53,6 +53,8 @@ struct Limits {
 
 /// 64 крупных участка и по 34 деления на границу; объём счёта — секунды.
 const LIMITS: Limits = Limits { nodes: 400, work: 1_000_000 };
+/// Столько точек границам не отдаётся: ими делится весь диапазон на 64 части.
+const RESERVE: usize = 64;
 
 /// Нет ли автоколебаний ни у одной системы, стороны которой — смесь сторон двух
 /// каналов: D = (1 − s)·D₁ + s·D₂, B так же, 0 ≤ s ≤ 1. `false` — не доказано.
@@ -80,6 +82,11 @@ fn prove(
     up_to: f64,
     cancel: &dyn Cancel,
 ) -> Result<(bool, usize)> {
+    // у одного конца сокращён общий множитель p: смесь концов — не то семейство.
+    // В линейном семействе он сокращается при одном значении параметра, не больше
+    if first.shape() != second.shape() {
+        return Ok((false, 0));
+    }
     let mut search = Search::new(Plant::Between(first, second), law, true, cancel);
     let proven = search.run(up_to)?.is_some();
     Ok((proven, search.spent()))
@@ -108,7 +115,8 @@ struct Piece {
 /// от параметра линейно (постоянная времени одного звена, усиление): это
 /// проверяется по точкам. До 10⁻¹⁰ диапазона делится только участок, у которого
 /// ответы на концах разные; с одинаковыми ответами — до 1/64 и чуть дальше, если
-/// не хватило доказательства. Число точек и объём счёта ограничены: остаток —
+/// не хватило доказательства. Границы уточняются первыми: они дёшевы и важнее
+/// доказательства между ними. Число точек и объём счёта ограничены: остаток —
 /// [`State::Unknown`].
 ///
 /// # Errors
@@ -156,11 +164,17 @@ fn sweep<E: From<Error>>(
     }
     let mut out: Vec<Stretch> = Vec::new();
     let mut queue = vec![Piece { a: first, b: last, failures: 0 }];
-    // Сначала самый длинный: если бюджет кончится, грубая картина уже есть
-    while let Some(next) = (0..queue.len()).max_by(|&i, &j| {
-        let width = |k: usize| queue[k].b.at - queue[k].a.at;
-        width(i).total_cmp(&width(j)).then(j.cmp(&i))
-    }) {
+    // Сначала границы, пока на них не ушла половина объёма и не тронут запас
+    // точек; потом самый длинный участок: если бюджет кончится, грубая картина
+    // уже есть
+    loop {
+        let borders = nodes + RESERVE < limits.nodes && work < limits.work / 2;
+        let rank = |p: &Piece| (borders && p.a.verdict != p.b.verdict, p.b.at - p.a.at);
+        let order = |&i: &usize, &j: &usize| {
+            let (x, y) = (rank(&queue[i]), rank(&queue[j]));
+            x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)).then(j.cmp(&i))
+        };
+        let Some(next) = (0..queue.len()).max_by(order) else { break };
         if cancel.is_cancelled() {
             return Err(Error::Cancelled.into());
         }
@@ -325,6 +339,86 @@ mod tests {
         assert!(r[1].from < star && star < r[1].to && r[1].to - r[1].from < 0.02, "{r:?}");
         // 68 крупных и не больше 31 на каждый из двух соседних участков
         assert!(calls <= 68 + 2 * 31, "{calls}");
+    }
+
+    /// Объём кончается на доказательствах, а граница всё равно найдена: она
+    /// уточняется первой (R-5.6b-10). Цикл у неё стоит на пороге включения,
+    /// a = 1,8, ω = 0,264096: K = 0,137126080236 (mpmath).
+    #[test]
+    fn m_k_042_borders_come_first() {
+        let of = |x: f64| {
+            let k = 0.1 + 0.5 * x;
+            channel(&[3.0 * k, k], &[1.5, 1.0, 0.0, 0.0])
+        };
+        let limits = Limits { nodes: 400, work: 60_000 };
+        let (r, _) = count(of, &law(5, &[2.1, 1.5, 1.8]), &limits);
+        let border = (0.137_126_080_236 - 0.1) / 0.5;
+        let i = r.iter().position(|s| s.from <= border && border <= s.to).unwrap();
+        assert_eq!(r[i].state, State::Unknown, "{r:?}");
+        assert!(r[i].to - r[i].from < 1e-3, "{r:?}");
+        assert_eq!(r[i - 1].state, State::Present);
+        assert!(matches!(r[i + 1].state, State::Absent | State::AbsentAtNodes), "{r:?}");
+    }
+
+    /// Границ много: они не съедают точки, нужные для грубой картины.
+    #[test]
+    fn m_k_042_borders_leave_the_coarse_picture() {
+        let zone = law(5, &[2.1, 1.8, 1.8]);
+        let least = 8.0 * core::f64::consts::PI * 1.8 / 4.2;
+        let jumps = |x: f64| {
+            // до 0,3 ответ меняется часто, дальше его нет
+            let up = x < 0.3 && ((x * 1000.0) as u32).is_multiple_of(2);
+            channel(&[least * if up { 1.5 } else { 0.5 }], &[1.0, 3.0, 3.0, 1.0])
+        };
+        let limits = Limits { nodes: 150, ..LIMITS };
+        let (r, _) = count(jumps, &zone, &limits);
+        let tail = r.last().unwrap();
+        assert!(tail.state == State::AbsentAtNodes && tail.from < 0.35, "{r:?}");
+    }
+
+    /// То же с объёмом: на границы уходит не больше половины.
+    #[test]
+    fn m_k_042_borders_leave_half_of_the_work() {
+        let zone = law(5, &[2.1, 1.8, 1.8]);
+        let least = 8.0 * core::f64::consts::PI * 1.8 / 4.2;
+        let jumps = |x: f64| {
+            let up = x < 0.3 && ((x * 1000.0) as u32).is_multiple_of(2);
+            channel(&[least * if up { 1.5 } else { 0.5 }], &[1.0, 3.0, 3.0, 1.0])
+        };
+        for work in [5_000, 10_000] {
+            let (r, _) = count(jumps, &zone, &Limits { nodes: 100_000, work });
+            let tail = r.last().unwrap();
+            assert!(tail.state == State::AbsentAtNodes && tail.from < 0.35, "{r:?}");
+        }
+    }
+
+    /// Исчерпан объём, а «нет» только на концах крупного участка: это не
+    /// «проверено в точках», а «не определено».
+    #[test]
+    fn m_k_042_wide_unchecked_absence_is_unknown() {
+        let zone = law(5, &[2.1, 1.8, 1.8]);
+        let weak = |x: f64| channel(&[1.0 + x], &[1.0, 3.0, 3.0, 1.0]);
+        let (r, calls) = count(weak, &zone, &Limits { nodes: 400, work: 1 });
+        assert_eq!(r, [Stretch { from: 0.0, to: 1.0, state: State::Unknown }]);
+        assert_eq!(calls, 5);
+        assert_eq!(count(weak, &zone, &LIMITS).0[0].state, State::Absent);
+    }
+
+    /// У одного из каналов сокращён множитель p: смесь — не то семейство, и
+    /// доказательство не начинается (R-5.6b-15).
+    #[test]
+    fn m_k_042_a_cancelled_factor_stops_the_proof() {
+        let zone = law(5, &[2.1, 1.8, 1.8]);
+        let whole = channel(&[1.0, 0.5], &[1.0, 3.0, 3.0, 1.0, 0.0]);
+        let other = channel(&[2.0, 0.5], &[1.0, 3.0, 3.0, 1.0, 0.0]);
+        let cancelled = channel(&[1.0], &[1.0, 3.0, 3.0, 1.0]);
+        assert_eq!(cancelled.shape(), [(1, 3, 0), (1, 0, 0)]);
+        assert_eq!(whole.shape(), [(1, 4, 1), (1, 1, 0)]);
+        for (a, b) in [(&whole, &cancelled), (&cancelled, &whole)] {
+            assert_eq!(prove(a, b, &zone, 1e3, &()).unwrap(), (false, 0));
+        }
+        assert!(prove(&whole, &other, &zone, 1e3, &()).unwrap().1 > 0);
+        assert!(prove(&cancelled, &cancelled, &zone, 1e3, &()).unwrap().0);
     }
 
     #[test]

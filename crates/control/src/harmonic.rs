@@ -9,9 +9,10 @@ use core::fmt;
 
 use tay4_core::Complex;
 use tay4_core::cancel::Cancel;
-use tay4_core::freq::Channel as FreqChannel;
+use tay4_core::freq::{Channel as FreqChannel, Limit};
 use tay4_core::harmonic::{
-    self, Cycle, Cycles, Describing, Doubt, Filtering, PlanePoint, StabilityCheck, Stretch, Verdict,
+    self, Cycle, Cycles, Describing, Doubt, Filtering, PlanePoint, StabilityCheck, State, Stretch,
+    Verdict,
 };
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::pade::PadeOrder;
@@ -40,6 +41,10 @@ pub enum HarmonicError {
     Undefined,
     /// MSG-034: область по букве не строится: буква входит в параметры N.
     LetterInNonlinearity,
+    /// MSG-034: закон N несимметричен (чётные степени полинома, несимметричная
+    /// ломаная), среднее на входе сдвигается, и ни «есть», ни «нет» для области по
+    /// параметру метод не даёт. М-K-043.
+    ShiftedMean,
     /// MSG-034: отказ счёта, в том числе отмена.
     Calc(tay4_core::Error),
 }
@@ -51,7 +56,7 @@ impl HarmonicError {
         match self {
             Self::Build(e) => e.message(),
             Self::NotIncluded | Self::Undefined => "MSG-035",
-            Self::LetterInNonlinearity | Self::Calc(_) => "MSG-034",
+            Self::LetterInNonlinearity | Self::ShiftedMean | Self::Calc(_) => "MSG-034",
         }
     }
 }
@@ -111,6 +116,9 @@ pub struct HarmonicReport {
     pub cycles: Cycles,
     /// Подробности решений `cycles.found` в том же порядке.
     pub details: Vec<CycleDetails>,
+    /// Закон несимметричен, и среднее на входе N сдвигается. Метод ищет колебания
+    /// вокруг нуля, поэтому «нет» по нему не вывод. М-K-043.
+    pub shifted_mean: bool,
 }
 
 /// Кривые окна «Гармоническая линеаризация». FR-ANL-006, М-K-042.
@@ -122,6 +130,78 @@ pub struct HarmonicCurves {
     pub hodograph: Vec<PlanePoint>,
     /// Радиус круга показа: точки за ним не рисуются.
     pub radius: f64,
+}
+
+/// Участок параметра для показа: соседние участки одного смысла слиты.
+/// FR-ANL-006.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zone {
+    /// Начало.
+    pub from: f64,
+    /// Конец.
+    pub to: f64,
+    /// Что на нём.
+    pub kind: ZoneKind,
+    /// Из чего он слит: где отсутствие доказано, а где проверено в точках.
+    pub parts: Vec<Stretch>,
+}
+
+/// Смысл участка параметра. Тексты — FR-ANL-006.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ZoneKind {
+    /// Автоколебания есть: проверено в точках, шаг 1/64 отрезка.
+    Present,
+    /// Автоколебаний нет: доказано на всём участке.
+    Absent,
+    /// Автоколебаний нет, но на части участка проверено только в точках.
+    AbsentPartly,
+    /// Автоколебаний нет в проверенных точках; доказательства нет нигде.
+    AbsentAtNodes,
+    /// Граница области: не шире 10⁻⁶ отрезка, по одну сторону автоколебания есть,
+    /// по другую — нет. Показывается одним числом.
+    Border,
+    /// Не определено.
+    Unknown,
+}
+
+/// Наибольшая доля отрезка, которую занимает граница, показанная числом.
+const BORDER: f64 = 1e-6;
+
+/// Участки для показа. Доказанное отсутствие и отсутствие, проверенное в точках,
+/// чередуются мелко и для читателя не различаются, поэтому сливаются; что
+/// доказано, остаётся в [`Zone::parts`]. FR-ANL-006.
+#[must_use]
+pub fn zones(stretches: &[Stretch]) -> Vec<Zone> {
+    let absent = |s: State| matches!(s, State::Absent | State::AbsentAtNodes);
+    let width = stretches.first().zip(stretches.last()).map_or(0.0, |(a, b)| b.to - a.from);
+    let mut out: Vec<Zone> = Vec::new();
+    for (i, s) in stretches.iter().enumerate() {
+        if let Some(last) = out.last_mut()
+            && last.parts.last().is_some_and(|p| absent(p.state) && absent(s.state))
+        {
+            last.to = s.to;
+            last.parts.push(*s);
+            if last.parts.iter().any(|p| p.state != last.parts[0].state) {
+                last.kind = ZoneKind::AbsentPartly;
+            }
+            continue;
+        }
+        // граница — только между «есть» и «нет»
+        let side = |k: Option<usize>| k.and_then(|k| stretches.get(k)).map(|s| s.state);
+        let sides = side(i.checked_sub(1)).zip(side(i.checked_add(1)));
+        let between = sides.is_some_and(|(a, b)| {
+            (a == State::Present && absent(b)) || (absent(a) && b == State::Present)
+        });
+        let kind = match s.state {
+            State::Present => ZoneKind::Present,
+            State::Absent => ZoneKind::Absent,
+            State::AbsentAtNodes => ZoneKind::AbsentAtNodes,
+            State::Unknown if between && s.to - s.from <= BORDER * width => ZoneKind::Border,
+            State::Unknown => ZoneKind::Unknown,
+        };
+        out.push(Zone { from: s.from, to: s.to, kind, parts: vec![*s] });
+    }
+    out
 }
 
 /// Линейная часть и нелинейность схемы для гармонической линеаризации.
@@ -211,6 +291,12 @@ impl HarmonicModel {
         &self.describing
     }
 
+    /// Закон несимметричен, а линейная часть пропускает постоянную составляющую.
+    #[must_use]
+    pub fn shifts_mean(&self) -> bool {
+        !self.describing.is_odd() && self.channel.limit_at_zero() != Ok(Limit::Zero)
+    }
+
     /// Все автоколебания, их устойчивость и точность метода. М-K-042, М-K-043.
     ///
     /// # Errors
@@ -230,7 +316,7 @@ impl HarmonicModel {
             })
         };
         let details = cycles.found.iter().enumerate().map(detail).collect::<Result<Vec<_>>>()?;
-        Ok(HarmonicReport { cycles, details })
+        Ok(HarmonicReport { cycles, details, shifted_mean: self.shifts_mean() })
     }
 
     /// Кривые −1/N(a) и W(jω) и круг показа. М-K-042.
@@ -246,10 +332,15 @@ impl HarmonicModel {
     /// При каких усилениях линейной части автоколебания есть: K меняется в
     /// `from`…`to` раз против схемы. Начало первого участка с автоколебаниями —
     /// наименьшее усиление (ДЗ-2). Ответ относится только к этому отрезку.
+    /// Для показа участки сливает [`zones`].
     ///
     /// # Errors
-    /// [`HarmonicError::Calc`] — диапазон не положителен или пуст; отмена.
+    /// [`HarmonicError::Calc`] — диапазон не положителен или пуст; отмена;
+    /// [`HarmonicError::ShiftedMean`].
     pub fn over_gain(&self, from: f64, to: f64, cancel: &dyn Cancel) -> Result<Vec<Stretch>> {
+        if self.shifts_mean() {
+            return Err(HarmonicError::ShiftedMean);
+        }
         if from <= 0.0 {
             return Err(tay4_core::Error::OutOfDomain.into());
         }
@@ -268,7 +359,8 @@ impl HarmonicModel {
     ///
     /// # Errors
     /// Как у [`HarmonicModel::build`];
-    /// [`HarmonicError::LetterInNonlinearity`]; [`HarmonicError::Calc`].
+    /// [`HarmonicError::LetterInNonlinearity`]; [`HarmonicError::ShiftedMean`];
+    /// [`HarmonicError::Calc`].
     pub fn over_letter(
         variant: &Variant,
         letters: &LetterValues,
@@ -292,6 +384,9 @@ impl HarmonicModel {
             Ok::<_, HarmonicError>(l)
         };
         let first = Self::build(variant, &at(from)?, mode, pade)?;
+        if first.shifts_mean() {
+            return Err(HarmonicError::ShiftedMean);
+        }
         let first = if classical { first.classical() } else { first };
         let last = channel(variant, &at(to)?, mode, pade)?;
         let limit = harmonic::search_limit(&first.channel).max(harmonic::search_limit(&last));
@@ -301,10 +396,14 @@ impl HarmonicModel {
 }
 
 impl HarmonicReport {
-    /// Вывод: автоколебания есть, доказано, что их нет, или не определено.
+    /// Вывод: автоколебания есть, доказано, что их нет, или не определено. При
+    /// сдвиге среднего «нет» не бывает: [`HarmonicReport::shifted_mean`].
     #[must_use]
     pub fn verdict(&self) -> Verdict {
-        self.cycles.verdict()
+        match self.cycles.verdict() {
+            Verdict::Absent if self.shifted_mean => Verdict::Undetermined,
+            v => v,
+        }
     }
 }
 

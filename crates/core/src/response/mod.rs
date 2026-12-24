@@ -222,9 +222,10 @@ impl RootResponse {
         if out.is_lost() { Err(Refusal::ClosePoles) } else { Ok(out) }
     }
 
-    /// Скопление полюсов, у которого граница ошибки больше 10⁻⁶ от наибольшего
-    /// |h| на окне: расстояние между соседними его не выдаёт, а вычеты
-    /// уничтожаются почти целиком. М-K-083.
+    /// Скопление полюсов, у которого граница ошибки h или w больше 10⁻⁶ от
+    /// наибольшего |h| или |w| на окне: расстояние между соседними его не выдаёт,
+    /// а вычеты уничтожаются почти целиком. М-K-083. У w скопление быстрых
+    /// полюсов рядом с медленным видно, а в h его закрывает медленный.
     ///
     /// Окно — от десятой доли самого быстрого движения до десяти самых
     /// медленных, у растущих — пока значение помещается в f64.
@@ -234,11 +235,14 @@ impl RootResponse {
         let (from, to) = (0.1 / fast, 10.0 / slow);
         let ratio = to / from;
         let node = |k: u32| from * exp(ln(ratio) * f64::from(k) / f64::from(WINDOW));
-        let (mut top, mut error) = (0.0_f64, 0.0_f64);
-        for h in (0..=WINDOW).map_while(|k| self.step(node(k)).ok()) {
-            (top, error) = (top.max(h.value.abs()), error.max(h.error));
-        }
-        error > LOST * top
+        let lost = |at: &dyn Fn(f64) -> Result<Estimate>| {
+            let (mut top, mut error) = (0.0_f64, 0.0_f64);
+            for v in (0..=WINDOW).map_while(|k| at(node(k)).ok()) {
+                (top, error) = (top.max(v.value.abs()), error.max(v.error));
+            }
+            error > LOST * top
+        };
+        lost(&|t| self.step(t)) || lost(&|t| self.weight(t))
     }
 
     /// Составляющие: по убыванию вещественной части полюса.

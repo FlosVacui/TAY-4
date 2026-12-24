@@ -3,6 +3,7 @@ use super::interval::Iv;
 use super::*;
 use crate::freq::{Channel, Term};
 use crate::nonlin::{MAX_PARAMS, Nonlinearity};
+use crate::poly::{RBig, exact};
 use crate::{Bounded, Complex, Error, Poly};
 
 const D: f64 = 1e-4;
@@ -769,4 +770,204 @@ fn m_k_042_solution_at_the_joint_of_two_pieces() {
     assert_eq!(r.found.iter().filter(near).count(), 1, "{r:?}");
     assert!((c.gain.re + need).abs() < 1e-12 && c.amplitude_error < 1e-13, "{c:?}");
     assert!((c.omega - 3.0_f64.sqrt()).abs() < 1e-14);
+}
+
+/// Медленное решение у порога: у реле с порогами 1000 и полосой 10⁻⁴ фаза N там
+/// почти ноль, и частота цикла — в области, где угол ω → 0 уже доказан для
+/// больших амплитуд. Доказательство на эту амплитуду не распространяется.
+#[test]
+fn m_k_042_slow_cycle_at_a_high_threshold() {
+    // −ω²(T₂jω + 1) + K·N(T₁jω + 1) = 0: Im N/Re N ≈ ω(T₂ − T₁)
+    let law = n(5, &[1.0, 1000.0, 1000.0]);
+    for a in [1001.0, 1010.0, 1050.0] {
+        let z = law.at(a).unwrap();
+        let omega = -z.im / z.re;
+        let ch = channel(
+            &[&[omega * omega / z.re], &[2.0, 1.0]],
+            &[&[1.0, 1.0], &[1.0, 0.0], &[1.0, 0.0]],
+            0.0,
+        );
+        let r = cycles(&ch, &law, search_limit(&ch), &()).unwrap();
+        let close = |c: &&Cycle| (c.omega - omega).abs() < 1e-3 * omega;
+        let c = r.found.iter().find(close).unwrap_or_else(|| panic!("{a} {omega:e}: {r:?}"));
+        assert!((c.amplitude - a).abs() < 1e-3 * a, "{c:?}");
+    }
+}
+
+/// Реле типа 2 с порогом меньше полосы: ниже порога включения выход берёт знак
+/// входа, и N = 4C/(πa). Цикл там есть и находится.
+#[test]
+fn m_k_041_relay_below_the_band_still_switches() {
+    let whole = 4.0 / core::f64::consts::PI;
+    for kind in [2, 5, 6] {
+        let law = n(kind, &[1.0, 5e-5, 5e-5, 0.0]);
+        for a in [1e-6, 7e-5, 1.4e-4] {
+            assert!((law.at(a).unwrap().re - whole / a).abs() < 1e-10 / a, "{kind} {a}");
+        }
+        // (p + 1)³/K: ω = √3, N = 8/K
+        let k = 8.0 * 7e-5 / whole;
+        let r =
+            find(&channel(&[&[k]], &[&[1.0, 3.0, 3.0, 1.0]], 0.0), kind, &[1.0, 5e-5, 5e-5, 0.0]);
+        assert!(r.found.iter().any(|c| (c.amplitude - 7e-5).abs() < 1e-15), "{kind}: {r:?}");
+    }
+}
+
+/// Предел частоты: без запаздываний его нет, с запаздыванием — 10³ рад/с и 10³
+/// самых быстрых корней; у равных степеней — тоже.
+#[test]
+fn m_k_042_search_limit_of_a_delay() {
+    let slow = |tau: f64| channel(&[&[1.0]], &[&[1.0, 1.0]], tau);
+    assert_eq!(search_limit(&slow(0.0)), f64::MAX);
+    // корень 1 рад/с, запас масштаба — два
+    assert_eq!(search_limit(&slow(0.3)), 2e3);
+    let limit = search_limit(&channel(&[&[1.0]], &[&[1e-3, 1.0]], 0.3));
+    assert!((1e6..1e7).contains(&limit), "{limit}");
+    assert!(search_limit(&channel(&[&[1.0, 2.0]], &[&[1.0, 1.0]], 0.0)) < 1e5);
+}
+
+/// Произведение множителей в точных дробях, младшие степени — первыми.
+fn whole(factors: &[&[f64]]) -> Vec<RBig> {
+    let mut out = vec![RBig::ONE];
+    for f in factors {
+        let mut next = vec![RBig::ZERO; out.len() + f.len() - 1];
+        for (i, x) in out.iter().enumerate() {
+            for (k, y) in f.iter().rev().enumerate() {
+                next[i + k] += x * exact(*y);
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+/// Re и Im P(jω)·Q̄(jω): младшая степень ω и коэффициенты от неё.
+fn conjugate(p: &[RBig], q: &[RBig]) -> [(usize, Vec<f64>); 2] {
+    let mut parts = [0, 1].map(|_| vec![RBig::ZERO; p.len() + q.len() - 1]);
+    for (i, x) in p.iter().enumerate() {
+        for (k, y) in q.iter().enumerate() {
+            let turns = (i as i32 - k as i32).rem_euclid(4) as usize;
+            let v = x * y;
+            parts[turns % 2][i + k] += if turns >= 2 { -v } else { v };
+        }
+    }
+    parts.map(|c| {
+        let first = c.iter().position(|c| !c.is_zero()).unwrap_or(0);
+        (first, c[first..].iter().map(|c| c.to_f64().value()).collect())
+    })
+}
+
+/// Каждое медленное решение найдено, накрыто областью или лежит ниже
+/// проверенного диапазона. Решения ищутся отдельно от поиска: D·B̄ и |B|² —
+/// многочлены от ω с точными дробными коэффициентами, амплитуда — из мнимой части, частота — по смене знака
+/// вещественной. Каналы — с двойным и более интегратором, у которых первая
+/// поправка фазы равна нулю точно, почти или с точностью до округления f64
+/// (R-5.6b-12; образец — `corn5.py` ревью).
+#[test]
+fn m_k_042_every_slow_solution_is_covered() {
+    let mut seed = 7_u64;
+    let mut unit = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as f64 / (1_u64 << 31) as f64
+    };
+    // случай стоит до 0,2 с в релизе; длинный прогон — PROPTEST_CASES, как у свойств
+    let own = if cfg!(debug_assertions) { 16 } else { 40 };
+    let long = std::env::var("PROPTEST_CASES").ok().and_then(|n| n.parse().ok());
+    let rounds: usize = long.unwrap_or(own);
+    let (mut solutions, mut absent) = (0, 0);
+    // вещественный закон дёшев: ему — ещё столько же случаев
+    for round in 0..2 * rounds {
+        let mut log = |a: f64, b: f64| crate::math::exp10(a + (b - a) * unit());
+        // Σ постоянных числителя и знаменателя
+        let step = |x: f64| (x * 16.0).ceil() / 16.0;
+        let (mut p1, mut p2, mut z1) =
+            (step(log(-1.0, 0.6)), step(log(-1.0, 0.6)), step(log(-1.0, 0.6)));
+        if round % 3 != 0 {
+            // недвоичные числа: сумма равна нулю только в пределах округления
+            (p1, p2, z1) = (log(-1.0, 0.6), log(-1.0, 0.6), log(-1.0, 0.6));
+        }
+        if z1 >= p1 + p2 {
+            z1 = 0.5 * p1;
+        }
+        let mut z2 = p1 + p2 - z1;
+        if round % 5 == 4 {
+            z2 *= 1.0 + log(-14.0, -3.0);
+        }
+        if round % 7 == 6 {
+            z2 *= 1.0 - log(-14.0, -3.0);
+        }
+        let int: &[f64] = &[1.0, 0.0];
+        let k = [log(-4.0, 4.0)];
+        let (a, b, c, d) = ([p1, 1.0], [p2, 1.0], [z1, 1.0], [z2, 1.0]);
+        let mut den: Vec<&[f64]> = vec![&a, &b, int, int];
+        let num: Vec<&[f64]> = vec![&k, &c, &d];
+        if round % 4 == 3 {
+            den.push(int);
+        }
+        let ch = channel(&num, &den, 0.0);
+        let on = log(-2.0, 3.0);
+        let law = match if round < rounds { round % 8 } else { 6 } {
+            0 => n(3, &[log(-1.0, 1.0), 0.0]),
+            1 => n(3, &[1.0, on]),
+            2 => n(4, &[1.0, on]),
+            3 => n(5, &[1.0, on, on]),
+            4 => n(5, &[1.0, on, on * 1.3]),
+            5 => n(6, &[1.0, on, on * 1.3]),
+            6 => Describing::classical(&law(3, &[1.0, 0.0])).unwrap(),
+            _ => n(11, &[log(-1.0, 1.0), on]),
+        };
+        // −D/B и нужная амплитуда: Im N(a) = Im(−D/B); невязка вещественных частей
+        let far = law.at(1e9 * on).unwrap();
+        let square = far.im * (1e9 * on) * (1e9 * on);
+        let backlash = law.law().kind() == 11;
+        let (d, b) = (whole(&den), whole(&num));
+        let ([x, y], [size, _]) = (conjugate(&d, &b), conjugate(&b, &b));
+        let at = |omega: f64| -> Option<(f64, f64)> {
+            // младшая степень вынесена: при ω = 10⁻²⁰ она вне f64
+            let value = |c: &(usize, Vec<f64>)| c.1.iter().rev().fold(0.0, |v, c| v * omega + c);
+            let power = |c: &(usize, Vec<f64>)| {
+                let k = c.0 as i32 - size.0 as i32;
+                (0..k.abs()).fold(1.0, |p, _| if k < 0 { p / omega } else { p * omega })
+            };
+            let re = -value(&x) / value(&size) * power(&x);
+            let im = -value(&y) / value(&size) * power(&y);
+            if law.is_real() {
+                // N = 4C/(πa) принимает любое положительное значение
+                return (re > 0.0).then(|| (im, far.re * 1e9 * on / re));
+            }
+            let a = if backlash {
+                // (4k/π)·σ(1 − σ) = −Im N
+                let v = -im * core::f64::consts::PI / (4.0 * law.law().params()[0]);
+                if !(1e-9..0.25).contains(&v) {
+                    return None;
+                }
+                on / (1.0 - 2.0 * v / (1.0 + (1.0 - 4.0 * v).sqrt()))
+            } else {
+                (im / square > 0.0).then(|| (square / im).sqrt())?
+            };
+            Some((re - law.at(a)?.re, a))
+        };
+        let r = cycles(&ch, &law, search_limit(&ch), &()).unwrap();
+        absent += usize::from(r.verdict() == Verdict::Absent);
+        let grid: Vec<f64> =
+            (0..=760).map(|i| crate::math::exp10(f64::from(i) / 40.0 - 20.0)).collect();
+        for w in grid.windows(2) {
+            let (Some(x), Some(y)) = (at(w[0]), at(w[1])) else { continue };
+            if x.0 * y.0 >= 0.0 {
+                continue;
+            }
+            let (mut lo, mut hi) = (w[0], w[1]);
+            for _ in 0..60 {
+                let m = 0.5 * (lo + hi);
+                if at(m).is_some_and(|v| v.0 * x.0 > 0.0) { lo = m } else { hi = m }
+            }
+            let Some((_, a)) = at(lo) else { continue };
+            solutions += 1;
+            let found = r.found.iter().any(|c| (c.omega - lo).abs() < 1e-6 * lo);
+            let within = |x: f64, i: (f64, f64)| i.0 * (1.0 - 1e-6) <= x && x <= i.1 * (1.0 + 1e-6);
+            let named = r.unresolved.iter().any(|g| within(lo, g.omega) && within(a, g.amplitude));
+            assert!(found || named || lo < r.checked.0, "{round}: ω = {lo:e}, a = {a:e}: {r:?}");
+        }
+    }
+    println!("решений {solutions}, «нет» {absent}");
+    assert!(solutions > rounds / 8 && absent > rounds / 20, "{solutions} {absent}");
 }

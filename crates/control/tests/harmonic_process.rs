@@ -4,9 +4,11 @@
 //!
 //! Процесс начинается с того состояния W, которое было бы у гармонических
 //! колебаний данной амплитуды. К устойчивому циклу амплитуда обязана прийти от
-//! 0,93a и от 1,07a. Неустойчивый — граница: от 0,5a колебания затухают, от 1,3a
-//! растут. Ближе к нему начинать нельзя: у порога реле сама первая гармоника
-//! ошибается на несколько процентов.
+//! 0,93a и от 1,07a. Неустойчивый — граница: снизу колебания затухают или приходят
+//! к меньшему устойчивому циклу, сверху уходят к большему или растут без предела.
+//! Начало — 0,5a и 1,3a, а если соседний цикл ближе — среднее геометрическое с
+//! ним. Ближе к неустойчивому начинать нельзя: у порога реле сама первая
+//! гармоника ошибается на несколько процентов.
 #![allow(clippy::unwrap_used, clippy::panic, missing_docs)]
 
 mod common;
@@ -16,7 +18,7 @@ use tay4_control::Position::{InF, N, W};
 use tay4_control::process::Grid;
 use tay4_control::{HarmonicModel, LetterValues, Mode, Process, Settings};
 use tay4_core::Complex;
-use tay4_core::harmonic::CycleStability;
+use tay4_core::harmonic::{CycleStability, Filtering};
 use tay4_core::ode::Trajectory;
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::RBig;
@@ -190,6 +192,23 @@ const CASES: &[Case] = &[
         delay: 0.0,
         verdicts: &[Unstable, Stable],
     },
+    // то же с двумя порогами: четыре цикла друг в друге
+    Case {
+        law: (10, &["1"]),
+        gain: 8.0,
+        lags: &[1.0, 0.8, 0.6],
+        integrator: false,
+        delay: 0.0,
+        verdicts: &[Unstable, Stable, Unstable, Stable],
+    },
+    Case {
+        law: (10, &["0.2"]),
+        gain: 4.0,
+        lags: &[1.0, 0.5],
+        integrator: false,
+        delay: 0.4,
+        verdicts: &[Unstable, Stable],
+    },
     // люфт
     Case {
         law: (11, &["1", "0.3"]),
@@ -208,6 +227,32 @@ const CASES: &[Case] = &[
         delay: 0.0,
         verdicts: &[Stable],
     },
+    Case {
+        law: (12, &["-2", "-1.5", "-0.5", "-1", "0.5", "1", "2", "1.5"]),
+        gain: 5.0,
+        lags: &[1.0, 0.5],
+        integrator: false,
+        delay: 0.4,
+        verdicts: &[Stable],
+    },
+    // ломаная с зоной и насыщением: наклон растёт, потом падает
+    Case {
+        law: (12, &["-1.5", "-1", "-0.5", "0", "0.5", "0", "1.5", "1"]),
+        gain: 17.0,
+        lags: &[1.0, 0.8, 0.6],
+        integrator: false,
+        delay: 0.0,
+        verdicts: &[Unstable, Stable],
+    },
+    // спадающая ветвь
+    Case {
+        law: (12, &["-2", "0.5", "-1", "-1", "1", "1", "2", "-0.5"]),
+        gain: 9.0,
+        lags: &[1.0, 0.8, 0.6],
+        integrator: false,
+        delay: 0.0,
+        verdicts: &[Stable],
+    },
 ];
 
 #[test]
@@ -218,22 +263,30 @@ fn m_k_043_stability_agrees_with_the_process() {
         let letters = LetterValues::from(&v.letters);
         let m = HarmonicModel::build(&v, &letters, Mode::Main, PadeOrder::P4).unwrap();
         let mut found = m.report(&()).unwrap().details;
-        // у задержки берётся главный цикл: дальние — на высоких частотах
-        if case.delay > 0.0 {
-            found.truncate(1);
-        }
+        // у задержки берётся главная частота: дальние — намного выше
+        let main = found.iter().map(|d| d.cycle.omega).fold(f64::INFINITY, f64::min);
+        found.retain(|d| case.delay == 0.0 || d.cycle.omega <= 1.5 * main);
         found.sort_by(|a, b| a.cycle.amplitude.total_cmp(&b.cycle.amplitude));
         let name = format!("N {:?}, {}", case.law, case.formula());
         let verdicts: Vec<_> = found.iter().map(|d| d.stability.unwrap().verdict).collect();
         assert_eq!(verdicts, case.verdicts, "{name}: {found:?}");
-        for d in &found {
+        for (i, d) in found.iter().enumerate() {
             let (a, omega) = (d.cycle.amplitude, d.cycle.omega);
             assert!(
                 (case.den(omega).abs() * d.cycle.gain.abs().recip() - case.gain).abs()
                     < 1e-9 * case.gain
             );
             let verdict = d.stability.unwrap().verdict;
-            let from = if verdict == Stable { [0.93, 1.07] } else { [0.5, 1.3] };
+            let ratio = |k: Option<usize>| {
+                k.and_then(|k| found.get(k)).map(|d| (d.cycle.amplitude / a, d.filtering.unwrap()))
+            };
+            let (inner, outer) = (ratio(i.checked_sub(1)), ratio(Some(i + 1)));
+            let from = if verdict == Stable {
+                [0.93, 1.07]
+            } else {
+                let half = |x: Option<(f64, _)>, near: f64| x.map_or(near, |x| x.0.sqrt());
+                [half(inner, 0.5).max(0.5), half(outer, 1.3).min(1.3)]
+            };
             let ends = from.map(|f| case.settle(f * a, omega) / a);
             let measure = d.filtering.unwrap().distortion;
             println!("{name}: a = {a:.4}, ω = {omega:.4}, мера {measure:.4}, концы {ends:.3?}");
@@ -247,8 +300,14 @@ fn m_k_043_stability_agrees_with_the_process() {
                 // снизу колебания не растут: затухают до нуля, а люфт с интегратором
                 // останавливается в любой точке зоны. У опережающего реле покоя
                 // нет вовсе: и ниже порога процесс уходит к внешнему циклу
-                assert!(ends[0] < 0.5 || case.law.0 == 4, "{name}: {ends:?}");
-                assert!(ends[1] > 1.4, "{name}: {ends:?}");
+                let reached = |x: f64, (r, f): (f64, Filtering)| {
+                    (x / r - 1.0).abs() < 2.0 * f.distortion + 0.01
+                };
+                let below = inner.map_or(ends[0] < 0.5, |to| reached(ends[0], to));
+                assert!(below || case.law.0 == 4, "{name}: {ends:?}");
+                // при ρ внешнего цикла, а если его нет — без предела
+                let above = outer.map_or(ends[1] > 1.4, |to| reached(ends[1], to));
+                assert!(above, "{name}: {ends:?} {outer:?}");
             }
         }
     }

@@ -415,6 +415,14 @@ impl Channel {
             && sides.into_iter().all(|(x, y, z)| mixture(x, y, s, z).is_some_and(|ok| ok))
     }
 
+    /// Устройство сторон: число слагаемых, степень и порядок нуля в p = 0 у
+    /// знаменателя и числителя. Если у двух каналов семейства оно разное, у
+    /// одного из них сократился общий множитель, и смесью между ними семейство
+    /// не является.
+    pub(crate) fn shape(&self) -> [(usize, usize, usize); 2] {
+        [&self.den, &self.num].map(|z| (z.groups.len(), z.degree, z.order))
+    }
+
     /// Нули знаменателя и числителя на оси, ω ≥ 0; ноль — если множитель p. У
     /// стороны с разными запаздываниями — только ноль: остальные не ищутся.
     pub(crate) fn axis_zeros(&self) -> (Vec<f64>, Vec<f64>) {
@@ -677,6 +685,48 @@ mod tests {
         assert_eq!((d.c[0].0, 3.0 * b.c[0].0), (d3.c[0].0, b3.c[0].0));
         let late = Channel::new(&[term(&[&[1.0]], 4.0)], &[term(&[&[1.0, 1.0]], 0.0)]).unwrap();
         assert!(late.origin(&late, -2).is_none() && late.origin(&late, -3).is_some());
+    }
+
+    /// Коэффициенты ряда у нуля против точного счёта в дробях: ошибка не больше
+    /// обещанной и там, где слагаемые почти уничтожаются.
+    #[test]
+    fn m_k_042_origin_coefficients_against_exact_numbers() {
+        use crate::poly::{RBig, exact};
+        let times = |a: &[RBig], b: &[RBig]| {
+            let mut out = vec![RBig::ZERO; a.len() + b.len() - 1];
+            for (i, x) in a.iter().enumerate() {
+                for (k, y) in b.iter().enumerate() {
+                    out[i + k] += x * y;
+                }
+            }
+            out
+        };
+        // младшие степени — первыми
+        let list = |c: &[f64]| c.iter().rev().map(|&x| exact(x)).collect::<Vec<_>>();
+        let mut worst = 0.0_f64;
+        for i in 1..=300 {
+            let x = |k: i32| 0.1 + (f64::from(i * k) * 0.618_033_988_749).fract();
+            let factors = [[x(1), x(2)], [x(3), x(5)], [x(7), x(11)]];
+            let whole = factors.iter().fold(vec![RBig::ONE], |p, f| times(&p, &list(f)));
+            // минус то же, округлённое до f64: остаётся 10⁻¹⁷ доли
+            let mut minus: Vec<f64> = whole.iter().rev().map(|c| -c.to_f64().value()).collect();
+            // крайние не уничтожаются: по ним канал знает степень и порядок
+            minus[0] += 1.0;
+            minus[3] += 1.0;
+            let sides = [term(&factors.each_ref().map(|f| &f[..]), 0.0), term(&[&minus], 0.0)];
+            let ch = Channel::new(&[term(&[&[x(13), 1.0]], 0.0)], &sides).unwrap();
+            let [[d, b], _] = ch.origin(&ch, 0).unwrap();
+            // общий множитель — степень двойки; его даёт точный числитель
+            let scale = exact(b.c[0].0);
+            for (k, c) in whole.iter().enumerate() {
+                let left = (c + exact(minus[3 - k])) * &scale;
+                let far = (left - exact(d.c[k].0)).to_f64().value().abs();
+                assert!(far <= d.c[k].1, "{i} {k}: {far:e} {:?}", d.c[k]);
+                worst = worst.max(far / d.c[k].1);
+            }
+        }
+        // граница не раздута на порядки: иначе углы не доказывались бы
+        assert!(worst > 1e-3, "{worst:e}");
     }
 
     #[test]

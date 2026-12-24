@@ -725,4 +725,38 @@ mod tests {
                 && r.contains(&region(1.0, 2.0, 1.5, 4.0, c))
         );
     }
+
+    /// Одно решение, найденное точно и грубо, — одно, и остаётся точное, в каком
+    /// бы порядке они ни шли.
+    #[test]
+    fn m_k_042_the_accurate_twin_survives() {
+        use crate::freq::Term;
+        use crate::nonlin::{MAX_PARAMS, Nonlinearity};
+        use crate::poly::{Bounded, Poly};
+        let mut p = [0.0; MAX_PARAMS];
+        p[..2].copy_from_slice(&[1.0, 0.5]);
+        let law = Describing::new(&Nonlinearity::new(9, p).unwrap()).unwrap();
+        let term = |c: &[f64]| {
+            let p = Bounded::from(&Poly::new(c.to_vec()).unwrap());
+            Term::new(vec![p], 0.0.into()).unwrap()
+        };
+        let ch = Channel::new(&[term(&[1.0])], &[term(&[1.0, 1.0])]).unwrap();
+        let root = |shift: f64, error: f64| Root {
+            piece: 0,
+            t: 1.0 + shift,
+            t_error: error,
+            omega: 2.0 + shift,
+            omega_error: error,
+        };
+        for shift in [-1e-6, 1e-6] {
+            for first in [true, false] {
+                let mut s = Search::new(Plant::One(&ch), &law, false, &());
+                let (fine, rough) = (root(0.0, 1e-15), root(shift, 1e-5));
+                s.roots = if first { vec![fine, rough] } else { vec![rough, fine] };
+                let r = s.finish((0.0, 1.0));
+                assert_eq!(r.found.len(), 1, "{r:?}");
+                assert!(r.found[0].omega == 2.0 && r.found[0].amplitude_error < 1e-14, "{r:?}");
+            }
+        }
+    }
 }

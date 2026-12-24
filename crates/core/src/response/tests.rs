@@ -202,3 +202,35 @@ fn m_k_083_a_crowd_of_poles_is_refused() {
     // растущая составляющая и сильно разные полюсы — не повод для отказа
     assert!(make(&[1.0], &[1.0, -1.0]).is_ok() && make(&[1.0], &[1.0, 1e6, 1.0]).is_ok());
 }
+
+/// Быстрое скопление рядом с медленным полюсом: в h его закрывает медленный, а
+/// у w верных цифр не остаётся (R-5.6b-11).
+#[test]
+fn m_k_083_a_fast_crowd_spoils_the_weight() {
+    let with_slow = |count: u32, gap: f64| {
+        let one = |k: u32| poly(&[1.0, 6745.0 * (1.0 + gap * f64::from(k))]);
+        let den = (0..count).fold(poly(&[1.0, 1.0]), |d, k| d.mul(&one(k)).unwrap());
+        let top = den.poly().coeffs().last().unwrap().to_f64();
+        RootResponse::new(&poly(&[top]), &den, &())
+    };
+    assert_eq!(with_slow(5, 0.0015).err(), Some(Refusal::ClosePoles));
+    // те же полюсы порознь и медленный рядом с быстрым — не скопление
+    for r in [with_slow(5, 0.3), with_slow(1, 0.0)] {
+        let r = r.unwrap();
+        let w = r.weight(1.0).unwrap();
+        assert!(w.error < 1e-9 * w.value, "{w:?}");
+    }
+}
+
+/// Обратный случай: у w всё закрывает быстрая составляющая, а h испорчена
+/// медленным скоплением.
+#[test]
+fn m_k_083_a_slow_crowd_spoils_the_step() {
+    // 1/Π(p + aₖ) + 10⁶/(p + 10⁴)
+    let one = |k: u32| poly(&[1.0, 1.0 + 0.0015 * f64::from(k)]);
+    let crowd = (1..5).fold(one(0), |d, k| d.mul(&one(k)).unwrap());
+    let fast = poly(&[1.0, 1e4]);
+    let num = fast.add(&crowd.mul(&poly(&[1e6])).unwrap()).unwrap();
+    let den = crowd.mul(&fast).unwrap();
+    assert_eq!(RootResponse::new(&num, &den, &()).err(), Some(Refusal::ClosePoles));
+}

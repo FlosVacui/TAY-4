@@ -199,3 +199,91 @@ fn msg_035_and_build_refusals() {
     let m = HarmonicModel::build(&v, &letters(["0", "0", "2", "0"]), Mode::Main, P4).unwrap();
     assert!(m.differs_from_process() && m.classical().differs_from_process());
 }
+
+/// Для показа доказанное и проверенное в точках «нет» — один участок, а
+/// различие остаётся внутри; граница — только узкая и только между «есть» и
+/// «нет» (R-5.6b-13).
+#[test]
+fn fr_anl_006_zones_for_the_panel() {
+    use State::{Absent, AbsentAtNodes, Present, Unknown};
+    let chain = |list: &[(f64, State)]| {
+        let mut from = 0.0;
+        let piece = |&(to, state): &(f64, State)| {
+            let s = Stretch { from, to, state };
+            from = to;
+            s
+        };
+        list.iter().map(piece).collect::<Vec<_>>()
+    };
+    let kinds = |list: &[(f64, State)]| {
+        let all = chain(list);
+        let z = zones(&all);
+        // ничего не потеряно и порядок прежний
+        assert_eq!(z.iter().flat_map(|z| z.parts.clone()).collect::<Vec<_>>(), all);
+        assert!(
+            z.iter().all(|z| z.from == z.parts[0].from && z.to == z.parts[z.parts.len() - 1].to)
+        );
+        z.iter().map(|z| z.kind).collect::<Vec<_>>()
+    };
+    let e = 1e-7;
+    assert_eq!(
+        kinds(&[
+            (0.2, Absent),
+            (0.3, AbsentAtNodes),
+            (0.5, Absent),
+            (0.5 + e, Unknown),
+            (1.0, Present)
+        ]),
+        [ZoneKind::AbsentPartly, ZoneKind::Border, ZoneKind::Present]
+    );
+    assert_eq!(
+        kinds(&[(0.5, Present), (0.5 + e, Unknown), (0.9, AbsentAtNodes), (1.0, Unknown)]),
+        [ZoneKind::Present, ZoneKind::Border, ZoneKind::AbsentAtNodes, ZoneKind::Unknown]
+    );
+    // широкая граница и узкое сомнение среди «нет» границей не называются
+    assert_eq!(
+        kinds(&[(0.5, Absent), (0.51, Unknown), (1.0, Present)]),
+        [ZoneKind::Absent, ZoneKind::Unknown, ZoneKind::Present]
+    );
+    assert_eq!(
+        kinds(&[(0.5, Absent), (0.5 + e, Unknown), (1.0, Absent)]),
+        [ZoneKind::Absent, ZoneKind::Unknown, ZoneKind::Absent]
+    );
+    assert_eq!(kinds(&[(e, Unknown), (1.0, Present)]), [ZoneKind::Unknown, ZoneKind::Present]);
+    assert!(zones(&[]).is_empty());
+}
+
+/// Несимметричный закон: колебания идут вокруг сдвинутого среднего, и метод
+/// неприменим. Процесс: у второй ломаной полуразмах 0,740 вместо 1,173.
+#[test]
+fn m_k_043_asymmetric_laws_are_refused() {
+    let plant = "9/((1p+1)*(0.8p+1)*(0.6p+1))";
+    let build = |kind: u8, q: &[&str], w: &str| {
+        model(&[(N, kind, q), (W, 21, &[w][..])], "0", Mode::Main).unwrap()
+    };
+    let skew: &[&str] = &["-1", "-0.5", "1", "1.5"];
+    let m = build(12, skew, plant);
+    let r = m.report(&()).unwrap();
+    assert!(r.shifted_mean && !r.details[0].is_trusted());
+    let s = r.details[0].stability.unwrap();
+    assert_eq!((s.verdict, s.doubt), (CycleStability::Undetermined, Some(Doubt::ShiftedMean)));
+    assert_eq!(m.over_gain(0.1, 1.0, &()), Err(HarmonicError::ShiftedMean));
+    assert_eq!(HarmonicError::ShiftedMean.message(), "MSG-034");
+    // «нет» вокруг нуля — не вывод
+    for (kind, q) in [(12, skew), (7, &["0.1", "0.4"][..])] {
+        let r = build(kind, q, "0.5/((1p+1)*(0.8p+1)*(0.6p+1))").report(&()).unwrap();
+        assert_eq!((r.cycles.verdict(), r.verdict()), (Verdict::Absent, Verdict::Undetermined));
+    }
+    // постоянная составляющая через канал не проходит: сдвига нет
+    let m = build(12, skew, "2p/((1p+1)*(0.8p+1)*(0.6p+1))");
+    assert!(!m.shifts_mean() && m.over_gain(0.1, 1.0, &()).is_ok());
+    // симметричные ломаная и полином
+    let odd: &[&str] = &["-2", "-0.3", "-1", "-1", "1", "1", "2", "0.3"];
+    for (kind, q) in [(12, odd), (7, &["3", "0", "-0.5"][..])] {
+        let r = build(kind, q, plant).report(&()).unwrap();
+        assert!(!r.shifted_mean && r.details[0].stability.unwrap().doubt.is_none(), "{r:?}");
+    }
+    // симметрия — во всех изломах, а не только на концах
+    let bent: &[&str] = &["-2", "-1", "0.5", "1", "2", "1"];
+    assert!(build(12, bent, plant).shifts_mean());
+}

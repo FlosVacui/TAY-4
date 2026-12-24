@@ -494,6 +494,26 @@ impl Describing {
         self.pieces.iter().all(Piece::is_real)
     }
 
+    /// Закон нечётный: у выхода на синус нет постоянной составляющей. Иначе среднее
+    /// на входе сдвигается, а первая гармоника берётся вокруг нуля, и метод к
+    /// такому закону неприменим ([`super::Doubt::ShiftedMean`]). Несимметричными
+    /// бывают только полином (тип 7) и ломаная (тип 12). М-K-043.
+    #[must_use]
+    pub fn is_odd(&self) -> bool {
+        let p = self.law.params();
+        match self.law.kind() {
+            7 => p[1] == 0.0 && p[3] == 0.0,
+            12 => {
+                let memory = self.law.initial_memory();
+                let at = |x: f64| self.law.output(x, &memory);
+                // сумма y(x) + y(−x) — ломаная с изломами в тех же точках
+                let sum = |x: f64| (at(x) + at(-x), at(x).abs().max(at(-x).abs()));
+                p.chunks(2).map(|c| sum(c[0])).all(|(s, size)| s.abs() <= 1e-13 * size)
+            }
+            _ => true,
+        }
+    }
+
     /// N(a) = (b₁ + j·a₁)/a. `None` — не определён: амплитуда не больше порога
     /// срабатывания или первая гармоника меньше 10⁻⁹ наибольшего выхода.
     /// М-K-040, М-K-041.

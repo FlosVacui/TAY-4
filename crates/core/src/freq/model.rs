@@ -206,7 +206,7 @@ pub(super) struct Side {
     /// Σ ≈ lead·p^order при p → 0. М-E-005.
     pub(super) order: usize,
     pub(super) lead: Scaled,
-    degree: usize,
+    pub(super) degree: usize,
 }
 
 impl Side {
