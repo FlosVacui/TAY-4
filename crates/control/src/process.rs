@@ -68,7 +68,7 @@ impl ProcessModel {
         let links = links.finish()?;
 
         system_order([0, 1, 2, 3].map(|i: usize| links[i].order()))?;
-        let (direct, k_loop) = direct_loop(variant, &links)?;
+        let (direct, k_loop) = direct_loop(variant, links.each_ref())?;
         if is_degenerate(k_loop) {
             return Err(BuildError::DirectLoop(LoopReason::DegenerateLoopLinks));
         }

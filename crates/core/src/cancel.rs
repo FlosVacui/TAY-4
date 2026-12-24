@@ -28,6 +28,29 @@ impl Cancel for AtomicBool {
     }
 }
 
+/// Отмена, запоминающая первое «да»: ответ окончателен, и источник больше не
+/// спрашивают — ни в других потоках, ни на следующем шаге.
+pub(crate) struct Latch<'a> {
+    source: &'a dyn Cancel,
+    stopped: AtomicBool,
+}
+
+impl<'a> Latch<'a> {
+    pub(crate) fn new(source: &'a dyn Cancel) -> Self {
+        Self { source, stopped: AtomicBool::new(false) }
+    }
+}
+
+impl Cancel for Latch<'_> {
+    fn is_cancelled(&self) -> bool {
+        let stopped = self.stopped.load(Ordering::Relaxed) || self.source.is_cancelled();
+        if stopped {
+            self.stopped.store(true, Ordering::Relaxed);
+        }
+        stopped
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

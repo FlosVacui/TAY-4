@@ -24,8 +24,9 @@ Copyright 2026 авторы проекта TAY-4
   Лицензия MIT или Apache-2.0, автор Jacob Zhong.
 - num-modular (Apache-2.0), static_assertions, cfg-if (MIT или Apache-2.0) —
   зависимости dashu.
-- rayon, rayon-core, either, crossbeam-deque, crossbeam-epoch, crossbeam-utils
-  (MIT или Apache-2.0) — пул потоков; только при сборке с признаком parallel.
+- rayon, rayon-core, crossbeam-deque, crossbeam-epoch, crossbeam-utils, either —
+  счёт в потоках, только с признаком сборки `parallel`. Лицензия MIT или
+  Apache-2.0, авторы Josh Stone, Niko Matsakis, проект crossbeam, bluss.
 
 Арктангенс atan2 (crates/core/src/math/atan.rs) написан в проекте,
 код CORE-MATH в нём не использован.
