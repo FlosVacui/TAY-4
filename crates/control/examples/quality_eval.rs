@@ -17,8 +17,9 @@ use tay4_core::quality::{
     Band, Basis, Critical, Curve, Indicator, LocusNode, Model, Profile, RootPoint, Steady, compat,
     step_quality,
 };
+use tay4_core::roots::{self, find, locus::Finder};
 use tay4_core::routh::NodePoly;
-use tay4_core::{Complex, Error, Poly};
+use tay4_core::{Bounded, Complex, Error, Poly};
 
 fn variant(doc: &Json) -> Variant {
     let mut v = Variant::default();
@@ -179,10 +180,19 @@ fn critical(q: &Json) -> Json {
 
 /// Kкр у D(p, A) = P(p) + A·Q(p).
 fn locus(q: &Json) -> Json {
-    let (p, a, nodes) = (numbers(&q["P"]), numbers(&q["Q"]), locus_nodes(q));
-    let system = |x: f64| {
+    let (p, a) = (numbers(&q["P"]), numbers(&q["Q"]));
+    let poly = |x: f64| {
         let c = p.iter().zip(&a).map(|(p, q)| p + x * q).collect();
-        Ok::<_, Error>(NodePoly::Poly((&Poly::new(c)?).into()))
+        Ok::<_, Error>(Bounded::from(&Poly::new(c)?))
+    };
+    let system = |x: f64| poly(x).map(NodePoly::Poly);
+    // корни в узлах — из запроса или методами ядра
+    let nodes = if q["grid"].is_array() {
+        let finder: Finder = if q["old"] == json!(true) { roots::compat::find } else { find };
+        let l = roots::locus::locus(&numbers(&q["grid"]), poly, finder, &()).unwrap();
+        l.values().iter().zip(l.roots()).map(|(&v, r)| LocusNode::new(v, r)).collect()
+    } else {
+        locus_nodes(q)
     };
     json!({
         "main": events(&quality::critical(&nodes, system, &()).unwrap()),

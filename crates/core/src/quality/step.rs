@@ -143,7 +143,7 @@ pub fn steady_error(reference: f64, y_inf: f64) -> Indicator {
 ///   установившееся значение, показателей нет;
 /// - **опора — точный предел, процесс не установился:** tм и tн — события,
 ///   которые уже произошли, они верны; σ и yмакс — «по окну»
-///   ([`StepQuality::by_window`]).
+///   ([`StepQuality::by_window`]) и только если вершина выше y∞ уже пройдена.
 ///
 /// Если наибольшее значение выше y∞ и стоит в последней точке, вершина ещё
 /// впереди: σ и yмакс нет при любом статусе.
@@ -187,20 +187,38 @@ pub fn step_quality(
 /// — ошибка самой опоры (допустимый дрейф), а не будущая вершина.
 const TAIL_ERROR: f64 = 0.01;
 
+/// Вершина: превышение над y∞ и наибольшее значение. М-K-091, М-K-095.
+fn top(basis: Basis, trust: Indicator<()>, p: &Profile<'_>) -> Indicator<(f64, f64)> {
+    let (top, at_end) = p.maximum();
+    let passed = p.highest_peak(MIN_OVERSHOOT);
+    if at_end && top.excess > MIN_OVERSHOOT {
+        // шум опоры — не вершина: в σ идут только пройденные максимумы
+        return if basis == Basis::Tail && top.excess <= TAIL_ERROR {
+            Ok((passed.map_or(0.0, |x| x.excess), top.value))
+        } else {
+            Err(Missing::MaximumAtEdge)
+        };
+    }
+    // Без установления вершина должна быть уже пройдена: у кривой, которая ещё не
+    // дошла до y∞, σ = 0 было бы неверно.
+    if passed.is_none() {
+        trust?;
+    }
+    Ok((if top.excess > MIN_OVERSHOOT { top.excess } else { 0.0 }, top.value))
+}
+
 fn measure(basis: Basis, y_inf: f64, p: &Profile<'_>, band: Band) -> StepQuality {
     let trust = p.settled(Band::FIVE.0, basis);
     if let (Basis::Tail, Err(reason)) = (basis, trust) {
         return StepQuality { method: p.method(), ..StepQuality::absent(Some(basis), reason) };
     }
     let first = p.first_peak(MIN_OVERSHOOT);
-    let (top, at_end) = p.maximum();
-    let allowed = if basis == Basis::Tail { TAIL_ERROR } else { MIN_OVERSHOOT };
-    let passed = if at_end && top.excess > allowed { Err(Missing::MaximumAtEdge) } else { Ok(()) };
-    let sigma = if top.excess < MIN_OVERSHOOT { 0.0 } else { 100.0 * top.excess };
-    let no_peak = if top.excess < MIN_OVERSHOOT {
-        trust.err().unwrap_or(Missing::NoOvershoot)
-    } else {
-        Missing::MaximumAtEdge
+    let top = top(basis, trust, p);
+    // σ есть, а вершины внутри окна нет: наибольшее — на его краю
+    let no_peak = match top {
+        Ok((0.0, _)) => Missing::NoOvershoot,
+        Ok(_) => Missing::MaximumAtEdge,
+        Err(reason) => reason,
     };
     let settled = p.settled(band.0, basis);
     let settling_time = settled.map(|()| p.last_exit(band.0).time);
@@ -208,9 +226,9 @@ fn measure(basis: Basis, y_inf: f64, p: &Profile<'_>, band: Band) -> StepQuality
     StepQuality {
         basis: Some(basis),
         y_inf: Ok(y_inf),
-        by_window: trust.is_err(),
-        y_max: passed.map(|()| top.value),
-        overshoot: passed.and_then(|()| finite(sigma)),
+        by_window: trust.is_err() && top.is_ok(),
+        y_max: top.map(|x| x.1),
+        overshoot: top.and_then(|x| finite(100.0 * x.0)),
         peak_time: first.map(|x| x.time).ok_or(no_peak),
         rise_time: rise.ok_or(Missing::LevelNotReached),
         settling_time,

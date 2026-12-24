@@ -2,13 +2,14 @@
 #![allow(clippy::unwrap_used, clippy::panic, missing_docs)]
 
 use proptest::prelude::*;
-use tay4_core::math::{cos, exp, ldexp, sin};
+use tay4_core::math::{cos, exp, exp10, ldexp, sin};
 use tay4_core::quality::{
     Band, Curve, LocusNode, Missing, Model, ModelFn, RootPoint, Steady, StepQuality, compat,
     critical, integrals_of_record, root_quality, step_quality,
 };
+use tay4_core::roots::find;
 use tay4_core::routh::{NodePoly, RootCount, Stability};
-use tay4_core::{Complex, Error, Poly};
+use tay4_core::{Bounded, Complex, Error, Poly};
 
 /// y = 1 + Σ e^(−at)·(b·cos ωt + c·sin ωt), y(0) = 0.
 #[derive(Clone, Debug)]
@@ -153,6 +154,33 @@ proptest! {
         prop_assert_eq!(rough.nodes, c.nodes);
         let step = end / nodes as f64;
         prop_assert!((rough.value - c.value).abs() <= step);
+    }
+
+    /// Пара подходит к оси внутри шага сетки: заходит за неё на 10⁻¹⁰…10⁻² или
+    /// столько же не доходит. Re — несимметричная кривая четвёртой степени. Молча
+    /// потерять два пересечения или выдумать их нельзя.
+    #[test]
+    fn narrow_window(
+        depth in -10.0..-2.0_f64, center in 2.0..3.0_f64, skew in -0.15..0.15_f64,
+        slope in -0.5..0.5_f64, c in 0.02..0.32_f64, inside in any::<bool>(),
+    ) {
+        let top = if inside { exp10(depth) } else { -exp10(depth) };
+        let steep = skew * skew / c / 3.0 + 0.02;
+        let poly = |a: f64| {
+            let x = a - center;
+            let s = top - x * x * (c + x * (skew + x * steep));
+            let w = 2.0 + slope * (a - 2.5);
+            // рядом стоит пара −0,3 ± j√5
+            let (b, d, e, f) = (-2.0 * s, s * s + w * w, 0.6, 5.09);
+            let all = vec![1.0, b + e, d + b * e + f, d * e + b * f, d * f];
+            Ok::<_, Error>(Bounded::from(&Poly::new(all)?))
+        };
+        let grid: Vec<LocusNode> = (0..6)
+            .map(|k| LocusNode::new(f64::from(k), &find(&poly(f64::from(k)).unwrap(), &()).unwrap()))
+            .collect();
+        let q = critical(&grid, |a| poly(a).map(NodePoly::Poly), &()).unwrap();
+        let want = if inside { 2 } else { 0 };
+        prop_assert!(q.events.len() == want || !q.unresolved.is_empty(), "{:?}", q);
     }
 }
 

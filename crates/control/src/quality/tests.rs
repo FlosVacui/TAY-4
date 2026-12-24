@@ -302,6 +302,12 @@ fn m_k_113_gain_by_letter() {
     let [e] = q.events[..] else { panic!("{q:?}") };
     assert_eq!((e.value, e.omega, e.boundary()), (-2.0, 0.0, Some(Boundary::Destabilizes)));
     assert_eq!(q.unresolved, [(1, 2)]);
+    // W = 1/(Ap + 1): при A = 0 система не собирается, MSG-007. Нуля в сетке нет, и
+    // весь поиск из-за него не отказывает; корень там уходит через бесконечность.
+    let lag = variant(&[(W, 3, &["1", "A"])]);
+    let q = critical_gain(&lag, &l, PadeOrder::P4, &self::nodes(&lag, &[-1.5, -0.5, 0.5]), &())
+        .unwrap();
+    assert_eq!((q.events.len(), &q.unresolved[..]), (0, &[(1, 2)][..]));
     let bad = variant(&[(W, 12, &["1"])]);
     let e = critical_gain(&bad, &l, PadeOrder::P4, &nodes, &()).unwrap_err();
     assert!(matches!(e, QualityError::Build(e) if e.message() == "MSG-007"));

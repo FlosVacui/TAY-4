@@ -294,6 +294,14 @@ impl<'a> Profile<'a> {
         })
     }
 
+    /// Наибольший из локальных максимумов выше 1 + `level`; край окна сюда не
+    /// входит. М-K-091.
+    #[must_use]
+    pub fn highest_peak(&self, level: f64) -> Option<Peak> {
+        let tops = self.tops().map(|w| self.peak(w[1].t, &w[1])).filter(|p| p.excess > level);
+        tops.reduce(|best, p| if p.excess > best.excess { p } else { best })
+    }
+
     /// Момент первого перехода уровня `level` (доля y∞) снизу вверх. М-K-093.
     #[must_use]
     pub fn first_rise(&self, level: f64) -> Option<f64> {

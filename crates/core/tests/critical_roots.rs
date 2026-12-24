@@ -45,6 +45,27 @@ fn m_k_022_control_numbers() {
     single(&[1.0, -3.0, 2.0], &[0.0, 0.0, -1.0], &grid(5.1, 17), (2.0, 0.0, Direction::Left));
 }
 
+/// (p + 1)⁴⁵ + A: у метода 1.1 погрешность корней на высоком порядке видна в пятом
+/// знаке. Поворотом ветви её считать нельзя: `first()` отказал бы.
+#[test]
+fn high_order_with_rough_roots() {
+    let mut p = vec![1.0];
+    for _ in 0..45 {
+        let shifted = [&p[..], &[0.0]].concat();
+        p = shifted.iter().zip([&[0.0], &p[..]].concat()).map(|(a, b)| a + b).collect();
+    }
+    let mut q = vec![0.0; 46];
+    q[45] = 1.0;
+    for finder in [find as Finder, compat::find] {
+        let c = search(&p, &q, &grid(4.0, 8), finder);
+        // A = 1/cos⁴⁵(π/45), ω = tg(π/45)
+        let e = c.first().unwrap();
+        assert!((e.value - 1.116_000_673_188).abs() < 1e-9, "{e:?}");
+        assert!((e.omega - 0.069_926_811_944).abs() < 1e-9, "{e:?}");
+        assert!(c.unresolved.is_empty() && c.events.len() == 2);
+    }
+}
+
 #[test]
 fn branch_swap_between_rare_nodes() {
     // RV-5.4-1, R-5.4-2: прежний поиск уходил на другую ветвь и выдавал K = 1,25

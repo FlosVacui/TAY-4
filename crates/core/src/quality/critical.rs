@@ -14,8 +14,8 @@ use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::math::{exp10, log10};
 use crate::poly::Bounded;
-use crate::roots::Roots;
-use crate::routh::{NodePoly, RootCount, Routh, Stability, map_ordered, routh};
+use crate::roots::{Roots, find};
+use crate::routh::{Degeneracy, NodePoly, RootCount, Routh, Stability, map_ordered, routh};
 
 /// Корни характеристического многочлена при одном значении параметра.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,9 +101,9 @@ pub struct Critical {
     /// Все события по возрастанию параметра, при равных — по возрастанию ω.
     pub events: Vec<Crossing>,
     /// Номера соседних узлов, между которыми событие возможно, но не определено:
-    /// корень ушёл через бесконечность, внутри шага система вырождена, встречные
-    /// пересечения не разделились или ветвь подошла к оси и повернула. Сетку
-    /// надо сгустить.
+    /// корень ушёл через бесконечность, внутри шага система вырождена,
+    /// незатухающая пара сошла с оси или ветвь повернула так близко к оси, что
+    /// касание от промаха не отличить. Сетку надо сгустить.
     pub unresolved: Vec<(usize, usize)>,
     /// Номера соседних узлов, между которыми пара ±jω не сходит с оси. Границы
     /// устойчивости там нет, события других ветвей не ищутся.
@@ -286,13 +286,14 @@ pub(super) fn turning(nodes: &[LocusNode], a: &Link, b: &Link) -> Option<f64> {
     if side == RootSide::Axis || a.1.side() != side || b.1.side() != side {
         return None;
     }
-    turn([(n0.value, a.0.z.re), (n1.value, a.1.z.re), (n2.value, b.1.z.re)])
+    let turn = turn([(n0.value, a.0.z.re), (n1.value, a.1.z.re), (n2.value, b.1.z.re)])?;
+    (turn.1 <= 0.1 * a.1.z.re.abs()).then_some(turn.0)
 }
 
-/// Re по трём значениям параметра одного знака, среднее — ближе всех к оси, а
-/// вершина параболы лежит за осью или в десять раз ближе к ней, чем среднее.
-/// Возвращает значение параметра в вершине.
-fn turn([(x0, y0), (x1, y1), (x2, y2)]: [(f64, f64); 3]) -> Option<f64> {
+/// Re по трём значениям параметра одного знака, среднее — ближе всех к оси.
+/// Возвращает вершину параболы: значение параметра и расстояние до оси;
+/// отрицательное — вершина уже за осью.
+fn turn([(x0, y0), (x1, y1), (x2, y2)]: [(f64, f64); 3]) -> Option<(f64, f64)> {
     let (r0, r1, r2) = (y0.abs(), y1.abs(), y2.abs());
     if y0 * y1 <= 0.0 || y1 * y2 <= 0.0 || !(r1 < r0 && r1 <= r2) || x0 == x1 || x1 == x2 {
         return None;
@@ -301,8 +302,7 @@ fn turn([(x0, y0), (x1, y1), (x2, y2)]: [(f64, f64); 3]) -> Option<f64> {
     let shift = -(s1 * (x2 - x1) + s2 * (x1 - x0)) / (2.0 * (s2 - s1));
     // наклон в узле и кривизна
     let slope = (s1 * (x2 - x1) + s2 * (x1 - x0)) / (x2 - x0);
-    let depth = r1 + slope * shift / 2.0;
-    (depth <= 0.1 * r1).then_some(x1 + shift)
+    Some((x1 + shift, r1 + slope * shift / 2.0))
 }
 
 /// Смена числа корней между двумя соседними значениями параметра.
@@ -318,13 +318,6 @@ struct Change {
     nodes: (usize, usize),
 }
 
-/// Почему шаг не решён.
-#[derive(Clone, Copy)]
-enum Gap {
-    Unresolved,
-    Undamped,
-}
-
 /// Старший (`leading`) или свободный коэффициент сменил знак.
 struct Flip {
     step: usize,
@@ -332,11 +325,30 @@ struct Flip {
     leading: bool,
 }
 
+/// Узлы, добавленные внутри шага.
+#[derive(Default)]
+struct Inner {
+    nodes: Vec<LocusNode>,
+    /// Ветви шага целиком: годятся, если узлов не добавлено.
+    links: Vec<Link>,
+    /// В пробном значении система вырождена или корни не найдены.
+    blind: bool,
+}
+
+/// Ветви, которые проходят ось при одном значении параметра: ω и направление.
+#[derive(Default)]
+struct Found {
+    events: Vec<(f64, Direction)>,
+    /// Счёт корней сменился сильнее, чем объясняют найденные ветви.
+    lost: bool,
+}
+
 /// Что найдено внутри одного шага сетки.
 #[derive(Default)]
 struct Part {
     changes: Vec<Change>,
-    gap: Option<Gap>,
+    /// Событие возможно, но не определено.
+    unresolved: bool,
 }
 
 struct Search<'a, S> {
@@ -403,7 +415,12 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
                 continue;
             }
             for n in 0..2 {
-                if sa[n] * sb[n] >= 0.0 {
+                if sa[n] == sb[n] {
+                    continue;
+                }
+                // ноль ровно в узле
+                if let Some(k) = [i, j].into_iter().find(|&k| [sa, sb][k - i][n] == 0.0) {
+                    out.push(Flip { step: i, value: nodes[k].value, leading: n == 0 });
                     continue;
                 }
                 let (mut low, mut high) = (nodes[i].value, nodes[j].value);
@@ -440,75 +457,44 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         }
         // повороты ветвей в левом и в правом узле, вершина которых внутри шага
         let mut turned: Vec<f64> = Vec::new();
+        let mut near = false;
         for m in k.saturating_sub(1)..=k {
             let Some(w) = nodes.get(m..m + 3) else { continue };
             for l in links[m].iter().filter(|l| l.1.z.re.abs() < l.0.z.re.abs()) {
                 for next in links[m + 1].iter().filter(|next| next.0 == l.1) {
-                    let Some(x) = turning(w, l, next) else { continue };
-                    if x > a.value && x < b.value && self.is_near(x, l.1.z)? {
-                        turned.push(x);
+                    let way = [(w[0].value, l.0.z), (w[1].value, l.1.z), (w[2].value, next.1.z)];
+                    let Some((x, _)) = turn(way.map(|(x, z)| (x, z.re))) else { continue };
+                    if l.1.z.im < 0.0 || !(x > a.value && x <= b.value) {
+                        continue;
+                    }
+                    match self.dive(way)? {
+                        Turn::Clear => {}
+                        Turn::Crosses(x) => turned.push(x),
+                        Turn::Near(x) => {
+                            near = true;
+                            turned.push(x);
+                        }
                     }
                 }
             }
         }
-        let mut probes: Vec<f64> = link
-            .iter()
-            .filter(|(p, q)| opposite(p.side(), q.side()))
-            .map(|(p, q)| a.value + zero_share(p.z.re, q.z.re) * (b.value - a.value))
-            .collect();
-        let crossed = !probes.is_empty();
-        // Круги корней не в счёт: корень, который стоит на месте, не ушёл.
-        let moved: Vec<&Link> = link
-            .iter()
-            .filter(|(p, q)| p.z.im >= 0.0 || q.z.im >= 0.0)
-            .filter(|(p, q)| wander(p.z, q.z) > 1.0 && (p.z - q.z).abs() > p.radius + q.radius)
-            .collect();
+        let crossed = link.iter().any(|(p, q)| opposite(p.side(), q.side()));
         // знак коэффициента сменился: пробные точки по обе стороны каждой смены
         let mut marks: Vec<f64> = flips.iter().filter(|f| f.step == k).map(|f| f.value).collect();
         let (left, right) = (Counts::of(&a.roots), Counts::of(&b.roots));
         let quiet = left.axis == 0 && left == right && !crossed && marks.is_empty();
-        if quiet && turned.is_empty() && moved.is_empty() {
+        if quiet && turned.is_empty() {
             return Ok(out);
-        }
-        // Незатухающая пара стоит на оси при всех значениях: после округления
-        // коэффициентов её сторона случайна, и счёт корней ничего не доказывает.
-        for l in link {
-            if self.stands(l, a.value, b.value)? {
-                out.gap = Some(Gap::Undamped);
-                return Ok(out);
-            }
         }
         let (Some(start), Some(end)) = (self.count(a.value)?, self.count(b.value)?) else {
-            out.gap = Some(Gap::Unresolved);
+            out.unresolved = true;
             return Ok(out);
         };
-        // между соседними пересечениями разных ветвей
-        probes.sort_by(f64::total_cmp);
         let mut points: Vec<f64> = turned.clone();
-        points.extend(probes.windows(2).map(|w| 0.5 * w[0] + 0.5 * w[1]));
         if !marks.is_empty() {
             marks.extend([a.value, b.value]);
             marks.sort_by(f64::total_cmp);
             points.extend(marks.windows(2).map(|w| 0.5 * w[0] + 0.5 * w[1]));
-        }
-        // пара на оси в обоих узлах, но не между ними: счёт на концах один и тот же
-        if link.iter().any(undamped) {
-            points.push(0.5 * a.value + 0.5 * b.value);
-        }
-        // ход далеко ушедших ветвей и повороты у самой оси внутри шага
-        let mut near = !turned.is_empty();
-        for (p, q) in moved {
-            let (low, high) = ((a.value, p.z), (b.value, q.z));
-            let inner = self.trace(low, high)?;
-            points.extend(inner.iter().map(|x| x.0));
-            let way: Vec<Place> = core::iter::once(low).chain(inner).chain([high]).collect();
-            for w in way.windows(3) {
-                let Some(x) = turn([w[0], w[1], w[2]].map(|(x, z)| (x, z.re))) else { continue };
-                if self.is_near(x, w[1].1)? {
-                    near = true;
-                    points.push(x);
-                }
-            }
         }
         points.sort_by(f64::total_cmp);
         points.dedup();
@@ -525,7 +511,7 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         }
         complete &= self.changes(low, (b.value, end), (k, k + 1), &mut out.changes)?;
         if !complete || (out.changes.is_empty() && (crossed || near)) {
-            out.gap = Some(Gap::Unresolved);
+            out.unresolved = true;
         }
         Ok(out)
     }
@@ -573,16 +559,15 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
     /// ([`noise_width`]) или короткий отрезок, где корень стоит на оси точно:
     /// малый свободный член по М-B-003 считается нулём. У касания скорость корня
     /// стремится к нулю, а полоса — к бесконечности, поэтому разрыв не шире
-    /// 10⁻⁶ шага сетки.
+    /// 10⁻⁶ шага исходной сетки `step`.
     fn joins(
         &self,
         last: &Change,
         next: &Change,
         links: &[Link],
-        nodes: &[LocusNode],
+        step: f64,
     ) -> core::result::Result<bool, E> {
         let gap = next.low - last.high;
-        let step = nodes[next.nodes.1].value - nodes[next.nodes.0].value;
         if gap <= 16.0 * f64::EPSILON * last.high.abs().max(next.low.abs()) {
             return Ok(true);
         }
@@ -600,61 +585,191 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
             return Ok(false);
         };
         let omegas = self.frequencies(last.high, last, links)?;
-        Ok(omegas.into_iter().any(|omega| gap <= noise_width(&d, (&low, &high), h, omega)))
+        Ok(omegas
+            .events
+            .into_iter()
+            .any(|(omega, _)| gap <= noise_width(&d, (&low, &high), h, omega)))
     }
 
-    /// Пара стоит на оси не только в обоих узлах, но и между ними.
-    fn stands(&self, link: &Link, low: f64, high: f64) -> core::result::Result<bool, E> {
-        if !undamped(link) {
+    /// Корни при значении параметра, которого нет в сетке. `None` — система
+    /// вырождена или корни не найдены.
+    fn node(&self, value: f64) -> core::result::Result<Option<LocusNode>, E> {
+        if self.cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        let NodePoly::Poly(d) = (self.system)(value)? else { return Ok(None) };
+        match find(&d, self.cancel) {
+            Ok(roots) => {
+                let node = LocusNode::new(value, &roots);
+                Ok(node.roots.iter().all(|r| r.check().is_ok()).then_some(node))
+            }
+            Err(Error::Cancelled) => Err(Error::Cancelled.into()),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// При значении `x` на оси есть пара ±jω с точностью [`STANDING`]. По кругу
+    /// корня об этом не судят: округление коэффициентов в него не входит, а у
+    /// почти кратных корней он велик.
+    fn has_pair(&self, x: f64) -> core::result::Result<bool, E> {
+        let NodePoly::Poly(d) = (self.system)(x)? else { return Ok(false) };
+        let Some(node) = self.node(x)? else { return Ok(false) };
+        let mut upper = node.roots.iter().filter(|r| r.z.im > 0.0);
+        Ok(upper.any(|r| {
+            polish(d.poly().coeffs(), r.z).is_some_and(|z| z.re.abs() <= STANDING * z.im.abs())
+        }))
+    }
+
+    /// Незатухающая пара: стоит на оси хотя бы в одном узле и между узлами. Во
+    /// втором узле она бывает двойным нулём.
+    ///
+    /// `far` — значения на 0,01 исходного шага в обе стороны от отрезка. У самого
+    /// пересечения короткий отрезок похож на стоящую пару, а поодаль — нет.
+    fn stands(&self, a: &LocusNode, b: &LocusNode, far: [f64; 2]) -> core::result::Result<bool, E> {
+        if a.value == b.value || (!undamped(a) && !undamped(b)) {
             return Ok(false);
         }
         for share in [0.381, 0.853] {
-            let NodePoly::Poly(d) = (self.system)(low + share * (high - low))? else {
-                return Ok(false);
-            };
-            let (a, b) = (link.0.z.im.abs(), link.1.z.im.abs());
-            let z = polish(d.poly().coeffs(), Complex::new(0.0, a + share * (b - a)));
-            if !z.is_some_and(|z| z.re.abs() <= 1e-9 * z.im.abs()) {
+            if !self.has_pair(a.value + share * (b.value - a.value))? {
                 return Ok(false);
             }
         }
-        Ok(true)
+        Ok(self.has_pair(far[0])? || self.has_pair(far[1])?)
     }
 
-    /// Поворот у самой оси подтверждён: при значении `x` в вершине параболы
-    /// корень действительно рядом с осью или уже за ней. Иначе это излом или
-    /// другая ветвь.
-    fn is_near(&self, x: f64, node: Complex) -> core::result::Result<bool, E> {
-        let NodePoly::Poly(d) = (self.system)(x)? else { return Ok(true) };
-        let z = polish(d.poly().coeffs(), Complex::new(0.0, node.im));
-        Ok(z.is_none_or(|z| z.re * node.re <= 0.0 || z.re.abs() <= 0.1 * node.re.abs()))
-    }
-
-    /// Ход ветви внутри шага: точки между концами. Пополам делится та часть, где
-    /// корень сместился дальше всего по сравнению с расстоянием до оси
-    /// ([`wander`]), пока такие части есть и их не больше [`PARTS`]. Корень в
-    /// середине — метод Ньютона от среднего концов. М-K-114.
-    fn trace(&self, low: Place, high: Place) -> core::result::Result<Vec<Place>, E> {
-        let mut parts = vec![(low, high, 0)];
-        while parts.len() < PARTS {
-            let far =
-                |p: &(Place, Place, usize)| if p.2 < DEPTH { wander(p.0.1, p.1.1) } else { 0.0 };
-            let worst = (0..parts.len()).max_by(|&i, &j| far(&parts[i]).total_cmp(&far(&parts[j])));
-            let Some(i) = worst.filter(|&i| far(&parts[i]) > 1.0) else { break };
-            let (a, b, depth) = parts[i];
-            let value = 0.5 * a.0 + 0.5 * b.0;
-            let guess = Complex::new(0.5 * a.1.re + 0.5 * b.1.re, 0.5 * a.1.im + 0.5 * b.1.im);
-            let NodePoly::Poly(d) = (self.system)(value)? else { break };
-            // без корня значение всё равно пробное: счёт корней в нём нужен
-            let middle = (value, polish(d.poly().coeffs(), guess).unwrap_or(guess));
-            parts[i] = (a, middle, depth + 1);
-            parts.insert(i + 1, (middle, b, depth + 1));
+    /// Шаги, соседние со стоящей парой, в которых она ещё не сошла с оси: пара
+    /// уходит внутри шага или у нуля неотличима от двойного нуля. Что происходит
+    /// там с другими ветвями, счёт корней не покажет.
+    fn leaving(
+        &self,
+        nodes: &[LocusNode],
+        standing: &[bool],
+    ) -> core::result::Result<Vec<bool>, E> {
+        let mut out = vec![false; standing.len()];
+        let on_axis = |n: &LocusNode| {
+            let still = n.roots.iter().filter(|r| is_still(r));
+            still.map(|r| r.multiplicity).sum::<usize>() >= 2
+        };
+        let clings = |from: &LocusNode, to: &LocusNode| -> core::result::Result<bool, E> {
+            let x = from.value + 1e-3 * (to.value - from.value);
+            Ok(on_axis(from) && x != from.value && self.node(x)?.is_some_and(|n| on_axis(&n)))
+        };
+        for k in (0..standing.len()).filter(|&k| standing[k]) {
+            let mut j = k + 1;
+            while j < standing.len() && !standing[j] && clings(&nodes[j], &nodes[j + 1])? {
+                out[j] = true;
+                j += 1;
+            }
+            let mut j = k;
+            while j > 0 && !standing[j - 1] && clings(&nodes[j], &nodes[j - 1])? {
+                out[j - 1] = true;
+                j -= 1;
+            }
         }
-        Ok(parts.iter().skip(1).map(|p| p.0).collect())
+        Ok(out)
+    }
+
+    /// Узлы, которых сетке не хватает внутри шага. М-K-114.
+    ///
+    /// - **Ноль параметра.** При большом |A| корни D = P + A·Q стоят у корней Q по
+    ///   обе стороны нуля, а возле него уходят к корням P: по концам шага этого
+    ///   не видно.
+    /// - **Середины частей,** где корень сместился дальше, чем до оси
+    ///   ([`wander`]). Первой делится худшая часть; частей не больше [`PARTS`].
+    fn insert(&self, a: &LocusNode, b: &LocusNode) -> core::result::Result<Inner, E> {
+        let mut out = Inner { links: follow(&a.roots, &b.roots), ..Inner::default() };
+        if a.value == b.value || self.stands(a, b, [a.value, b.value])? {
+            return Ok(out);
+        }
+        let through_zero = a.value < 0.0 && b.value > 0.0;
+        if !through_zero && distance(&out.links) <= 1.0 {
+            return Ok(out);
+        }
+        let mut parts: Vec<(LocusNode, LocusNode, usize, f64)> = Vec::new();
+        let part = |a: &LocusNode, b: &LocusNode, depth: usize| {
+            let far = if depth < DEPTH { distance(&follow(&a.roots, &b.roots)) } else { 0.0 };
+            (a.clone(), b.clone(), depth, far)
+        };
+        let zero = if through_zero { self.node(0.0)? } else { None };
+        out.blind = through_zero && zero.is_none();
+        match zero {
+            Some(zero) => parts.extend([part(a, &zero, 0), part(&zero, b, 0)]),
+            None => parts.push(part(a, b, 0)),
+        }
+        while parts.len() < PARTS {
+            let worst = (0..parts.len()).max_by(|&i, &j| parts[i].3.total_cmp(&parts[j].3));
+            let Some(i) = worst.filter(|&i| parts[i].3 > 1.0) else { break };
+            let (low, high, depth, _) = &parts[i];
+            let value = 0.5 * low.value + 0.5 * high.value;
+            let inside = value > low.value && value < high.value;
+            let Some(middle) = (if inside { self.node(value)? } else { None }) else {
+                out.blind |= inside;
+                parts[i].3 = 0.0;
+                continue;
+            };
+            let halves = [part(low, &middle, depth + 1), part(&middle, high, depth + 1)];
+            parts.splice(i..=i, halves);
+        }
+        out.nodes = parts.into_iter().skip(1).map(|p| p.0).collect();
+        Ok(out)
+    }
+
+    /// Поворот ветви у оси: вершина уточняется по параболам, пока не выяснится,
+    /// дошла ли ветвь до оси. М-K-114.
+    ///
+    /// До оси она не дошла, если парабола предсказала расстояние в вершине с
+    /// точностью 10 % и следующая парабола его уже не уменьшает. Одного
+    /// предсказания мало: у несимметричной вершины оно ошибается в разы.
+    fn dive(&self, mut w: [Place; 3]) -> core::result::Result<Turn, E> {
+        let mut confirmed = false;
+        for step in 0..60 {
+            let Some((vertex, depth)) = turn(w.map(|(x, z)| (x, z.re))) else {
+                return Ok(Turn::Clear);
+            };
+            if confirmed && depth >= 0.9 * w[1].1.re.abs() {
+                return Ok(Turn::Clear);
+            }
+            // Каждый третий шаг — середина большей половины: на изломе парабола
+            // подходит к вершине с одной стороны, и отрезок почти не сжимается.
+            let longer = if w[1].0 - w[0].0 > w[2].0 - w[1].0 { w[0].0 } else { w[2].0 };
+            let halving = step % 3 == 2 || vertex == w[1].0;
+            let x = if halving { 0.5 * w[1].0 + 0.5 * longer } else { vertex };
+            if x <= w[0].0 || x >= w[2].0 || x == w[1].0 {
+                return Ok(Turn::Near(w[1].0));
+            }
+            // корень рядом с прямой, проведённой к соседней точке
+            let side = if x > w[1].0 { w[2] } else { w[0] };
+            let share = (x - w[1].0) / (side.0 - w[1].0);
+            let guess = w[1].1 + (side.1 - w[1].1) * share;
+            let Some(node) = self.node(x)? else { return Ok(Turn::Near(x)) };
+            let off = |r: &RootPoint| (r.z - guess).abs();
+            let Some(root) = node.roots.iter().min_by(|a, b| off(a).total_cmp(&off(b))) else {
+                return Ok(Turn::Near(x));
+            };
+            if root.side() == RootSide::Axis {
+                return Ok(Turn::Near(x));
+            }
+            if root.z.re * w[1].1.re < 0.0 {
+                return Ok(Turn::Crosses(x));
+            }
+            let found = root.z.re.abs();
+            confirmed = !halving && (found - depth).abs() <= 0.1 * depth;
+            let new = (x, root.z);
+            w = match (x > w[1].0, found < w[1].1.re.abs()) {
+                (true, true) => [w[1], new, w[2]],
+                (true, false) => [w[0], w[1], new],
+                (false, true) => [w[0], new, w[1]],
+                (false, false) => [new, w[1], w[2]],
+            };
+        }
+        Ok(Turn::Near(w[1].0))
     }
 
     /// Частоты событий: корни на оси при значении параметра `value`. Нулевые
     /// корни, которые есть по обе стороны события, не считаются.
+    ///
+    /// Направление у каждой ветви своё: при одном значении вещественный корень
+    /// может уйти влево, а пара — вправо.
     ///
     /// Каждый корень сравнивается с самим собой, а не с размером всего набора:
     /// рядом с быстрым корнем медленная пара ±jω не должна стать нулём.
@@ -663,7 +778,7 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         value: f64,
         c: &Change,
         links: &[Link],
-    ) -> core::result::Result<Vec<f64>, E> {
+    ) -> core::result::Result<Found, E> {
         let standing = c.before.zero_roots.min(c.after.zero_roots);
         let coeffs = |x: f64| -> core::result::Result<Option<Vec<Dd>>, E> {
             let NodePoly::Poly(d) = (self.system)(x)? else { return Ok(None) };
@@ -673,7 +788,7 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         };
         let (Some(d), Some(low), Some(high)) = (coeffs(value)?, coeffs(c.low)?, coeffs(c.high)?)
         else {
-            return Ok(Vec::new());
+            return Ok(Found::default());
         };
         // Корень проходит через ноль, когда свободный член — ноль или меняет знак.
         let constant = |d: &[Dd]| d[d.len() - 1].to_f64();
@@ -684,8 +799,35 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         let sizes = links.iter().flat_map(|(a, b)| [a, b]).filter(|r| r.z.abs() > r.radius);
         let sizes = sizes.map(|r| r.z.abs());
         let least = if zero { 1e-7 * sizes.fold(f64::INFINITY, f64::min) } else { 0.0 };
-        let moved = c.before.count.right.abs_diff(c.after.count.right);
-        let mut need = moved.max(c.before.count.axis.abs_diff(c.after.count.axis));
+        let net = c.after.count.right as i64 - c.before.count.right as i64;
+        let on_axis = c.before.count.axis != c.after.count.axis;
+        // Простой нуль: сторона корня −cₙ/cₙ₋₁ по обе стороны события известна, и в
+        // смену счёта он вносит ±1. Остальное — пары, даже если они идут навстречу.
+        let side = |d: &[Dd]| {
+            let before = if d.len() > 1 { d[d.len() - 2].to_f64() } else { 0.0 };
+            -(constant(d) * before.signum()).signum() * f64::from(before != 0.0)
+        };
+        let (s1, s2) = (side(&low), side(&high));
+        let step = if zero && !on_axis && s1 * s2 < 0.0 { s2 as i64 } else { 0 };
+        let step = if (net - step) % 2 == 0 { step } else { 0 };
+        let rest = net - step;
+        let mut need =
+            (rest.unsigned_abs() as usize).max(c.before.count.axis.abs_diff(c.after.count.axis));
+        if zero && step == 0 {
+            need = need.saturating_sub(1);
+        }
+        let way = |n: i64| if n > 0 { Direction::Right } else { Direction::Left };
+        let whole = if on_axis {
+            Direction::OnAxis
+        } else if net == 0 {
+            Direction::Touch
+        } else {
+            way(net)
+        };
+        let mut out = Found::default();
+        if zero {
+            out.events.push((0.0, if step == 0 { whole } else { way(step) }));
+        }
         let mut found: Vec<(f64, f64)> = Vec::new();
         let mut accept = |guess: f64| {
             let Some(z) = polish(&d, Complex::new(0.0, guess)) else { return 0 };
@@ -706,47 +848,61 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
             }
         }
         // На грубой сетке корни узлов далеки от события: перебор всей оси.
-        if 2 * pairs + usize::from(zero) < need.max(1) {
+        if 2 * pairs < need || (pairs == 0 && !zero) {
             for guess in dips(&d) {
                 accept(guess);
             }
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if need == 0 {
-            // касание: счёт по обе стороны один
-            let pair = found.first().map(|x| x.1);
-            return Ok((if zero { Some(0.0) } else { pair }).into_iter().collect());
-        }
-        let mut out = Vec::new();
-        if zero {
-            out.push(0.0);
-            need -= 1;
-        }
-        // Остаток — пары, ближайшие к оси. Одному корню пара не соответствует: он
-        // ушёл через бесконечность.
-        for (_, omega) in found {
-            if need >= 2 {
-                need -= 2;
-                out.push(omega);
-            }
-        }
+        // Остаток — пары, ближайшие к оси; у касания счёт по обе стороны один.
+        // Одному корню пара не соответствует: он ушёл через бесконечность.
+        let count = if need == 0 && !zero { 1 } else { need / 2 };
+        let pair = if on_axis || rest == 0 { whole } else { way(rest) };
+        out.events.extend(found.iter().take(count).map(|x| (x.1, pair)));
+        out.lost = !on_axis && found.len() < count;
         Ok(out)
     }
 }
 
-/// Пара ±jω стоит на оси в обоих узлах.
-fn undamped(link: &Link) -> bool {
-    [link.0, link.1].iter().all(|r| r.side() == RootSide::Axis && r.z.im != 0.0)
+/// Наибольшее |Re|/|z| корня, который не отличить от стоящего на оси.
+const STANDING: f64 = 1e-9;
+
+/// Корень на оси: по своему кругу или с точностью [`STANDING`].
+fn is_still(r: &RootPoint) -> bool {
+    r.side() == RootSide::Axis || r.z.re.abs() <= STANDING * r.z.abs()
+}
+
+/// В узле на оси стоит пара ±jω.
+fn undamped(node: &LocusNode) -> bool {
+    node.roots.iter().any(|r| r.z.im != 0.0 && is_still(r))
 }
 
 /// Значение параметра и корень ветви при нём.
 type Place = (f64, Complex);
+
+/// Чем кончился поворот ветви у оси.
+enum Turn {
+    /// До оси ветвь не дошла.
+    Clear,
+    /// При этом значении она уже за осью.
+    Crosses(f64),
+    /// При этом значении от оси её не отличить.
+    Near(f64),
+}
 
 /// Смещение корня, делённое на расстояние до оси от ближнего к ней конца. Больше
 /// единицы — между концами корень мог пересечь ось дважды. М-K-114.
 fn wander(a: Complex, b: Complex) -> f64 {
     let shift = (a - b).abs();
     if shift == 0.0 { 0.0 } else { shift / a.re.abs().min(b.re.abs()) }
+}
+
+/// Наибольший [`wander`] ветвей шага. Круги корней не в счёт: корень, который
+/// стоит на месте, не ушёл.
+fn distance(links: &[Link]) -> f64 {
+    let upper = links.iter().filter(|(p, q)| p.z.im >= 0.0 || q.z.im >= 0.0);
+    let moved = upper.filter(|(p, q)| (p.z - q.z).abs() > p.radius + q.radius);
+    moved.map(|(p, q)| wander(p.z, q.z)).fold(0.0, f64::max)
 }
 
 /// Наибольшее число частей одного шага и делений пополам подряд: при 2⁻²⁰ шага
@@ -758,6 +914,10 @@ const DEPTH: usize = 20;
 /// относительная разность двух частот. Многократный корень у границы отходит от
 /// неё на ε^(1/μ).
 const NEAR: f64 = 1e-4;
+
+/// Относительная погрешность корня в узле сетки, при которой узел считается
+/// заново.
+const ROUGH: f64 = 1e-9;
 
 /// Ширина полосы значений параметра, где сторону корня jω решает округление
 /// коэффициентов до f64 и счёт корней дрожит: T(Re p)/|∂Re p/∂A|
@@ -845,10 +1005,11 @@ fn polish(coeffs: &[Dd], start: Complex) -> Option<Complex> {
 /// вырожденным: такой шаг попадает в [`Critical::unresolved`]. Между узлами число
 /// правых и осевых корней делением пополам доводится до двух соседних f64.
 ///
-/// Встречные пересечения внутри одного шага разделяются пробными точками: если
-/// корень за шаг сместился дальше, чем до оси, шаг делится до 128 частей. Не
-/// удалось — [`Critical::unresolved`]. Туда же попадают шаги, где ветвь подошла к
-/// оси и повернула, а пробная точка события не нашла.
+/// Шаг, где корень сместился дальше, чем до оси, делится до 128 частей: корни в
+/// серединах ищет [`find`], и часть разбирается как обычный шаг. Так же узлом
+/// становится нуль параметра внутри шага. Если `system` там не собирается, шаг —
+/// [`Critical::unresolved`], а не отказ. Поворот ветви у оси уточняется, пока не
+/// выяснится, дошла ли она до неё.
 ///
 /// Шаги независимы: с признаком сборки `parallel` они считаются в пуле потоков
 /// вызывающей стороны, и ответ от числа потоков не зависит.
@@ -864,25 +1025,90 @@ pub fn critical<E: From<Error> + Send>(
 ) -> core::result::Result<Critical, E> {
     check(nodes)?;
     let cancel = &Latch::new(cancel);
+    // При нуле параметра система может и не собраться (порядок нулевой, T = 0). Это
+    // не отказ поиска, а особая точка: в сетку её поставил он сам.
+    let system = |x: f64| match system(x) {
+        Err(_) if x == 0.0 && !cancel.is_cancelled() => {
+            Ok(NodePoly::Degenerate(Degeneracy::Declared))
+        }
+        r => r,
+    };
     let search = Search { system, cancel };
+    // Грубые корни (метод 1.1 на высоком порядке) пересчитываются: рядом с точными
+    // корнями добавленных узлов их ошибка выглядит поворотом ветви.
+    let rough = |n: &LocusNode| n.roots.iter().any(|r| r.radius > ROUGH * r.z.abs());
+    let exact;
+    let nodes = if nodes.iter().any(rough) {
+        exact = map_ordered::<_, E>(nodes.len(), |k| {
+            let own = if rough(&nodes[k]) { search.node(nodes[k].value)? } else { None };
+            Ok(own.unwrap_or_else(|| nodes[k].clone()))
+        })?;
+        &exact[..]
+    } else {
+        nodes
+    };
     let steps = nodes.len().saturating_sub(1);
-    let links = map_ordered::<_, E>(steps, |k| Ok(follow(&nodes[k].roots, &nodes[k + 1].roots)))?;
-    let flips = search.flips(nodes)?;
-    let parts = map_ordered::<_, E>(steps, |k| search.step(k, nodes, &links, &flips))?;
+    let inner = map_ordered::<_, E>(steps, |k| search.insert(&nodes[k], &nodes[k + 1]))?;
     let mut out = Critical::default();
+    // узлы вместе с добавленными и номер исходного шага у каждого нового
+    let mut fine: Vec<LocusNode> = Vec::with_capacity(nodes.len());
+    let mut home: Vec<usize> = Vec::with_capacity(nodes.len());
+    let mut links: Vec<Vec<Link>> = Vec::with_capacity(nodes.len());
+    for (k, inner) in inner.into_iter().enumerate() {
+        fine.push(nodes[k].clone());
+        if inner.blind {
+            out.unresolved.push((k, k + 1));
+        }
+        if inner.nodes.is_empty() {
+            links.push(inner.links);
+        } else {
+            let all = [&nodes[k..=k], &inner.nodes[..], &nodes[k + 1..k + 2]].concat();
+            links.extend(all.windows(2).map(|w| follow(&w[0].roots, &w[1].roots)));
+        }
+        fine.extend(inner.nodes);
+        home.resize(fine.len(), k);
+    }
+    fine.extend(nodes.last().cloned());
+    let (grid, nodes) = (nodes, &fine[..]);
+    let steps = nodes.len().saturating_sub(1);
+    let flips = search.flips(nodes)?;
+    let standing = map_ordered::<_, E>(steps, |k| {
+        let (low, high) = (&grid[home[k]], &grid[home[k] + 1]);
+        let away = 0.01 * (high.value - low.value);
+        let far = [
+            (nodes[k].value - away).max(grid[0].value),
+            (nodes[k + 1].value + away).min(nodes[steps].value),
+        ];
+        search.stands(&nodes[k], &nodes[k + 1], far)
+    })?;
+    let leaving = search.leaving(nodes, &standing)?;
+    // Незатухающая пара: после округления коэффициентов её сторона случайна, и
+    // счёт корней ничего не доказывает. Такие шаги не разбираются.
+    let parts = map_ordered::<_, E>(steps, |k| {
+        if standing[k] {
+            return Ok(Part::default());
+        }
+        if leaving[k] {
+            return Ok(Part { unresolved: true, ..Part::default() });
+        }
+        search.step(k, nodes, &links, &flips)
+    })?;
+    out.undamped.extend((0..steps).filter(|&k| standing[k]).map(|k| (home[k], home[k] + 1)));
     let mut changes: Vec<Change> = Vec::new();
     for (k, part) in parts.into_iter().enumerate() {
-        match part.gap {
-            Some(Gap::Unresolved) => out.unresolved.push((k, k + 1)),
-            Some(Gap::Undamped) => out.undamped.push((k, k + 1)),
-            None => {}
+        if part.unresolved {
+            out.unresolved.push((home[k], home[k] + 1));
         }
         changes.extend(part.changes);
     }
     let mut merged: Vec<Change> = Vec::with_capacity(changes.len());
     for c in changes {
         let joined = match merged.last() {
-            Some(last) => search.joins(last, &c, &links[last.nodes.0], nodes)?,
+            Some(last) => {
+                let k = home[c.nodes.0];
+                let step = grid[k + 1].value - grid[k].value;
+                search.joins(last, &c, &links[last.nodes.0], step)?
+            }
             None => false,
         };
         match merged.last_mut() {
@@ -898,35 +1124,28 @@ pub fn critical<E: From<Error> + Send>(
     }
     for c in merged {
         let (before, after) = (c.before.count, c.after.count);
-        let direction = if before.axis != after.axis {
-            Direction::OnAxis
-        } else if before.right < after.right {
-            Direction::Right
-        } else if before.right > after.right {
-            Direction::Left
-        } else {
-            Direction::Touch
-        };
         let value = c.axis.map_or(0.5 * c.low + 0.5 * c.high, |(a, b)| 0.5 * a + 0.5 * b);
         // Незатухающая пара ушла через бесконечность: на оси корня нет, а её
         // частота у самого события — случайное большое число.
         let gone =
             |f: &Flip| f.leading && (f.value - value).abs() <= 4.0 * f64::EPSILON * value.abs();
-        let omegas = if flips.iter().any(gone) {
-            Vec::new()
+        let found = if flips.iter().any(gone) {
+            Found::default()
         } else {
             search.frequencies(value, &c, &links[c.nodes.0])?
         };
-        if omegas.is_empty() {
-            out.unresolved.push((c.nodes.0, c.nodes.0 + 1));
+        // номера исходных узлов
+        let within = (home[c.nodes.0], home[c.nodes.1 - 1] + 1);
+        if found.events.is_empty() || found.lost {
+            out.unresolved.push((within.0, within.0 + 1));
         }
-        out.events.extend(omegas.into_iter().map(|omega| Crossing {
+        out.events.extend(found.events.into_iter().map(|(omega, direction)| Crossing {
             value,
             omega,
             direction,
             before,
             after,
-            nodes: c.nodes,
+            nodes: within,
         }));
     }
     Ok(out.finish())

@@ -10,12 +10,16 @@
   устойчивых систем против `oracle step`;
 * `locus` — пара А: все пересечения оси у случайных D = P(p) + A·Q(p), у цепей
   звеньев с одной быстрой постоянной времени и у контуров со слабым затуханием
-  на сетках годографа по K (М-K-020), с шагом 1 и на шести редких узлах. Эталон — исключение ω из
+  на сетках годографа по K (М-K-020), с шагом 1 и на шести редких узлах. Ещё
+  четыре вида (ревью RV-5.8-2) берут корни в узлах из `core::roots`: учебные
+  контуры, они же методом 1.1, случайные системы на сетках через A = 0 и
+  системы порядка 8–20 (половина — методом 1.1). Эталон — исключение ω из
   D(jω) = 0 в mpmath, без Рауса и без корней по сетке. Пропуск без
   предупреждения, лишнее событие и неверная частота — ошибка;
 * `windows` — показатели на случайном окне 1…8/η и на окне FR-PRC-003 против
   тех же систем на длинном окне. Окно без предупреждения может обмануть любое
-  правило; доля таких случаев ограничена (`WINDOWS_LIMIT`).
+  правило; доля таких случаев ограничена (`WINDOWS_LIMIT`). Без установления
+  σ = 0 недопустима: вершина ещё впереди.
 
     python crates/control/scripts/quality_check.py ИСПОЛНЯЕМЫЙ_ФАЙЛ [--part …] [--jobs N]
 
@@ -25,6 +29,7 @@
 import argparse
 import collections
 import json
+import math
 import os
 import random
 import struct
@@ -354,8 +359,8 @@ def model(seed):
 
 # ---------------------------------------------------------------- locus
 
-def eliminate(P, Q, last):
-    """Все (A, ω, ∂Re p/∂A) с P(jω) + A·Q(jω) = 0 на (0; last): Im(P·conj Q) = 0 — многочлен от ω."""
+def eliminate(P, Q, first, last):
+    """Все (A, ω, ∂Re p/∂A) с P(jω) + A·Q(jω) = 0 на (first; last): Im(P·conj Q) = 0 — многочлен от ω."""
     n = len(P)
 
     def split(c):
@@ -390,7 +395,7 @@ def eliminate(P, Q, last):
         if b == 0:
             continue
         A = mp.re(-a / b)
-        if not 0 < A < last:
+        if not first < A < last:
             continue
         full = [x + A * y for x, y in zip(P, Q)]
         slope = mp.polyval([c * (n - 1 - i) for i, c in enumerate(full[:-1])], z)
@@ -450,39 +455,126 @@ def random_loop(seed):
     return P, np.concatenate([np.zeros(len(P) - len(Q)), Q])
 
 
-KINDS = ("цепь", "разные", "грубая сетка", "контуры, сетка K", "контуры, шаг 1", "контуры, редкая")
+def product(*factors):
+    out = np.array([1.0])
+    for f in factors:
+        out = np.polymul(out, f)
+    return out
+
+
+def align(P, Q):
+    n = max(len(P), len(Q))
+    return np.concatenate([np.zeros(n - len(P)), P]), np.concatenate([np.zeros(n - len(Q)), Q])
+
+
+def delay(tau, n):
+    """Числитель и знаменатель дроби Паде порядка n."""
+    f = math.factorial
+    c = [f(2 * n - k) * f(n) / (f(2 * n) * f(k) * f(n - k)) for k in range(n + 1)]
+    return [c[k] * (-tau) ** k for k in range(n, -1, -1)], [c[k] * tau ** k for k in range(n, -1, -1)]
+
+
+def study_loop(r, orders=(1, 5)):
+    """Учебный контур: инерции, колебательное звено, И, ПИ, ПИД, Паде 2–5, неустойчивый объект; A — усиление."""
+    def number(a, b):
+        return round(float(r.uniform(a, b)), 2)
+    den, num = [[number(0.05, 3), 1] for _ in range(r.integers(*orders))], []
+    if r.random() < 0.25:
+        z, T = number(0.1, 0.9), number(0.1, 2)
+        den.append([T * T, 2 * z * T, 1])
+    law = r.random()
+    if law < 0.25:
+        den.append([1, 0])
+    elif law < 0.5:
+        T = number(0.3, 5)
+        den.append([T, 0])
+        num.append([T, 1])
+    elif law < 0.6:
+        T, D = number(0.5, 5), number(0.05, 1)
+        den += [[T, 0], [0.1 * D, 1]]
+        num.append([T * D, T, 1])
+    if r.random() < 0.3:
+        a, b = delay(number(0.1, 2), int(r.integers(2, 6)))
+        num.append(a)
+        den.append(b)
+    if r.random() < 0.1:
+        den.append([number(0.2, 2), -1])
+        num.append([-1])
+    return align(product(*den), product(*num))
+
+
+def study_grid(r):
+    step, count = [(1, 12), (0.5, 20), (0.1, 50), (1, 30), (0.2, 100), (2, 10)][r.integers(6)]
+    first = 0 if r.random() < 0.7 else step
+    return np.array([first + round(k * step, 10) for k in range(count + 1)])
+
+
+def through_zero(r):
+    """Случайная система, степени P и Q бывают равны; сетка идёт через A = 0, обычно не попадая в него."""
+    def factors(order, right, damping):
+        out, total = [], 0
+        while total < order:
+            if r.random() < 0.5 or (right and order - total < 2):
+                out.append([1, (r.choice([-1, 1]) if right else 1 if r.random() < 0.8 else -1) * 10 ** r.uniform(-1, 1)])
+                total += 1
+            else:
+                w, sign = 10 ** r.uniform(-0.7, 1), 1 if right or r.random() < 0.8 else -1
+                out.append([1, sign * 2 * r.uniform(*damping) * w, w * w])
+                total += 2
+        return product(*out)
+    P = factors(int(r.integers(2, 10)), False, (0.02, 1))
+    Q = factors(int(r.integers(0, len(P))), True, (-0.8, 1))
+    Q = Q * r.choice([-1, 1]) * (P[-1] / Q[-1] if r.random() < 0.5 else 10 ** r.uniform(-1, 1))
+    last = 10 ** r.uniform(-1, 2.5)
+    return *align(P, Q), np.linspace(-last * r.uniform(0.05, 1), last, int(r.integers(1, 60)) + 1)
+
+
+KINDS = ("цепь", "разные", "грубая сетка", "контуры, сетка K", "контуры, шаг 1", "контуры, редкая",
+         "учебные", "учебные, корни 1.1", "через ноль", "порядок 8–20")
 
 
 def locus(seed):
     r = np.random.default_rng(seed)
-    kind = KINDS[seed % 6]
-    if seed % 6 < 3:
+    number = seed % len(KINDS)
+    kind = KINDS[number]
+    if number < 3:
         P, Q = random_locus(r, kind == "цепь")
-        last = 10 ** r.uniform(0, 3)
-        values = np.linspace(0, last, int(r.integers(4, 16) if kind == "грубая сетка" else r.integers(12, 61)) + 1)
-    else:
+        values = np.linspace(0, 10 ** r.uniform(0, 3), int(r.integers(4, 16) if kind == "грубая сетка" else r.integers(12, 61)) + 1)
+    elif number < 6:
         P, Q = random_loop(seed)
-        values = np.array(GRIDS[seed % 6 - 3])
-        last = values[-1]
-    count = len(values) - 1
+        values = np.array(GRIDS[number - 3])
+    elif number < 8:
+        (P, Q), values = study_loop(r), study_grid(r)
+    elif kind == "через ноль":
+        P, Q, values = through_zero(r)
+    else:
+        P, Q = study_loop(r, (8, 15)) if r.random() < 0.5 else align(
+            product(*([float(f"{T:.2g}"), 1] for T in r.uniform(0.1, 3, int(r.integers(8, 21))))), [1.0])
+        values = np.linspace(0, [2, 4, 10][r.integers(3)], int(r.integers(4, 60)) + 1)
+    first, last = values[0], values[-1]
+    count, span = len(values) - 1, last - first
     with mp.workdps(50):
-        ref = eliminate(P, Q, last)
-        if any(abs(e[2]) < 1e-9 * abs(e[1] or 1) / last for e in ref):
+        try:
+            ref = eliminate(P, Q, first, last)
+        except ZeroDivisionError:
+            return {"kind": kind, "skip": True}      # кратный корень на оси
+        if any(abs(e[2]) < 1e-9 * abs(e[1] or 1) / span for e in ref):
             return {"kind": kind, "skip": True}      # почти касание
         nodes = []
-        for A in values:
+        for A in values if number < 6 else ():
             z = np.roots(P + A * Q)
             nodes.append({"A": bits(A), "roots": [[bits(x.real), bits(x.imag), bits(1e-12 * abs(x))] for x in z]})
-        a = ask({"kind": "locus", "P": [bits(x) for x in P], "Q": [bits(x) for x in Q], "nodes": nodes})["main"]
+        grid = {"nodes": nodes} if number < 6 else {"grid": [bits(A) for A in values], "old": kind.endswith("1.1") or (number == 9 and seed % 4 < 2)}
+        a = ask({"kind": "locus", "P": [bits(x) for x in P], "Q": [bits(x) for x in Q], **grid})["main"]
         got = [(f64(e["A"]), f64(e["omega"]), e["direction"]) for e in a["events"] if e["direction"] in ("Left", "Right")]
         row = {"seed": seed, "kind": kind, "skip": False, "events": len(ref), "found": 0, "warned": 0, "bad": [], "ratio": 0.0,
                "false_gap": 0, "steps": count}
         n, used = len(P) - 1, set()
         for A, w, speed, z, full, slope in ref:
             # tolerances.md, таблица 5.1: c_n·u·S_c/|∂Re z/∂A| + 6u|A|; коэффициенты округлены до f64
-            size = sum((abs(p) + A * abs(q)) * abs(z) ** (n - i) for i, (p, q) in enumerate(zip(P, Q)))
+            size = sum((abs(p) + abs(A) * abs(q)) * abs(z) ** (n - i) for i, (p, q) in enumerate(zip(P, Q)))
             noise = 8 * (n + 1) * U * size / abs(slope)
-            TA = noise / abs(speed) + 6 * U * A
+            TA = noise / abs(speed) + 6 * U * abs(A)
             Tw = noise + 4 * U * w + abs(mp.im(mp.polyval([mp.mpf(float(q)) for q in Q], z) / slope)) * TA
             way = "Right" if speed > 0 else "Left"
             hit = next((i for i, e in enumerate(got) if i not in used and e[2] == way and abs(e[0] - A) <= TA), None)
@@ -502,9 +594,12 @@ def locus(seed):
         # ответ «первое»: верное число либо предупреждение
         if a["first"] == "NoCrossing" and ref:
             row["bad"].append(("нет Kкр", float(ref[0][0])))
-        elif len(a["first"]) == 16 and (not ref or abs(f64(a["first"]) - ref[0][0]) > 1e-6 * ref[0][0]):
+        row["refused"] = int(bool(ref) and len(a["first"]) != 16)
+        if len(a["first"]) == 16 and (not ref or abs(f64(a["first"]) - ref[0][0]) > 1e-6 * abs(ref[0][0])):
             row["bad"].append(("первое", f64(a["first"]), float(ref[0][0]) if ref else None))
-        row["false_gap"] = int(bool(a["unresolved"]) and row["found"] == len(ref))
+        lead = next((i for i in range(n + 1) if P[i] or Q[i]), 0)
+        gone = Q[lead] and first <= -P[lead] / Q[lead] <= last      # корень уходит через бесконечность: так и должно быть
+        row["false_gap"] = int(bool(a["unresolved"]) and row["found"] == len(ref) and not gone)
         return row
 
 
@@ -550,6 +645,11 @@ def windows(seed):
         if q["settled"] != 1:
             out["не установился"] += 1
             out["причина " + q["settled"]] += 1
+            if isinstance(q["sigma"], list):
+                # вершина пройдена, но следующая может быть выше: на то и пометка «по окну»
+                out["σ по окну"] += 1
+                out["σ по окну, дальше выше"] += abs(f64(q["sigma"][0]) - sigma) > 0.5
+                out["σ = 0 по окну"] += f64(q["sigma"][0]) == 0
             continue
         out["установился"] += 1
         wrong = []
@@ -577,7 +677,7 @@ def main():
     ap.add_argument("--part", choices=PARTS, action="append")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--random", type=int, default=60)
-    ap.add_argument("--loci", type=int, default=3600)
+    ap.add_argument("--loci", type=int, default=5000)
     ap.add_argument("--windows", type=int, default=6000)
     a = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
@@ -649,9 +749,9 @@ def main():
             bad += len(over)
             for kind in KINDS:
                 part = [x for x in rows if x["kind"] == kind]
-                total = {k: sum(x[k] for x in part) for k in ("events", "found", "warned", "false_gap")}
+                total = {k: sum(x[k] for x in part) for k in ("events", "found", "warned", "false_gap", "refused")}
                 print(f"locus, {kind}: систем {len(part)}, пересечений {total['events']}, найдено {total['found']}, с предупреждением "
-                      f"{total['warned']}, неверно {sum(len(x['bad']) for x in part)}, лишних предупреждений {total['false_gap']}, "
+                      f"{total['warned']}, неверно {sum(len(x['bad']) for x in part)}, лишних предупреждений {total['false_gap']}, first() без числа {total['refused']}, "
                       f"|ΔA|/T до {max((x['ratio'] for x in part), default=0):.3g}")
             for x in over[:20]:
                 print("  СВЕРХ", x["seed"], x["kind"], x["bad"])
@@ -661,7 +761,7 @@ def main():
                 tally.update(part)
                 examples += found
             share = (tally["неверно σ"] + tally["неверно tр"]) / max(1, tally["установился"])
-            bad += share > WINDOWS_LIMIT
+            bad += (share > WINDOWS_LIMIT) + tally["σ = 0 по окну"]
             print(f"windows: {dict(sorted(tally.items()))}, доля неверных {share:.2%} при пределе {WINDOWS_LIMIT:.2%}")
             for x in examples[:10]:
                 print("  неверно", x)
