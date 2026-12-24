@@ -4,7 +4,10 @@
     python tools/check.py --only ядро     одна часть: ядро, программа, служебное
     python tools/check.py --list          какие команды будут запущены
 
-Не входит (это делает CI, docs/architecture/ci.md): другие ОС, биты отладки и потоков, FMA, оракул, покрытие,
+Код под другие ОС только собирается, и то если их цели Rust установлены (rustup target add …). Нет цели — так и
+сказано: ошибку под cfg(unix) на Windows без неё не увидеть.
+
+Не входит (это делает CI, docs/architecture/ci.md): запуск на других ОС, биты отладки и потоков, FMA, оракул, покрытие,
 витрина в Chromium, Electron, снимки. Вывод команд — в .scratch/check. Окон не открывает.
 Код возврата: 0 — всё прошло, 1 — есть ошибки, 2 — ошибок нет, но часть не проверена.
 """
@@ -22,6 +25,11 @@ LOGS = ROOT / ".scratch/check"
 WASM = APP / "contract/tay4.wasm"
 PYTHON = [sys.executable, "-X", "utf8"]
 
+# Цели чужих ОС: ошибка под их cfg видна только при сборке под них. tay4-py не входит: PyO3 для чужой ОС просит её Python
+TRIPLES = {"win32": ("Windows", "x86_64-pc-windows-msvc"), "linux": ("Linux", "x86_64-unknown-linux-gnu"),
+           "darwin": ("macOS", "aarch64-apple-darwin")}
+FOREIGN = dict(pair for system, pair in TRIPLES.items() if system != sys.platform)
+
 # Часть, название, команда, папка, чего требует
 STEPS = [
     ("ядро", "Формат Rust", "cargo fmt --all --check", ROOT, "cargo"),
@@ -30,6 +38,8 @@ STEPS = [
     ("ядро", "Тесты ядра, модели и командной строки", "cargo test --locked --workspace", ROOT, "cargo"),
     ("ядро", "Типы контракта и образцы свежие",
      "cargo test --locked -p tay4-api -p tay4-wasm --features tay4-api/ts", ROOT, "cargo"),
+    *(("ядро", f"Сборка под {name}", f"cargo check --locked --workspace --exclude tay4-py --tests --target {triple}", ROOT,
+       triple) for name, triple in FOREIGN.items()),
     ("программа", "Модуль N-API", "npm run core:probe", APP, "packages"),
     ("программа", "Свежий WASM", "npm run core:wasm", APP, "packages"),
     ("программа", "Линтер", "npm run lint", APP, "packages"),
@@ -43,8 +53,11 @@ STEPS = [
 
 def missing(need: str | None) -> str | None:
     """Чего не хватает для шага."""
-    if need in ("cargo", "packages") and not shutil.which("cargo"):
+    if need in ("cargo", "packages", *FOREIGN.values()) and not shutil.which("cargo"):
         return "не установлен Rust"
+    if need in FOREIGN.values():
+        targets = subprocess.run(["rustup", "target", "list", "--installed"], cwd=ROOT, capture_output=True, text=True)
+        return None if need in targets.stdout.split() else f"нет цели Rust: rustup target add {need}"
     if need == "packages" and not shutil.which("npm"):
         return "не установлен Node"
     if need == "packages" and not (APP / "node_modules").is_dir():
@@ -78,8 +91,12 @@ def run(steps) -> list[tuple[str, str, str]]:
         log = LOGS / f"{number:02}.txt"
         start = time.monotonic()
         with log.open("wb") as out:
-            code = subprocess.run(command(line), cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                  stderr=subprocess.STDOUT).returncode
+            try:
+                code = subprocess.run(command(line), cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                      stderr=subprocess.STDOUT).returncode
+            except OSError as error:
+                out.write(f"не запускается: {error}".encode())
+                code = -1
         took = f"{time.monotonic() - start:.0f} с"
         print(f"{'прошло' if code == 0 else 'ОШИБКА'}, {took}")
         if code:
@@ -103,12 +120,12 @@ def main() -> int:
             print(f"{part:10} {name:40} {'app> ' if folder == APP else ''}{line}")
         return 0
     # Ветка WASM не коммитит (dev-setup, раздел 4): проверяем свежий и возвращаем прежний
-    stored = WASM.read_bytes()
+    stored = WASM.read_bytes() if WASM.is_file() else None
     start = time.monotonic()
     try:
         result = run(steps)
     finally:
-        if WASM.read_bytes() != stored:
+        if stored is not None and (not WASM.is_file() or WASM.read_bytes() != stored):
             WASM.write_bytes(stored)
     broken = [r for r in result if r[1] == "ОШИБКА"]
     skipped = [r for r in result if r[1] == "не проверено"]

@@ -1,5 +1,5 @@
 # Обязательная проверка каждого коммита: Windows, Linux и WASM. Итог — задание
-# «итог». macOS — отдельный запуск, macos.yml; долгие сверки — nightly.yml.
+# «итог проверки»: его и делают обязательным для слияния. macOS — отдельный запуск, macos.yml; долгие сверки — nightly.yml.
 # Что, где и когда проверяется — docs/architecture/ci.md.
 name: проверка
 
@@ -20,6 +20,10 @@ concurrency:
   group: check-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   core:
     name: ядро
@@ -27,11 +31,19 @@ jobs:
     with:
       os: '["windows-latest", "ubuntu-latest"]'
 
+  core-once:
+    name: ядро, сверки
+    uses: ./.github/workflows/core-once.yml
+
   app:
     name: программа
     uses: ./.github/workflows/app.yml
     with:
       os: '["windows-latest", "ubuntu-latest"]'
+
+  app-once:
+    name: программа, вид и поставка
+    uses: ./.github/workflows/app-once.yml
 
   tools:
     name: служебное
@@ -43,9 +55,6 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,8 +69,8 @@ jobs:
       - run: python tools/ci/bits.py compare all --must windows linux --min-runs 8 | tee -a "$GITHUB_STEP_SUMMARY"
 
   verdict:
-    name: итог
-    needs: [core, app, tools, bits]
+    name: итог проверки
+    needs: [core, core-once, app, app-once, tools, bits]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -81,4 +90,6 @@ jobs:
       # Второй признак, без API: GitHub сам считает все задания успешными
       - name: Все задания успешны
         if: always()
-        run: test '${{ needs.core.result }} ${{ needs.app.result }} ${{ needs.tools.result }} ${{ needs.bits.result }}' = 'success success success success'
+        run: test "$RESULTS" = 'success success success success success success'
+        env:
+          RESULTS: ${{ needs.core.result }} ${{ needs.core-once.result }} ${{ needs.app.result }} ${{ needs.app-once.result }} ${{ needs.tools.result }} ${{ needs.bits.result }}

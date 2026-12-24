@@ -18,7 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: mutants-${{ github.ref }}
+  # Части, запущенные вручную одна за другой, не вытесняют друг друга из очереди
+  group: mutants-${{ github.ref }}-${{ inputs.part }}
   cancel-in-progress: false
 
 env:

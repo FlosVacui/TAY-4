@@ -93,7 +93,8 @@ def test(out: Path) -> int:
     venv = out / f"venv-{sys.version_info.major}.{sys.version_info.minor}"
     subprocess.run([sys.executable, "-m", "venv", "--clear", str(venv)], check=True)
     python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    subprocess.run([str(python), "-m", "pip", "install", "-q", "--disable-pip-version-check", str(wheels[0]), "pytest"],
+    subprocess.run([str(python), "-m", "pip", "install", "-q", "--disable-pip-version-check", str(wheels[0]), "pytest",
+                    "-c", str(ROOT / "tools/ci/requirements.txt")],
                    check=True)
     site = subprocess.run([str(python), "-c", "import tay4, os; print(os.path.dirname(tay4.__file__))"], cwd=out,
                           env=dict(os.environ, PYTHONUTF8="1"), check=True, stdout=subprocess.PIPE,

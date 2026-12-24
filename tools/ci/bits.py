@@ -4,17 +4,22 @@
     python tools/ci/bits.py compare ПАПКА --must windows linux [--want macos] [--min-runs 8]
 
 make пишет hashes-<ОС>-<архитектура>-<сборка>.txt: релиз, WASM в Node, с потоками и отладка; --quick — первые две.
-compare сравнивает всё, что нашлось. Нет ОС из --must — ошибка. Нет ОС из --want — она названа непроверенной.
+compare сравнивает всё, что нашлось. Нет ОС из --must — ошибка. Нет ОС из --want — она названа непроверенной, а в
+GITHUB_OUTPUT идёт lost. Меньше GROUPS групп в любом файле — ошибка: пустые файлы тоже «совпадают».
 """
 import argparse
 import os
 import platform
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+HASH = re.compile(r"\S+\s+[0-9a-f]{64}(\s.*)?")
 EXAMPLES = ("hashes", "control_hashes")
+# Групп хешей в обоих примерах вместе. Добавилась группа — поднять
+GROUPS = 25
 NAMES = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
 OS = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 ARCH = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
@@ -49,12 +54,21 @@ def compare(folder: Path, must: list[str], want: list[str], min_runs: int) -> in
     if lost:
         print(f"**ОШИБКА: нет хешей {', '.join(lost)} — биты не сравнены.**")
         return 1
+    for file in sorted(folder.rglob("hashes-*.txt")):
+        groups = {line.split()[0] for line in file.read_text(encoding="utf-8").splitlines() if HASH.fullmatch(line.strip())}
+        if len(groups) < GROUPS:
+            print(f"**ОШИБКА: в {file.name} групп {len(groups)}, нужно не меньше {GROUPS} — биты не сравнены.**")
+            return 1
     script = ROOT / "crates/core/scripts/compare_hashes.py"
     code = subprocess.run([sys.executable, str(script), str(folder), "--min-runs", str(min_runs)]).returncode
-    print(f"\nСравнены: {', '.join(NAMES[name] for name in NAMES if name in found)} и WASM.")
-    for name in want:
-        if name not in found:
-            print(f"\n**Не проверено: {NAMES[name]} — хешей с этой ОС нет.**")
+    if code == 0:
+        print(f"\nСравнены: {', '.join(NAMES[name] for name in NAMES if name in found)} и WASM.")
+    absent = [NAMES[name] for name in want if name not in found]
+    if absent:
+        print(f"\n**Не проверено: {', '.join(absent)} — хешей с этой ОС нет.**")
+        if path := os.environ.get("GITHUB_OUTPUT"):
+            with Path(path).open("a", encoding="utf-8") as output:
+                output.write(f"lost={', '.join(absent)}\n")
     return code
 
 

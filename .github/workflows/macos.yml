@@ -18,6 +18,10 @@ concurrency:
   group: macos-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   due:
     name: нужен ли запуск
@@ -48,7 +52,6 @@ jobs:
     uses: ./.github/workflows/core.yml
     with:
       os: '["macos-latest"]'
-      common: false
       spare: true
 
   app:
@@ -58,7 +61,6 @@ jobs:
     uses: ./.github/workflows/app.yml
     with:
       os: '["macos-latest"]'
-      common: false
       spare: true
 
   # С чем сравнивать биты: тот же коммит на Linux. Windows = Linux проверяет check.yml
@@ -88,9 +90,6 @@ jobs:
     if: always() && needs.due.outputs.due == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,10 +101,14 @@ jobs:
         with:
           pattern: core-hashes-*
           path: all
-      - run: python tools/ci/bits.py compare all --must linux --want macos --min-runs 2 | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: compare
+        run: python tools/ci/bits.py compare all --must linux --want macos --min-runs 2 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 'Не проверено: битов macOS нет'
+        if: steps.compare.outputs.lost != ''
+        run: echo "::warning::Биты macOS не сравнены - машины не было"
 
   verdict:
-    name: итог
+    name: разбор macOS
     needs: [due, core, app, sample, bits]
     if: always() && needs.due.outputs.due == 'true'
     runs-on: ubuntu-latest
@@ -114,7 +117,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      state: ${{ steps.state.outputs.state }}
+      kind: ${{ steps.state.outputs.kind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,15 +130,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-  # Имя задания видно в списке проверок коммита без захода внутрь; по нему же
-  # расписание узнаёт, нужен ли повтор (tools/ci/verdict.py)
-  status:
-    name: 'macOS: ${{ needs.verdict.outputs.state }}'
+  # Зелёный — проверено, красный — сломано, серый (пропущен) — машины не было, macOS
+  # не проверена. По этому заданию расписание узнаёт, нужен ли повтор
+  answer:
+    name: итог macOS
     needs: [due, verdict]
-    if: always() && needs.due.outputs.due == 'true'
+    if: always() && needs.due.outputs.due == 'true' && needs.verdict.outputs.kind != 'no-machine'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$RESULT" = success
+      - run: test "$KIND" = ok
         env:
-          RESULT: ${{ needs.verdict.result }}
+          KIND: ${{ needs.verdict.outputs.kind }}
