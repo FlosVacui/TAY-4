@@ -897,6 +897,13 @@ history:
     rounds: 3
     tokens: 2672999
     link: "docs/reviews/RV-5.6-2.md"
+  - date: 2026-12-24
+    item: "4.3"
+    what: "4.3в, часть А: вкладки «Корни» и «Частотные» приняты"
+    who: "Opus 5.6 / high, субагенты"
+    rounds: 3
+    tokens: 2622416
+    link: "docs/reviews/RV-4.3c-3.md"
 
 reviews:
   - id: "R-0.2-1"
