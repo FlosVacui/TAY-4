@@ -23,6 +23,9 @@ pub mod request;
 pub mod run;
 mod study;
 mod system;
+#[cfg(feature = "text")]
+pub mod text;
+pub mod translate;
 pub mod variant;
 
 pub use problem::Problem;

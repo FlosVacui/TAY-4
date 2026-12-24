@@ -39,6 +39,16 @@ fn cp1251(byte: u8) -> char {
     }
 }
 
+/// Байт Windows-1251; `None` — такого знака в ней нет.
+pub(crate) fn to_cp1251(c: char) -> Option<u8> {
+    match c {
+        '\0'..='\x7F' => u8::try_from(c).ok(),
+        // А…я идут подряд с 0xC0
+        'А'..='я' => u8::try_from(u32::from(c) - 0x410 + 0xC0).ok(),
+        _ => CP1251_HIGH.iter().position(|&h| h == c).map(|i| 0x80 + i as u8),
+    }
+}
+
 /// Строка файла.
 struct Line<'a> {
     /// Номер с единицы.
@@ -103,6 +113,11 @@ fn vrt_record(number: usize, line: &[u8]) -> core::result::Result<Draft, (Record
         formula: String::new(),
         unknown: Vec::new(),
     })
+}
+
+/// Есть ли хоть одна запись `.vrt`.
+pub(super) fn has_vrt_record(data: &[u8]) -> bool {
+    lines(data).any(|l| vrt_record(1, &l.text[..l.text.len().min(VRT_MAX_LINE)]).is_ok())
 }
 
 /// Чтение `.vrt`: `data` — без метки UTF-8, `had_bom` — была ли она. Всё, чего

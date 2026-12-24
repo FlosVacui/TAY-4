@@ -235,6 +235,8 @@ impl Process {
             }
         };
         let (nodes, from) = first_nodes(grid, settings)?;
+        let track = weights.map(|(first, out)| Track::new((first, &out), part, from));
+        room(track.as_ref(), grid, 0.0)?;
         Ok(Self {
             model: model.clone(),
             engine,
@@ -244,7 +246,7 @@ impl Process {
             from,
             width: settings.outputs.len(),
             sums,
-            track: weights.map(|(first, out)| Track::new((first, &out), part, from)),
+            track,
             h: h.to_f64().value(),
             check,
             short,
@@ -301,6 +303,7 @@ impl Process {
         }
         if self.stage == Stage::Done {
             let grid = self.grid.next()?;
+            room(self.track.as_ref(), &grid, self.time())?;
             self.nodes = if self.is_compat() {
                 // Узлы — кратные шага и в следующем окне, сразу за последним.
                 let first = multiples(&self.grid)?.1 + 1;
@@ -546,6 +549,16 @@ impl Process {
             }
         }
         Ok(())
+    }
+}
+
+/// На каждый интервал сетки приходится хотя бы один шаг, а плотный вывод хранит
+/// их все. Не поместятся — отказ сразу, а не после долгого счёта. М-F-019.
+fn room(track: Option<&Track>, grid: &Grid, at: f64) -> Result<()> {
+    if track.is_none_or(|t| t.fits(grid.intervals())) {
+        Ok(())
+    } else {
+        Err(ProcessError::Halted { halt: Halt::Memory, at })
     }
 }
 

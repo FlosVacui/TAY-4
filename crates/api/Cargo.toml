@@ -10,11 +10,15 @@ publish.workspace = true
 [features]
 # Описание типов для TypeScript. В поставку не входит (ADR-0004, раздел 9).
 ts = ["dep:ts-rs"]
+# Русские тексты сообщений — программам без окна (cli, py). В WASM и N-API не
+# входит: там слова выбирает интерфейс.
+text = ["dep:serde_json"]
 
 [dependencies]
 tay4-control = { path = "../control" }
 tay4-core = { path = "../core" }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", optional = true }
 ts-rs = { version = "=12.0.1", optional = true, features = ["no-serde-warnings"] }
 
 [dev-dependencies]

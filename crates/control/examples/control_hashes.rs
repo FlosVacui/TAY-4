@@ -368,6 +368,49 @@ fn hex(data: &[u8]) -> String {
 /// Имя группы и заполнение её байтов.
 type Group = (&'static str, fn(&mut Bytes));
 
+/// Таблицы без окна: строки CSV, `Control.tab`, показатели.
+fn table_texts(o: &mut Bytes) {
+    use tay4_control::tables::{self, Csv, CsvFormat, Nodes, RootsOf, Session, Setup, StepPlan};
+    let mut r = Rng(9);
+    let nodes = Nodes::new(0.013, 77.0, 60).unwrap();
+    let plan = StepPlan { to: None, intervals: 100 };
+    for i in 0..150 {
+        let v = random_variant(&mut r);
+        let setup = Setup { pade: PadeOrder::ALL[i % 5], ..Setup::default() };
+        let s = match Session::build(&v, setup) {
+            Ok(s) => s,
+            Err(e) => {
+                o.text(&format!("{e:?}"));
+                continue;
+            }
+        };
+        let mut csv = Csv::new(CsvFormat::COMMAND_LINE, &["x"]);
+        for row in s.bode(&nodes, &()).into_iter().flatten() {
+            csv.numbers([Some(row.lg), Some(row.omega), row.level, row.phase]);
+            csv.text(row.note.map_or("", tables::PointNote::code));
+            csv.end_row();
+        }
+        for row in s.magnitude(&nodes, &()).into_iter().flatten() {
+            csv.numbers([Some(row.omega), row.value]);
+            csv.end_row();
+        }
+        if let Ok(step) = s.step(&plan, &()) {
+            for k in 0..step.t.len() {
+                csv.numbers([step.t[k], step.y[k], step.rate[k]].map(Some));
+                csv.end_row();
+            }
+        }
+        o.text(&csv.finish());
+        for of in [RootsOf::Closed, RootsOf::Open] {
+            match tables::layout::roots(&s, of, 6, &()) {
+                Ok(lines) => o.0.extend(tables::block("", &lines, tables::Encoding::Dos).unwrap()),
+                Err(e) => o.text(&format!("{e:?}")),
+            }
+        }
+        o.text(&format!("{:?}", tables::layout::frequencies(&s, &())));
+    }
+}
+
 fn main() {
     let groups: &[Group] = &[
         ("control-systems", systems),
@@ -378,6 +421,7 @@ fn main() {
         ("control-quality", quality),
         ("control-files", variant_files),
         ("control-process", processes),
+        ("control-tables", table_texts),
     ];
     for &(name, fill) in groups {
         let mut out = Bytes::default();
