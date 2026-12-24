@@ -941,6 +941,13 @@ history:
     rounds: 1
     tokens: 688391
     link: "docs/reviews/RV-ui-b.md"
+  - date: 2026-12-24
+    item: "4.3"
+    what: "4.3в, часть Б: процесс и показатели приняты"
+    who: "Opus high; ревью Opus high"
+    rounds: 2
+    tokens: 389563
+    link: "docs/reviews/RV-4.3c-6.md"
 
 reviews:
   - id: "R-0.2-1"
