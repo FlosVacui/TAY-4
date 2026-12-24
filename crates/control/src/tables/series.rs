@@ -331,6 +331,7 @@ pub struct Quality {
 #[derive(Clone, Debug)]
 pub struct Session {
     variant: Variant,
+    letters: LetterValues,
     setup: Setup,
     linear: LinearModel,
     process: core::result::Result<ProcessModel, BuildError>,
@@ -375,13 +376,20 @@ impl Session {
     ) -> core::result::Result<Self, BuildError> {
         let linear = LinearModel::build(variant, letters, setup.pade)?;
         let process = ProcessModel::build(variant, letters, BlockOrder::RN);
-        Ok(Self { variant: variant.clone(), setup, linear, process })
+        Ok(Self { variant: variant.clone(), letters: *letters, setup, linear, process })
     }
 
     /// Вариант, по которому собрана система.
     #[must_use]
     pub fn variant(&self) -> &Variant {
         &self.variant
+    }
+
+    /// Значения букв, с которыми собрана система: у [`Session::with_letters`] — не
+    /// те, что в варианте.
+    #[must_use]
+    pub fn letters(&self) -> &LetterValues {
+        &self.letters
     }
 
     /// Настройки.
