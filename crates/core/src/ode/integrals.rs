@@ -48,6 +48,11 @@ impl<S: ErrorSignal> WithIntegrals<S> {
         &self.inner
     }
 
+    /// Исходная система с правом правки: как у [`super::Dopri5::system_mut`].
+    pub fn inner_mut(&mut self) -> &mut S {
+        &mut self.inner
+    }
+
     /// Начальное состояние: y исходной системы и нулевые интегралы.
     #[must_use]
     pub fn initial(y: &[f64]) -> Vec<f64> {
@@ -96,6 +101,10 @@ impl<S: ErrorSignal> System for WithIntegrals<S> {
 
     fn time_law(&self, mode: &S::Mode) -> TimeLaw {
         self.inner.time_law(mode)
+    }
+
+    fn sizes(&self, at: &Point<'_, S::Mode>) -> [f64; 2] {
+        self.inner.sizes(&self.inner_point(at))
     }
 
     fn next_known(&self, mode: &S::Mode) -> Option<f64> {
@@ -153,6 +162,16 @@ impl<S: ErrorSignal> Delays<S::Mode> for WithIntegrals<S> {
         if let Some(d) = self.inner.delays() {
             d.record(&self.inner_point(at), out);
         }
+    }
+
+    fn terms(&self, at: &Point<'_, S::Mode>, out: &mut [f64]) {
+        if let Some(d) = self.inner.delays() {
+            d.terms(&self.inner_point(at), out);
+        }
+    }
+
+    fn constant(&self, mode: &S::Mode) -> bool {
+        self.inner.delays().is_some_and(|d| d.constant(mode))
     }
 
     fn passes(&self, delay: usize, signal: usize) -> bool {

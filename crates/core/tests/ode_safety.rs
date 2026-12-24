@@ -18,8 +18,8 @@ use tay4_core::Error;
 use tay4_core::math::{cos, exp, ln, sin};
 use tay4_core::ode::compat::{Node, Rk4, Sampled, Side};
 use tay4_core::ode::{
-    Cause, Delay, Delays, Direction, Dopri5, ErrorSignal, Events, Kind, Options, Point, Probe,
-    Surface, System, TimeLaw, Trajectory, WithIntegrals, resolution,
+    Cause, Delay, Delays, Direction, Dopri5, ErrorSignal, Event, Events, Kind, Options, Point,
+    Probe, Quartic, Sink, Step, Surface, System, TimeLaw, Trajectory, WithIntegrals, resolution,
 };
 
 type Mode = (i64, i64);
@@ -32,6 +32,7 @@ struct Sys {
     law: TimeLaw,
     delays: Vec<Delay>,
     record: Box<dyn Fn(&At) -> f64>,
+    terms: f64,
     output: Box<dyn Fn(&At) -> f64>,
     guard: Option<Box<dyn Fn(&At) -> f64>>,
     fifth: f64,
@@ -51,6 +52,7 @@ impl Sys {
             law,
             delays: vec![],
             record: Box::new(|_| 0.0),
+            terms: 0.0,
             output: Box::new(|_| 0.0),
             guard: None,
             fifth: 0.0,
@@ -113,6 +115,9 @@ impl Delays<Mode> for Sys {
     }
     fn record(&self, at: &At, out: &mut [f64]) {
         out[0] = (self.record)(at);
+    }
+    fn terms(&self, _: &At, out: &mut [f64]) {
+        out[0] = self.terms;
     }
 }
 
@@ -1033,8 +1038,144 @@ fn r_18_uncounted_sliding_is_refused() {
             false
         });
         let (s, _, end) = solve(s, &[level + 0.2, 0.1], (1, 0), &grid(0.0, 1.0, limit));
-        assert_eq!(end, Err(Error::EventFailure));
+        assert_eq!(end, Err(Error::Sliding));
         assert!(s.stats().accepted < 5000, "{:?}", s.stats());
         assert!((s.time() - 0.2).abs() < 0.05, "{}", s.time());
     }
+}
+
+// ------------------------------------------------------- 5.6: короткий шаг и история
+
+/// Два события через `gap` после t = 1 и сигнал истории `record`.
+fn short_step(gap: f64, terms: f64, record: impl Fn(&At) -> f64 + 'static) -> Done {
+    let mut s = Sys::new(1, TimeLaw::Polynomial, |p, d| d[0] = p.delayed[0]);
+    s.delays = vec![Delay { signal: 0, tau: 0.5, direct: false }];
+    s.record = Box::new(record);
+    s.terms = terms;
+    let times = [1.0, 1.0 + gap, f64::INFINITY];
+    s.known = Box::new(move |m| Some(times[m.0 as usize]).filter(|t| t.is_finite()));
+    s.switch = Box::new(move |_, _, cause, next| {
+        if let Cause::Jump { until } = cause {
+            next.0 = times.iter().filter(|t| *t <= until).count() as i64;
+        }
+        false
+    });
+    solve(s, &[0.0], (0, 0), &grid(0.0, 2.0, 20))
+}
+
+#[test]
+fn m_f_016_instant_return_is_sliding() {
+    // Функция события зависит от режима: каждый режим сразу требует другого, а
+    // время не движется
+    let mut s = Sys::new(1, TimeLaw::Polynomial, |_, d| d[0] = -1.0);
+    s.guard = Some(Box::new(|p| p.y[0] - 0.1 * p.mode.0 as f64));
+    s.noise = Box::new(|p| p.state(0));
+    s.surfaces =
+        Box::new(|m| vec![surface(0, 0.0, if m.0 > 0 { Direction::Down } else { Direction::Up })]);
+    s.switch = Box::new(|_, _, cause, next| {
+        let crossed = matches!(cause, Cause::Cross(_));
+        if crossed {
+            next.0 = -next.0;
+        }
+        crossed
+    });
+    let (s, _, end) = solve(s, &[0.5], (1, 0), &grid(0.0, 1.0, 10));
+    assert_eq!(end, Err(Error::Sliding));
+    assert!((s.time() - 0.4).abs() < 1e-9, "{}", s.time());
+    assert!(s.stats().accepted < 50, "{:?}", s.stats());
+}
+
+#[test]
+fn steep_signal_near_zero_on_a_short_step() {
+    // Сигнал 10⁶(t − 1) на шаге в 10⁻¹³ с: время стоит с ошибкой 10⁻¹⁶, значение —
+    // 10⁻¹⁰, а сам сигнал не больше 10⁻⁷. Делить шаг бесполезно.
+    let record = |p: &At| 1e6 * (p.t - 1.0);
+    // Слагаемые в 500 раз меньше крутизны: спасает округление времени, а не их
+    for (gap, terms) in [(1e-9, 2e6), (2.3e-13, 2e6), (1e-14, 2e6), (2.3e-13, 2e3)] {
+        let (s, _, end) = short_step(gap, terms, record);
+        assert_eq!(end, Ok(()), "{gap:e}");
+        // ∫ 10⁶(t − 1,5)dt на [0,5; 2]
+        assert!((s.state()[0] + 375_000.0).abs() < 1e-6, "{}", s.state()[0]);
+    }
+    // Слагаемые не названы — отказ, а не догадка
+    assert_eq!(short_step(2.3e-13, 0.0, record).2, Err(Error::StepAccuracy));
+}
+
+#[test]
+fn signal_with_large_terms_near_zero() {
+    // Слагаемые 10⁶, сумма порядка 10⁻³: округление 10⁻¹⁰ больше допуска.
+    let record = |p: &At| (p.t * 1e-3 + 1e6) - 1e6;
+    assert_eq!(short_step(0.1, 0.0, record).2, Err(Error::StepAccuracy));
+    let (s, _, end) = short_step(0.1, 2e6, record);
+    assert_eq!(end, Ok(()));
+    assert!((s.state()[0] - 1.125e-3).abs() < 1e-9);
+    // Необъявленный скачок названные слагаемые не прячут
+    let hidden = |p: &At| if p.t < 0.4321 { 0.0 } else { 1.0 };
+    assert_eq!(short_step(0.1, 10.0, hidden).2, Err(Error::StepAccuracy));
+    // …даже если он много меньше их: предел запаса — 10⁻¹¹ суммы
+    let small = |p: &At| if p.t < 0.4321 { 0.0 } else { 2e-9 };
+    assert_eq!(short_step(0.1, 10.0, small).2, Err(Error::StepAccuracy));
+}
+
+// ------------------------------------------------------- 5.6: шаги для приёмника
+
+/// Запоминает шаги; `limit` — сколько ещё принять.
+#[derive(Default)]
+struct Steps(Vec<[Quartic; 2]>, Vec<f64>, Option<usize>);
+
+impl Sink for Steps {
+    fn node(&mut self, _: f64, _: &[f64]) -> Result<(), Error> {
+        Ok(())
+    }
+    fn event(&mut self, e: Event) -> Result<(), Error> {
+        // Шаг приходит раньше события в его конце
+        assert!(self.0.last().is_none_or(|s| s[0].end == e.t));
+        self.1.push(e.t);
+        Ok(())
+    }
+    fn step(&mut self, step: &Step<'_>) -> Result<(), Error> {
+        if self.2 == Some(self.0.len()) {
+            return Err(Error::HistoryMemory);
+        }
+        assert_eq!(step.combine(7, &[1.0]).value(step.start()), 0.0);
+        self.0.push([step.combine(0, &[1.0]), step.combine(0, &[2.0, -1.0])]);
+        Ok(())
+    }
+}
+
+#[test]
+fn steps_carry_the_dense_output() {
+    // Y = (sin t, cos t); порог sin t = 0,5
+    let system = || {
+        Sys::new(2, TimeLaw::Polynomial, |p, d| d.copy_from_slice(&[p.y[1], -p.y[0]]))
+            .watch(0.5, |p| p.y[0])
+    };
+    let new = || Dopri5::new(system(), 0.0, &[0.0, 1.0], (0, 0), Options::default()).unwrap();
+    let mut s = new();
+    let mut out = Steps::default();
+    s.run(&[0.0, 5.0], &(), &mut out).unwrap();
+    assert_eq!((out.0.len() as u64, out.0[0][0].start), (s.stats().accepted, 0.0));
+    assert_eq!(out.0.last().unwrap()[0].end, 5.0);
+    assert!(out.0.windows(2).all(|w| w[0][0].end == w[1][0].start));
+    // Событие стоит на границе шага
+    assert!(out.1[1..].iter().all(|t| out.0.iter().any(|s| s[0].end == *t)));
+    for [first, mix] in &out.0 {
+        for i in 0..=8 {
+            let t = first.start + (first.end - first.start) * f64::from(i) / 8.0;
+            assert!((first.value(t) - sin(t)).abs() < 1e-8);
+            assert!((first.rate(t) - cos(t)).abs() < 1e-6, "{t}");
+            assert!((mix.value(t) - 2.0 * sin(t) + cos(t)).abs() < 2e-8);
+        }
+        // На концах наклон — правая часть; за краем — край
+        for t in [first.start, first.end] {
+            assert!((first.rate(t) - cos(t)).abs() < 1e-8);
+        }
+        assert_eq!(first.value(first.end + 1.0), first.value(first.end));
+        assert_eq!(first.value(first.start - 1.0), first.value(first.start));
+    }
+    // Отказ приёмника: шаг не принят, готовое стоит на конце прошлого
+    let mut s = new();
+    let mut part = Steps(vec![], vec![], Some(7));
+    assert_eq!(s.run(&[0.0, 5.0], &(), &mut part), Err(Error::HistoryMemory));
+    assert_eq!((s.stats().accepted, s.time()), (7, part.0[6][0].end));
 }

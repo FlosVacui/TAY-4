@@ -8,14 +8,15 @@
 use sha2::{Digest, Sha256};
 use tay4_control::quality::{FrequencyMark, FrequencyPlot, frequency_mark, steady_state};
 use tay4_control::{
-    BlockOrder, Channel, Formula, LetterValues, LinearModel, NumberText, Position, ProcessModel,
-    Side, Value, Variant, files, link,
+    BlockOrder, Channel, Formula, Grid, LetterValues, LinearModel, Mode, NumberText, Position,
+    Process, ProcessModel, Quantity, Settings, Side, Value, Variant, files, link,
 };
 use tay4_core::freq::{
     Field, Phase, PointCode, Range, bandwidth, bode, bode_grid, frequency_table, magnitude,
     margins, nyquist, peak,
 };
 use tay4_core::nonlin::Nonlinearity;
+use tay4_core::ode::{Options, Trajectory};
 use tay4_core::pade::PadeOrder;
 use tay4_core::{Bounded, Dd};
 
@@ -303,6 +304,63 @@ fn variant_files(o: &mut Bytes) {
     }
 }
 
+/// Оба режима процесса на случайных схемах: узлы, события, интегралы, отказы.
+fn processes(o: &mut Bytes) {
+    let mut r = Rng(5);
+    let end = NumberText::parse("2").unwrap().number().exact();
+    let zero = NumberText::default().number().exact();
+    let grid = Grid::new(&zero, &end, 50).unwrap();
+    for i in 0..400_u32 {
+        let mut v = random_variant(&mut r);
+        v.select(Position::H, [1, 3, 20][r.below(3) as usize]).unwrap();
+        v.select(Position::G, [1, 3, 20][r.below(3) as usize]).unwrap();
+        for p in [Position::N].into_iter().chain(Position::SIGNALS) {
+            let kind = if p == Position::N { 1 + (i % 12) as u8 } else { 1 + r.below(10) as u8 };
+            v.select(p, kind).unwrap();
+            let count = p.param_count(kind).unwrap();
+            // Таблица типа 12: абсциссы возрастают
+            let mut sum = -3.0;
+            for k in 0..count {
+                sum += r.number(0, 1);
+                let x = if kind == 12 && k % 2 == 0 { sum } else { r.number(0, 2) };
+                v.set_param(p, kind, k, Value::parse(&format!("{x:.3}")).unwrap()).unwrap();
+            }
+        }
+        v.random_seed = Some(i);
+        let model = match ProcessModel::build(&v, &LetterValues::default(), BlockOrder::RN) {
+            Err(e) => {
+                o.text(&format!("{e:?}"));
+                continue;
+            }
+            Ok(m) => m,
+        };
+        for mode in [Mode::Main, Mode::Compat11] {
+            let settings = Settings {
+                mode,
+                outputs: vec![Quantity::Y, Quantity::U, Quantity::Rate],
+                integrals: true,
+                options: Options { max_steps: 3000, ..Options::default() },
+                ..Settings::default()
+            };
+            let mut out = Trajectory::new();
+            let process = Process::new(&model, &grid, &settings);
+            let end = process.and_then(|mut p| {
+                p.run(&(), &mut out)?;
+                p.integrals()
+            });
+            match end {
+                Ok(i) => i.into_iter().for_each(|(a, b)| [a, b].iter().for_each(|&x| o.f(x))),
+                Err(e) => o.text(&format!("{e:?}")),
+            }
+            (0..3).for_each(|j| out.column(j).for_each(|x| o.f(x)));
+            for e in &out.events {
+                o.f(e.t);
+                e.left.iter().chain(&e.right).for_each(|&x| o.f(x));
+            }
+        }
+    }
+}
+
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -319,6 +377,7 @@ fn main() {
         ("control-signals", signals),
         ("control-quality", quality),
         ("control-files", variant_files),
+        ("control-process", processes),
     ];
     for &(name, fill) in groups {
         let mut out = Bytes::default();
