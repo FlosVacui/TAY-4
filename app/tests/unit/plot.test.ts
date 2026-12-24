@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { axisMap, equalize } from '../../plot/geometry';
-import { markersAlong, trace } from '../../plot/trace';
+import { markersAlong, pointsInside, trace } from '../../plot/trace';
 
 const width = 100;
 const mx = axisMap({ from: 0, to: 1 }, 'linear', width, false);
@@ -34,6 +34,11 @@ describe('прореживание', () => {
   it('точка 1e30 уходит за край, а не ломает рисунок', () => {
     const [line] = trace(points([0, 1], [0, 1e30]), mx, my, width);
     expect(line?.[3]).toBe(-16_000);
+  });
+
+  it('кривая без линий видна всеми точками поля', () => {
+    const lines = [[10, 20, 10, 20], [-5, 20, -5, 20], [100, 200, 100, 200]].map((l) => Float32Array.from(l));
+    expect([...pointsInside(lines, 100, 200)]).toEqual([10, 20, 100, 200]);
   });
 
   it('маркеры — только внутри поля', () => {

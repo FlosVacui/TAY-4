@@ -7,6 +7,15 @@ import { app, dialog } from 'electron';
 const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
 if (hidden) {
   dialog.showErrorBox = (title, content) => say(`${title}: ${content}`);
+  // Системные диалоги — тоже окна. Проверка подставляет свои ответы, а без неё
+  // диалог считается закрытым
+  Object.assign(dialog, {
+    showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }),
+    showSaveDialog: () => Promise.resolve({ canceled: true, filePath: '' }),
+    // Последняя кнопка — отказ: вопрос, который повторяют до ответа, иначе не кончился бы
+    showMessageBox: ({ buttons = [] }: Electron.MessageBoxOptions) =>
+      Promise.resolve({ response: Math.max(buttons.length - 1, 0), checkboxChecked: false }),
+  });
 }
 
 /** Сразу в поток: обычная запись не успела бы до выхода. */

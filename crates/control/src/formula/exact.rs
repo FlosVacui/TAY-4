@@ -55,8 +55,8 @@ impl Value {
     /// Дробь n/d; общая степень p сокращается, как в `ratio::normalize`.
     fn new(mut n: Poly, mut d: Poly, tau: Option<RBig>) -> Self {
         if n.is_empty() {
-            // запаздывание нуля не важно
-            return Self { ratio: Some((n, vec![RBig::ONE])), tau: Some(RBig::ZERO) };
+            // знаменатель нуля запаздыванию не нужен
+            return Self { ratio: Some((n, vec![RBig::ONE])), tau };
         }
         while n[0] == RBig::ZERO && d.first() == Some(&RBig::ZERO) {
             n.remove(0);
@@ -85,11 +85,11 @@ impl Value {
     }
 
     fn times(&self, b: &Self, divide: bool) -> Self {
-        if self.is_zero() || b.is_zero() {
-            return Self::constant(RBig::ZERO);
-        }
         let tau = self.tau.as_ref().zip(b.tau.as_ref());
         let tau = tau.map(|(x, y)| if divide { x - y } else { x + y });
+        if self.is_zero() || b.is_zero() {
+            return Self::new(Vec::new(), vec![RBig::ONE], tau);
+        }
         let Some(((n, d), (p, q))) = self.ratio.as_ref().zip(b.ratio.as_ref()) else {
             return Self { ratio: None, tau };
         };
@@ -113,8 +113,8 @@ impl Value {
     }
 
     fn add(self, b: Self) -> Self {
-        // запаздывание — у ненулевого слагаемого
-        if self.is_zero() {
+        // запаздывание — у ненулевого слагаемого, у двух нулей — то, что есть
+        if self.is_zero() && (!b.is_zero() || self.tau == Some(RBig::ZERO)) {
             return b;
         }
         if b.is_zero() {

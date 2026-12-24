@@ -51,11 +51,14 @@ describe('словари (ADR-0005, раздел 6)', () => {
     expect(reasons.length).toBeGreaterThan(30);
     expect(Object.keys(msgRu.reasons).sort()).toEqual(reasons);
     expect(Object.keys(msgEn.reasons).sort()).toEqual(reasons);
+    for (const [reason, text] of Object.entries(msgRu.reasons)) {
+      expect(slots(msgEn.reasons[reason as keyof typeof msgEn.reasons]), reason).toEqual(slots(text));
+    }
   });
 
   it('неиспользуемых ключей нет', () => {
     const app = new URL('../../', import.meta.url);
-    const layers = ['view', 'ui', 'dev', 'i18n', 'plot'].flatMap((layer) =>
+    const layers = ['view', 'ui', 'dev', 'i18n', 'plot', 'shell'].flatMap((layer) =>
       readdirSync(new URL(layer, app), { recursive: true, encoding: 'utf8' })
         .filter((name) => /\.(ts|svelte|json)$/.test(name) && !/^(ru|en)\.json$/.test(name))
         .map((name) => readFileSync(new URL(`${layer}/${name.replaceAll('\\', '/')}`, app), 'utf8')),

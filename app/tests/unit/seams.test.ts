@@ -15,7 +15,7 @@ import { DirectClient, Session, SessionHost, parseCommand } from '../../session'
 import { Latest } from '../../shell/renderer/latest';
 import { AppView } from '../../view';
 import type { Readable } from '../../view';
-import { FakeClock, ManualEngine, channel, job, result } from './tools';
+import { FakeClock, ManualEngine, channel, job, result, WORKING } from './tools';
 import { loadWasm } from './wasm';
 
 const core = loadWasm();
@@ -476,7 +476,7 @@ describe('откат ползунка (М-K-137)', () => {
 describe('жест и падение окна', () => {
   it('окна не стало: жест закончен, новое окно не залипает в «движется»', () => {
     const host = new SessionHost(core, (path) => path);
-    const id = host.open()?.id ?? 0;
+    const id = host.open({ variant: WORKING, file: { name: null } })?.id ?? 0;
     host.run(id, { t: 'slider.start', gesture: 1, target: A });
     host.run(id, { t: 'slider.move', gesture: 1, text: '3' });
     expect(host.get(id)?.snapshot.sliding).not.toBeNull();
@@ -488,7 +488,7 @@ describe('жест и падение окна', () => {
   });
 
   it('новое окно считает жесты с единицы: в отмене они не склеиваются', () => {
-    const s = new Session(1, core);
+    const s = new Session(1, core, { variant: WORKING });
     for (const [letter, text] of [['A', '3'], ['B', '7']] as const) {
       s.run({ t: 'slider.start', gesture: 1, target: target(letter) });
       s.run({ t: 'slider.move', gesture: 1, text });

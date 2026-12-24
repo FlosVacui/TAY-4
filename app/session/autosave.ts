@@ -16,6 +16,8 @@ export class Autosave {
   #writing: Promise<void> | null = null;
   #changed = false;
   #stopped = false;
+  /** Последняя запись не удалась: повтор — не раньше срока. */
+  #failed = false;
 
   /** `write` возвращает причину неудачи или `null`. */
   constructor(
@@ -30,11 +32,12 @@ export class Autosave {
 
   /** Вариант изменился. */
   touch(sliding = false): void {
-    if (this.#stopped) return;
     this.#changed = true;
+    if (this.#stopped) return;
     // Срок считается от первой несохранённой правки: беглый ввод не откладывает
-    // запись без конца. Ползунок пишется после остановки.
-    if (this.#timer !== null && !sliding) return;
+    // запись без конца. Ползунок пишется после остановки. После отказа повтор
+    // уже назначен, и правки его не приближают и не отодвигают.
+    if (this.#timer !== null && (!sliding || this.#failed)) return;
     this.#arm(sliding ? AUTOSAVE.slider : AUTOSAVE.edit);
   }
 
@@ -54,6 +57,18 @@ export class Autosave {
   resume(): void {
     this.#stopped = false;
     if (this.#changed) this.#arm(AUTOSAVE.edit);
+  }
+
+  /** Вариант записан явной командой или заменён другим: ждать больше нечего. */
+  settled(): void {
+    this.#changed = false;
+    this.#failed = false;
+    this.#disarm();
+  }
+
+  /** Дождаться идущей записи. */
+  async idle(): Promise<void> {
+    await this.#writing;
   }
 
   /** Есть незаписанное. */
@@ -84,6 +99,7 @@ export class Autosave {
     this.#changed = false;
     const work = this.#write().then((problem) => {
       this.#writing = null;
+      this.#failed = problem !== null;
       this.#report(problem);
       if (!problem) return;
       this.#changed = true;

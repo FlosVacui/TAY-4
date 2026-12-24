@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
@@ -34,9 +34,17 @@ const envFor = (more: Record<string, string> = {}) => ({
   TAY4_PROFILE: profile,
   ...more,
 });
-const launch = (more?: Record<string, string>) => {
+/** Процесс программы: закрытая программа его уже не отдаёт. */
+let child: ReturnType<ElectronApplication['process']>;
+const launch = async (more?: Record<string, string>) => {
   requireShell(app);
-  return electron.launch({ args: argsFor(app), ...(executablePath && { executablePath }), env: envFor(more) });
+  const started = await electron.launch({
+    args: argsFor(app),
+    ...(executablePath && { executablePath }),
+    env: envFor(more),
+  });
+  child = started.process();
+  return started;
 };
 const newProfile = () => mkdtempSync(join(tmpdir(), 'tay4-e2e-'));
 /** Chromium отпускает файлы профиля не сразу. */
@@ -59,6 +67,8 @@ function leftovers(): string[] {
 }
 
 test.beforeEach(async () => {
+  // Первый запуск только что скачанного Electron: антивирус читает его целиком
+  test.setTimeout(120_000);
   profile = newProfile();
   program = await launch();
   page = await program.firstWindow();
@@ -68,9 +78,27 @@ test.beforeEach(async () => {
   await expect(part(page, 'window')).toBeAttached();
 });
 
+/** Закрыть программу; на вопрос о несохранённом ответить «Не сохранять». */
+async function close(): Promise<void> {
+  const alive = () => child.exitCode === null && child.signalCode === null;
+  if (alive()) {
+    // program.close() сначала отпускает страницы, и отвечать было бы некому
+    await program.evaluate(({ app: a }) => void setTimeout(() => a.quit())).catch(() => undefined);
+    for (let i = 0; i < 50 && alive(); i += 1) {
+      for (const window of program.windows()) {
+        const button = window.getByRole('button', { name: /^(Не сохранять|Don.t save)$/ });
+        // Кадры невидимого окна редки, и обычный щелчок ждал бы их секунды
+        if (await button.isVisible().catch(() => false)) await button.dispatchEvent('click').catch(() => undefined);
+      }
+      await new Promise((done) => void setTimeout(done, 100));
+    }
+  }
+  await program.close();
+}
+
 test.afterEach(async () => {
   try {
-    await program.close();
+    await close();
   } finally {
     // Запуск мог и не удаться: папка всё равно своя
     remove(profile);
@@ -83,7 +111,7 @@ const corePid = () =>
   program.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.name === 'tay4-core')?.pid ?? 0);
 
 test('окно, сеанс и ядро соединены; окно не показано', async () => {
-  // Модели ещё нет: ядро отвечает честным отказом, а не молчит
+  // Частотных расчётов ещё нет: ядро отвечает честным отказом, а не молчит
   await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   const visible = await program.evaluate(({ BrowserWindow }) =>
@@ -103,7 +131,7 @@ test('правка идёт через главный процесс и возв
   await expect(k).toHaveValue('');
 });
 
-test('песочница: в окне нет Node, моста хватает только на шесть вызовов', async () => {
+test('песочница: в окне нет Node, моста хватает только на семь вызовов', async () => {
   const inside = await page.evaluate(() => ({
     require: typeof (globalThis as Record<string, unknown>).require,
     process: typeof (globalThis as Record<string, unknown>).process,
@@ -112,7 +140,7 @@ test('песочница: в окне нет Node, моста хватает т�
   expect(inside).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['fault', 'hello', 'onCore', 'onNotice', 'onSnapshot', 'send'],
+    bridge: ['fault', 'hello', 'onAsk', 'onCore', 'onNotice', 'onSnapshot', 'send'],
   });
   const prefs = await program.evaluate(({ webContents }) => {
     const [contents] = webContents.getAllWebContents();
@@ -315,12 +343,454 @@ test('два сеанса независимы', async () => {
   await expect(field(other)).toHaveValue('');
 });
 
+// -------------------------------------------------------------------- файлы
+
+/** Системный диалог на экран не выходит: вместо него — готовый ответ. */
+const pick = (kind: 'open' | 'save', path: string) =>
+  program.evaluate(
+    ({ dialog }, answer) => {
+      const { kind: which, path: chosen } = answer;
+      const reply = which === 'open' ? { canceled: false, filePaths: [chosen] } : { canceled: false, filePath: chosen };
+      Object.assign(dialog, { [which === 'open' ? 'showOpenDialog' : 'showSaveDialog']: () => Promise.resolve(reply) });
+    },
+    { kind, path },
+  );
+/** Пример из `schemas/examples` в папке проверки. */
+const example = (name: string, as: string): string => {
+  const path = join(profile, as);
+  cpSync(join(app, '../schemas/examples', name), path);
+  return path;
+};
+const openFile = async (path: string) => {
+  await pick('open', path);
+  await page.keyboard.press('Control+O');
+};
+const tab = () => part(page, 'tab');
+const letterA = () => input(page, 'letter.A');
+/** Строки таблицы: нулевая — заголовок. */
+const rows = () => area(page, 'table').getByRole('row');
+const dialog = () => page.getByRole('dialog');
+
+test('UC-03: открыть, найти Kкр по Раусу и Гурвицу, сохранить, открыть снова', async () => {
+  const path = example('uc-03a.json', 'ЛР 3, схема А.json');
+  await openFile(path);
+  await expect(status()).toContainText('ЛР 3, схема А.json');
+  await page.keyboard.press('Control+Digit3');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  const to = input(page, 'routhA.to');
+  await to.fill('12');
+  await to.press('Enter');
+  await expect(rows()).toHaveCount(14);
+  // Kкр = 10,1849: устойчива при A = 10, два правых корня при A = 11
+  await expect(rows().nth(11).getByRole('cell').nth(1)).toHaveText('0');
+  await expect(rows().nth(12).getByRole('cell').nth(1)).toHaveText('2');
+  await rows().nth(12).getByRole('button').click();
+  await expect(letterA()).toHaveValue('11');
+  await expect(status()).toContainText(/неустойчива, 2 корня справа|unstable, 2 roots/);
+  await tab().getByRole('tab').nth(1).click();
+  await expect(rows()).toHaveCount(4);
+  const last = rows().nth(3).getByRole('cell').nth(1);
+  await expect(last).toHaveText(/^\u2212/);
+  for (const [a, sign] of [['10,1848', /^\d/], ['10,1849', /^\u2212/]] as const) {
+    await letterA().fill(a);
+    await letterA().press('Enter');
+    await expect(last).toHaveText(sign);
+  }
+  // Автозапись: в файле — последнее значение, файл — один
+  await expect.poll(() => readFileSync(path, 'utf8')).toContain('"A": "10.1849"');
+  const copy = join(profile, 'Kкр.json');
+  await pick('save', copy);
+  await page.keyboard.press('Control+Shift+S');
+  await expect(status()).toContainText('Kкр.json');
+  expect(readFileSync(copy, 'utf8')).toBe(readFileSync(path, 'utf8'));
+  await close();
+  program = await launch();
+  page = await program.firstWindow();
+  await expect(part(page, 'window')).toBeAttached();
+  await openFile(copy);
+  await expect(letterA()).toHaveValue(/^10[,.]1849$/);
+  await expect(status()).toContainText(/неустойчива|unstable/);
+  expect(readdirSync(profile).filter((name) => /\.(tmp|bak)/.test(name))).toEqual([]);
+  expect(errors).toEqual([]);
+  // В журнале — вид операции и код, а не имя файла
+  expect(journal()).toMatch(/"e":"file","action":"write","code":"ok"/);
+  expect(journal()).not.toContain('Kкр');
+});
+
+test('испорченный файл: причина и место окном, прежний вариант остаётся', async () => {
+  const good = example('uc-03a.json', 'good.json');
+  await openFile(good);
+  await expect(status()).toContainText('good.json');
+  const bad = join(profile, 'bad.json');
+  writeFileSync(bad, readFileSync(good, 'utf8').replace('"0.73"', '"0,73"'));
+  await openFile(bad);
+  await expect(dialog()).toContainText(/параметр 3 не число|parameter 3 is not a number/);
+  await expect(dialog()).toContainText('/elements/0/params/2');
+  await page.keyboard.press('Escape');
+  await expect(dialog()).toHaveCount(0);
+  await expect(status()).toContainText('good.json');
+});
+
+test('файл изменила другая программа: чужое цело, «Заменить» оставляет копию', async () => {
+  const path = example('uc-03a.json', 'a.json');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  const foreign = readFileSync(path, 'utf8').replace('"0.73"', '"0.99"');
+  writeFileSync(path, foreign);
+  await letterA().fill('3');
+  await letterA().press('Enter');
+  await expect(dialog()).toContainText(/изменён другой программой|changed by another/);
+  expect(readFileSync(path, 'utf8')).toBe(foreign);
+  await page.getByRole('button', { name: /^(Заменить|Replace)$/ }).click();
+  await expect.poll(() => readFileSync(path, 'utf8')).toContain('"A": "3"');
+  expect(readFileSync(`${path}.bak`, 'utf8')).toBe(foreign);
+});
+
+test('только для чтения: строка состояния, а по Ctrl+S — окно; файл цел', async () => {
+  const path = example('uc-03a.json', 'a.json');
+  const before = readFileSync(path, 'utf8');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  chmodSync(path, 0o444);
+  await letterA().fill('3');
+  await letterA().press('Enter');
+  await expect(status()).toContainText(/только для чтения|read-only/);
+  await page.keyboard.press('Control+S');
+  await expect(dialog()).toContainText(/Не удалось записать|could not be|Could not/);
+  await page.keyboard.press('Escape');
+  expect(readFileSync(path, 'utf8')).toBe(before);
+  chmodSync(path, 0o666);
+});
+
+test('выход с несохранённым вариантом спрашивает; «Отмена» оставляет окно', async () => {
+  await input(page, FIRST).fill('5');
+  await input(page, FIRST).press('Enter');
+  await expect(input(page, FIRST)).toHaveValue('5');
+  await program.evaluate(({ app: a }) => a.quit());
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+  await page.getByRole('button', { name: /^(Отмена|Cancel)$/ }).click();
+  await expect(dialog()).toHaveCount(0);
+  await expect(input(page, FIRST)).toHaveValue('5');
+  const path = join(profile, 'мой');
+  await pick('save', path);
+  await program.evaluate(({ app: a }) => a.quit());
+  const gone = program.waitForEvent('close');
+  await page.getByRole('button', { name: /^(Сохранить как…|Save as…)$/ }).click();
+  await gone;
+  expect(readFileSync(`${path}.json`, 'utf8')).toContain('"5"');
+  program = await launch();
+  page = await program.firstWindow();
+  await expect(part(page, 'window')).toBeAttached();
+});
+
+/** Ответы на системные диалоги по очереди: кнопки вопросов и пути сохранения. */
+const system = (buttons: RegExp[], paths: (string | null)[] = []) =>
+  program.evaluate(
+    ({ dialog: d }, { labels, files }) => {
+      const asked: string[] = [];
+      Object.assign(globalThis, { asked });
+      Object.assign(d, {
+        showMessageBox: ({ message, buttons: own = [] }: Electron.MessageBoxOptions) => {
+          asked.push(message);
+          const label = labels.shift();
+          // Ответов больше нет: вопрос висит, как и на экране, пока не ответит проверка
+          if (label === undefined) {
+            return new Promise((done) => {
+              const answer = (response: number) => done({ response, checkboxChecked: false });
+              Object.assign(globalThis, { answer });
+            });
+          }
+          const response = own.findIndex((text) => new RegExp(label).test(text));
+          return Promise.resolve({ response, checkboxChecked: false });
+        },
+        showSaveDialog: () => {
+          asked.push('файл');
+          const file = files.shift() ?? null;
+          return Promise.resolve({ canceled: file === null, filePath: file ?? '' });
+        },
+      });
+    },
+    { labels: buttons.map((b) => b.source), files: paths },
+  );
+const asked = () => program.evaluate(() => (globalThis as unknown as { asked: string[] }).asked.length);
+const SAVE_AS = /^(Сохранить как|Save as)/;
+const DONT_SAVE = /^(Не сохранять|Don.t save)/;
+const CANCEL = /^(Отмена|Cancel)$/;
+const setFirst = async (window: Page, text: string) => {
+  await input(window, FIRST).fill(text);
+  await input(window, FIRST).press('Enter');
+  await expect(input(window, FIRST)).toHaveValue(text);
+};
+const crash = () =>
+  program.evaluate(({ webContents }) => void webContents.getAllWebContents()[0]?.forcefullyCrashRenderer());
+/** Окно, как его видит главный процесс: `n`-е по порядку открытия. */
+const tell = (what: 'unresponsive' | 'responsive' | 'close', n = 0) =>
+  program.evaluate(
+    ({ BrowserWindow }, { event, index }) => {
+      const window = BrowserWindow.getAllWindows().sort((x, y) => x.id - y.id)[index];
+      if (event === 'close') window?.close();
+      else window?.emit(event);
+    },
+    { event: what, index: n },
+  );
+/** Программа закончилась: дальше нужна новая. */
+const again = async () => {
+  program = await launch();
+  page = await program.firstWindow();
+  await expect(part(page, 'window')).toBeAttached();
+};
+const secondWindow = async (): Promise<Page> => {
+  const next = program.waitForEvent('window');
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'shell.window' }),
+  );
+  const other = await next;
+  await expect(part(other, 'window')).toBeAttached();
+  return other;
+};
+
+test('окно упало трижды: вопрос повторяется, пока вариант не сохранён', async () => {
+  await setFirst(page, '6');
+  const locked = join(profile, 'занят.json');
+  writeFileSync(locked, 'чужой файл');
+  chmodSync(locked, 0o444);
+  const path = join(profile, 'спасён.json');
+  // Файл только для чтения → «Сохранить как» → диалог закрыли → вопрос снова
+  await system([SAVE_AS, SAVE_AS, SAVE_AS], [locked, null, path]);
+  const gone = program.waitForEvent('close');
+  for (let i = 0; i < 3; i += 1) {
+    const next = i < 2 ? program.waitForEvent('window') : null;
+    await crash();
+    if (next) {
+      page = await next;
+      await expect(input(page, FIRST)).toHaveValue('6');
+    }
+  }
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  chmodSync(locked, 0o666);
+  expect(readFileSync(locked, 'utf8')).toBe('чужой файл');
+  await again();
+});
+
+test('вид сломался, а правка есть: программа не выходит, а спрашивает', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  await system([SAVE_AS], [path]);
+  const gone = program.waitForEvent('close');
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { fault(f: unknown): void } }).tay4.fault({ name: 'TypeError', fatal: true }),
+  );
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('окно зависло: вопрос задаёт система, «Отмена» оставляет окно', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  await system([CANCEL]);
+  await tell('unresponsive');
+  await tell('close');
+  await expect.poll(asked).toBe(1);
+  await tell('responsive');
+  await expect(input(page, FIRST)).toHaveValue('6');
+  // Вопрос уже в окне, и тут оно зависает: вопрос переходит к системе
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+  await system([SAVE_AS], [path]);
+  const gone = program.waitForEvent('close');
+  await tell('unresponsive');
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('окно упало с открытым вопросом: открывается заново, вариант цел', async () => {
+  await setFirst(page, '6');
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+  const next = program.waitForEvent('window');
+  await crash();
+  page = await next;
+  await expect(input(page, FIRST)).toHaveValue('6');
+  await expect(dialog()).toHaveCount(0);
+  // И закрывается обычным порядком
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+});
+
+test('окно закрывают, пока оно открывается после падения: вариант не пропадает', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  await system([SAVE_AS], [path]);
+  const gone = program.waitForEvent('close');
+  await program.evaluate(({ app: a, webContents }) => {
+    // Новое окно создано, страница ещё не поздоровалась
+    a.once('browser-window-created', (_, window) => setImmediate(() => window.close()));
+    webContents.getAllWebContents()[0]?.forcefullyCrashRenderer();
+  });
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('выход из двух окон: правка в уже отпущенном окне не теряется', async () => {
+  const path = example('uc-03a.json', 'a.json');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  const other = await secondWindow();
+  await setFirst(other, '6');
+  await program.evaluate(({ app: a }) => a.quit());
+  const question = other.getByRole('dialog');
+  await expect(question).toContainText(/Вариант не сохранён|not saved/);
+  // Первое окно уже спросили, но оно ещё правится
+  await letterA().fill('7.25');
+  await letterA().press('Enter');
+  const gone = program.waitForEvent('close');
+  await other.getByRole('button', { name: DONT_SAVE }).dispatchEvent('click');
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"A": "7.25"');
+  await again();
+});
+
+test('выход из двух окон без имени: спрошено о каждой правке, «Отмена» оставляет оба', async () => {
+  const other = await secondWindow();
+  await setFirst(page, '5');
+  await setFirst(other, '6');
+  const ask = (window: Page) => expect(window.getByRole('dialog')).toContainText(/Вариант не сохранён|not saved/);
+  const press = (window: Page, name: RegExp) => window.getByRole('button', { name }).dispatchEvent('click');
+  await program.evaluate(({ app: a }) => a.quit());
+  await ask(page);
+  await press(page, DONT_SAVE);
+  await ask(other);
+  // Отказались от 5, а теперь там 8: вопрос обязан прозвучать ещё раз
+  await setFirst(page, '8');
+  await press(other, DONT_SAVE);
+  await ask(page);
+  await press(page, CANCEL);
+  await expect(dialog()).toHaveCount(0);
+  await expect(input(page, FIRST)).toHaveValue('8');
+  await expect(input(other, FIRST)).toHaveValue('6');
+  // Прежние «Не сохранять» забыты вместе с отменённым выходом
+  await program.evaluate(({ app: a }) => a.quit());
+  await ask(page);
+  await press(page, CANCEL);
+  await expect(dialog()).toHaveCount(0);
+});
+
+test('на вопрос отвечает только своё окно и только своей кнопкой', async () => {
+  const other = await secondWindow();
+  await setFirst(page, '5');
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+  const answer = (window: Page, id: number, button: string) =>
+    window.evaluate(
+      (command) =>
+        (globalThis as unknown as { tay4: { send(c: unknown): Promise<{ ok: boolean }> } }).tay4.send(command),
+      { t: 'shell.answer', id, button },
+    );
+  for (let id = 0; id < 4; id += 1) {
+    expect((await answer(other, id, 'dlg.dontSave')).ok).toBe(false);
+    expect((await answer(page, id, 'dlg.replace')).ok).toBe(false);
+  }
+  await expect(input(page, FIRST)).toHaveValue('5');
+  await expect(dialog()).toHaveCount(1);
+  expect(program.windows()).toHaveLength(2);
+});
+
+/** Уронить единственную страницу три раза: окна больше не будет. */
+const crashThrice = async (value: string) => {
+  for (let i = 0; i < 3; i += 1) {
+    const next = i < 2 ? program.waitForEvent('window') : null;
+    await crash();
+    if (next) {
+      page = await next;
+      await expect(input(page, FIRST)).toHaveValue(value);
+    }
+  }
+};
+
+test('выход, пока вариант спасают без окна: программа ждёт ответа', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  // Вопрос висит: ответ даст проверка
+  await system([]);
+  await crashThrice('6');
+  await expect.poll(asked).toBe(1);
+  await program.evaluate(({ app: a }) => a.quit());
+  await new Promise((done) => void setTimeout(done, 500));
+  expect(child.exitCode).toBeNull();
+  expect(existsSync(path)).toBe(false);
+  await program.evaluate(({ dialog: d }, file) => {
+    Object.assign(d, { showSaveDialog: () => Promise.resolve({ canceled: false, filePath: file }) });
+  }, path);
+  const gone = program.waitForEvent('close');
+  await program.evaluate(() => (globalThis as unknown as { answer(n: number): void }).answer(0));
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('спросить не удаётся: вариант — новым файлом в папке данных', async () => {
+  await setFirst(page, '6');
+  await program.evaluate(({ dialog: d }) => {
+    Object.assign(d, { showMessageBox: () => Promise.reject(new Error('диалог сломан')) });
+  });
+  const gone = program.waitForEvent('close');
+  await crashThrice('6');
+  await gone;
+  const folder = join(profile, 'documents');
+  const [file = ''] = readdirSync(folder);
+  expect(file).toMatch(/^Вариант — (спасено|rescued)\.json$/);
+  expect(readFileSync(join(folder, file), 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('отпущенное окно правок не принимает', async () => {
+  // Окно держит проверка: иначе оно закроется раньше, чем пришлёт команду
+  await program.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.on('close', (event) => event.preventDefault());
+  });
+  const send = () =>
+    page.evaluate(() =>
+      (window as unknown as { tay4: { send(c: unknown): Promise<{ ok: boolean }> } }).tay4.send({
+        t: 'letters.set', letter: 'A', text: String(Math.random()).slice(0, 6),
+      }),
+    );
+  expect((await send()).ok).toBe(true);
+  await tell('close');
+  await page.getByRole('button', { name: DONT_SAVE }).dispatchEvent('click');
+  await expect.poll(async () => (await send()).ok).toBe(false);
+  await program.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows()[0]?.removeAllListeners('close'));
+});
+
+test('выход, когда поверх записанного легла чужая версия: спрошено, своя цела', async () => {
+  const path = example('uc-03a.json', 'a.json');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  await letterA().fill('7.25');
+  await letterA().press('Enter');
+  await expect.poll(() => readFileSync(path, 'utf8')).toContain('"A": "7.25"');
+  const foreign = readFileSync(path, 'utf8').replace('"7.25"', '"1.5"');
+  writeFileSync(path, foreign);
+  await program.evaluate(({ app: a }) => a.quit());
+  await expect(dialog()).toContainText(/изменён другой программой|changed by another/);
+  const gone = program.waitForEvent('close');
+  await page.getByRole('button', { name: /^(Перечитать|Reread)$/ }).dispatchEvent('click');
+  await gone;
+  expect(readFileSync(path, 'utf8')).toBe(foreign);
+  const kept = readdirSync(profile).find((name) => /^a — (моя правка|my edit)\.json$/.test(name)) ?? '';
+  expect(readFileSync(join(profile, kept), 'utf8')).toContain('"A": "7.25"');
+  await again();
+});
+
 // ------------------------------------------------------------------- запуск
 
 test.describe('запуск', () => {
   // Своя программа в каждой проверке: общая здесь не нужна
   test.beforeEach(async () => {
-    await program.close();
+    await close();
   });
 
   test('ядро готово в любой миг запуска окна: строка состояния это видит', async () => {
@@ -354,16 +824,16 @@ test.describe('запуск', () => {
     // Без входного файла или package.json Electron открыл бы окно ошибки
     requireShell(copy, ['package.json', 'dist/shell/main.js']);
     const exe = executablePath ?? (createRequire(import.meta.url)('electron') as string);
-    const child = spawn(exe, argsFor(copy), {
+    const partial = spawn(exe, argsFor(copy), {
       env: envFor({ TAY4_NATIVE: process.env.TAY4_NATIVE ?? join(app, 'native', 'tay4_node.node') }),
       stdio: 'ignore',
     });
     const code = await new Promise<number | null>((done) => {
       const timer = setTimeout(() => {
-        child.kill();
+        partial.kill();
         done(null);
       }, 15_000);
-      child.on('exit', (n) => {
+      partial.on('exit', (n) => {
         clearTimeout(timer);
         done(n);
       });

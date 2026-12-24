@@ -1,13 +1,13 @@
 // Точка входа окна: соединяет ui, сеанс через мост и ядро через порт.
 import { mount } from 'svelte';
-import type { FromCore, PortLike, Problem, ToCore } from '../../contract';
+import type { FromCore, PortLike, ToCore } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
 import type { CommandReply, SessionClient, Snapshot } from '../../session';
 import App from '../../ui/App.svelte';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
-import type { CoreNews } from '../bridge';
+import type { CoreNews, Notice, Question } from '../bridge';
 import { CHANNELS } from '../bridge';
 import { Latest } from './latest';
 
@@ -50,8 +50,13 @@ const wrap = (port: MessagePort): PortLike<ToCore, FromCore> => ({
 });
 
 let view: AppView | null = null;
-/** Уведомления, которые пришли раньше вида. */
-const early: Problem[] = [];
+/** Уведомления и вопросы, которые пришли раньше вида. */
+const early: ((ready: AppView) => void)[] = [];
+/** Выполнить сейчас или когда вид откроется. */
+const later = (run: (ready: AppView) => void): void => {
+  if (view) run(view);
+  else early.push(run);
+};
 let faults = 0;
 /** Непойманное исключение: журнал и MSG-067; до открытия вида окно закрывает главный процесс. */
 function fault(error: unknown): void {
@@ -73,10 +78,15 @@ const snapshots = new Latest<Snapshot>((snapshot) => snapshot.version);
 const news = new Latest<CoreNews>(({ n }) => n);
 window.tay4.onSnapshot(snapshots.offer);
 window.tay4.onCore(news.offer);
-window.tay4.onNotice((reason) => {
-  if (view) view.notify(reason, 'error');
-  else early.push(reason);
-});
+window.tay4.onNotice(({ problem: reason, kind, actions }: Notice) =>
+  later((ready) => ready.notify(reason, kind, actions)),
+);
+window.tay4.onAsk(({ id, problem: reason, buttons }: Question) =>
+  later((ready) => {
+    const answer = (button: string | null) => void window.tay4.send({ t: 'shell.answer', id, button });
+    ready.ask(reason, Object.fromEntries(buttons.map((key) => [key, () => answer(key)])), () => answer(null));
+  }),
+);
 // Порт может прийти раньше, чем готов вид: задачи подождут в CoreClient
 window.addEventListener('message', (event) => {
   const [port] = event.ports;
@@ -111,10 +121,15 @@ async function start(): Promise<void> {
     opened.setCore(state);
   });
   if (hello.reopened) opened.notify(problem('MSG-069'));
+  opened.outputs.deliver = ({ format, bytes }) => {
+    if (format === 'clipboard') opened.send({ t: 'shell.copy', text: new TextDecoder().decode(bytes) });
+    // Рисунки и таблицы в файл — 4.6: молчать нельзя
+    else opened.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info');
+  };
   provideView(opened);
   mount(App, { target: document.getElementById('app') as HTMLElement });
   view = opened;
-  for (const reason of early.splice(0)) view.notify(reason, 'error');
+  for (const run of early.splice(0)) run(view);
 }
 
 void start().catch(fault);

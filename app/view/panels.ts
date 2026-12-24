@@ -1,8 +1,8 @@
 // Схема, «Свойства звена», «Значения».
 import type { Letter, Position, Summary, SyncCore } from '../contract';
 import { parseRich } from '../i18n';
-import type { SessionClient, SliderTarget, Snapshot } from '../session';
-import { LETTER_RULE, POSITIONS, paramRule, selected } from '../session';
+import type { SessionCommand, SliderTarget, Snapshot } from '../session';
+import { LETTER_RULE, POSITIONS, orderOf, paramRule, selected } from '../session';
 import { typeInfo, typesOf } from './elements';
 import { numberField } from './fields';
 import type { ProblemModel, PropertiesModel, SchemeModel, SliderModel, ValuesModel } from './models';
@@ -11,7 +11,8 @@ import type { Words } from './words';
 
 export interface PanelContext {
   snapshot: Snapshot;
-  session: SessionClient;
+  /** Правка варианта; отказ сеанса показывает вид, молча он не пропадает. */
+  session: { send(command: SessionCommand): void };
   core: SyncCore;
   words: Words;
   summary: Summary | null;
@@ -31,7 +32,7 @@ export function schemeModel(c: PanelContext): SchemeModel {
   const { snapshot, summary, words } = c;
   const { variant, params } = snapshot;
   return {
-    order: variant.order,
+    order: orderOf(variant),
     selected: c.selected,
     locked: params.locked,
     label: words.t('scheme.label', { order: summary?.order ?? 0 }),
@@ -67,7 +68,8 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
   const params = known.params.map((info, index) => {
     const text = element.params[index] ?? '';
     const target: SliderTarget = { by: 'param', position, type, index };
-    const numeric = text !== '' && !/^[A-D]$/.test(text);
+    // Пустое поле — ноль: ползунок ему тоже нужен (М-K-131)
+    const numeric = !/^[A-D]$/.test(text);
     return {
       ...numberField(words, core, {
         id: `${position}.${type}.${index}`,
@@ -77,7 +79,7 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
         text,
         rule: paramRule(position),
         disabled: locked,
-        commit: (draft) => void session.send({ t: 'edit.param', position, type, index, text: draft }),
+        commit: (draft) => session.send({ t: 'edit.param', position, type, index, text: draft }),
       }),
       ...(info.group && { group: info.group }),
       ...(numeric && !locked && { slider: c.slider(target, text) }),
@@ -91,8 +93,15 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
       unit: '',
       kind: 'formula',
       text: element.formula ?? '',
-      check: () => ({ ok: true, stored: '' }),
-      commit: (text) => void session.send({ t: 'edit.formula', position, text }),
+      // Кнопка «Принять» и сеанс проверяют одинаково: FR-SCH-017
+      check: (draft) => {
+        const letters = { ...snapshot.variant.letters };
+        const answer = core.ask({ kind: 'checkFormula', text: draft, letters });
+        if (answer.ok) return { ok: true, stored: draft };
+        const char = answer.problem.at?.char;
+        return { ok: false, problem: answer.problem, ...(char !== undefined && { char }) };
+      },
+      commit: (text) => session.send({ t: 'edit.formula', position, text }),
       disabled: locked,
     });
   }
@@ -107,7 +116,7 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
       latex: latex(info.type),
       icon: info.icon,
     })),
-    chooseType: (next) => void session.send({ t: 'edit.type', position, type: next }),
+    chooseType: (next) => session.send({ t: 'edit.type', position, type: next }),
     latex: latex(type),
     params,
     ...(type === 21 && { reduced: reducedForm(c, position) }),
@@ -126,13 +135,19 @@ function reducedForm(c: PanelContext, position: Position): NonNullable<Propertie
     const char = answer.problem.at?.char;
     return { problem: answer.problem, ...(char !== undefined && { char }) };
   }
-  const { node, num, den, delay } = answer.reply;
+  const { node, num, den, delay, refusal } = answer.reply;
   const text = core.ask({ kind: 'formulaText', node, style: 'latex', lang: words.lang });
   return {
     latex: text.ok ? text.reply.text : '',
     num,
     den,
     delay: delay ? (words.numbers([delay])[0] ?? null) : null,
+    letters: words.subject(
+      (['A', 'B'] as const)
+        .filter((letter) => formula.includes(letter))
+        .map((letter) => ({ letter, text: snapshot.variant.letters[letter] || '0' })),
+    ),
+    ...(refusal && { warning: [words.problem(refusal).title, words.problem(refusal).text].filter(Boolean).join('. ') }),
   };
 }
 
@@ -142,10 +157,13 @@ export function valuesModel(c: PanelContext): ValuesModel {
   return {
     letters: usedLetters(variant).map((letter) => {
       const places = POSITIONS.flatMap((position) => {
-        const { type, params: own } = selected(variant, position);
-        return own.flatMap((text, i) =>
-          text === letter ? [`${position}: ${typeInfo(position, type).params[i]?.name ?? '?'}`] : [],
-        );
+        const { type, params: own, formula = '' } = selected(variant, position);
+        const inFormula = type === 21 && formula.includes(letter) ? [`${position}(p)`] : [];
+        return own
+          .flatMap((text, i) =>
+            text === letter ? [`${position}: ${typeInfo(position, type).params[i]?.name ?? '?'}`] : [],
+          )
+          .concat(inFormula);
       });
       const text = variant.letters[letter] ?? '';
       return {
@@ -157,7 +175,7 @@ export function valuesModel(c: PanelContext): ValuesModel {
           text,
           rule: LETTER_RULE,
           disabled: params.locked,
-          commit: (draft) => void session.send({ t: 'letters.set', letter, text: draft }),
+          commit: (draft) => session.send({ t: 'letters.set', letter, text: draft }),
         }),
         usedIn: parseRich(places.join('; ')),
         scope: letter === 'C' || letter === 'D' ? ('process' as const) : ('all' as const),

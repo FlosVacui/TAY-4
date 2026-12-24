@@ -687,6 +687,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "tay4-control",
  "tay4-core",
  "ts-rs",
 ]

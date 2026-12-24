@@ -431,7 +431,7 @@ fn hex(data: &[u8]) -> String {
 }
 
 fn main() {
-    let groups: [Group; 11] = [
+    let groups: &[Group] = &[
         ("math", elementary),
         ("atan2", atan2),
         ("dd", double_double),
@@ -445,7 +445,7 @@ fn main() {
         ("quality", quality),
     ];
     let mut all = String::new();
-    for (name, fill) in groups {
+    for &(name, fill) in groups {
         let mut out = Bytes::default();
         fill(&mut out);
         let h = hex(&out.0);
