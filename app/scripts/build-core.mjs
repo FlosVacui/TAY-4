@@ -5,13 +5,15 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const app = dirname(dirname(fileURLToPath(import.meta.url)));
 const root = dirname(app);
 const [what, ...flags] = process.argv.slice(2);
-const target = process.env.CARGO_TARGET_DIR ?? join(root, 'target');
+// Относительную папку cargo отсчитывает от корня репозитория, откуда запущен, а
+// не от app: иначе готовый модуль искали бы не там
+const target = resolve(root, process.env.CARGO_TARGET_DIR ?? 'target');
 // Места паник хранят путь исходника. Модуль лежит в открытом репозитории,
 // поэтому домашняя папка сборщика из него убирается.
 const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
@@ -19,7 +21,7 @@ const flagsForRust = [`${cargoHome}=cargo`, `${root}=.`].flatMap((map) => [
   '--remap-path-prefix',
   map,
 ]);
-const env = { ...process.env, CARGO_ENCODED_RUSTFLAGS: flagsForRust.join('\x1f') };
+const env = { ...process.env, CARGO_TARGET_DIR: target, CARGO_ENCODED_RUSTFLAGS: flagsForRust.join('\x1f') };
 const cargo = (...args) => {
   execFileSync('cargo', ['build', '--locked', '-j', '4', ...args], { cwd: root, env, stdio: 'inherit' });
 };

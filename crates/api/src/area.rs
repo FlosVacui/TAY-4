@@ -65,7 +65,7 @@ pub fn apply(
     zoom: Zoom,
     x_scale: Scale,
 ) -> Option<Viewport> {
-    if zoom == Zoom::None || x_scale == Scale::Log10 {
+    if zoom == Zoom::None || (x_scale == Scale::Log10 && zoom != Zoom::Levels) {
         return None;
     }
     let mut next = match action {
@@ -92,6 +92,9 @@ pub fn apply(
     };
     if next.y.len() != current.y.len() || next.y.is_empty() {
         return None;
+    }
+    if zoom == Zoom::Levels {
+        next.x = current.x;
     }
     for r in core::iter::once(&mut next.x).chain(&mut next.y) {
         if r.from > r.to {
@@ -259,5 +262,24 @@ mod tests {
         assert!((big.x.to - big.x.from - 200_064.0).abs() < 64.0);
         let log = fit(&[(&[0.01, 100.0], &[0.0, 1.0], 0)], 1, Scale::Log10, false, None);
         assert!((log.x.from - 0.01 / exp10(0.2)).abs() < 1e-12);
+    }
+
+    /// ЛАЧХ: по вертикали — свободно, частоты задаёт настройка.
+    #[test]
+    fn levels_zoom_keeps_the_frequencies() {
+        let range = |from, to| Range { from, to };
+        let view =
+            Viewport { x: range(0.01, 100.0), y: vec![range(-60.0, 20.0), range(-450.0, 0.0)] };
+        let act = |action: &ViewAction, zoom| apply(&view, action, zoom, Scale::Log10);
+        let wheel = ViewAction::Wheel { x: 1.0, y: vec![-20.0, -225.0], steps: 1 };
+        let next = act(&wheel, Zoom::Levels).unwrap();
+        assert_eq!((next.x, next.y[1]), (view.x, range(-506.25, 56.25)));
+        let wanted =
+            Viewport { x: range(1.0, 10.0), y: vec![range(0.0, 40.0), range(-900.0, 0.0)] };
+        let set = act(&ViewAction::Set { view: wanted.clone() }, Zoom::Levels).unwrap();
+        assert_eq!((set.x, set.y), (view.x, wanted.y));
+        // Без этого правила логарифмическая ось масштаба не имеет
+        assert_eq!(act(&wheel, Zoom::Free), None);
+        assert_eq!(act(&wheel, Zoom::None), None);
     }
 }

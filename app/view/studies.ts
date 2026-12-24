@@ -237,7 +237,8 @@ export const TABS: readonly TabSpec[] = [
         label: 'view.rootLocus',
         place: 'roots.locus',
         show: 'plot',
-        study: (p, variant) => noLetters(variant) ?? { kind: 'rootLocus', a: p.locusA },
+        // Без буквы A — один набор корней (FR-ROO-001)
+        study: (p) => ({ kind: 'rootLocus', a: p.locusA }),
         settings: gridFields('locusA', 'A'),
       },
       {
@@ -315,8 +316,9 @@ export const TABS: readonly TabSpec[] = [
         place: 'freq.bode',
         show: 'plot',
         study: (p) => {
-          const from = { auto: null, '1': -2, '2': -1, '3': 0 }[p.bodeShift];
-          const decades = from === null ? {} : { decades: { from, to: from + 4 } };
+          // Правый край — 10ˢ, s = 1, 2, 3 (FR-FRQ-014)
+          const to = Number(p.bodeShift);
+          const decades = p.bodeShift === 'auto' ? {} : { decades: { from: to - 4, to } };
           return { kind: 'bode', open: p.openBode, ...decades };
         },
         settings: [
@@ -394,9 +396,11 @@ export const TABS: readonly TabSpec[] = [
     id: 'analysis',
     label: 'tab.analysis',
     views: [
-      analysis('poleZero', fixed({ kind: 'poleZero' })),
-      analysis('rootLocusK', fixed({ kind: 'rootLocusK' })),
-      analysis('nichols', (p) => ({ kind: 'nichols', open: p.openNyquist }), [opening('openNyquist')]),
+      // Точка размыкания — та, что выбрана для Найквиста (FR-ANL-002, 003) или
+      // для ЛАЧХ (FR-ANL-004, 011)
+      analysis('poleZero', (p) => ({ kind: 'poleZero', open: p.openNyquist }), [opening('openNyquist')]),
+      analysis('rootLocusK', (p) => ({ kind: 'rootLocusK', open: p.openNyquist }), [opening('openNyquist')]),
+      analysis('nichols', (p) => ({ kind: 'nichols', open: p.openBode }), [opening('openBode')]),
       analysis('describingFunction', fixed({ kind: 'describingFunction' })),
       analysis('harmonic', fixed({ kind: 'harmonic' })),
       analysis('phasePortrait', fixed({ kind: 'phasePortrait' })),
@@ -437,8 +441,8 @@ export const TABS: readonly TabSpec[] = [
         demand: () => true,
       },
       analysis('closedBode', fixed({ kind: 'closedBode' })),
-      analysis('sensitivity', (p) => ({ kind: 'sensitivity', open: p.openNyquist }), [
-        opening('openNyquist'),
+      analysis('sensitivity', (p) => ({ kind: 'sensitivity', open: p.openBode }), [
+        opening('openBode'),
       ]),
       analysis('weight', fixed({ kind: 'weight' })),
       analysis('stepByRoots', fixed({ kind: 'stepByRoots' })),

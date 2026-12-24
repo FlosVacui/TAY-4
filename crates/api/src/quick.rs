@@ -551,6 +551,8 @@ pub fn lane(request: &JobRequest) -> Lane {
         Study::RouthGrid { a, b } if nodes(a.as_ref()) * nodes(b.as_ref()) > FAST_CELLS => {
             Lane::Long
         }
+        // Дешёвый годограф не ждёт поиска минимума, тяжёлый не держит остальных
+        Study::RootLocus { a } if study::heavy_locus(request, a) => Lane::Long,
         _ => Lane::Fast,
     }
 }

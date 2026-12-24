@@ -5,9 +5,11 @@ import type {
   Envelope,
   JobRequest,
   Priority,
+  Problem,
   StudyResult,
   Subject,
   SyncCore,
+  Table,
 } from '../contract';
 import { envelope } from '../contract';
 import type { Rich } from '../i18n';
@@ -17,6 +19,7 @@ import { PlotController, plotted } from '../plot';
 import type { SessionClient, Snapshot } from '../session';
 import { systemOf } from '../session';
 import type { CommandId } from './command-ids';
+import { differences } from './pins';
 import { settingField } from './fields';
 import type { ProblemModel, TabModel, TabStatus, TableModel } from './models';
 import { Runner } from './runner';
@@ -28,10 +31,29 @@ import type { Words } from './words';
 /** Закреплённые кривые вида. */
 interface Pin extends Plotted {
   data: Envelope<StudyResult>;
+  /** По какому запросу посчитаны: чем они отличаются от нынешних, видно из него. */
+  request: JobRequest;
+  /** Номер закрепления: подпись, когда других отличий нет. */
+  n: number;
+}
+
+/** Закрепление с подписью: она зависит и от нынешней схемы. */
+export interface Named extends Pin {
   caption: Rich;
+  /** Подпись без букв: то, чего подпись самой кривой не скажет. */
+  rest: string;
 }
 
 const NO_PINS: Pin[] = [];
+
+/** Семейство, которое считается: по задаче на кривую, кроме последней. */
+interface Family {
+  /** Схема и параметры счёта, для которых его начали. */
+  base: string;
+  total: number;
+  left: number;
+  results: ({ data: Envelope<StudyResult>; request: JobRequest } | null)[];
+}
 
 export interface TabOwner {
   readonly core: SyncCore;
@@ -41,6 +63,8 @@ export interface TabOwner {
   /** Без автопересчёта, даже при первом показе. */
   readonly careful: boolean;
   words(): Words;
+  /** Кривая семейства не построена: `at` — при каком значении. */
+  refused(at: string, problem: Problem): void;
   explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
   changed(): void;
 }
@@ -55,6 +79,22 @@ export function jobRequest(snapshot: Snapshot, study: JobRequest['study']): Enve
   });
 }
 
+/** Строение схемы: типы звеньев, формулы и порядок блоков, без чисел и букв. */
+function shape({ system }: JobRequest): string {
+  const { order, elements } = system;
+  return JSON.stringify([order, elements.map(({ position, type, formula }) => [position, type, formula ?? ''])]);
+}
+
+/** Закрепление, которому принадлежит закреплённая кривая с номером `index`. */
+function pinOf(pins: readonly Named[], index: number): Named | null {
+  let rest = index;
+  for (const pin of pins) {
+    if (rest < pin.diagram.curves.length) return pin;
+    rest -= pin.diagram.curves.length;
+  }
+  return null;
+}
+
 /** Вкладка: виды, их задачи, диаграммы и закрепления. */
 export class Tab {
   readonly spec: TabSpec;
@@ -63,6 +103,7 @@ export class Tab {
   readonly #runners = new Map<string, Runner>();
   readonly #plots = new Map<string, PlotController>();
   readonly #pins = new Map<string, Pin[]>();
+  readonly #families = new Map<string, Family>();
   #view: ViewId;
   #snapshot: Snapshot;
   kept = false;
@@ -100,6 +141,16 @@ export class Tab {
     return runner;
   }
 
+  /** На экране — ответ не на нынешний запрос: его числа недействительны (FR-QLT-007). */
+  get outdated(): boolean {
+    const { answer, behind, brief, running } = this.runner;
+    const key = this.#wanted()?.key;
+    if (!answer || answer.key === key) return false;
+    if (this.#snapshot.sliding !== null) return behind;
+    // Быстрый счёт сменит числа раньше, чем пометку успеют прочесть
+    return !(brief && running?.key === key);
+  }
+
   /** Чем кончился счёт по нынешнему запросу; `null` — считается или не нужен. */
   get outcome(): 'done' | 'failed' | null {
     const key = this.#wanted()?.key;
@@ -122,8 +173,8 @@ export class Tab {
   }
 
   #wanted(): { key: string; request: Envelope<JobRequest> } | null {
-    const study = this.view.study(this.#snapshot.params, this.#snapshot.variant);
-    if (isProblem(study)) return null;
+    const study = this.#study();
+    if (!study) return null;
     const request = jobRequest(this.#snapshot, study);
     return { key: JSON.stringify(request.meta), request };
   }
@@ -134,6 +185,7 @@ export class Tab {
    */
   sync(snapshot: Snapshot, priority: Priority | null, force = false): void {
     this.#snapshot = snapshot;
+    this.#dropFamily();
     if (priority !== null || force) {
       const wanted = this.#wanted();
       const { runner, view } = this;
@@ -143,7 +195,9 @@ export class Tab {
         this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
       if (wanted && (force || !manual)) {
         const sliding = snapshot.sliding !== null;
-        runner.want({ ...wanted, priority: priority ?? 'active', sliding, force });
+        const held = runner.answer && (JSON.parse(runner.answer.key) as JobRequest);
+        const other = held !== null && shape(held) !== shape(wanted.request.meta);
+        runner.want({ ...wanted, priority: priority ?? 'active', sliding, force, other });
       } else if (runner.running && (!wanted || runner.running.key !== wanted.key)) {
         // Модель изменилась, а новый счёт не нужен: прежний прерывается
         runner.stop();
@@ -158,6 +212,7 @@ export class Tab {
     // Поле остаётся тем же: размер компонент сообщает только при изменении
     for (const plot of this.#plots.values()) plot.reset();
     this.#pins.clear();
+    this.#families.clear();
   }
 
   /** Ядро перезапущено: см. `Runner.revive`. */
@@ -167,14 +222,89 @@ export class Tab {
 
   hold(): boolean {
     const { answer } = this.runner;
-    const source = answer && plotted(answer.data);
-    if (!answer || !source || source.diagram.curves.length === 0) return false;
-    const words = this.#owner.words();
-    const pins = this.#pins.get(this.view.place) ?? [];
-    const subject = source.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
-    const caption = parseRich(words.subject(subject) || words.t('curve.variant', { n: pins.length + 1 }));
-    this.#pins.set(this.view.place, [...pins, { ...source, data: answer.data, caption }]);
+    return answer !== null && this.#pin(this.view.place, answer.data, JSON.parse(answer.key) as JobRequest);
+  }
+
+  #pin(place: string, data: Envelope<StudyResult>, request: JobRequest): boolean {
+    const source = plotted(data);
+    if (!source || source.diagram.curves.length === 0) return false;
+    const pins = this.#pins.get(place) ?? [];
+    this.#pins.set(place, [...pins, { ...source, data, request, n: pins.length + 1 }]);
     return true;
+  }
+
+  /** Схема и параметры счёта, кроме буквы A: её меняет само семейство. */
+  #base(): string {
+    const { system, calc } = jobRequest(this.#snapshot, { kind: 'summary' }).meta;
+    return JSON.stringify({ system: { ...system, letters: { ...system.letters, A: null } }, calc });
+  }
+
+  /** Схему изменили, пока семейство считалось: половина кривых была бы от прежней. */
+  #dropFamily(): void {
+    for (const [place, family] of this.#families) {
+      if (family.base === this.#base()) continue;
+      this.#families.delete(place);
+      this.#owner.client.stopParts(place);
+      this.#owner.refused(this.#owner.words().t('pin.family'), { reason: 'interrupted', args: {}, severity: 'info' });
+    }
+  }
+
+  /**
+   * Семейство по A (М-H-019): кривые всех значений, кроме последнего,
+   * закрепляются по порядку, последнее становится буквой A схемы. Кривая,
+   * которая не посчиталась, названа уведомлением.
+   */
+  family(texts: readonly string[]): void {
+    const { place } = this.view;
+    const last = texts.at(-1);
+    if (last === undefined) return;
+    const { client } = this.#owner;
+    const held = texts.slice(0, -1);
+    const base = this.#base();
+    const family: Family = { base, total: held.length, left: held.length, results: held.map(() => null) };
+    // Прежнее семейство могло быть длиннее: лишние его части никому не нужны
+    this.#families.delete(place);
+    client.stopParts(place);
+    if (held.length > 0) this.#families.set(place, family);
+    const { variant } = this.#snapshot;
+    held.forEach((text, i) => {
+      const own = { ...this.#snapshot, variant: { ...variant, letters: { ...variant.letters, A: text } } };
+      const study = this.view.study(own.params, own.variant);
+      const finish = (result: Family['results'][number]) => {
+        // Новое семейство или другой вариант: прежнее уже никому не нужно
+        if (this.#families.get(place) !== family) return;
+        family.results[i] = result;
+        family.left -= 1;
+        if (family.left === 0) {
+          this.#families.delete(place);
+          for (const done of family.results) if (done) this.#pin(place, done.data, done.request);
+        }
+        this.#owner.changed();
+      };
+      if (isProblem(study)) {
+        finish(null);
+        return;
+      }
+      const request = jobRequest(own, study);
+      client.start({
+        place,
+        part: `family-${i}`,
+        priority: 'visible',
+        replace: 'cancel',
+        request,
+        on: (event) => {
+          if (event.t === 'done') finish({ data: event.result, request: request.meta });
+          else if (event.t === 'cancelled') finish(null);
+          else if (event.t === 'failed') {
+            this.#owner.refused(`A = ${this.#owner.words().stored(text)}`, event.problem);
+            finish(null);
+          }
+        },
+      });
+    });
+    void this.#owner.session.send({ t: 'letters.set', letter: 'A', text: last });
+    // Последнее значение может быть нынешним: снимок тогда не придёт
+    this.#owner.changed();
   }
 
   clearHeld(): void {
@@ -183,6 +313,23 @@ export class Tab {
 
   get pins(): Pin[] {
     return this.#pins.get(this.view.place) ?? NO_PINS;
+  }
+
+  /** Закрепления с подписями: буквы и всё, чем кривая отличается от нынешней. */
+  get named(): Named[] {
+    const words = this.#owner.words();
+    return this.pins.map((pin) => {
+      const now = jobRequest(this.#snapshot, this.#study() ?? pin.request.study).meta;
+      const subject = pin.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
+      const rest = differences(words, pin.request, now, pin.n).join(', ');
+      const text = [words.subject(subject), rest].filter(Boolean).join(', ');
+      return { ...pin, rest, caption: parseRich(text || words.t('curve.variant', { n: pin.n })) };
+    });
+  }
+
+  #study(): JobRequest['study'] | null {
+    const study = this.view.study(this.#snapshot.params, this.#snapshot.variant);
+    return isProblem(study) ? null : study;
   }
 
   /** Перечитать слова и подписи: сменился язык. */
@@ -194,16 +341,22 @@ export class Tab {
     this.model.set(this.#build());
   }
 
+  /** Есть что прерывать: счёт вида или его семейства. */
+  get busy(): boolean {
+    return this.runner.running !== null || this.#families.has(this.view.place);
+  }
+
   get status(): TabStatus {
     const wanted = this.#wanted();
     const { runner } = this;
     const sliding = this.#snapshot.sliding !== null;
     if (!wanted) return 'empty';
-    if (runner.running && !sliding) return 'computing';
+    if ((runner.running && !sliding) || this.#families.has(this.view.place)) return 'computing';
     if (runner.failure?.key === wanted.key) return 'error';
     if (runner.answer?.key === wanted.key) return runner.answer.data.meta.complete ? 'ready' : 'partial';
-    // Пока ползунок движется, прежняя кривая устаревшей не считается
-    if (runner.answer) return sliding ? 'ready' : 'stale';
+    // Пока ползунок движется и вид за ним успевает, прежняя кривая устаревшей не
+    // считается; вид, который ждёт отпускания, — устарел сразу (ADR-0003, 3.4)
+    if (runner.answer) return this.outdated ? 'stale' : 'ready';
     return 'empty';
   }
 
@@ -221,7 +374,10 @@ export class Tab {
     plot.setOptions({ marginArc: params.marginArc, indicatorMarks: settings.indicatorMarks });
     plot.show(data && view.show === 'plot' ? plotted(data) : null, this.pins);
     const drawing = view.show === 'plot' ? plot.model() : undefined;
-    const { progress } = runner;
+    const pins = drawing ? this.named : [];
+    const own = runner.answer?.data.meta.diagrams[0]?.curves.length ?? 0;
+    const family = this.#families.get(view.place);
+    const progress = family ? { done: family.total - family.left, total: family.total } : runner.progress;
     const subject = words.subject(data?.meta.subject ?? data?.meta.tables[0]?.preamble ?? []);
     const statusText =
       status === 'empty'
@@ -255,10 +411,16 @@ export class Tab {
       activeView: this.#view,
       ...(drawing && { plot: drawing }),
       legend: (drawing?.curves ?? []).map(({ style, caption, held }, i) => {
-        const pin = held ? this.#pinOf(i) : null;
+        const pin = held ? pinOf(pins, i - own) : null;
         // Подпись кривой уже может называть значения букв
-        const named = !pin || richText(caption).includes(richText(pin.caption));
-        return { style, held, text: named ? caption : [...caption, ...parseRich(' — '), ...pin.caption] };
+        const text = richText(caption);
+        const same = !pin || text.includes(richText(pin.caption));
+        const more = pin?.rest && text.includes(',') ? [...parseRich(`, ${pin.rest}`)] : null;
+        return {
+          style,
+          held,
+          text: same ? caption : [...caption, ...(more ?? [...parseRich(' — '), ...pin.caption])],
+        };
       }),
       ...(data && view.show === 'table' && this.#table(data)),
       ...(data && view.show === 'formulas' && { formulas: this.#formulas(data) }),
@@ -268,19 +430,10 @@ export class Tab {
     };
   }
 
-  /** Закрепление, которому принадлежит кривая с номером `index`. */
-  #pinOf(index: number): Pin | null {
-    let rest = index - (this.runner.answer?.data.meta.diagrams[0]?.curves.length ?? 0);
-    for (const pin of this.pins) {
-      if (rest < pin.diagram.curves.length) return pin;
-      rest -= pin.diagram.curves.length;
-    }
-    return null;
-  }
-
   #table(data: Envelope<StudyResult>): { table: TableModel } | null {
-    const table = data.meta.tables[0];
+    const [table] = data.meta.tables;
     if (!table) return null;
+    if (table.kind === 'roots') return { table: this.#rootTable(data.meta.tables) };
     const words = this.#owner.words();
     const { session } = this.#owner;
     const { letters } = this.#snapshot.variant;
@@ -323,6 +476,40 @@ export class Tab {
     return { table: { columns, rows } };
   }
 
+  /**
+   * Таблица корней: две половины одна под другой, знаменатель и числитель
+   * (FR-ROO-010). Подсказка клетки — число со всеми цифрами (FR-ROO-012).
+   */
+  #rootTable(tables: Table[]): TableModel {
+    const words = this.#owner.words();
+    const values = tables.flatMap((t) => t.rows.flatMap((r) => r.cells.flatMap((c) => (c.t === 'value' ? [c.value] : []))));
+    const texts = words.numbers(values);
+    const full = words.numbers(values.map((v) => ({ ...v, format: { kind: 'shortest' as const } })));
+    const rows = tables.flatMap((table) => [
+      {
+        cells: table.columns.map((_, i) => ({
+          text: i === 0 ? words.t(table.kind === 'roots' ? 'table.den' : 'table.num') : '',
+        })),
+        current: false,
+      },
+      ...table.rows.map((row) => ({
+        cells: row.cells.map((cell) => {
+          const exact = cell.t === 'value' ? (full.shift() ?? '') : '';
+          const own = this.#cell(cell, () => texts.shift() ?? '');
+          if (exact === '' || exact === own.text) return own;
+          const hint = [own.hint, words.t('table.exact', { value: exact })].filter(Boolean).join('. ');
+          return { ...own, hint };
+        }),
+        current: false,
+      })),
+    ]);
+    const columns = (tables[0]?.columns ?? []).map((c, i) => ({
+      label: words.quantity(c.quantity),
+      align: i === 0 ? ('left' as const) : ('right' as const),
+    }));
+    return { columns, rows };
+  }
+
   /** Клетка: `next` отдаёт готовую строку следующего числа. */
   #cell(cell: Cell, next: () => string): TableModel['rows'][number]['cells'][number] {
     const words = this.#owner.words();
@@ -330,17 +517,18 @@ export class Tab {
       const { title, text } = words.problem(reason);
       return [title, text].filter(Boolean).join('. ');
     };
+    if (cell.t === 'blank') return { text: '' };
     if (cell.t === 'empty') return { text: '—', hint: why(cell.reason) };
     if (cell.t === 'code') {
       const { code, reason } = cell;
-      const known = code === 'border' || code === 'degenerate' || code === 'best';
+      const known = code === 'border' || code === 'degenerate' || code === 'best' || code === 'doubtful';
       const hint = reason ? why(reason) : known ? words.t(`table.${code}Hint`) : '';
       return { text: words.t(`table.${code}`), code, ...(hint && { hint }) };
     }
     const { code, near } = cell;
     const star = near === 'exact' || near === 'noise';
     const hint =
-      code === 'border' || code === 'best'
+      code === 'border' || code === 'best' || code === 'doubtful'
         ? words.t(`table.${code}Hint`)
         : star
           ? words.t('table.nearHint')
@@ -348,7 +536,8 @@ export class Tab {
             ? words.t('table.unresolvedHint')
             : '';
     // У двузначного числа звёздочке места нет: признак остаётся в подсказке (М-D-010)
-    const text = `${next()}${star && cell.value.n < 10 ? '*' : ''}`;
+    const tail = code === 'doubtful' ? '\u00a0?' : star && cell.value.n < 10 ? '*' : '';
+    const text = `${next()}${tail}`;
     return {
       text,
       ...(code && { code }),

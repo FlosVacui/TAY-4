@@ -82,10 +82,6 @@ fn cell(result: &NodeResult) -> Cell {
     }
 }
 
-fn number(task: &Task<'_>, x: f64) -> Value {
-    Value::significant(x, Unit::None, task.digits)
-}
-
 /// Как таблица лежит на экране. Одна буква — столбиком: значение и число
 /// корней. Две — строки B, столбцы A (FR-RTH-002).
 struct Layout {
@@ -102,7 +98,7 @@ impl Layout {
                 let mut all = vec![plain(Quantity::LetterB)];
                 for x in a.nodes().map_err(from_core)? {
                     all.push(ColumnSpec {
-                        value: Some(number(task, x)),
+                        value: Some(task.number(x)),
                         subject: vec![subject(Letter::A, &shortest_text(x))],
                         ..plain(Quantity::LetterA)
                     });
@@ -118,7 +114,7 @@ impl Layout {
 
     /// Строки экрана из строки ядра: `y` — значение B, `x` — значения A.
     fn rows(&self, task: &Task<'_>, x: &[f64], y: f64, cells: &[NodeResult]) -> Vec<Row> {
-        let head = |v| Cell::Value { value: number(task, v), code: None, near: None };
+        let head = |v| Cell::Value { value: task.number(v), code: None, near: None };
         let row = |letter: Letter, v: f64, cells: Vec<Cell>| Row {
             cells: [vec![head(v)], cells].concat(),
             subject: vec![subject(letter, &shortest_text(v))],
@@ -244,10 +240,10 @@ pub(super) fn hurwitz_table(task: &Task<'_>) -> Result<Envelope<StudyResult>, Pr
         let value = if exp10.abs() <= PLAIN_EXPONENT {
             let (mantissa, exponent) = m.parts();
             // |порядок| не больше 1000: приведение точно
-            number(task, mantissa.ldexp(exponent as i32).to_f64())
+            task.number(mantissa.ldexp(exponent as i32).to_f64())
         } else {
             // порядок определителя — сотни, у предельных входов — десятки тысяч
-            Value { exp10: Some(exp10 as i32), ..number(task, n) }
+            Value { exp10: Some(exp10 as i32), ..task.number(n) }
         };
         let cell = |value| Cell::Value { value, code: None, near: None };
         Row { cells: vec![cell(whole(k)), cell(value)], subject: Vec::new() }
