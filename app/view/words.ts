@@ -76,6 +76,7 @@ const NUMBERS: ReadonlySet<string> = new Set([
   'error',
   'mean',
   'drift',
+  'change',
 ]);
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */

@@ -164,6 +164,8 @@ pub enum IndicatorId {
     CycleAmplitude,
     /// Частота автоколебаний.
     CycleFrequency,
+    /// Середина автоколебаний, если она не ноль.
+    CycleMean,
     /// Ms — наибольший модуль функции чувствительности S.
     SensitivityPeak,
     /// Частота Ms.

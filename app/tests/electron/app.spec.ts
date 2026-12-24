@@ -723,6 +723,9 @@ test('UC-07: автоколебания реле при шести τ; Esc, «П
   // Ниже области существования колебания затухают
   await setA('0.35');
   await expect(quality('cycleAmplitude')).toContainText(/колебаний в окне нет|no steady oscillations/i);
+  // Выше границы — ещё не установились: числа нет, сказано, на сколько меняется
+  await setA('5.5');
+  await expect(quality('cycleAmplitude')).toContainText(/ещё не установились.*−2[.,]\d %|not steady yet.*−2[.,]\d %/);
   await setA('2.15');
   const [a, w] = [await numberOf('cycleAmplitude'), await numberOf('cycleFrequency')];
   // Мелкий шаг — миллион узлов: счёт идёт секунды, и его видно

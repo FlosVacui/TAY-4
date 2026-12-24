@@ -5,18 +5,21 @@ use std::sync::{Mutex, PoisonError};
 
 use tay4_control::process::curve::JumpNode as Node;
 use tay4_control::process::window::{DurationSource, cells, clamp_range};
-use tay4_control::process::{Curve as Track, Dense, StepCheck, duration, poles};
-use tay4_control::quality::{SteadyState, steady_state};
+use tay4_control::process::{Curve as Track, Dense, StepCheck, duration, is_switch, poles};
+use tay4_control::quality::{
+    SteadyState, has_unit_feedback, inputs_constant_from, is_on_boundary, steady_state,
+};
 use tay4_control::slider::shortest_text;
 use tay4_control::{
-    BlockOrder, Grid, Halt, Mode, Process, ProcessError, ProcessModel, Quantity as Output,
-    Settings, Side,
+    BlockOrder, Grid, Halt, Mode, Nonlinearity, Process, ProcessError, ProcessModel,
+    Quantity as Output, Settings, Side,
 };
 use tay4_core::cancel::Cancel;
 use tay4_core::ode::{self, Event, Options, Trajectory};
 use tay4_core::poly::RBig;
 use tay4_core::quality::{self, Basis, Missing, Model, Steady, StepQuality, step_quality};
 
+use super::cycle::{Swing, swing};
 use super::plot::{Columns, axis, curve, fitted, mark, number_text};
 use super::roots::{absent, five, item, why};
 use super::routh::grid_number;
@@ -174,6 +177,8 @@ struct Run {
     out: Trajectory,
     /// Сколько раз окно сдвигалось.
     shifts: u32,
+    /// Столбец выхода N и модуль, с которого он уже не пропорционален входу.
+    law: Option<(usize, f64)>,
 }
 
 impl Run {
@@ -187,6 +192,19 @@ impl Run {
         let start = self.start();
         let t = self.out.times();
         t.len() - t.partition_point(|&t| t < start)
+    }
+
+    /// Переключалась ли N после момента `t`.
+    fn switched_after(&self, t: f64) -> bool {
+        let out = &self.out;
+        let events = out.events.iter().rev().take_while(|e| e.t >= t);
+        let from = out.times().partition_point(|&v| v < t);
+        let beyond = |(column, level): (usize, f64)| {
+            (from..out.times().len())
+                .filter_map(|k| out.row(k)?.get(column))
+                .any(|x| x.abs() >= level)
+        };
+        events.into_iter().any(is_switch) || self.law.is_some_and(beyond)
     }
 
     fn path(&self, setup: &Setup) -> ProcessPath {
@@ -235,14 +253,19 @@ fn keep(key: Key, run: Run) {
     let mut all = STATES.lock().unwrap_or_else(PoisonError::into_inner);
     all.retain(|(k, _)| *k != key);
     all.push((key, run));
-    let mut total = 0;
     // Новые — в конце: старые выпадают первыми
-    let fits = all.iter().rev().take(KEPT).take_while(|(_, r)| {
-        total += r.bytes();
+    let extra = all.len() - fitting(all.iter().rev().map(|(_, r)| r.bytes()));
+    all.drain(..extra);
+}
+
+/// Сколько состояний, начиная с новых, помещается в кэш.
+fn fitting(sizes: impl Iterator<Item = usize>) -> usize {
+    let mut total = 0;
+    let fits = sizes.take(KEPT).take_while(|size| {
+        total += size;
         total <= KEPT_BYTES
     });
-    let extra = all.len() - fits.count();
-    all.drain(..extra);
+    fits.count()
 }
 
 fn recall(key: &Key) -> Option<Run> {
@@ -251,8 +274,8 @@ fn recall(key: &Key) -> Option<Run> {
     if all[at].1.bytes() > SMALL {
         return Some(all.remove(at).1);
     }
-    let Run { process, out, shifts } = &all[at].1;
-    Some(Run { process: process.clone(), out: out.clone(), shifts: *shifts })
+    let Run { process, out, shifts, law } = &all[at].1;
+    Some(Run { process: process.clone(), out: out.clone(), shifts: *shifts, law: *law })
 }
 
 /// Забыть всё: как после перезапуска служебного процесса.
@@ -477,6 +500,16 @@ fn begin(
 ) -> Result<Run, ProcessError> {
     let mut outputs = vec![Output::Y];
     outputs.extend(second.map(|s| signal(s).1));
+    // Режим 1.1 пишет в журнал не все переходы N: о них говорит её выход
+    let compat = task.mode == CalcMode::Compat11;
+    let law = law_level(setup.model.nonlinearity()).filter(|_| compat);
+    let law = law.map(|level| (outputs.len(), level));
+    if law.is_some() {
+        outputs.push(match setup.model.block_order() {
+            BlockOrder::RN => Output::U,
+            BlockOrder::NR => Output::X,
+        });
+    }
     // Предел запроса — на историю; плотному выводу — ещё треть сверх неё
     let history = (request.calc.history_mb as usize).max(1) << 20;
     let settings = Settings {
@@ -487,7 +520,19 @@ fn begin(
         ..setup.settings.clone()
     };
     let process = Process::new(&setup.model, &setup.grid, &settings)?;
-    Ok(Run { process, out: Trajectory::new(), shifts: 0 })
+    Ok(Run { process, out: Trajectory::new(), shifts: 0, law })
+}
+
+/// С какого модуля выход N не пропорционален входу: насыщение — с уровня, реле, зона,
+/// люфт и квантователь — как только выход не ноль. У ломаной уровня нет: она считается
+/// нелинейной всюду.
+fn law_level(law: &Nonlinearity) -> Option<f64> {
+    match law.kind() {
+        1 | 7 => None,
+        8 => Some(law.params()[1].abs() * (1.0 - 1e-9)),
+        12 => Some(0.0),
+        _ => Some(f64::MIN_POSITIVE),
+    }
 }
 
 /// Вести счёт до конца окна номер `last`.
@@ -684,6 +729,15 @@ impl Model for Between<'_> {
     }
 }
 
+/// Что меняет слова у показателей, а не числа.
+#[derive(Clone, Copy)]
+struct Words {
+    /// Система на границе устойчивости, а не неустойчива.
+    border: bool,
+    /// Обратная связь единичная.
+    unit: bool,
+}
+
 /// Панель процесса и отметки к ней. М-K-120.
 struct Panel {
     items: Vec<Indicator>,
@@ -715,7 +769,13 @@ impl Panel {
         };
         // Без начала опыта вершина могла остаться левее окна
         let whole = track.t.first() == Some(&0.0);
-        let basis = if whole { steady.basis() } else { Steady::Absent(Missing::NotOnCurve) };
+        let since = inputs_constant_from(process.model(), end);
+        let basis = match (whole, steady.basis(), since) {
+            (false, ..) => Steady::Absent(Missing::NotOnCurve),
+            // Воздействие меняется и в конце окна: хвост кривой — не предел (R-4.3c-34)
+            (_, Steady::Tail, Err(reason)) => Steady::Absent(reason),
+            (_, basis, _) => basis,
+        };
         let model = between.as_ref().map(|b| b as &dyn Model);
         let mut out =
             Self { items: Vec::new(), marks: Vec::new(), guides: Vec::new(), notes: Vec::new() };
@@ -726,12 +786,23 @@ impl Panel {
             let exact = model.and_then(|m| m.at(t)).map(|p| p.0);
             exact.or_else(|| between_nodes(&track.t, y, t))
         };
-        out.fill(&q, &steady, width, &at, window);
+        let own = process.model();
+        // Отказ счёта — причина остаётся прежней: корни справа или на оси
+        let border = steady.output == Err(Missing::Unstable)
+            && is_on_boundary(own, task.pade, task.cancel).unwrap_or(false);
+        let words = Words { border, unit: has_unit_feedback(own) };
+        out.fill(&q, &steady, width, &at, window, words);
         out.integrals(process);
-        let cycle = !process.model().nonlinearity().is_linear()
-            && q.settled.is_err()
-            && out.cycle(&track.t, y, &nodes);
-        if !cycle {
+        let mut swings = false;
+        if !own.nonlinearity().is_linear() && q.settled.is_err() {
+            let found = swing(curve.times(), curve.values(), since.unwrap_or(0.0), model);
+            // Полином нелинеен всюду, у остальных законов работа N — это события
+            let engaged = own.nonlinearity().kind() == 7
+                || matches!(found, Swing::Steady(c) if run.switched_after(c.from));
+            swings = out.swing(found, since, engaged);
+        }
+        // У колебаний среднее хвоста и дрейф ничего не значат (R-4.3c-37)
+        if !swings {
             out.tail(&q);
         }
         out
@@ -744,6 +815,7 @@ impl Panel {
         band: quality::Band,
         at: &dyn Fn(f64) -> Option<f64>,
         window: Range,
+        words: Words,
     ) {
         use IndicatorId as I;
         let source = q.basis.map(|b| match b {
@@ -756,6 +828,9 @@ impl Panel {
         };
         let put = |id, value: Result<Value, Missing>, t: Option<f64>| match value {
             Ok(v) => Indicator { source, at: t.and_then(place), ..item(id, v) },
+            Err(Missing::Unstable) if words.border => {
+                absent(id, Problem::note(ReasonCode::OnBoundary))
+            }
             Err(m) => absent(id, Problem::note(why(m))),
         };
         let plain = |x: quality::Indicator| x.map(|v| five(v, Unit::None));
@@ -770,6 +845,10 @@ impl Panel {
         };
         let peak = q.peak_time.ok();
         let count = q.oscillations.map(|n| Value::fixed(n as f64, Unit::None, 0));
+        let mut error = put(I::SteadyError, percent(steady.error_for(q)), None);
+        if error.value.is_some() && !words.unit {
+            error.reason = Some(Problem::note(ReasonCode::FeedbackNotUnit));
+        }
         self.items = vec![
             put(I::SteadyState, plain(q.y_inf), None),
             window_only(put(I::Maximum, plain(q.y_max), peak)),
@@ -778,7 +857,7 @@ impl Panel {
             put(I::RiseTime, seconds(q.rise_time), None),
             put(I::SettlingTime, seconds(q.settling_time), q.settling_time.ok()),
             put(I::Oscillations, count, None),
-            put(I::SteadyError, percent(steady.error_for(q)), None),
+            error,
         ];
         let time =
             |t| MarkValue { quantity: Quantity::Time, value: Value::significant(t, Unit::S, 4) };
@@ -836,27 +915,35 @@ impl Panel {
         }
     }
 
-    /// Автоколебания: последние полные периоды окна. Амплитуда — наибольшее y, как в
-    /// UC-07; период — между подъёмами через середину размаха. `true` — найдены.
-    fn cycle(&mut self, t: &[f64], y: &[f64], nodes: &[bool]) -> bool {
+    /// Колебания нелинейной системы. «Автоколебания» — только установившиеся, при
+    /// постоянных воздействиях и когда нелинейность в них участвует; иначе причина.
+    /// `true` — колебания есть. R-4.3c-30, R-4.3c-31.
+    fn swing(&mut self, found: Swing, since: quality::Indicator, engaged: bool) -> bool {
         use IndicatorId as I;
-        let kept =
-            nodes.iter().zip(t.iter().zip(y)).filter(|(n, _)| **n).map(|(_, p)| (*p.0, *p.1));
-        let (t, y): (Vec<f64>, Vec<f64>) = kept.unzip();
-        let found = last_cycle(&t, &y);
-        match found {
-            Some((amplitude, omega)) => {
+        let note = Problem::note;
+        let reason = match found {
+            Swing::None => note(ReasonCode::NoCycle),
+            _ if since.is_err() => note(ReasonCode::CycleForced),
+            Swing::Few => note(ReasonCode::CycleTooFew),
+            Swing::Changing(change) => {
+                note(ReasonCode::CycleChanging).text("change", number_text(change, 2))
+            }
+            Swing::Steady(_) if !engaged => note(ReasonCode::CycleLinear),
+            Swing::Steady(cycle) => {
                 let digits = |n, unit| Value::significant(n, unit, 3);
-                self.items.push(item(I::CycleAmplitude, digits(amplitude, Unit::None)));
-                self.items.push(item(I::CycleFrequency, digits(omega, Unit::RadPerS)));
-            }
-            None => {
-                for id in [I::CycleAmplitude, I::CycleFrequency] {
-                    self.items.push(absent(id, Problem::note(ReasonCode::NoCycle)));
+                self.items.push(item(I::CycleAmplitude, digits(cycle.amplitude, Unit::None)));
+                // Меньше процента — та же точность, с какой установились сами колебания
+                if cycle.mean.abs() > 0.01 * cycle.amplitude {
+                    self.items.push(item(I::CycleMean, digits(cycle.mean, Unit::None)));
                 }
+                self.items.push(item(I::CycleFrequency, digits(cycle.omega, Unit::RadPerS)));
+                return true;
             }
+        };
+        for id in [I::CycleAmplitude, I::CycleFrequency] {
+            self.items.push(absent(id, reason.clone()));
         }
-        found.is_some()
+        found != Swing::None
     }
 }
 
@@ -869,35 +956,6 @@ fn between_nodes(t: &[f64], y: &[f64], at: f64) -> Option<f64> {
     }
     let (t0, y0) = (t[k - 1], y[k - 1]);
     Some(y0 + (y1 - y0) * (at - t0) / (t1 - t0))
-}
-
-/// Насколько соседние периоды могут различаться у установившихся колебаний.
-const SAME_CYCLE: f64 = 0.02;
-
-/// Наибольшее значение и частота установившихся колебаний в конце кривой; `None` —
-/// двух похожих периодов подряд нет.
-fn last_cycle(t: &[f64], y: &[f64]) -> Option<(f64, f64)> {
-    // Размах — по последней трети: начало ещё переходное
-    let late = t.partition_point(|&v| v < t[0] + (t[t.len() - 1] - t[0]) * 2.0 / 3.0);
-    let (low, high) = y[late..]
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
-    let middle = f64::midpoint(low, high);
-    let ups: Vec<(usize, f64)> = (1..y.len())
-        .filter(|&k| y[k - 1] < middle && y[k] >= middle)
-        .map(|k| (k, t[k - 1] + (t[k] - t[k - 1]) * (middle - y[k - 1]) / (y[k] - y[k - 1])))
-        .collect();
-    let [.., a, b, c] = ups[..] else { return None };
-    let top =
-        |from: usize, to: usize| y[from..to].iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let size = high - low;
-    let (first, second) = (b.1 - a.1, c.1 - b.1);
-    let (h1, h2) = (top(a.0, b.0), top(b.0, c.0));
-    // Середина размаха у затухающих колебаний та же, а высота — нет
-    let same =
-        (first - second).abs() <= SAME_CYCLE * second && (h1 - h2).abs() <= SAME_CYCLE * size;
-    let real = size > 1e-6 * high.abs().max(low.abs());
-    (same && real).then(|| (h2, 2.0 * core::f64::consts::PI / second))
 }
 
 #[cfg(test)]
@@ -1071,6 +1129,45 @@ mod tests {
         }
     }
 
+    /// Чужое состояние не берётся: другой режим и другая вторая кривая — другой счёт,
+    /// хотя путь тот же.
+    #[test]
+    fn a_state_belongs_to_its_request() {
+        let _alone = ALONE.lock();
+        let first = done(None);
+        let path = first.meta.path.clone().unwrap();
+        for change in ["mode", "second"] {
+            let mut own = relay(Some(&path));
+            match &mut own.meta.study {
+                crate::request::Study::Process { second, .. } if change == "second" => {
+                    *second = Some(Signal::U);
+                }
+                _ => own.meta.calc.mode = CalcMode::Compat11,
+            }
+            let ask = |own: &Envelope<JobRequest>| match crate::run(own, &mut Log::default(), &()) {
+                Outcome::Done(r) => r,
+                other => panic!("{other:?}"),
+            };
+            forget();
+            let wanted = ask(&own);
+            forget();
+            done(None);
+            let got = ask(&own);
+            assert_eq!(bits(&got), bits(&wanted), "{change}");
+            assert_eq!(got.meta, wanted.meta, "{change}");
+        }
+    }
+
+    #[test]
+    fn the_cache_is_bounded_in_bytes() {
+        let part = KEPT_BYTES / 3;
+        assert_eq!(fitting([1; 9].into_iter()), KEPT);
+        assert_eq!(fitting([part; 4].into_iter()), 3);
+        // Одно слишком большое не хранится вовсе и не мешает прежним выпасть
+        assert_eq!(fitting([KEPT_BYTES + 1, 1].into_iter()), 0);
+        assert_eq!(fitting([1, KEPT_BYTES, 1].into_iter()), 1);
+    }
+
     #[test]
     fn old_states_leave_the_cache() {
         let _alone = ALONE.lock();
@@ -1084,21 +1181,5 @@ mod tests {
         let left: Vec<_> =
             states.iter().map(|(k, _)| k.system.letters.a.clone().unwrap()).collect();
         assert_eq!(left, ["3", "4", "5", "6"]);
-    }
-
-    #[test]
-    fn cycles_are_told_from_decay() {
-        let t: Vec<f64> = (0..=5000).map(|k| f64::from(k) / 100.0).collect();
-        let wave = |f: &dyn Fn(f64) -> f64| -> Option<(f64, f64)> {
-            last_cycle(&t, &t.iter().map(|&t| f(t)).collect::<Vec<_>>())
-        };
-        use tay4_core::math::{exp, sin};
-        let (a, w) = wave(&|t| 1.0 + 2.0 * sin(0.9 * t) + 5.0 * exp(-t)).unwrap();
-        assert!((a - 3.0).abs() < 1e-4 && (w - 0.9).abs() < 1e-4, "{a} {w}");
-        assert_eq!(wave(&|t| exp(-0.05 * t) * sin(0.9 * t)), None);
-        assert_eq!(wave(&|t| exp(0.05 * t) * sin(0.9 * t)), None);
-        assert_eq!(wave(&|_| 1.0), None);
-        // Одного периода в окне мало
-        assert_eq!(wave(&|t| sin(0.2 * t)), None);
     }
 }
