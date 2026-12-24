@@ -9,7 +9,7 @@ use tay4_control::link::view_record;
 use tay4_control::slider;
 use tay4_control::{LetterValues, NumberText};
 use tay4_core::axis::{nice_ticks, tick_label};
-use tay4_core::grid::ROUTH_LAST;
+use tay4_core::grid::{LOCUS_LAST, ROUTH_LAST};
 use tay4_core::math::exp10;
 
 use crate::Envelope;
@@ -385,6 +385,8 @@ pub enum SyncReply {
 
 /// Раус до этого числа клеток — быстрая задача.
 const FAST_CELLS: usize = 100;
+/// Узлов годографа, с которых он уходит в долгую очередь.
+const FAST_NODES: usize = 1000;
 
 /// Ответить на быстрый запрос.
 #[must_use]
@@ -549,6 +551,12 @@ pub fn lane(request: &JobRequest) -> Lane {
     match &request.study {
         Study::Minimum { .. } | Study::DPartition2 { .. } | Study::DPartition1 { .. } => Lane::Long,
         Study::RouthGrid { a, b } if nodes(a.as_ref()) * nodes(b.as_ref()) > FAST_CELLS => {
+            Lane::Long
+        }
+        // У высокого порядка узел стоит миллисекунды
+        Study::RootLocus { a }
+            if study::steps(a, LOCUS_LAST).is_ok_and(|g| g.last() >= FAST_NODES) =>
+        {
             Lane::Long
         }
         _ => Lane::Fast,
@@ -789,6 +797,8 @@ mod tests {
         assert_eq!(lane(&job(Study::RouthGrid { a, b })), Lane::Long);
         assert_eq!(lane(&job(Study::RouthGrid { a: None, b: None })), Lane::Fast);
         assert_eq!(lane(&job(Study::Summary {})), Lane::Fast);
+        let locus = |n: &str| lane(&job(Study::RootLocus { a: grid("0", n, "0.01") }));
+        assert_eq!((locus("9.99"), locus("10")), (Lane::Fast, Lane::Long));
         let minimum = Study::Minimum { a: grid("0", "1", "1"), b: None, settling: String::new() };
         assert_eq!(lane(&job(minimum)), Lane::Long);
     }

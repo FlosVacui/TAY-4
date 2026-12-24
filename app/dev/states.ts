@@ -105,7 +105,10 @@ const viewStates: StateSpec[] = (
     ),
     ['uc-08', 'analysis', 'harmonic'],
     ['uc-08', 'analysis', 'describingFunction'],
-    ['uc-05', 'analysis', 'rootLocusK'],
+    ['uc-03b', 'analysis', 'rootLocusK'],
+    ['holes', 'freq', 'bode'],
+    ['holes', 'freq', 'nyquist'],
+    ['holes', 'roots', 'rootTable'],
   ] as const
 ).map(([scenario, tab, view]) => ({
   id: `view-${scenario}-${view}`,
@@ -156,6 +159,29 @@ const specials: StateSpec[] = [
       session.run({ t: 'edit.param', position: 'H', type: 1, index: 0, text: '1' });
       view.selectView('freq', 'nyquist');
       await pause(200);
+    },
+  },
+  {
+    id: 'special-popov',
+    group: 'Особые случаи',
+    title: 'АФХ и кривая Попова (UC-03, схема Б)',
+    options: { scenario: 'uc-03b', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'params.set', patch: { popov: true } });
+      view.selectView('freq', 'nyquist');
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-family',
+    group: 'Особые случаи',
+    title: 'семейство по A: четыре ξ одним действием (UC-02)',
+    options: { scenario: 'uc-02', tab: 'freq' },
+    prepare: async ({ view }, pause) => {
+      view.selectView('freq', 'magnitude');
+      await pause(200);
+      view.tab.family(['0.2', '0.35', '0.55', '0.8']);
+      await pause(300);
     },
   },
   {
@@ -405,7 +431,9 @@ const dialogs: StateSpec[] = [
     group: 'Диалоги',
     title: 'family, отказ',
     options: { scenario: 'uc-05', tab: 'freq' },
-    prepare: async ({ view }, pause) => {
+    prepare: async ({ view, session }, pause) => {
+      // Двадцать одна кривая — больше предела
+      session.run({ t: 'params.set', patch: { locusA: { from: '0', to: '20', step: '1' } } });
       await pause(200);
       view.open('family');
       view.dialog.subscribe((d) => {

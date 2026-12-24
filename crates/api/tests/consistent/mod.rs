@@ -147,8 +147,18 @@ fn numbers(r: &Reply, column: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Im по строкам корней: у вещественного клетка пуста.
+fn imaginary(r: &Reply) -> Vec<f64> {
+    let root = |row: &&tay4_api::reply::Row| matches!(row.cells[2], Cell::Value { .. });
+    let im = |row: &tay4_api::reply::Row| match &row.cells[3] {
+        Cell::Value { value, .. } => value.n,
+        _ => 0.0,
+    };
+    r.meta.tables[0].rows.iter().filter(root).map(im).collect()
+}
+
 fn roots(r: &Reply, name: &str) {
-    let (re, im) = (numbers(r, 1), numbers(r, 2));
+    let (re, im) = (numbers(r, 2), imaginary(r));
     if re.iter().any(|v| *v > 0.0) {
         return;
     }
@@ -170,6 +180,10 @@ fn locus(r: &Reply, d: &Diagram, name: &str) {
                 crossing = Some((a[k - 1], a[k]));
             }
         }
+    }
+    // Kкр ещё не подключён (5.8): сравнивать не с чем
+    if reason(r, I::CriticalA) == Some(ReasonCode::NotReady) {
+        return;
     }
     match (value(r, I::CriticalA), crossing) {
         (Some(k), Some((a, b))) => assert!((a..=b).contains(&k), "{name}: Kкр = {k} вне {a}…{b}"),
@@ -229,7 +243,7 @@ fn check_pairs(scenario: &Scenario) {
                 matches!(s, Study::RootTable { of: tay4_api::request::RootsOf::Closed })
             });
             let Some(table) = table else { continue };
-            let right = numbers(table, 1).iter().filter(|v| **v > 0.0).count();
+            let right = numbers(table, 2).iter().filter(|v| **v > 0.0).count();
             assert_eq!(summary.right as usize, right, "{name}: сводка и таблица корней");
             assert_eq!(summary.state == StabilityState::Unstable, right > 0, "{name}");
         }

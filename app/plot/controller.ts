@@ -5,7 +5,9 @@ import type {
   Envelope,
   Guide,
   Mark,
+  PointCode,
   Quantity,
+  Range,
   StudyResult,
   SyncCore,
   Unit,
@@ -27,6 +29,8 @@ export interface PlotTexts {
   curve(diagram: Diagram, curve: Curve): Rich;
   /** «ω = 1,671 рад/с» строкой. */
   value(quantity: Quantity, unit: Unit, text: string): string;
+  /** Почему точка особая; пусто — слова нет. */
+  point(code: PointCode): string;
   /** То же подписью у отметки. */
   mark(quantity: Quantity, text: string): Rich;
 }
@@ -66,6 +70,8 @@ const SNAP = 20;
 /** Рамка меньше этого — щелчок (М-H-013). */
 const BOX = 4;
 const STYLES = 9;
+/** Подписей об участках без значения — не больше этого: остальное в замечаниях. */
+const HOLES = 4;
 const EMPTY = new Float64Array();
 const INDICATOR_MARKS = new Set([
   'gainCrossover',
@@ -149,8 +155,21 @@ export class PlotController implements PlotInput {
     const diagram = this.#current?.diagram;
     if (!diagram) return null;
     const { width, height } = this.#size;
-    const view = this.#view ?? diagram.home;
+    const view = this.#view ?? this.#home(diagram.home);
     return diagram.frame === 'equal' ? equalize(view, width, height) : view;
+  }
+
+  /** Исходная область: в ней видны и закреплённые кривые (FR-GRF-028). */
+  #home(own: Viewport): Viewport {
+    const kind = this.#current?.diagram.kind;
+    const span = (a: Range, b: Range | undefined): Range =>
+      b ? { from: Math.min(a.from, b.from), to: Math.max(a.to, b.to) } : a;
+    return this.#held
+      .filter((h) => h.diagram.kind === kind)
+      .reduce<Viewport>(
+        (all, { diagram: { home } }) => ({ x: span(all.x, home.x), y: all.y.map((y, i) => span(y, home.y[i])) }),
+        own,
+      );
   }
 
   #forget(): void {
@@ -339,7 +358,9 @@ export class PlotController implements PlotInput {
   }
 
   #restore(view: Viewport): void {
-    this.#view = this.#history.length === 0 && view === this.#current?.diagram.home ? null : view;
+    this.#view = null;
+    // Вернулись к исходной области — она снова следует за ответом
+    if (this.#history.length > 0 || JSON.stringify(view) !== JSON.stringify(this.viewport)) this.#view = view;
     this.#update();
   }
 
@@ -438,7 +459,7 @@ export class PlotController implements PlotInput {
       yTicks: maps.y.map((m, i) => this.#ticks(view, m, i)),
       axisNames: [diagram.x, ...diagram.y].map((a) => this.#texts.axis(a.quantity, a.unit)),
       curves,
-      labels: this.#labels(marks),
+      labels: [...this.#labels(marks), ...this.#holes(shown, maps)],
       marks: marks.map(({ mark, x, y, style }) => ({ kind: mark.kind, x, y, style })),
       guides: diagram.guides.flatMap((g) => this.#guide(g, maps) ?? []),
       cursors: this.#cursorTexts(shown, maps),
@@ -512,6 +533,38 @@ export class PlotController implements PlotInput {
     });
   }
 
+  /**
+   * Участки без значения подписаны у края линии: разрыв виден, и рядом сказано,
+   * почему. Подпись — у последней точки перед участком, а если её нет в поле — у
+   * первой после него.
+   */
+  #holes(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): PlotModel['labels'] {
+    const { fontSize } = this.#metrics;
+    const { width, height } = this.#size;
+    const labels: PlotModel['labels'] = [];
+    for (const s of shown) {
+      if (s.held) continue;
+      for (const run of s.curve.runs) {
+        const word = run.empty ? this.#texts.point(run.code) : '';
+        if (!word || labels.length >= HOLES) continue;
+        const edges = [run.from - 1, run.to + 1].map((i) => [
+          maps.x.to(s.points.x[i] ?? NaN),
+          maps.y[s.curve.axis]?.to(s.points.y[i] ?? NaN) ?? NaN,
+        ]);
+        const inside = ([x = NaN, y = NaN]: number[]) => x >= 0 && x <= width && y >= 0 && y <= height;
+        const [x, y] = edges.find(inside) ?? [];
+        if (x === undefined || y === undefined) continue;
+        const right = x + 0.7 * word.length * fontSize < width;
+        labels.push({
+          x: x + (right ? 0.7 : -0.7 * word.length) * fontSize,
+          y: y < 2 * fontSize ? y + 1.4 * fontSize : y - 0.7 * fontSize,
+          text: [{ text: word, style: 'normal' }],
+        });
+      }
+    }
+    return labels;
+  }
+
   #guide(guide: Guide, maps: { x: AxisMap; y: AxisMap[] }) {
     const { width, height } = this.#size;
     const line = (kind: GuideKind, points: number[], closed = false) => ({
@@ -531,6 +584,8 @@ export class PlotController implements PlotInput {
     switch (guide.kind) {
       case 'criticalPoint':
         return line('criticalPoint', [maps.x.to(-1), main.to(0)]);
+      case 'criticalLevel':
+        return line('criticalPoint', [maps.x.to(guide.phase), main.to(0)]);
       case 'unitCircle':
         return this.#options.marginArc ? arc(0, 360, 'unitCircle', true) : null;
       case 'marginArc':
@@ -573,6 +628,8 @@ export class PlotController implements PlotInput {
       if (!answer.ok) return [];
       const text = answer.reply.parts
         .map((p) => this.#texts.value(p.quantity, p.unit, p.text))
+        .concat(s.curve.runs.flatMap((r) => (r.from <= index && index <= r.to ? this.#texts.point(r.code) : [])))
+        .filter(Boolean)
         .join('   ');
       return [{ x: maps.x.to(x), y: my.to(y), text }];
     });

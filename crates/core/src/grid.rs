@@ -34,6 +34,12 @@ impl GridNumber {
     pub fn to_f64(&self) -> f64 {
         nearest(&self.0)
     }
+
+    /// Точная дробь: вход [`mark_series`](crate::freq::mark_series).
+    #[must_use]
+    pub fn exact(&self) -> &RBig {
+        &self.0
+    }
 }
 
 impl TryFrom<f64> for GridNumber {

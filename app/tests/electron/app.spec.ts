@@ -9,10 +9,13 @@ import { fileURLToPath } from 'node:url';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { requireShell } from '../../scripts/shell-ready.mjs';
-import { area, input, part } from '../e2e/tools';
+import { area, indicator, input, part } from '../e2e/tools';
 
 // Без косой черты в конце: на Windows она экранировала бы кавычку пути с пробелом
 const app = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]$/, '');
+
+/** Новый вариант системой ещё не стал: ядро отвечает причиной, а не молчит. */
+const REFUSED = /Неверно задан элемент|Порядок системы равен 0|Block is not valid|system order is 0/;
 
 /** K звена W: у нового варианта W — тип 1. */
 const FIRST = 'W.1.0';
@@ -111,8 +114,7 @@ const corePid = () =>
   program.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.name === 'tay4-core')?.pid ?? 0);
 
 test('окно, сеанс и ядро соединены; окно не показано', async () => {
-  // Частотных расчётов ещё нет: ядро отвечает честным отказом, а не молчит
-  await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(part(page, 'tab')).toContainText(REFUSED);
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   const visible = await program.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows().some((w) => w.isVisible()),
@@ -272,7 +274,7 @@ test('служебный процесс убит: перезапуск, новы
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   await area(page, 'plot').focus();
   await page.keyboard.press('F9');
-  await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(part(page, 'tab')).toContainText(REFUSED);
   await expect(k).toHaveValue('3');
 });
 
@@ -302,7 +304,7 @@ test('три остановки за минуту: расчёты выключе
   );
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   // Сообщение о выключенных расчётах снято, вкладка спросила новое ядро сама
-  await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
+  await expect(part(page, 'tab')).toContainText(REFUSED);
   await expect(part(page, 'tab')).not.toContainText(/Перезапустить расчёт|Restart/);
 });
 
@@ -415,6 +417,176 @@ test('UC-03: открыть, найти Kкр по Раусу и Гурвицу,
   // В журнале — вид операции и код, а не имя файла
   expect(journal()).toMatch(/"e":"file","action":"write","code":"ok"/);
   expect(journal()).not.toContain('Kкр');
+});
+
+// ------------------------------------------------- UC-01…UC-04 на настоящем ядре
+
+/** Число на экране: знак десятичной дроби — любой из двух, минус — U+2212. */
+const shown = (text: string) =>
+  new RegExp(text.replace('-', '\u2212').replaceAll('.', '[,.]').replaceAll('*', '\\d*'));
+const view = async (name: RegExp) => {
+  await tab().getByRole('tab', { name }).click();
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+};
+const type = async (id: string, text: string) => {
+  await input(page, id).fill(text);
+  await input(page, id).press('Enter');
+};
+const setA = async (text: string) => {
+  await type('letter.A', text);
+  await expect(tab()).toContainText(shown(`A = ${text.replace(/0+$/, '').replace(/\.$/, '')}`));
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+};
+/** Команда сеанса мимо формы: то же, что шлёт форма. */
+const send = (command: object) =>
+  page.evaluate((c) => (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send(c), command);
+const NYQUIST = /Найквист|Nyquist/;
+const BODE = /ЛАЧХ|Bode/;
+const MAGNITUDE = /АЧХ$|^Magnitude/;
+const TABLE = /Таблица частот|Frequency table/i;
+/** Показатель кривой: нулевая — текущая. */
+const quality = (id: string, curve = 0) => indicator(page, id).nth(curve);
+const openExample = async (name: string) => {
+  await openFile(example(name, name));
+  await expect(status()).toContainText(name);
+  await page.keyboard.press('Control+Digit4');
+};
+const markAt = async (omega: string) => {
+  await type('marks.from', omega);
+  await type('marks.to', omega);
+  await type('marks.step', '1');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+};
+
+test('UC-01: ЛАЧХ, таблица частот, АЧХ звена и отметка на АФХ', async () => {
+  await openExample('uc-01.json');
+  await view(BODE);
+  await expect(quality('gainCrossover')).toContainText(shown('0.98544'));
+  await expect(quality('phaseMargin')).toContainText(shown('24.8'));
+  await expect(quality('phaseCrossover')).toContainText(/не доходит до −180|never reaches|does not reach/);
+  // Щелчок по показателю ставит курсор на срез: ω, L и φ читаются с кривой
+  await quality('gainCrossover').getByRole('button').dispatchEvent('click');
+  await expect(part(page, 'cursor')).toContainText(shown('ω = 0.985437'));
+  await view(TABLE);
+  await expect(rows()).toHaveCount(2);
+  await expect(rows().nth(1)).toContainText(shown('0.98544'));
+  await expect(rows().nth(1)).toContainText(shown('-155.24'));
+  await view(NYQUIST);
+  await markAt('0.5554');
+  // Само звено: H = 0
+  await area(page, 'scheme').focus();
+  await send({ t: 'edit.param', position: 'H', type: 1, index: 0, text: '0' });
+  await view(MAGNITUDE);
+  await expect(quality('resonanceFrequency')).toContainText(shown('0.54943'));
+  await expect(quality('peakModulus')).toContainText(shown('4.1378'));
+  await expect(quality('resonancePeak')).toContainText(shown('2.0689'));
+  expect(errors).toEqual([]);
+});
+
+test('UC-02: семейства по ξ — закреплением и одной командой', async () => {
+  await openExample('uc-02.json');
+  await view(MAGNITUDE);
+  const table = [
+    ['0.2', '0.79931', '2.5516'],
+    ['0.35', '0.72409', '1.525'],
+    ['0.55', '0.52374', '1.0885'],
+    ['0.8', null, '1'],
+  ] as const;
+  for (const [n, [xi, resonance, m]] of table.entries()) {
+    await setA(xi);
+    await expect(quality('resonancePeak')).toHaveText(shown(`^${m}$`));
+    await expect(quality('resonanceFrequency')).toContainText(
+      resonance ? shown(resonance) : /Резонанса нет|No resonance/i,
+    );
+    if (n < 3) await page.keyboard.press('Control+Shift+KeyP');
+  }
+  // Четыре кривые: текущая и три закреплённые, у каждой — свои показатели
+  await expect(indicator(page, 'resonancePeak')).toHaveCount(4);
+  await expect(quality('resonancePeak', 1)).toHaveText(shown('^2.5516$'));
+  // H = 1: ЛАЧХ тех же ξ
+  await send({ t: 'edit.param', position: 'H', type: 1, index: 0, text: '1' });
+  await view(BODE);
+  for (const [xi, cut, margin] of [
+    ['0.2', '1.8822', '12.4'],
+    ['0.35', '1.8453', '21.7'],
+    ['0.55', '1.7664', '33.7'],
+    ['0.8', '1.6263', '48.0'],
+  ] as const) {
+    await setA(xi);
+    await expect(quality('gainCrossover')).toContainText(shown(cut));
+    await expect(quality('phaseMargin')).toContainText(shown(margin));
+  }
+  // То же одной командой: от 0,2 до 0,8 через 0,2
+  await page.getByRole('menuitem', { name: /Исследование|Study/ }).click();
+  await page.getByRole('menuitem', { name: /Семейство по A|Sweep A/ }).click();
+  for (const [id, text] of [['from', '0.2'], ['to', '0.8'], ['step', '0.2']] as const) {
+    await dialog().locator(`[data-field="${id}"]`).getByRole('textbox').fill(text);
+    await dialog().locator(`[data-field="${id}"]`).getByRole('textbox').press('Tab');
+  }
+  await dialog().getByRole('button', { name: /^(ОК|OK)$/ }).click();
+  await expect(dialog()).toHaveCount(0);
+  await expect(indicator(page, 'gainCrossover')).toHaveCount(4);
+  await expect(letterA()).toHaveValue(/^0[,.]8$/);
+  expect(errors).toEqual([]);
+});
+
+test('UC-03: Kкр по АФХ и по годографу, схемы А и Б', async () => {
+  for (const [name, omega, re, gain] of [
+    ['uc-03a.json', '2.6801', '-0.09818', 10.1849],
+    ['uc-03b.json', '1.9241', '-0.2455', 4.0726],
+  ] as const) {
+    await openExample(name);
+    await view(NYQUIST);
+    await markAt(omega);
+    await expect(quality('phaseCrossover')).toContainText(shown(omega));
+    await quality('phaseCrossover').getByRole('button').dispatchEvent('click');
+    const cursor = part(page, 'cursor');
+    await expect(cursor).toContainText(shown(`Re = ${re}`));
+    const found = /Re = \u2212(\d+[,.]\d+)/.exec(await cursor.innerText())?.[1]?.replace(',', '.');
+    expect(1 / Number(found)).toBeCloseTo(gain, 2);
+    await page.keyboard.press('Control+Digit2');
+    await view(/годограф|locus/i);
+    // На границе устойчивости вещественная часть меняет знак
+    await view(/Таблица корней|Root table/i);
+    for (const [a, sign] of [[gain - 0.001, /\u2212\d/], [gain + 0.001, /^\d/]] as const) {
+      await setA(a.toFixed(4));
+      // Строки: заголовок, «Знаменатель», корни по убыванию Re
+      await expect(rows().nth(2).getByRole('cell').nth(2)).toHaveText(sign);
+      await expect(rows().nth(2).getByRole('cell').nth(3)).toHaveText(shown(`^-?${omega.slice(0, 4)}`));
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('UC-04: запасы по запаздыванию, закреплённые кривые, Паде в совместимости', async () => {
+  await openExample('uc-04.json');
+  await view(NYQUIST);
+  await type('marks.from', '0.27857');
+  await type('marks.to', '1.6714');
+  await type('marks.step', '0.27857');
+  const margins = [['0', '34.7'], ['0.1755', '17.9'], ['0.3510', '1.1'], ['0.5265', '-15.7'], ['0.7020', '-32.5']] as const;
+  for (const [n, [tau, margin]] of margins.entries()) {
+    if (n > 0) await page.keyboard.press('Control+Shift+KeyP');
+    await setA(tau);
+    await expect(quality('phaseMargin')).toContainText(shown(`^${margin}`));
+    await expect(quality('gainCrossover')).toContainText(shown('1.6714'));
+  }
+  await expect(indicator(page, 'phaseMargin')).toHaveCount(5);
+  await expect(tab()).not.toContainText(/Паде|Pad/);
+  await setA('0');
+  await view(TABLE);
+  await expect(rows()).toHaveCount(3);
+  await expect(rows().nth(1)).toContainText(shown('-145.31'));
+  await expect(rows().nth(2)).toContainText(shown('2.6801'));
+  await expect(rows().nth(2)).toContainText(shown('-7.9588'));
+  // γ по Паде 2 — 1,0805815°, по Паде 4 — 1,0751648°
+  for (const [pade, phase] of [[2, '-178.91942'], [4, '-178.92484']] as const) {
+    await send({ t: 'params.set', patch: { mode: 'compat11', pade, digits: 8 } });
+    await setA('0.351');
+    await expect(rows().nth(1)).toContainText(shown(phase));
+    await expect(tab()).toContainText(new RegExp(`(Паде|Pad).*${pade}`));
+  }
+  expect(errors).toEqual([]);
 });
 
 test('испорченный файл: причина и место окном, прежний вариант остаётся', async () => {
@@ -805,7 +977,7 @@ test.describe('запуск', () => {
       program = await launch({ TAY4_NATIVE: slow });
       page = await program.firstWindow();
       await expect(status(), `задержка ${ms} мс`).toContainText(/Счёт: готово|Calculation: done/);
-      await expect(part(page, 'tab')).toContainText(/ещё не подключён|not available yet/);
+      await expect(part(page, 'tab')).toContainText(REFUSED);
       await program.close();
     }
   });

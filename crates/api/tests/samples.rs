@@ -38,9 +38,15 @@ fn folder() -> PathBuf {
 fn columns(all: &[Vec<f64>]) -> Json {
     json!(
         all.iter()
-            .map(|c| c.iter().map(|v| v.is_finite().then_some(*v)).collect())
+            .map(|c| c.iter().map(|v| v.is_finite().then(|| short(*v))).collect())
             .collect::<Vec<Vec<_>>>()
     )
+}
+
+/// Девять значащих цифр: для рисунка хватает, а файл вдвое короче. Сверка с
+/// эталоном идёт до округления.
+fn short(v: f64) -> f64 {
+    format!("{v:.8e}").parse().unwrap()
 }
 
 /// Одна строка на ответ: дифф в git остаётся читаемым.
@@ -81,8 +87,9 @@ fn samples_are_fresh_and_valid() {
     let mut names = Vec::new();
     let mut all = staged::all();
     all.iter_mut().for_each(recorded::replace);
-    all.extend([recorded::plane(), recorded::cluster()]);
-    for scenario in all {
+    all.iter_mut().for_each(recorded::add_missing);
+    all.extend([recorded::plane(), recorded::cluster(), recorded::holes()]);
+    for mut scenario in all {
         for answer in &scenario.answers {
             if let Some(result) = &answer.result {
                 let place = format!("{} {:?}", scenario.id, answer.study);
@@ -91,6 +98,7 @@ fn samples_are_fresh_and_valid() {
             assert!(answer.result.is_some() || answer.problem.is_some());
         }
         consistent::check(&scenario);
+        recorded::drop_repeats(&mut scenario);
         let path = folder().join(format!("{}.json", scenario.id));
         let fresh = text(&scenario);
         names.push(path.file_name().unwrap().to_owned());

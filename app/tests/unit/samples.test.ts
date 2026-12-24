@@ -37,7 +37,10 @@ describe('выбор образца', () => {
     const reversed = pick({ ...uc, answers: [...uc.answers].reverse() }, request);
     expect(reversed?.study).toMatchObject({ kind: 'nyquist' });
     expect((reversed?.study as { marks?: unknown }).marks ?? null).toBeNull();
-    expect(marks({ ...nyquist, marks: MARKS }).map((m) => m.value?.value.n)).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25, 1.5]);
+    expect(marks({ ...nyquist, marks: MARKS }).map((m) => m.value?.value.n)).toEqual([
+      // Ряд начинается с наименьшей частоты, а не с нуля (FR-INP-018)
+      0.000001, 0.250001, 0.500001, 0.750001, 1.000001, 1.250001, 1.500001,
+    ]);
   });
 
   it('UC-06: интегратор и числа use-cases.md', () => {

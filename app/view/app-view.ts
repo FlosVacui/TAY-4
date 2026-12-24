@@ -39,7 +39,7 @@ import { Sliders } from './slider';
 import type { Readable } from './store';
 import { Store } from './store';
 import type { TabId } from './studies';
-import { TABS } from './studies';
+import { TABS, usedLetters } from './studies';
 import type { TabOwner } from './tab';
 import { Tab, jobRequest } from './tab';
 import { Words } from './words';
@@ -153,6 +153,7 @@ export class AppView {
       careful: deps.careful ?? false,
       words: () => this.#words,
       explain: (reason, actions) => this.#explain(reason, actions),
+      refused: (at, reason) => this.#refuse(at, reason),
       changed,
     };
     this.#tabs = new Map(TABS.map((spec) => [spec.id, new Tab(spec, owner)]));
@@ -227,7 +228,7 @@ export class AppView {
       return;
     }
     const inTab = area === 'plot' || area === 'table' || area === 'settings' || area === 'tabs';
-    if (inTab && this.tab.runner.running) this.tab.runner.stop();
+    if (inTab && this.tab.busy) this.tab.runner.stop();
     else this.tab.plot.clearCursor();
   }
 
@@ -292,6 +293,15 @@ export class AppView {
     });
   }
 
+  /** Отказ одной кривой семейства: уведомление называет значение буквы. */
+  #refuse(at: string, reason: Problem): void {
+    const text = this.#words.problem(reason);
+    const id = ++this.#noticeId;
+    const close = () => this.#notices.update((all) => all.filter((n) => n.id !== id));
+    const title = `${at}: ${text.title}`;
+    this.#notices.update((all) => [...all.slice(-4), { id, kind: 'warn', text: { ...text, title }, actions: [], close }]);
+  }
+
   open(dialog: 'calc' | 'family' | 'limits' | 'about' | 'keys'): void {
     const close = () => this.show(null);
     const { session, core } = this.#deps;
@@ -306,7 +316,11 @@ export class AppView {
     else if (dialog === 'keys') {
       this.#dialog.set({ kind: 'keys', list: this.#registry.keys(this.#words), close });
     } else if (dialog === 'calc') calcForm(context);
-    else if (dialog === 'family') familyForm(context, this.#snapshot.params.locusA);
+    else if (dialog === 'family') {
+      // Буквы A в звеньях нет: строить семейство не по чему
+      if (!usedLetters(this.#snapshot.variant).includes('A')) this.notify(problem('MSG-030'));
+      else familyForm(context, this.#snapshot.params.locusA, (texts) => this.tab.family(texts));
+    }
     else limitsForm(context, this.tab.plot);
   }
 
@@ -357,7 +371,7 @@ export class AppView {
   }
 
   stopAll(): void {
-    for (const tab of this.#tabs.values()) if (tab.runner.running) tab.runner.stop();
+    for (const tab of this.#tabs.values()) if (tab.busy) tab.runner.stop();
   }
 
   turnTab(step: 1 | -1): void {

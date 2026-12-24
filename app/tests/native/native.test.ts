@@ -77,7 +77,7 @@ describe.skipIf(!present)('два транспорта, один контрак�
       JSON.stringify(value, (_, v: unknown) => (typeof v === 'number' && !Number.isFinite(v) ? String(v) : v));
     let connected = 0;
     for (const { answers, system } of SCENARIOS.filter((s) => s.id !== 'special')) {
-      for (const { study, letters, elements, source } of answers) {
+      for (const { study, letters, elements, source, problem } of answers) {
         const own = system.elements.map((e) => elements.find((o) => o.position === e.position) ?? e);
         const request = job(study);
         request.meta.system = { ...system, elements: own, letters };
@@ -89,6 +89,11 @@ describe.skipIf(!present)('два транспорта, один контрак�
           continue;
         }
         connected += 1;
+        if (problem) {
+          expect(mine).toEqual({ t: 'failed', problem });
+          expect(theirs.meta).toMatchObject({ t: 'failed', problem });
+          continue;
+        }
         if (mine.t !== 'done' || theirs.meta.t !== 'done') throw new Error(`${study.kind}: нет ответа`);
         expect(print(mine.result.meta)).toBe(print(theirs.meta.result));
         expect(print(mine.result.columns.map((c) => [...c]))).toBe(print(theirs.columns.map((c) => [...c])));

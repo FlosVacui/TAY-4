@@ -184,7 +184,13 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
         view.selectTab('roots');
       },
     },
-    { id: 'study.family', label: 'cmd.family', enabled: hasPlot, run: () => view.open('family') },
+    {
+      id: 'study.family',
+      label: 'cmd.family',
+      // Годограф сам перебирает A, а долгое считается только по одному (FR-GRF-029)
+      enabled: () => hasPlot() && view.tab.view.id !== 'rootLocus' && !view.tab.view.demand,
+      run: () => view.open('family'),
+    },
     {
       id: 'study.limits',
       label: 'cmd.limits',
@@ -195,7 +201,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     {
       id: 'calc.stop',
       label: 'cmd.stop',
-      enabled: () => view.tab.runner.running !== null,
+      enabled: () => view.tab.busy,
       run: () => view.tab.runner.stop(),
     },
     { id: 'calc.stopAll', label: 'cmd.stopAll', keys: ['Shift+Escape'], run: () => view.stopAll() },

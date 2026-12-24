@@ -55,7 +55,8 @@ function section(tab: Tab, held: boolean, words: Words): Section {
     title: words.t(tab.spec.label),
     held,
     stale: status === 'stale',
-    empty: rows.length > 0 ? '' : words.t('ind.notYet'),
+    // Посчитано, но показателей у этого вида нет — не то же, что «не посчитано»
+    empty: rows.length > 0 ? '' : words.t(answer ? 'ind.none' : 'ind.notYet'),
     columns: ids.map((id) => ({
       id,
       label: words.rich(`ind.${id}`),

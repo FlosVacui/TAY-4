@@ -1,0 +1,205 @@
+//! Корни и частотные характеристики против эталона.
+//!
+//! Допуск `ПД`: числа эталона — оракул CONTROL 2, в котором запаздывание
+//! заменено дробью Паде 4. От точного счёта он отличается до 10⁻⁵ (UC-04), от
+//! остальных — в пределах f64. Кривые сверяются в узлах эталона по четырём
+//! соседним точкам ядра (кубический многочлен).
+
+use tay4_api::Envelope;
+use tay4_api::diagram::MarkKind;
+use tay4_api::problem::ReasonCode;
+use tay4_api::reply::{Cell, StudyResult, Table};
+use tay4_api::request::Study;
+
+type Reply = Envelope<StudyResult>;
+
+fn near(got: f64, want: f64, limit: f64, what: &str) {
+    assert!((got - want).abs() <= limit, "{what}: в ядре {got}, в эталоне {want}");
+}
+
+pub(super) fn compare(study: &Study, got: &Reply, wanted: &Reply, name: &str) {
+    match study {
+        Study::RootTable { .. } => {
+            let part = |t: &Table, re: usize| pairs(t, re, re + 1);
+            same_points(&part(&got.meta.tables[0], 2), &part(&wanted.meta.tables[0], 1), name);
+        }
+        // Эталон карты — корни замкнутой системы: у ТАУ-4 они отдельной кривой
+        Study::PoleZero { .. } => {
+            same_points(&points(got, "closed"), &points(wanted, "poles"), name);
+        }
+        Study::RootLocus { .. } => locus(got, wanted, name),
+        Study::Nyquist { .. } => {
+            curve(got, wanted, "nyquist", "nyquist", name, false);
+            marks(got, wanted, name);
+        }
+        Study::Nichols { .. } => curve(got, wanted, "nichols", "nichols", name, true),
+        Study::FreqTable { .. } => {
+            let rows = |r: &Reply| {
+                let t = &r.meta.tables[0];
+                let line = |k: usize| [0, 1, 2].map(|c| number(&t.rows[k].cells[c]).unwrap());
+                (0..t.rows.len()).map(line).collect::<Vec<_>>()
+            };
+            let (a, b) = (rows(got), rows(wanted));
+            assert_eq!(a.len(), b.len(), "{name}: {a:?} {b:?}");
+            for (x, y) in a.iter().flatten().zip(b.iter().flatten()) {
+                near(*x, *y, 1e-5 * y.abs().max(1.0), name);
+            }
+        }
+        _ => {
+            let ids: Vec<_> = wanted.meta.diagrams[0].curves.iter().map(|c| &c.id).collect();
+            for id in ids {
+                curve(got, wanted, id, id, name, false);
+            }
+            marks(got, wanted, name);
+        }
+    }
+    indicators(got, wanted, name);
+}
+
+fn number(cell: &Cell) -> Option<f64> {
+    if let Cell::Value { value, .. } = cell { Some(value.n) } else { None }
+}
+
+/// Корни таблицы: пустая Im — ноль, строка без корня пропущена.
+fn pairs(t: &Table, re: usize, im: usize) -> Vec<(f64, f64)> {
+    let one = |r: &tay4_api::reply::Row| {
+        Some((number(&r.cells[re])?, number(&r.cells[im]).unwrap_or(0.0)))
+    };
+    t.rows.iter().filter_map(one).collect()
+}
+
+fn points(r: &Reply, id: &str) -> Vec<(f64, f64)> {
+    let c = r.meta.diagrams[0].curves.iter().find(|c| c.id == id).unwrap();
+    let (x, y) = (&r.columns[c.x as usize], &r.columns[c.y as usize]);
+    x.iter().copied().zip(y.iter().copied()).collect()
+}
+
+/// Те же корни в любом порядке; допуск кратных шире: их чувствительность выше.
+fn same_points(got: &[(f64, f64)], wanted: &[(f64, f64)], name: &str) {
+    assert_eq!(got.len(), wanted.len(), "{name}: число корней");
+    let mut free = got.to_vec();
+    for &(x, y) in wanted {
+        let far = |p: &(f64, f64)| (p.0 - x).hypot(p.1 - y);
+        let best = (0..free.len()).min_by(|&a, &b| far(&free[a]).total_cmp(&far(&free[b])));
+        let p = free.swap_remove(best.unwrap());
+        assert!(far(&p) <= 1e-8 * x.hypot(y).max(1.0), "{name}: корень {p:?}, а нужно {x}, {y}");
+    }
+}
+
+fn locus(got: &Reply, wanted: &Reply, name: &str) {
+    // Корни при одном A — у всех ветвей под одним номером
+    let at = |r: &Reply| {
+        let d = &r.meta.diagrams[0];
+        let a = r.columns[d.curves[0].param.unwrap().col as usize].clone();
+        let node = |k: usize| {
+            d.curves
+                .iter()
+                .filter(|c| r.columns[c.x as usize].len() > k)
+                .map(|c| (r.columns[c.x as usize][k], r.columns[c.y as usize][k]))
+                .collect::<Vec<_>>()
+        };
+        (a.clone(), (0..a.len()).map(node).collect::<Vec<_>>())
+    };
+    let ((a, mine), (b, theirs)) = (at(got), at(wanted));
+    assert_eq!(a.len(), b.len(), "{name}: узлы");
+    for (k, (x, y)) in a.iter().zip(&b).enumerate() {
+        near(*x, *y, 1e-12, name);
+        same_points(&mine[k], &theirs[k], &format!("{name}, A = {x}"));
+    }
+}
+
+/// Значения кривой эталона — на кривой ядра. Общая ось — параметр, если он
+/// есть, иначе x. `turns` — x — это фаза.
+fn curve(got: &Reply, wanted: &Reply, id: &str, their: &str, name: &str, turns: bool) {
+    let read = |r: &Reply, id: &str| {
+        let d = &r.meta.diagrams[0];
+        let c = d.curves.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{name}: {id}"));
+        let col = |i: u32| r.columns[i as usize].clone();
+        let t = c.param.map_or(c.x, |p| p.col);
+        (col(t), col(c.x), col(c.y))
+    };
+    let ((t, x, y), (at, u, v)) = (read(got, id), read(wanted, their));
+    // Точки без значения (разрывы линии) в сравнении не участвуют
+    let keep: Vec<usize> = (0..t.len()).filter(|&k| y[k].is_finite()).collect();
+    let t: Vec<f64> = keep.iter().map(|&k| t[k]).collect();
+    let size = |c: &[f64]| c.iter().copied().filter(|v| v.abs() < 50.0).fold(1.0, f64::max);
+    for (k, &w) in at.iter().enumerate().filter(|(_, w)| t[0] <= **w && **w <= t[t.len() - 1]) {
+        let i = t.partition_point(|&v| v < w).clamp(2, t.len() - 2);
+        let nodes = [i - 2, i - 1, i, i + 1];
+        for (part, (mine, theirs)) in [(&x, &u), (&y, &v)].into_iter().enumerate() {
+            let weight = |n: usize| {
+                let others = nodes.iter().filter(|&&m| m != n);
+                others.map(|&m| (w - t[m]) / (t[n] - t[m])).product::<f64>()
+            };
+            let mut value: f64 = nodes.iter().map(|&n| weight(n) * mine[keep[n]]).sum();
+            // Фазу эталона развёртывает сетка в 0,02 декады: при запаздывании она
+            // теряет обороты, а ядро — нет. Сверяется угол
+            if (part == 0 && turns) || (part == 1 && id.ends_with("Phase")) {
+                value -= ((value - theirs[k]) / 360.0).round() * 360.0;
+            }
+            // У интегратора концы кривой уходят далеко за поле
+            if theirs[k].abs() > 50.0 && !turns && value.abs() > 50.0 && id == "nyquist" {
+                continue;
+            }
+            let limit = 2e-3 * size(theirs) + 1e-6 * theirs[k].abs();
+            near(value, theirs[k], limit, &format!("{name}: {id}, ω = {w}"));
+        }
+    }
+}
+
+/// Каждая отметка эталона есть и у ядра, на том же месте.
+fn marks(got: &Reply, wanted: &Reply, name: &str) {
+    let (a, b) = (&got.meta.diagrams[0].marks, &wanted.meta.diagrams[0].marks);
+    let known = |k: MarkKind| {
+        matches!(
+            k,
+            MarkKind::Frequency
+                | MarkKind::GainCrossover
+                | MarkKind::PhaseCrossover
+                | MarkKind::Resonance
+                | MarkKind::Bandwidth
+        )
+    };
+    for m in b.iter().filter(|m| known(m.kind)) {
+        let far = |x: &tay4_api::diagram::Mark| (x.x - m.x).hypot(x.y - m.y);
+        let same = a.iter().filter(|x| x.kind == m.kind && x.axis == m.axis);
+        let best = same.min_by(|x, y| far(x).total_cmp(&far(y)));
+        let best = best.unwrap_or_else(|| panic!("{name}: нет отметки {:?}", m.kind));
+        let limit = 2e-5 * m.x.hypot(m.y).max(1.0);
+        assert!(far(best) <= limit, "{name}: {:?} {best:?}, а нужно {m:?}", m.kind);
+    }
+}
+
+/// Показатели эталона, кроме тех, что ещё не подключены.
+fn indicators(got: &Reply, wanted: &Reply, name: &str) {
+    let items = |r: &Reply| r.meta.indicators.first().map_or(Vec::new(), |g| g.items.clone());
+    let mine = items(got);
+    // У годографа первая группа — первый A, у эталона — выбранный
+    if got
+        .meta
+        .diagrams
+        .first()
+        .is_some_and(|d| d.kind == tay4_api::diagram::DiagramKind::RootLocus)
+    {
+        assert_eq!(mine[0].reason.as_ref().unwrap().reason, Some(ReasonCode::NotReady));
+        return;
+    }
+    for w in items(wanted) {
+        let Some(g) = mine.iter().find(|g| g.id == w.id) else {
+            panic!("{name}: нет {:?}", w.id)
+        };
+        match (g.value, w.value) {
+            // Допуск — ошибка дроби Паде 4 и тернарного поиска оракула
+            (Some(g), Some(v)) => {
+                near(g.n, v.n, 2e-5 * v.n.abs().max(1.0), &format!("{name}: {:?}", w.id));
+            }
+            (None, None) => {}
+            // η, μ и ψ у неустойчивой системы в эталоне нет, по М-K-110…112 — есть
+            (Some(_), None) => {
+                let why = w.reason.as_ref().unwrap().reason;
+                assert_eq!(why, Some(ReasonCode::Unstable), "{name}: {:?}", w.id);
+            }
+            (None, Some(v)) => panic!("{name}: {:?} = {}, а в ядре {:?}", w.id, v.n, g.reason),
+        }
+    }
+}

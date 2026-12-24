@@ -257,6 +257,72 @@ reasons! {
     PartitionNodes = "partitionNodes",
     /// Клетки, где граница есть, но не построена.
     CellsUnresolved = "cellsUnresolved",
+    /// Линия рвётся: полюс на оси частот.
+    CurvePole = "curvePole",
+    /// Линия рвётся: модуль равен нулю.
+    CurveZero = "curveZero",
+    /// На участке частот значение не определено.
+    CurveUndetermined = "curveUndetermined",
+    /// На участке частот значение больше предела f64.
+    CurveOverflow = "curveOverflow",
+    /// Фаза на участке частот недостоверна.
+    PhaseDoubtful = "phaseDoubtful",
+    /// Модуль на участке частот недостоверен.
+    ModulusDoubtful = "modulusDoubtful",
+    /// Остальные участки — только числом.
+    MoreRuns = "moreRuns",
+    /// Кривая показана не до конца: оборотов слишком много.
+    CurveCut = "curveCut",
+    /// Отметки нет: на этой частоте нет значения.
+    MarkSkipped = "markSkipped",
+    /// Фаза меняется быстрее, чем идут точки сетки.
+    PhaseTooFast = "phaseTooFast",
+    /// Сетка редка для фазы: запаздывание слишком велико.
+    GridTooCoarse = "gridTooCoarse",
+    /// Чем фаза Николса отличается от ЛФЧХ.
+    UnwrappedPhase = "unwrappedPhase",
+    /// Поиск частот неполный: участок не разрешён.
+    SearchIncomplete = "searchIncomplete",
+    /// Участок в поиск не вошёл: значения там недостоверны.
+    SearchUntrusted = "searchUntrusted",
+    /// Условие выполнено на целом участке частот.
+    SearchInterval = "searchInterval",
+    /// |W| < 1 на всём диапазоне.
+    BelowUnity = "belowUnity",
+    /// |W| > 1 на всём диапазоне.
+    AboveUnity = "aboveUnity",
+    /// Уровень −180° проходится только скачком.
+    OnlyInJump = "onlyInJump",
+    /// Все точки диапазона недостоверны.
+    Untrusted = "untrusted",
+    /// Модуль на нулевой частоте равен нулю.
+    ZeroAtOrigin = "zeroAtOrigin",
+    /// Полюс в нуле: предела нет.
+    PoleAtOrigin = "poleAtOrigin",
+    /// Полюс на оси частот: наибольшего модуля нет.
+    Unbounded = "unbounded",
+    /// Максимум — на краю диапазона.
+    PeakAtEdge = "peakAtEdge",
+    /// Падения ниже порога в диапазоне нет.
+    NoBandwidth = "noBandwidth",
+    /// Глобальность максимума не доказана: оценки по нему нет.
+    PeakNotProven = "peakNotProven",
+    /// Корни не разделены: их точность неизвестна.
+    RootsNotSeparated = "rootsNotSeparated",
+    /// Корней с меткой «?».
+    RootsDoubtful = "rootsDoubtful",
+    /// Корней нет: многочлен нулевой степени.
+    NoRootsAtAll = "noRootsAtAll",
+    /// Полюсы разомкнутой системы: сколько и где.
+    MapPoles = "mapPoles",
+    /// Нули разомкнутой системы.
+    MapZeros = "mapZeros",
+    /// Корни замкнутой системы.
+    MapRoots = "mapRoots",
+    /// Пересечения оси и критическое значение ещё не подключены.
+    CriticalNotReady = "criticalNotReady",
+    /// Что такое K на годографе по K.
+    GainMeaning = "gainMeaning",
     /// Файл больше 4 МиБ.
     TooLarge = "too_large",
     /// Не JSON.
