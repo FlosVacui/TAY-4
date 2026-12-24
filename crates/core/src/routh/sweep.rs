@@ -87,7 +87,7 @@ impl RouthTable {
 /// вызывающей стороны. Порядок ответа и выбор ошибки (с наименьшим индексом) от
 /// числа потоков не зависят.
 #[cfg(feature = "parallel")]
-pub(super) fn map_ordered<T: Send, E: Send>(
+pub(crate) fn map_ordered<T: Send, E: Send>(
     n: usize,
     f: impl Fn(usize) -> core::result::Result<T, E> + Sync,
 ) -> core::result::Result<Vec<T>, E> {
@@ -98,7 +98,7 @@ pub(super) fn map_ordered<T: Send, E: Send>(
 
 /// Считает `f(0)…f(n − 1)` по порядку до первой ошибки.
 #[cfg(not(feature = "parallel"))]
-pub(super) fn map_ordered<T: Send, E: Send>(
+pub(crate) fn map_ordered<T: Send, E: Send>(
     n: usize,
     f: impl Fn(usize) -> core::result::Result<T, E> + Sync,
 ) -> core::result::Result<Vec<T>, E> {
