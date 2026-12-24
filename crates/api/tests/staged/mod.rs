@@ -91,7 +91,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         build::root_table(fx, 'c'),
     );
     add(Study::RootTable { of: RootsOf::OpenH }, "roottab.oden", build::root_table(fx, 'o'));
-    add(Study::PoleZero {}, "roottab.cden, roottab.cnum", build::pole_zero(fx));
+    add(Study::PoleZero { open: OpenAt::H }, "roottab.cden, roottab.cnum", build::pole_zero(fx));
     add(Study::Hurwitz {}, "routh.hurwitz", build::hurwitz(fx));
     if fx.has("god", "na") {
         add(Study::RootLocus { a: grid('A') }, "god", build::locus(fx));

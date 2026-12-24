@@ -2,6 +2,7 @@ import type {
   Curve,
   Diagram,
   Letter,
+  PointCode,
   Problem,
   Quantity,
   Subject,
@@ -32,6 +33,7 @@ const CURVES: Record<string, Key> = {
   step: 'curve.step',
   zeros: 'curve.zeros',
   poles: 'curve.poles',
+  closed: 'curve.closed',
   sensitivity: 'curve.sensitivity',
   complementary: 'curve.complementary',
   trajectory: 'curve.trajectory',
@@ -40,6 +42,20 @@ const CURVES: Record<string, Key> = {
   stableNodes: 'curve.stableNodes',
   eta: 'curve.eta',
 };
+
+/** Особые точки кривой, у которых есть слово на диаграмме. */
+type NamedPoint = 'overflow' | 'pole' | 'zeroModulus' | 'undetermined' | 'phaseUnreliable' | 'modulusUnreliable';
+const POINTS: ReadonlySet<PointCode> = new Set<NamedPoint>([
+  'overflow',
+  'pole',
+  'zeroModulus',
+  'undetermined',
+  'phaseUnreliable',
+  'modulusUnreliable',
+]);
+
+/** Подстановки, которые ядро присылает числом в виде текста. */
+const NUMBERS: ReadonlySet<string> = new Set(['from', 'to', 'value', 'omega']);
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */
 export class Words {
@@ -74,9 +90,9 @@ export class Words {
 
   quantity = (quantity: Quantity): Rich => this.rich(`q.${quantity}`);
 
-  /** Хранимый текст числа — со знаком языка: `0.5` → `0,5`. */
+  /** Хранимый текст числа — со знаком языка: `0.5` → `0,5`, `-1E-5` → `−1E−5`. */
   stored(text: string): string {
-    const local = text.replace('-', '\u2212');
+    const local = text.replaceAll('-', '\u2212');
     return this.lang === 'ru' ? local.replace('.', ',') : local;
   }
 
@@ -85,7 +101,14 @@ export class Words {
     return list.map(({ letter, text }) => `${letter} = ${this.stored(text)}`).join(', ');
   }
 
-  problem = (problem: Problem): MessageText => this.dict.message(problem);
+  /** Числа замечаний приходят текстом с точкой: знак ставит язык. */
+  problem = (problem: Problem): MessageText => {
+    const args = Object.entries(problem.args ?? {}).map(([name, value]) => {
+      const number = NUMBERS.has(name) && typeof value === 'string';
+      return [name, number ? this.stored(value) : value];
+    });
+    return this.dict.message({ ...problem, args: Object.fromEntries(args) });
+  };
 
   /** Подпись записи истории: «K в W». */
   history(label: HistoryLabel): string {
@@ -137,6 +160,7 @@ export class Words {
       curve: this.curve,
       value: (quantity, unit, text) =>
         `${this.quantity(quantity).map((part) => part.text).join('')} = ${text}${this.unit(unit)}`,
+      point: (code) => (code === 'gap' || !POINTS.has(code) ? '' : this.t(`point.${code as NamedPoint}`)),
       mark: (quantity, text) => [...this.quantity(quantity), ...parseRich(` = ${text}`)],
     };
   }

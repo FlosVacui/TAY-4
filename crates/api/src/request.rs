@@ -172,7 +172,8 @@ pub enum Signal {
     Z,
 }
 
-/// Сдвиг частот ЛАЧХ: первая декада окна (FR-FRQ-014).
+/// Окно частот ЛАЧХ: четыре декады, правый край — 10, 100 или 1000 рад/с
+/// (FR-FRQ-014).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -313,9 +314,15 @@ pub enum Study {
         settling: String,
     },
     /// Нули и полюсы.
-    PoleZero {},
+    PoleZero {
+        /// Точка размыкания: та же, что у Найквиста (FR-ANL-002).
+        open: OpenAt,
+    },
     /// Корневой годограф по K.
-    RootLocusK {},
+    RootLocusK {
+        /// Точка размыкания: та же, что у Найквиста.
+        open: OpenAt,
+    },
     /// Диаграмма Николса.
     Nichols {
         /// Точка размыкания.

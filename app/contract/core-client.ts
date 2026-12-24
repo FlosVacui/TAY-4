@@ -122,6 +122,13 @@ export class CoreClient {
     for (const id of ids) this.#send({ t: 'cancel', id });
   }
 
+  /** Прервать кривые семейства, а сам вид считать дальше. */
+  stopParts(place: string): void {
+    const parts = [...this.#live].filter(([, task]) => task.place === place && task.part !== undefined);
+    // С последних: иначе на место снятой задачи успела бы встать следующая ненужная
+    for (const [id] of parts.reverse()) this.#send({ t: 'cancel', id });
+  }
+
   /** Перед новым семейством: всё, что было у места, больше не нужно. */
   cancelPlace(place: string): void {
     for (const [key, rule] of this.#rules) {

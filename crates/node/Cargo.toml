@@ -20,7 +20,8 @@ probe = []
 
 [dependencies]
 tay4-api = { path = "../api" }
-tay4-core = { path = "../core" }
+# parallel: узлы годографа и куски кривых считаются в потоках (R-2.3-13)
+tay4-core = { path = "../core", features = ["parallel"] }
 napi = { version = "3.18", default-features = false, features = ["napi4"] }
 napi-derive = "3"
 rayon = "1"

@@ -2177,3 +2177,109 @@ fn m_k_114_edge_needs_stability_on_one_side() {
     // пара стоит на оси по обе стороны: это не граница
     assert!(event(count(0, 2), count(0, 4)).edge().is_none());
 }
+
+/// Пара ±jω у многочлена второй степени: в самом событии средний коэффициент — шум
+/// со случайным знаком. За смену знака всего многочлена он сойти не должен, иначе
+/// частота названа нулём (seed 153, 685 и 4878 сверки `locus`).
+#[test]
+fn m_k_113_noise_of_a_middle_coefficient_is_not_a_sign_change() {
+    const LOOPS: [[[f64; 3]; 2]; 3] = [
+        [
+            [1.0, 4.431746423903952, 4.818846977800314],
+            [-2.4575676748179784, -1.0889458260827922, -18.009556872918488],
+        ],
+        [
+            [1.0, 0.7253029626573573, 0.26587035516466273],
+            [0.7220681356211394, -0.24933411324399335, 0.26587035516466273],
+        ],
+        [
+            [1.0, 3.531788683197421, 1.5295520598999046],
+            [-0.5912332179888271, -0.008143951676379093, -1.4240373119743526],
+        ],
+    ];
+    fn at(i: usize, a: f64) -> Vec<f64> {
+        let [p, q] = LOOPS[i];
+        (0..3).map(|k| p[k] + a * q[k]).collect()
+    }
+    let cases: [(Family, Vec<f64>, f64, f64); 3] = [
+        (|a| at(0, a), steps(0, 10), 4.069758400972105, 2.7580733142794918),
+        (|a| at(1, a), steps(0, 5), 2.9089600023867987, 0.5789645753981058),
+        (|a| at(2, a), vec![0.0, 5.0, 50.0, 500.0], 433.67014240041516, 1.5530711286243746),
+    ];
+    for (family, grid, value, omega) in cases {
+        let q = refined(family, &grid);
+        let near = |e: &&Crossing| (e.value - value).abs() < 1e-12 * value;
+        let found: Vec<_> = q.events.iter().filter(near).collect();
+        let [e] = found[..] else { panic!("{q:?}") };
+        assert!((e.omega - omega).abs() < 1e-14, "{e:?}");
+    }
+}
+
+/// Осмотр шагов: где корень мог дойти до оси и сколько стоит полный поиск. М-K-114,
+/// R-4.3c-16, R-4.3c-18.
+#[test]
+fn m_k_114_survey_marks_every_step_with_an_event() {
+    // p² + 2ζp + 1, пара уходит вправо и возвращается: ζ(A) = (A − 5,1)² − 0,04
+    fn window(a: f64) -> Vec<f64> {
+        vec![1.0, (a - 5.1) * (a - 5.1) - 0.04, 1.0]
+    }
+    let grid: Vec<f64> = (0..=100).map(|k| f64::from(k) / 10.0).collect();
+    let nodes = nodes_of(window, &grid);
+    let views = survey(&nodes, &()).unwrap();
+    assert_eq!(views.len(), 100);
+    let marked: Vec<usize> = (0..100).filter(|&k| views[k].event).collect();
+    // события — при 4,9 и 5,3; на полной сетке и на оставленных узлах они одни
+    assert!(marked.iter().all(|k| (45..57).contains(k)), "{marked:?}");
+    let full = critical(&nodes, system(window), &()).unwrap();
+    assert_eq!(full.events.len(), 2, "{full:?}");
+    let kept: Vec<LocusNode> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| {
+            *k % 50 == 0 || marked.contains(k) || (*k > 0 && marked.contains(&(k - 1)))
+        })
+        .map(|(_, n)| n.clone())
+        .collect();
+    let some = critical(&kept, system(window), &()).unwrap();
+    let values = |q: &Critical| q.events.iter().map(|e| (e.value, e.omega)).collect::<Vec<_>>();
+    for (a, b) in values(&some).iter().zip(values(&full)) {
+        assert!((a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12, "{a:?} {b:?}");
+    }
+    assert_eq!(some.events.len(), 2);
+    // Встречные пересечения в одном шаге: число правых корней прежнее, шаг отмечен
+    let pair = |re: f64, im: f64| RootPoint::simple(re, im, 0.0);
+    let opposite = |x: f64, y: f64| vec![pair(x, 1.0), pair(x, -1.0), pair(y, 9.0), pair(y, -9.0)];
+    let nodes = [
+        LocusNode { value: 0.0, roots: opposite(-0.1, 0.1) },
+        LocusNode { value: 1.0, roots: opposite(0.1, -0.1) },
+        LocusNode { value: 2.0, roots: opposite(0.1, -0.1) },
+    ];
+    let views = survey(&nodes, &()).unwrap();
+    assert_eq!([views[0].event, views[1].event], [true, false]);
+    // Порядок вырос — корень пришёл из бесконечности
+    let nodes = [(0.0, vec![pair(-1.0, 0.0)]), (1.0, vec![pair(-1.0, 0.0), pair(-90.0, 0.0)])]
+        .map(|(value, roots)| LocusNode { value, roots });
+    assert!(survey(&nodes, &()).unwrap()[0].event);
+    // Цена: спокойный корень — ничего, грубый — решение, дрожащий и накрывший ось —
+    // несколько на шаг
+    let cost = |of: fn(usize) -> RootPoint| -> usize {
+        let node = |k: usize| LocusNode { value: k as f64, roots: vec![of(k)] };
+        let nodes: Vec<LocusNode> = (0..101).map(node).collect();
+        survey(&nodes, &()).unwrap().iter().map(|v| v.solves).sum()
+    };
+    assert_eq!(cost(|_| RootPoint::simple(-1.0, 0.0, 1e-13)), 0);
+    assert_eq!(cost(|_| RootPoint::simple(-1.0, 0.0, 1e-6)), 100);
+    let shaking = cost(|k| RootPoint::simple(-1.0 - 1e-5 * (k % 2) as f64, 0.0, 1e-13));
+    assert!((50..=200).contains(&shaking), "{shaking}");
+    assert!(cost(|_| RootPoint::simple(-1.0, 0.0, 2.0)) >= 500);
+    // Нулевой корень интегратора стоит точно: разбирать нечего
+    assert_eq!(cost(|_| RootPoint::simple(0.0, 0.0, 0.0)), 0);
+    // Отмена
+    struct Stop;
+    impl Cancel for Stop {
+        fn is_cancelled(&self) -> bool {
+            true
+        }
+    }
+    assert_eq!(survey(&nodes_of(window, &grid), &Stop), Err(Error::Cancelled));
+}
