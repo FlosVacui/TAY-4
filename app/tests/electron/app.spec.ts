@@ -67,6 +67,8 @@ function leftovers(): string[] {
 }
 
 test.beforeEach(async () => {
+  // Первый запуск только что скачанного Electron: антивирус читает его целиком
+  test.setTimeout(120_000);
   profile = newProfile();
   program = await launch();
   page = await program.firstWindow();
