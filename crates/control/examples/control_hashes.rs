@@ -9,13 +9,15 @@ use sha2::{Digest, Sha256};
 use tay4_control::minimum::{self as search, Report};
 use tay4_control::quality::{FrequencyMark, FrequencyPlot, frequency_mark, steady_state};
 use tay4_control::{
-    BlockOrder, CalcParams, Channel, Formula, Grid, LetterValues, LinearModel, Mode, NumberText,
-    Position, Process, ProcessModel, Quantity, Settings, Side, Value, Variant, files, link,
+    BlockOrder, CalcParams, Channel, Formula, Grid, HarmonicModel, LetterValues, LinearModel, Mode,
+    NumberText, Position, Process, ProcessModel, Quantity, Settings, Side, Value, Variant, files,
+    link, step_by_roots,
 };
 use tay4_core::freq::{
     Field, Phase, PointCode, Range, bandwidth, bode, bode_grid, frequency_table, magnitude,
     margins, nyquist, peak,
 };
+use tay4_core::harmonic;
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::ode::{Options, Trajectory};
 use tay4_core::pade::PadeOrder;
@@ -416,6 +418,37 @@ fn minimum(o: &mut Bytes) {
     }
 }
 
+/// Исследования окна «Анализ»: автоколебания схемы и характеристики по корням.
+fn analysis(o: &mut Bytes) {
+    let mut r = Rng(6);
+    let pade = PadeOrder::P4;
+    for i in 0..120 {
+        let mut v = random_variant(&mut r);
+        let letters = LetterValues::from(&v.letters);
+        match step_by_roots(&v, &letters, pade, &()) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(x) => (0..40).for_each(|k| {
+                if let Ok(h) = x.step(f64::from(k) * 0.1) {
+                    o.f(h.value);
+                    o.f(h.error);
+                }
+            }),
+        }
+        v.select(Position::N, 2 + (i % 11) as u8).unwrap();
+        for k in 0..3 {
+            v.set_param(Position::N, 2 + (i % 11) as u8, k, r.value(0, 3)).ok();
+        }
+        match HarmonicModel::build(&v, &letters, Mode::Main, pade) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(m) => {
+                let ch = m.channel();
+                let c = harmonic::cycles(ch, m.describing(), 20.0, &()).unwrap();
+                o.text(&format!("{c:?}"));
+            }
+        }
+    }
+}
+
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -478,6 +511,7 @@ fn main() {
         ("control-process", processes),
         ("control-tables", table_texts),
         ("control-minimum", minimum),
+        ("control-analysis", analysis),
     ];
     for &(name, fill) in groups {
         let mut out = Bytes::default();

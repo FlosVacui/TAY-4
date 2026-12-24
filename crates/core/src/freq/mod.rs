@@ -18,6 +18,7 @@
 //! близких корней и касание не теряются, а сетка на ответ не влияет. Место,
 //! где доказать ничего нельзя, возвращается участком [`Gap`].
 
+mod arc;
 mod cancel;
 mod curve;
 mod events;
@@ -27,6 +28,7 @@ mod phase;
 mod search;
 mod series;
 
+pub(crate) use arc::{Arc, Arcs, ORIGIN_TERMS, OriginSide, RealPlaces};
 pub use curve::{
     BodePoint, Curve, Field, MARK_LIMIT, MIN_MARK, MagnitudePoint, Nyquist, NyquistPoint, bode,
     bode_cursor, bode_grid, magnitude, magnitude_grid, mark_series, nyquist, semicircle_tick,
