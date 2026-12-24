@@ -934,6 +934,13 @@ history:
     rounds: 1
     tokens: 2160618
     link: "docs/reviews/RV-5.9b-3.md"
+  - date: 2026-12-24
+    item: "3.5"
+    what: "Прототип Б: ревью, 17 замечаний; части 1 и А приняты"
+    who: "Astra; ревью Opus high"
+    rounds: 1
+    tokens: 688391
+    link: "docs/reviews/RV-ui-b.md"
 
 reviews:
   - id: "R-0.2-1"
