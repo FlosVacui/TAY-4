@@ -386,7 +386,8 @@ export class Tab {
           if (this.#bands.get(`${place} ${part}`) === band) this.#bands.delete(`${place} ${part}`);
           const source = plotted(event.result);
           const all = this.#pins.get(place) ?? [];
-          if (source && all.includes(pin)) {
+          // Закрепление могли уже снять: тогда заменять нечего
+          if (source) {
             const fresh = { ...pin, ...source, data: event.result, request: meta };
             this.#pins.set(place, all.map((p) => (p === pin ? fresh : p)));
           }
@@ -476,9 +477,10 @@ export class Tab {
   get named(): Named[] {
     const words = this.#owner.words();
     return this.pins.map((pin) => {
-      const now = jobRequest(this.#snapshot, this.#study() ?? pin.request.study).meta;
+      // С «Продолжить»: сдвинутое окно — тоже другое
+      const now = this.#wanted()?.request.meta ?? jobRequest(this.#snapshot, pin.request.study).meta;
       const subject = pin.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
-      const rest = differences(words, pin.request, now, pin.n).join(', ');
+      const rest = differences(words, pin.request, now, pin.n, pin.diagram.home.x).join(', ');
       const text = [words.subject(subject), rest].filter(Boolean).join(', ');
       return { ...pin, rest, caption: parseRich(text || words.t('curve.variant', { n: pin.n })) };
     });

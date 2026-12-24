@@ -464,6 +464,18 @@ reasons! {
     NoInputLimit = "noInputLimit",
     /// Установившихся колебаний в окне нет.
     NoCycle = "noCycle",
+    /// Воздействие переменное: колебания вынужденные.
+    CycleForced = "cycleForced",
+    /// Полных периодов меньше трёх.
+    CycleTooFew = "cycleTooFew",
+    /// Колебания ещё не установились.
+    CycleChanging = "cycleChanging",
+    /// Нелинейность в колебаниях не участвует: размах задали начальные условия.
+    CycleLinear = "cycleLinear",
+    /// Система на границе устойчивости: точного предела нет.
+    OnBoundary = "onBoundary",
+    /// Обратная связь не единичная: ε — отличие y от f.
+    FeedbackNotUnit = "feedbackNotUnit",
     /// N включена: w — производная отклика, а не импульсная характеристика.
     WeightNonlinear = "weightNonlinear",
     /// На каком интервале времени построен портрет.

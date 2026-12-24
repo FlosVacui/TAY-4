@@ -194,11 +194,127 @@ fn uc07_cycles() {
     let top = r.columns[1][from..].iter().map(|y| y.abs()).fold(0.0, f64::max);
     near(top, 0.192_893, 2e-6, "τ = 0,35");
     assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::NoCycle);
-    // Среднее хвоста и дрейф — диагностика (М-K-095)
-    assert_eq!(reasons(&r.meta.notes), [ReasonCode::TailUnsettled]);
-    // Затухание начнётся позже окна, но видно уже по высоте соседних периодов
-    let r = ask(uc07("6.5"), window("50")).unwrap();
-    assert_eq!(absent(&r, I::CycleFrequency), ReasonCode::NoCycle);
+}
+
+/// «Автоколебания» — только установившиеся: до предела меньше 1 %. Пределы — счёт до
+/// 600 с (RV-4.3c-5). τ = 0,5 и 6,5 — затухнут, 5,5 и 5,65 — ещё на 3–4 % выше цикла.
+#[test]
+fn unsettled_relay_oscillations_are_not_cycles() {
+    for (tau, limit) in [("0.58", 2.7993), ("0.6", 2.9121), ("0.7", 3.3234), ("5", 3.1767)] {
+        let r = ask(uc07(tau), window("50")).unwrap();
+        near(value(&r, I::CycleAmplitude), limit, 0.01 * limit, tau);
+    }
+    for tau in ["0.5", "0.53", "0.54", "0.55", "5.5", "5.65", "6", "6.5"] {
+        let r = ask(uc07(tau), window("50")).unwrap();
+        for id in [I::CycleAmplitude, I::CycleFrequency] {
+            assert_eq!(absent(&r, id), ReasonCode::CycleChanging, "τ = {tau}");
+        }
+        // Среднее и дрейф хвоста у колебаний ничего не значат (R-4.3c-37)
+        assert!(r.meta.notes.is_empty(), "{:?}", r.meta.notes);
+    }
+    let r = ask(uc07("5.5"), window("50")).unwrap();
+    let why = indicator(&r, I::CycleAmplitude).reason.clone().unwrap();
+    let ArgValue::Text(change) = &why.args["change"] else { panic!() };
+    near(change.parse().unwrap(), -2.8, 0.1, "изменение за период");
+}
+
+/// Насыщение в схеме UC-03: медленное затухание, рост, граница, вынужденные колебания.
+/// Ни одно из них — не автоколебания (R-4.3c-31).
+#[test]
+fn slow_and_forced_oscillations_are_not_cycles() {
+    let critical = 10.184_895_116_401_965;
+    let own = |share: f64, f: (u32, &[&str])| {
+        let k = format!("{:.12}", share * critical);
+        let own = [
+            (Position::W, 5, &["A", "0", "0.73", "0.37"][..]),
+            (Position::R, 10, &["1.17"]),
+            (Position::N, 8, &["1", "0.5"]),
+            (Position::F, f.0, f.1),
+        ];
+        ask(system(&own, &k, ""), window("50")).unwrap()
+    };
+    let pulse: (u32, &[&str]) = (4, &["1", "0.1"]);
+    let level: (u32, &[&str]) = (1, &["0.1"]);
+    for share in [0.95, 0.97, 0.98, 0.99, 0.995, 0.9999, 1.0001, 1.001, 1.005, 1.02, 1.05] {
+        for f in [pulse, level] {
+            let r = own(share, f);
+            let why = absent(&r, I::CycleAmplitude);
+            assert_eq!(why, ReasonCode::CycleChanging, "{share} {f:?}");
+        }
+    }
+    // Настоящий цикл: насыщение держит размах
+    let r = own(1.2, pulse);
+    near(value(&r, I::CycleAmplitude), 2.3296, 1e-3, "K = 1,2 Kкр");
+    // Точно на границе размах постоянен, но задан импульсом, а не нелинейностью
+    let own_ = system(
+        &[
+            (Position::W, 21, &["6/(p*(p+1)*(p+2))"]),
+            (Position::R, 1, &["1"]),
+            (Position::N, 8, &["1", "0.5"]),
+            (Position::F, 4, &["0.5", "0.1"]),
+        ],
+        "",
+        "",
+    );
+    let r = ask(own_.clone(), window("50")).unwrap();
+    assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleLinear);
+    // В режиме 1.1 — то же, а у настоящего цикла N работает
+    let old = |own: SystemInput| match compat(own, window("50"), "0.01") {
+        Outcome::Done(r) => r,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(absent(&old(own_), I::CycleAmplitude), ReasonCode::CycleLinear);
+    let k = format!("{:.12}", 1.2 * critical);
+    let real = system(
+        &[
+            (Position::W, 5, &["A", "0", "0.73", "0.37"]),
+            (Position::R, 10, &["1.17"]),
+            (Position::N, 8, &["1", "0.5"]),
+            (Position::F, 4, &["1", "0.1"]),
+        ],
+        &k,
+        "",
+    );
+    near(value(&old(real), I::CycleAmplitude), 2.3296, 1e-3, "K = 1,2 Kкр, режим 1.1");
+    // Синус на входе: колебания вынужденные, и предела ждать нечего
+    for share in [0.2, 1.2] {
+        let r = own(share, (3, &["1", "1", "0"]));
+        assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleForced, "{share}");
+        assert_eq!(absent(&r, I::SteadyState), ReasonCode::NoInputLimit, "{share}");
+    }
+}
+
+/// Линейная система колеблется на границе устойчивости: автоколебаний у неё не бывает,
+/// и клеток о них нет.
+#[test]
+fn linear_oscillations_have_no_cycle_cells() {
+    let r = ask(uc03("10.1849"), window("50")).unwrap();
+    assert!(r.meta.indicators[0].items.iter().all(|i| i.id != I::CycleAmplitude));
+}
+
+/// Амплитуда — полуразмах, середина отдельно (R-4.3c-30): интегратор и реле при f = 1,
+/// y = 0,1227…1,8773.
+#[test]
+fn a_shifted_cycle_has_its_mean() {
+    let own = |f: &'static str| {
+        let own = system(
+            &[
+                (Position::W, 21, &["1/(p*(p+1)*(0.5*p+1))"]),
+                (Position::R, 1, &["1"]),
+                (Position::N, 2, &["2", "0.05", "0.05", "0"]),
+                (Position::F, 1, &[f]),
+            ],
+            "",
+            "",
+        );
+        ask(SystemInput { order: BlockOrder::N, ..own }, window("50")).unwrap()
+    };
+    let r = own("1");
+    near(value(&r, I::CycleAmplitude), 0.8773, 2e-4, "амплитуда");
+    near(value(&r, I::CycleMean), 1.0, 1e-3, "середина");
+    // Вокруг нуля середины нет: у UC-07 она меньше процента
+    let r = ask(uc07("2.15"), window("50")).unwrap();
+    assert!(r.meta.indicators[0].items.iter().all(|i| i.id != I::CycleMean));
 }
 
 // -------------------------------------------------------------------- кривые
@@ -340,7 +456,24 @@ fn missing_numbers_have_reasons() {
     // Задание — синусоида: предела нет, хвост не установился
     let own = lag(&[(Position::F, 3, &["1", "2", "0"])]);
     let r = ask(own, window("10")).unwrap();
-    assert_eq!(absent(&r, I::SteadyState), ReasonCode::NotSettled);
+    for id in [I::SteadyState, I::Overshoot, I::SettlingTime, I::SteadyError] {
+        assert_eq!(absent(&r, id), ReasonCode::NoInputLimit, "{id:?}");
+    }
+    // И у медленно растущего: хвост ровный, но это не предел (R-4.3c-34)
+    let r = ask(lag(&[(Position::F, 1, &["1", "0.001"])]), window("10")).unwrap();
+    assert_eq!(absent(&r, I::SteadyState), ReasonCode::NoInputLimit);
+    // На границе устойчивости — своя причина (R-4.3c-33)
+    let own = system(
+        &[
+            (Position::W, 21, &["1/(p*(p+1))"]),
+            (Position::H, 1, &["0"]),
+            (Position::F, 4, &["1", "1"]),
+        ],
+        "",
+        "",
+    );
+    let r = ask(with_r(own), window("40")).unwrap();
+    assert_eq!(absent(&r, I::SteadyState), ReasonCode::OnBoundary);
     // Окно мало: до 90 % не дошли, вершина впереди
     let own = system(&[(Position::W, 21, &["1/(p^2+0.4*p)"])], "", "");
     let r = ask(with_r(own), window("1")).unwrap();
@@ -351,6 +484,22 @@ fn missing_numbers_have_reasons() {
 fn with_r(mut own: SystemInput) -> SystemInput {
     own.elements[1].params = vec!["1".into()];
     own
+}
+
+/// ε без единичной обратной связи: число прежнее, но сказано, что это за число
+/// (R-4.3c-32). Инерционность в H единичности не мешает: важен H(0).
+#[test]
+fn steady_error_needs_unit_feedback() {
+    let note = |h: (u32, &[&str])| {
+        let r = ask(lag(&[(Position::H, h.0, h.1)]), window("20")).unwrap();
+        let i = indicator(&r, I::SteadyError);
+        (i.value.unwrap().n, i.reason.as_ref().and_then(|p| p.reason))
+    };
+    assert_eq!(note((1, &["1"])), (50.0, None));
+    assert_eq!(note((3, &["1", "0.1"])).1, None);
+    let (error, why) = note((1, &["0"]));
+    assert_eq!((error, why), (0.0, Some(ReasonCode::FeedbackNotUnit)));
+    near(note((1, &["2"])).0, 200.0 / 3.0, 1e-12, "ε");
 }
 
 /// Хвост как опора: N включена, а процесс установился. Все числа — «по хвосту».

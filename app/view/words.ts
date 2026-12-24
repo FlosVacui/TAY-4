@@ -82,6 +82,7 @@ const NUMBERS: ReadonlySet<string> = new Set([
   'first',
   'second',
   'settling',
+  'change',
 ]);
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */

@@ -16,8 +16,10 @@ doctest = false
 
 [dependencies]
 tay4-api = { path = "../api", features = ["text"] }
-tay4-control = { path = "../control" }
+tay4-control = { path = "../control", features = ["parallel"] }
 tay4-core = { path = "../core", features = ["parallel"] }
+# Число потоков поиска минимума; пул уже есть у ядра.
+rayon = "1.12"
 # abi3: одна сборка на все версии Python с 3.9.
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
 

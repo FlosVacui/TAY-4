@@ -134,6 +134,81 @@ describe('процесс на настоящем ядре', () => {
     }
   });
 
+  it('закрепление названо режимом и окном: I₁ и I₂ зависят от него (R-4.3c-35)', async () => {
+    const p = open({ ...UC03, letters: { A: '2.0370' } });
+    p.session.run({ t: 'params.set', patch: { timeTo: '10' } });
+    await p.live();
+    p.view.run('curves.hold');
+    const caption = () => {
+      const [section] = read(p.view.indicators).sections;
+      return richText(section?.rows[1]?.caption ?? []);
+    };
+    expect(caption()).not.toMatch(/режим|окно/);
+    p.session.run({ t: 'params.set', patch: { mode: 'compat11' } });
+    await p.live();
+    expect(caption()).toContain('основной режим');
+    expect(caption()).not.toMatch(/запаздывание|окно/);
+    p.session.run({ t: 'params.set', patch: { mode: 'main', timeTo: '3' } });
+    await p.live();
+    expect(caption()).toContain('окно 0…10 с');
+    // Вернули окно — отличия нет; «Продолжить» его снова сдвигает
+    p.session.run({ t: 'params.set', patch: { timeTo: '10' } });
+    await p.live();
+    expect(caption()).not.toContain('окно');
+    p.view.run('calc.continue');
+    await p.live();
+    expect(first(p)).toBe(10);
+    expect(caption()).toContain('окно 0…10 с');
+  });
+
+  it('другое окно — процесс с начала; у устаревшего ответа продолжать нечего', async () => {
+    const p = open(UC07);
+    await p.live();
+    p.view.run('calc.continue');
+    await p.live();
+    expect(first(p)).toBe(10);
+    p.session.run({ t: 'params.set', patch: { timeTo: '20' } });
+    await p.live();
+    expect([first(p), last(p)]).toEqual([0, 20]);
+    // Без автопересчёта на экране остаётся ответ прежней буквы
+    p.view.run('calc.auto');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '1' });
+    await p.live();
+    expect([p.model().status, p.model().actions]).toEqual(['stale', []]);
+    p.view.run('calc.continue');
+    await p.live();
+    expect([first(p), last(p), p.model().status]).toEqual([0, 20, 'stale']);
+  });
+
+  it('снятое закрепление не возвращается с ответом о полосе', async () => {
+    const p = open({ ...UC03, letters: { A: '2.0370' } });
+    await p.live();
+    p.view.run('curves.hold');
+    // Ответ ещё в пути, а закрепление уже сняли
+    p.session.run({ t: 'params.set', patch: { band: 'two' } });
+    p.view.run('curves.clear');
+    await p.live();
+    expect(p.view.tab.pins).toEqual([]);
+    expect(p.model().legend.filter((l) => l.held)).toEqual([]);
+  });
+
+  it('опора «по хвосту» и колебания, которые не установились, названы своими словами', async () => {
+    const elements = UC03.elements.map((e) => (e.position === 'N' ? { ...e, type: 8, params: ['1', '5'] } : e));
+    const settled = open({ ...UC03, letters: { A: '1' }, elements });
+    settled.session.run({ t: 'params.set', patch: { timeTo: '40' } });
+    await settled.live();
+    expect(cell(settled, 'steadyState')).toMatchObject({ source: 'tail', sourceText: 'по хвосту кривой' });
+    const p = open({ ...UC07, letters: { A: '5.5' } });
+    p.session.run({ t: 'params.set', patch: { timeTo: '50' } });
+    await p.live();
+    expect(cell(p, 'cycleAmplitude')).toMatchObject({ text: null });
+    expect(cell(p, 'cycleAmplitude')?.reason).toMatch(/ещё не установились: размах за последний период изменился на −2,\d %/);
+    // Совет верен: окно сдвинуто — колебания установились
+    p.view.run('calc.continue');
+    await p.live();
+    expect(cell(p, 'cycleAmplitude')?.text).toMatch(/^2,9/);
+  });
+
   it('скользящий режим: причина, готовая часть и совет — режим 1.1', async () => {
     const elements = DEFAULT_VARIANT.elements.map((e) => {
       const own: Record<string, [number, string[]]> = { W: [3, ['1', '1']], R: [1, ['1']], N: [10, ['1']], f: [1, ['0.7']] };
