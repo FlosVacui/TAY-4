@@ -69,7 +69,7 @@
   .row {
     display: flex;
     gap: var(--space-3);
-    margin-bottom: var(--space-3);
+    margin-bottom: var(--space-2);
   }
   .block {
     align-items: center;
@@ -80,7 +80,7 @@
     min-height: calc(2 * var(--space-8));
     min-width: 0;
     overflow: hidden;
-    padding: var(--space-2);
+    padding: var(--space-1) var(--space-2);
   }
   .block[aria-pressed='true'] {
     background: var(--color-accent-subtle);
@@ -90,6 +90,10 @@
   .wrong {
     border-color: var(--color-negative);
     border-style: dashed;
+  }
+  /* Не резервируем пустую строку под метку у каждого блока. */
+  small:empty {
+    display: none;
   }
   small {
     color: var(--color-text-muted);

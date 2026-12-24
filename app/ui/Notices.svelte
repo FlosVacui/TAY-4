@@ -4,52 +4,107 @@
   import { notice as timing } from '../../docs/design/tokens/tokens.json';
   import RichText from './RichText.svelte';
 
-  const { notices, menu } = useView();
+  const { notices, menu, dialog } = useView();
+  let region: HTMLElement;
+  let origin: HTMLElement | null = null;
   const signs = { info: 'i', ok: '✓', warn: '!', error: '×' };
   const commands = $derived([
     ...$menu.sections.flatMap((s) => s.groups.flat()),
     ...$menu.toolbar.flat(),
   ]);
 
-  // Срок жизни привязан к id. Уход соседнего сообщения не перезапускает таймер.
+  // Таймер принадлежит сообщению. Изменения соседних строк не сбрасывают остаток.
   function autoClose(node: HTMLElement, close: () => void) {
-    // Полный интервал после чтения с мыши или клавиатуры.
-    let timer: ReturnType<typeof setTimeout>;
-    const pause = () => clearTimeout(timer);
-    const resume = () => {
-      pause();
-      timer = setTimeout(() => {
-        if (!node.matches(':hover, :focus-within')) close();
-      }, timing.timeout.$value.value);
+    let remaining = timing.timeout.$value.value;
+    let started = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let reading = false;
+    let hovering = false;
+    let modal = false;
+
+    function pause() {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = undefined;
+      remaining -= performance.now() - started;
+    }
+
+    function sync() {
+      if (modal || hovering || reading) return pause();
+      if (timer !== undefined) return;
+      started = performance.now();
+      timer = setTimeout(close, remaining);
+    }
+
+    const pointer = (event: Event) => {
+      hovering = event.type === 'pointerenter';
+      sync();
     };
-    node.addEventListener('pointerenter', pause);
-    node.addEventListener('pointerleave', resume);
-    node.addEventListener('focusin', pause);
-    node.addEventListener('focusout', resume);
-    resume();
+    const focus = (event: FocusEvent) => {
+      reading = event.type === 'focusin' || (event.relatedTarget instanceof Node && node.contains(event.relatedTarget));
+      sync();
+    };
+    const unsubscribe = dialog.subscribe((current) => {
+      modal = current !== null;
+      sync();
+    });
+    node.addEventListener('pointerenter', pointer);
+    node.addEventListener('pointerleave', pointer);
+    node.addEventListener('focusin', focus);
+    node.addEventListener('focusout', focus);
     return () => {
+      unsubscribe();
       pause();
-      node.removeEventListener('pointerenter', pause);
-      node.removeEventListener('pointerleave', resume);
-      node.removeEventListener('focusin', pause);
-      node.removeEventListener('focusout', resume);
+      node.removeEventListener('pointerenter', pointer);
+      node.removeEventListener('pointerleave', pointer);
+      node.removeEventListener('focusin', focus);
+      node.removeEventListener('focusout', focus);
     };
+  }
+
+  function remember(event: FocusEvent) {
+    const from = event.relatedTarget;
+    if (from instanceof HTMLElement && !region.contains(from) && !from.closest('dialog')) origin = from;
+  }
+
+  function remove(button: HTMLElement, close: () => void) {
+    const row = button.closest('.notice');
+    if (row?.contains(document.activeElement)) {
+      const sibling = row.nextElementSibling ?? row.previousElementSibling;
+      const next = sibling?.querySelector<HTMLElement>('button:enabled');
+      if (next) next.focus();
+      else if (origin?.isConnected) origin.focus();
+      else document.querySelector<HTMLElement>('[data-area="tabs"] [aria-selected="true"]')?.focus();
+    }
+    close();
   }
 
   function dismiss(event: KeyboardEvent, close: () => void) {
     if (event.key !== 'Escape' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     event.stopPropagation();
-    close();
+    remove(event.currentTarget as HTMLElement, close);
   }
 </script>
 
-<div class="notices" data-part="notices" role="region" aria-label={t('area.notices')}>
+<div
+  bind:this={region}
+  class="notices"
+  data-part="notices"
+  role="log"
+  aria-live="polite"
+  aria-relevant="additions text"
+  aria-label={t('area.notices')}
+  onfocusin={remember}
+>
   {#each $notices as notice (notice.id)}
     <div
       class={['notice', notice.kind]}
       role={notice.kind === 'error' ? 'alert' : 'status'}
-      {@attach (node) => untrack(() => notice.actions.length ? undefined : autoClose(node, notice.close))}
+      {@attach (node) => untrack(() => {
+        if (notice.actions.length || notice.kind === 'warn' || notice.kind === 'error') return;
+        return autoClose(node, notice.close);
+      })}
     >
       <span class="sign" aria-hidden="true">{signs[notice.kind]}</span>
       <div class="message">
@@ -77,7 +132,7 @@
         class="plain"
         aria-label={t('cmd.close')}
         onkeydown={(e) => dismiss(e, notice.close)}
-        onclick={notice.close}>×</button
+        onclick={(event) => remove(event.currentTarget, notice.close)}>×</button
       >
     </div>
   {/each}
@@ -137,6 +192,13 @@
     height: var(--size-toast-icon);
     place-items: center;
     width: var(--size-toast-icon);
+  }
+  @media (forced-colors: active) {
+    .sign {
+      forced-color-adjust: none;
+      background: var(--color-text);
+      color: var(--color-surface);
+    }
   }
   p {
     margin: var(--space-1) 0 0;

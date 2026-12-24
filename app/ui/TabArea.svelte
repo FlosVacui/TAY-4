@@ -12,20 +12,35 @@
   let { id }: { id: TabId } = $props();
   const view = useView();
   const tab = $derived(useTab(id));
+  // Определяем перенос по высоте ряда. Отступ по вертикали меняется только при переносе.
+  let wrapped = $state(false);
+  function observeRows(row: HTMLElement) {
+    const observer = new ResizeObserver(([entry]) => {
+      const first = row.firstElementChild;
+      if (first && entry) wrapped = entry.contentRect.height > first.getBoundingClientRect().height;
+    });
+    observer.observe(row);
+    return () => observer.disconnect();
+  }
+
   /** Состояние видно и без цвета: знак рядом со словом. */
   const SIGNS = { empty: '○', computing: '…', ready: '', stale: '↻', partial: '◐', error: '!' };
 </script>
 
 <div class="tab" data-part="tab" data-status={$tab.status}>
-  <div class="views" role="tablist" aria-label={$tab.views.find((v) => v.id === $tab.activeView)?.label}>
-    {#each $tab.views as item (item.id)}
-      <TabButton
-        label={item.label}
-        active={item.id === $tab.activeView}
-        select={() => view.selectView(id, item.id)}
-      />
-    {/each}
-  </div>
+  {#if $tab.views.length === 1}
+    <h2 class="single">{$tab.views[0]?.label}</h2>
+  {:else if $tab.views.length > 1}
+    <div class={["views", { wrapped }]} role="tablist" {@attach observeRows} aria-label={$tab.views.find((v) => v.id === $tab.activeView)?.label}>
+      {#each $tab.views as item (item.id)}
+        <TabButton
+          label={item.label}
+          active={item.id === $tab.activeView}
+          select={() => view.selectView(id, item.id)}
+        />
+      {/each}
+    </div>
+  {/if}
   {#if $tab.settings.length > 0}
     <div class="settings" data-area="settings" role="group" aria-label={t('area.settings')}>
       {#each $tab.settings as field (field.id)}<Field {field} />{/each}
@@ -94,9 +109,18 @@
     margin: 0;
     padding: var(--space-1) var(--space-4);
   }
+  .settings {
+    column-gap: var(--space-3);
+  }
   .views {
     gap: 0;
     padding-block: var(--space-2);
+  }
+  .views.wrapped {
+    gap: var(--space-2);
+  }
+  .single {
+    padding: var(--space-3) var(--space-4);
   }
   .state {
     min-height: var(--layout-cursorbar);

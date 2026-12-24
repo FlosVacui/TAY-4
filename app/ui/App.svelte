@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import TabButton from './TabButton.svelte';
-  import type { Area } from '../view';
+  import type { Area, TabId } from '../view';
   import { t, useView } from '../view';
   import './base.css';
   import Dialog from './Dialog.svelte';
@@ -19,13 +20,14 @@
   let { menu = true }: { menu?: boolean } = $props();
   const view = useView();
   const { tabs, options, dialog, start } = view;
+  let focusedTab = $state<TabId>();
 
   $effect(() => {
     document.documentElement.dataset.theme = $options.theme;
     document.documentElement.lang = $options.lang;
   });
 
-  function keydown(event: KeyboardEvent) {
+  async function keydown(event: KeyboardEvent) {
     const target = event.target as HTMLElement;
     // Отмена правки текста — дело поля (ADR-0005, раздел 2, п. 6)
     if (target.dataset.draft === 'true' && event.code === 'KeyZ') return;
@@ -33,6 +35,15 @@
     const { code, shiftKey: shift, altKey: alt, repeat } = event;
     if (view.press({ code, mod: event.ctrlKey || event.metaKey, shift, alt, repeat }, area)) {
       event.preventDefault();
+      // После команды реестра синхронизируем только ряд, в котором уже работали.
+      const row = target.closest('[role="tablist"]');
+      if (!row || !(event.ctrlKey || event.metaKey)) return;
+      await tick();
+      if (row.contains(document.activeElement)) {
+        row.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+      } else if (!row.isConnected && document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('[data-area="tabs"] [aria-selected="true"]')?.focus();
+      }
     }
   }
 </script>
@@ -60,6 +71,9 @@
                 tab={item.id}
                 label={item.label}
                 active={item.id === $tabs.active}
+                entry={item.id === (focusedTab ?? $tabs.active)}
+                onfocus={() => (focusedTab = item.id)}
+                onblur={() => (focusedTab = undefined)}
                 select={item.select}
                 status={item.status}
               />
@@ -89,8 +103,25 @@
   }
   .left {
     border-inline-end: var(--border-hairline) solid var(--color-border);
-    overflow: auto;
+    background: var(--color-surface);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
     width: var(--layout-left);
+  }
+  .left :global([data-area='scheme']) {
+    flex: none;
+  }
+  .left :global([data-area='properties']) {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+  .left :global([data-area='values']) {
+    flex: none;
+    margin-top: auto;
+    max-height: var(--layout-values-max-h);
+    overflow: auto;
   }
   .center {
     background: var(--color-surface);

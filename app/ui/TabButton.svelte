@@ -2,8 +2,11 @@
   import type { TabId } from '../view';
   import { t } from '../view';
 
-  let { tab, label, active, select, status = 'none' }: {
+  let { tab, label, active, select, status = 'none', entry, onfocus, onblur }: {
     tab?: TabId;
+    entry?: boolean;
+    onfocus?: () => void;
+    onblur?: () => void;
     label: string;
     active: boolean;
     select(): void;
@@ -36,7 +39,8 @@
     event.preventDefault();
     event.stopPropagation();
     next?.focus();
-    next?.click();
+    // В исследовании запуск счёта требует подтверждения. Виды меняются сразу.
+    if (!tab) next?.click();
   }
 </script>
 
@@ -46,8 +50,10 @@
   aria-selected={active}
   aria-label={mark ? [label, t(mark[1])].join(' — ') : label}
   title={mark ? t(mark[1]) : undefined}
-  tabindex={active ? 0 : -1}
+  tabindex={(entry ?? active) ? 0 : -1}
   data-tab={tab}
+  {onfocus}
+  {onblur}
   onclick={select}
   onkeydown={navigate}
 >
@@ -66,7 +72,7 @@
     color: var(--color-text);
     border-color: transparent;
   }
-  button[aria-selected='true']:enabled {
+  button:not(.segment)[aria-selected='true']:enabled {
     background: var(--color-surface);
     border-bottom: var(--border-selected) solid var(--color-tab-indicator);
     color: var(--color-text);
@@ -98,6 +104,11 @@
   .segment:last-child {
     border-start-end-radius: var(--radius-md);
     border-end-end-radius: var(--radius-md);
+  }
+  :global(.wrapped) button.segment {
+    border-inline-start-width: var(--border-hairline);
+    border-inline-start-style: solid;
+    border-radius: var(--radius-md);
   }
   button.segment[aria-selected='true'] {
     background: var(--color-accent);

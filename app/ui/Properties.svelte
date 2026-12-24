@@ -73,14 +73,16 @@
     min-width: 0;
   }
   .formula {
-    min-height: calc(2 * var(--space-8));
-    padding: var(--space-3) 0;
+    padding: var(--space-2) 0;
   }
   .param {
     align-items: center;
     display: flex;
     gap: var(--space-3);
     margin-bottom: var(--space-2);
+  }
+  .param:last-child {
+    margin-bottom: 0;
   }
   .param :global(label) {
     min-width: var(--size-type-icon-w);

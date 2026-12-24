@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { FieldModel } from '../view';
   import { useView } from '../view';
   import RichText from './RichText.svelte';
@@ -12,17 +13,25 @@
   let draft = $state<string | null>(null);
   const text = $derived(draft ?? field.text);
   const result = $derived(draft === null ? null : field.check(draft));
-  const wrong = $derived(result && !result.ok ? result : null);
+  let submitted = $state(false);
+  const wrong = $derived(result && !result.ok && (submitted || result.problem.reason !== 'incomplete')
+    ? result : null);
+
+  function change(event: Event & { currentTarget: HTMLInputElement | HTMLTextAreaElement }) {
+    submitted = false;
+    draft = event.currentTarget.value;
+  }
 
   function commit() {
     if (draft === null) return;
+    submitted = true;
     if (field.check(draft).ok) {
       field.commit(draft);
       draft = null;
     }
   }
 
-  function keydown(event: KeyboardEvent) {
+  async function keydown(event: KeyboardEvent) {
     const input = event.currentTarget as HTMLInputElement | HTMLTextAreaElement;
     if (event.key === 'Escape' && !event.shiftKey && draft !== null) {
       // Первый Esc возвращает значение, счёт не прерывает (3.2, раздел 6)
@@ -34,14 +43,25 @@
       commit();
       if (wrong) {
         if (wrong.char !== undefined) input.setSelectionRange(wrong.char - 1, wrong.char);
-      } else if (!stay) next(input);
-      else input.select();
+        return;
+      }
+      // Принятая запись может отличаться от черновика. Замена value сбрасывает выделение.
+      await tick();
+      if (document.activeElement !== input) return;
+      if (stay) input.select();
+      else next(input);
     }
   }
 
   function next(from: HTMLElement) {
-    const all = [...(from.closest('[data-area]')?.querySelectorAll<HTMLElement>('input, select, textarea') ?? [])];
-    all[all.indexOf(from) + 1]?.focus();
+    const group = from.closest('[data-area]');
+    if (!group) return;
+    const all = [...group.querySelectorAll<HTMLElement>('input:enabled, select:enabled, textarea:enabled')];
+    const target = all[all.indexOf(from) + 1];
+    target?.focus();
+    if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === 'text')) {
+      target.select();
+    }
   }
 </script>
 
@@ -78,7 +98,7 @@
       value={text}
       disabled={field.disabled}
       data-draft={draft !== null}
-      oninput={(e) => (draft = e.currentTarget.value)}
+      oninput={change}
       onblur={commit}
       onkeydown={keydown}
     ></textarea>
@@ -87,6 +107,7 @@
       id={uid}
       type="text"
       inputmode="decimal"
+      title={[field.hint, text].filter(Boolean).join(' — ')}
       autocomplete="off"
       spellcheck="false"
       maxlength="16"
@@ -95,7 +116,7 @@
       data-draft={draft !== null}
       aria-invalid={wrong !== null}
       aria-describedby={wrong ? `${uid}-error` : undefined}
-      oninput={(e) => (draft = e.currentTarget.value)}
+      oninput={change}
       onblur={commit}
       onkeydown={keydown}
     />
@@ -122,10 +143,29 @@
     padding: 0 var(--space-3);
     width: var(--size-field-value);
   }
-  :global([data-area='settings']) input[type='text'],
   :global([data-area='properties']) input[type='text'] {
     padding: 0 var(--space-2);
+    width: var(--size-field-param);
+  }
+  :global([data-area='settings']) input[type='text'] {
+    padding: 0 var(--space-1);
     width: var(--size-field-num);
+  }
+  :global([data-area='settings']) .field {
+    position: relative;
+  }
+  :global([data-area='settings']) .error {
+    background: var(--color-negative-subtle);
+    border: var(--border-hairline) solid var(--color-negative);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-toast);
+    inset-block-start: calc(100% + var(--space-1));
+    inset-inline-start: 0;
+    max-width: var(--size-field-error);
+    padding: var(--space-2) var(--space-3);
+    position: absolute;
+    width: max-content;
+    z-index: var(--layer-field-error);
   }
   :is(input, textarea)[aria-invalid='true'] {
     background: var(--color-negative-subtle);

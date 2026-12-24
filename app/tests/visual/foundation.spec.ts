@@ -51,23 +51,129 @@ test('Вкладки и виды имеют по одному входу с кл
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('ArrowRight');
   await expect(tabs.locator('[data-tab="process"]')).toBeFocused();
+  await expect(tabs.locator('[data-tab="process"]')).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Enter');
   await expect(tabs.locator('[data-tab="process"]')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('Уведомления не забирают фокус, исчезают через 8 с и ждут при чтении', async ({ page }) => {
+test('R-ui1-5, 7, 14. Уведомления ждут чтения, возвращают фокус и оставляют живую область', async ({ page }) => {
+  await page.clock.install();
+  await openState(page, 'special-notices');
+  const region = page.getByRole('log');
+  const status = region.getByRole('status');
+  const error = region.getByRole('alert');
+  await expect(error).toHaveCount(1);
+  await expect(status).toHaveCount(3);
+  expect(await region.evaluate((node) => node.contains(document.activeElement))).toBe(false);
+  const origin = input(page, 'letter.A');
+  await origin.focus();
+  await status.first().getByRole('button').focus();
+  await page.clock.fastForward(8001);
+  await expect(status).toHaveCount(2);
+  await expect(status.first()).toContainText('Рисунок записан');
+  await expect(status.first().getByRole('button')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(status).toHaveCount(1);
+  await expect(status).toContainText('Настройки не сохранены');
+  await expect(status.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(error.getByRole('button')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(origin).toBeFocused();
+  await expect(region).toBeEmpty();
+  await expect(region).toHaveAttribute('aria-live', 'polite');
+});
+
+test('R-ui1-5. Время в диалоге не входит в восемь секунд', async ({ page }) => {
   await page.clock.install();
   await openState(page, 'special-notices');
   const region = part(page, 'notices');
-  await expect(region.getByRole('alert')).toHaveCount(1);
-  await expect(region.getByRole('status')).toHaveCount(3);
-  expect(await region.evaluate((node) => node.contains(document.activeElement))).toBe(false);
-  const close = region.getByRole('alert').getByRole('button');
-  await close.focus();
-  await page.clock.fastForward(8001);
-  await expect(region.getByRole('status')).toHaveCount(0);
-  await expect(close).toBeFocused();
+  await area(page, 'plot').focus();
+  await page.clock.fastForward(3000);
+  await page.keyboard.press('F2');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.clock.fastForward(12000);
   await page.keyboard.press('Escape');
-  await expect(region).toBeEmpty();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.clock.fastForward(2000);
+  await expect(region.getByRole('status')).toHaveCount(3);
+  await page.clock.fastForward(3100);
+  await expect(region.getByRole('status')).toHaveCount(1);
+  await expect(region.getByRole('status')).toContainText('Настройки не сохранены');
+  await expect(region.getByRole('alert')).toHaveCount(1);
+});
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`R-ui1-4, 6. Системные цвета, знаки и фокус, ${colorScheme}`, async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme });
+    await openState(page, 'special-notices');
+    await page.keyboard.press('Tab');
+    const main = page.getByRole('toolbar').getByRole('button', { name: /Пересчитать/ });
+    const tab = area(page, 'tabs').getByRole('tab', { selected: true });
+    const view = part(page, 'tab').getByRole('tab', { selected: true });
+    for (const [name, control] of [['main', main], ['tab', tab], ['view', view]] as const) {
+      await control.focus();
+      await expect(control).toBeFocused();
+      await expect(control).toHaveCSS('outline-style', 'solid');
+      const file = `forced-${colorScheme}-${name}.png`;
+      if (control === main) await expect(page).toHaveScreenshot(file);
+      else await expect(control).toHaveScreenshot(file);
+    }
+  });
+}
+
+test('R-ui1-3. При 1280×640 видна вся причина ошибки в A', async ({ page }) => {
+  await openState(page, 'view-uc-04-nyquist');
+  const a = input(page, 'letter.A');
+  await a.fill('1x');
+  await a.press('Enter');
+  const reason = area(page, 'values').getByRole('alert');
+  await expect(reason).toBeInViewport({ ratio: 1 });
+  await expect(area(page, 'properties')).toHaveCSS('overflow-y', 'auto');
+  await expect(page).toHaveScreenshot('values-error.png');
+});
+
+test('R-ui1-8, 9. У всех перенесённых видов есть рамки, у единственного — заголовок', async ({ page }) => {
+  await openState(page, 'analysis-ready');
+  const tab = part(page, 'tab');
+  const views = tab.getByRole('tab');
+  await expect(views).toHaveCount(12);
+  await expect.poll(() => views.evaluateAll((items) => items.every((e) => {
+    const css = getComputedStyle(e);
+    return [css.borderLeftWidth, css.borderRightWidth, css.borderTopWidth, css.borderBottomWidth]
+      .every((width) => parseFloat(width) > 0);
+  }))).toBe(true);
+  await expect(tab.getByRole('tablist')).toHaveScreenshot('analysis-views.png');
+  for (const id of ['system', 'process']) {
+    await page.locator(`[data-tab="${id}"]`).click();
+    await expect(tab.getByRole('heading')).toBeVisible();
+    await expect(views).toHaveCount(0);
+  }
+});
+
+test('R-ui1-11, 12. Частота видна, ошибка не сдвигает диаграмму', async ({ page }) => {
+  await openState(page, 'view-uc-04-nyquist');
+  const field = input(page, 'marks.from');
+  const reason = area(page, 'settings').getByRole('alert');
+  const plot = area(page, 'plot');
+  const bounds = await plot.boundingBox();
+  await expect(field).toHaveCSS('width', '72px');
+  await field.fill('0,2785658');
+  expect(await field.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await field.fill('0,278565812345');
+  await expect(field).toHaveAttribute('title', /0,278565812345/);
+  for (const key of ['Enter', 'Tab']) {
+    await field.fill('0,3e');
+    await expect(reason).toHaveCount(0);
+    await field.press(key);
+    await expect(reason).toContainText('Запись не закончена');
+    await expect(reason).toBeInViewport({ ratio: 1 });
+    expect(await plot.boundingBox()).toEqual(bounds);
+  }
+  await field.fill('12x');
+  await expect(reason).toBeVisible();
+  expect(await plot.boundingBox()).toEqual(bounds);
+  await expect(page).toHaveScreenshot('settings-error.png');
 });
 
 test('Оба семейства загружаются локально, в том числе курсив и полужирный', async ({ page }) => {

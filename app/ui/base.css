@@ -136,11 +136,19 @@ button.plain:disabled {
 }
 
 @media (forced-colors: active) {
-  button.main:enabled,
-  button[role='tab'][aria-selected='true']:enabled {
+  /* Один и тот же системный цвет текста и контура даже при наведении.
+     Системный Highlight может быть полупрозрачным. */
+  :root button.main:enabled,
+  :root button[role='tab'][aria-selected='true']:enabled {
     forced-color-adjust: none;
     background: var(--color-accent);
     color: var(--color-on-accent);
+  }
+  :root button.main:enabled:focus-visible,
+  :root button[role='tab'][aria-selected='true']:enabled:focus-visible {
+    box-shadow: none;
+    outline: var(--border-focus) solid var(--color-on-accent);
+    outline-offset: calc(-1 * var(--border-focus-ring));
   }
 
   :is(button, select, input, textarea):focus-visible {
