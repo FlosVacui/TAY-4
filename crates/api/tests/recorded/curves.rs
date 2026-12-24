@@ -179,7 +179,8 @@ fn process(got: &Reply, wanted: &Reply, name: &str) {
             // Без установившегося значения вершины нет (М-K-091)
             (None, Some(_)) if matches!(w.id, I::Maximum | I::PeakTime) => {
                 let why = g.reason.as_ref().unwrap().reason;
-                let known = [Some(ReasonCode::Unstable), Some(ReasonCode::NotSettled)];
+                let known = [ReasonCode::Unstable, ReasonCode::NotSettled, ReasonCode::CycleLasts]
+                    .map(Some);
                 assert!(known.contains(&why), "{what}: {why:?}");
             }
             // В последние 10 % окна вошёл в полосу — ещё не установился (М-K-095);

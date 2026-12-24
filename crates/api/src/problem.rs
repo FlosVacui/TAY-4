@@ -466,6 +466,12 @@ reasons! {
     NoCycle = "noCycle",
     /// Воздействие переменное: колебания вынужденные.
     CycleForced = "cycleForced",
+    /// Колебания повторяются через несколько размахов.
+    CycleRepeats = "cycleRepeats",
+    /// Колебания не прекратятся: предела у процесса нет.
+    CycleLasts = "cycleLasts",
+    /// Режим 1.1: размах гуляет из-за шага счёта.
+    CycleJitters = "cycleJitters",
     /// Полных периодов меньше трёх.
     CycleTooFew = "cycleTooFew",
     /// Колебания ещё не установились.

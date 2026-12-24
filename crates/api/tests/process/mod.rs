@@ -183,8 +183,8 @@ fn uc07_cycles() {
         near(value(&r, I::CycleAmplitude), amplitude, 0.007 * amplitude, tau);
         near(value(&r, I::CycleFrequency), omega, 0.002 * omega, tau);
         // Точного предела нет, хвост не установился: σ и tр не выдумываются
-        for id in [I::SteadyState, I::Overshoot, I::SettlingTime] {
-            assert_eq!(absent(&r, id), ReasonCode::NotSettled);
+        for id in [I::SteadyState, I::Overshoot, I::SettlingTime, I::SteadyError] {
+            assert_eq!(absent(&r, id), ReasonCode::CycleLasts);
         }
         assert!(r.meta.notes.is_empty(), "{:?}", r.meta.notes);
     }
@@ -209,6 +209,8 @@ fn unsettled_relay_oscillations_are_not_cycles() {
         for id in [I::CycleAmplitude, I::CycleFrequency] {
             assert_eq!(absent(&r, id), ReasonCode::CycleChanging, "τ = {tau}");
         }
+        // Предел есть или нет, а размах ещё меняется: «не установился», не «автоколебания»
+        assert_eq!(absent(&r, I::SteadyState), ReasonCode::NotSettled, "τ = {tau}");
         // Среднее и дрейф хвоста у колебаний ничего не значат (R-4.3c-37)
         assert!(r.meta.notes.is_empty(), "{:?}", r.meta.notes);
     }
@@ -235,11 +237,17 @@ fn slow_and_forced_oscillations_are_not_cycles() {
     };
     let pulse: (u32, &[&str]) = (4, &["1", "0.1"]);
     let level: (u32, &[&str]) = (1, &["0.1"]);
-    for share in [0.95, 0.97, 0.98, 0.99, 0.995, 0.9999, 1.0001, 1.001, 1.005, 1.02, 1.05] {
+    for share in [0.95, 0.97, 0.98, 0.99, 0.995, 0.9999, 0.99995, 1.0001, 1.001, 1.005, 1.02, 1.05]
+    {
         for f in [pulse, level] {
             let r = own(share, f);
             let why = absent(&r, I::CycleAmplitude);
             assert_eq!(why, ReasonCode::CycleChanging, "{share} {f:?}");
+            // Меньше сотой процента за период числом не пишется (R-4.3c-44)
+            let args = &indicator(&r, I::CycleAmplitude).reason.as_ref().unwrap().args;
+            let ArgValue::Text(slow) = &args["slow"] else { panic!() };
+            let near_border = (share - 1.0_f64).abs() < 7e-5;
+            assert_eq!(slow == "yes", near_border, "{share} {args:?}");
         }
     }
     // Настоящий цикл: насыщение держит размах
@@ -258,6 +266,7 @@ fn slow_and_forced_oscillations_are_not_cycles() {
     );
     let r = ask(own_.clone(), window("50")).unwrap();
     assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleLinear);
+    assert_ne!(absent(&r, I::SteadyState), ReasonCode::CycleLasts);
     // В режиме 1.1 — то же, а у настоящего цикла N работает
     let old = |own: SystemInput| match compat(own, window("50"), "0.01") {
         Outcome::Done(r) => r,
@@ -282,6 +291,155 @@ fn slow_and_forced_oscillations_are_not_cycles() {
         assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleForced, "{share}");
         assert_eq!(absent(&r, I::SteadyState), ReasonCode::NoInputLimit, "{share}");
     }
+}
+
+/// Двухпозиционное регулирование: цикл мал рядом со средним, и полоса ±5 % его
+/// накрывает. Установлением это не становится, какой бы полоса ни была (R-4.3c-40).
+#[test]
+fn a_thermostat_keeps_oscillating() {
+    let own = |f: &'static str, w: &'static str, law: &'static [&'static str]| {
+        let own = [
+            (Position::W, 21, &[w][..]),
+            (Position::R, 1, &["1"]),
+            (Position::N, 3, law),
+            (Position::F, 1, &[f]),
+        ];
+        // Массив живёт до конца выражения
+        system(&own.map(|(p, k, v)| (p, k, v)), "", "")
+    };
+    let boiler = || own("80", "120/((8*p+1)*(0.6*p+1))", &["1", "1"]);
+    for band in [Band::Five, Band::Two] {
+        let r = ask(boiler(), with("50", None, band)).unwrap();
+        near(value(&r, I::CycleAmplitude), 2.569, 2e-3, "амплитуда");
+        near(value(&r, I::CycleMean), 78.64, 1e-2, "середина");
+        for id in [I::SteadyState, I::Overshoot, I::SettlingTime, I::SteadyError] {
+            assert_eq!(absent(&r, id), ReasonCode::CycleLasts, "{id:?}");
+        }
+        // Ни полосы, ни линии y∞, ни слов о хвосте
+        assert!(r.meta.diagrams[0].guides.is_empty() && r.meta.notes.is_empty());
+    }
+    let Outcome::Done(r) = compat(boiler(), window("50"), "0.01") else { panic!() };
+    // Шаг 0,025 с при периоде 2,6 с: размах гуляет на 3 %, и числа с точностью 1 % нет
+    assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleJitters);
+    assert_eq!(absent(&r, I::SteadyState), ReasonCode::CycleLasts);
+    // Совет верен: мельче шаг — есть число
+    let Outcome::Done(r) = compat(boiler(), window("50"), "0.0005") else { panic!() };
+    near(value(&r, I::CycleAmplitude), 2.569, 1e-2, "режим 1.1, мелкий шаг");
+    // Реле, которое сработало и замолчало, установлению не мешает
+    let r = ask(own("0.5", "0.2/(p+1)", &["1", "1"]), window("20")).unwrap();
+    near(value(&r, I::SteadyState), 0.2, 1e-6, "y∞");
+}
+
+/// Период короче восьми узлов сетки: цикл есть, и по плотному выводу он виден. «По хвосту
+/// установилось» здесь было бы неверно.
+#[test]
+fn fast_cycles_are_seen_between_nodes() {
+    let own = system(
+        &[
+            (Position::W, 5, &["5.636", "0", "2.188", "0.2061"]),
+            (Position::R, 1, &["1"]),
+            (Position::N, 2, &["1.169", "0", "0", "0"]),
+            (Position::F, 2, &["2.96", "0.5164"]),
+        ],
+        "",
+        "",
+    );
+    let r = ask(own, window("50")).unwrap();
+    assert_eq!(absent(&r, I::SteadyState), ReasonCode::CycleLasts);
+    let a = value(&r, I::CycleAmplitude);
+    assert!((0.0016..0.0024).contains(&a), "{a}");
+}
+
+/// Режим 1.1: переключения привязаны к шагу, и размах вечно гуляет на доли процента.
+/// Цикл при этом есть, и в следующих окнах — тоже (R-4.3c-39).
+#[test]
+fn compat_cycles_are_recognised_window_after_window() {
+    for (tau, limit) in [("0.8", 3.649), ("1.6", 4.4683), ("2.5", 4.372)] {
+        let mut path = None;
+        for k in 0..4 {
+            let mut study = window("50");
+            if let Study::Process { resume, .. } = &mut study {
+                *resume = path;
+            }
+            let Outcome::Done(r) = compat(uc07(tau), study, "0.01") else { panic!() };
+            near(value(&r, I::CycleAmplitude), limit, 0.01 * limit, &format!("{tau}, окно {k}"));
+            path = r.meta.path;
+        }
+    }
+}
+
+/// Полином из одной первой степени — линейная система: автоколебаний не бывает
+/// (R-4.3c-41). Периодов мало — так и сказано, а не «колебаний нет» (R-4.3c-43).
+#[test]
+fn proportional_law_and_short_windows() {
+    let own = system(
+        &[
+            (Position::W, 21, &["1/p^2"]),
+            (Position::R, 1, &["1"]),
+            (Position::N, 7, &["1"]),
+            (Position::F, 1, &["1"]),
+        ],
+        "",
+        "",
+    );
+    let r = ask(own, window("50")).unwrap();
+    assert!(r.meta.indicators[0].items.iter().all(|i| i.id != I::CycleAmplitude));
+    let own = system(
+        &[
+            (Position::W, 21, &["1/(p*(45*p+1))"]),
+            (Position::R, 1, &["1"]),
+            (Position::N, 3, &["1", "0.2"]),
+            (Position::F, 1, &["1"]),
+        ],
+        "",
+        "",
+    );
+    let r = ask(own, window("50")).unwrap();
+    assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleTooFew);
+    assert!(r.meta.notes.is_empty(), "{:?}", r.meta.notes);
+    // Полного периода ещё нет: реле с широким гистерезисом; воздействие постоянно лишь
+    // с 39,9 с
+    for (w, law, f) in [
+        ("1/(p*(45*p+1))", ["1", "2"], (1, &["1"][..])),
+        ("1/(p*(p+1)*(0.5*p+1))", ["2", "0.05"], (2, &["1", "0.2508"][..])),
+        ("0.3156/(p*(1.852*p+1)*(0.8366*p+1))", ["0.7708", "0"], (2, &["0.9445", "0.206"])),
+        ("2.22/(p*(0.3103*p+1)*(3.972*p+1))", ["0.7666", "0"], (2, &["0.658", "0.2202"])),
+    ] {
+        let own = system(
+            &[
+                (Position::W, 21, &[w]),
+                (Position::R, 1, &["1"]),
+                (Position::N, 3, &law),
+                (Position::F, f.0, f.1),
+            ],
+            "",
+            "",
+        );
+        let r = ask(own, window("50")).unwrap();
+        assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleTooFew, "{w}");
+        assert!(r.meta.notes.is_empty(), "{:?}", r.meta.notes);
+    }
+}
+
+/// Размахи 1,860; 1,555; 0,913 повторяются без конца: числа нет, и ждать его незачем
+/// (R-4.3c-42).
+#[test]
+fn a_cycle_of_several_swings_is_named() {
+    let own = system(
+        &[
+            (Position::W, 21, &["11.85/((0.3357*p+1)*(0.5306*p+1)*(2.778*p+1))"]),
+            (Position::R, 10, &["0.3899"]),
+            (Position::N, 4, &["1.058", "0.8372"]),
+            (Position::F, 4, &["1.376", "7.356"]),
+        ],
+        "",
+        "",
+    );
+    let own = SystemInput { order: BlockOrder::N, ..own };
+    let r = ask(own, window("50")).unwrap();
+    assert_eq!(absent(&r, I::CycleAmplitude), ReasonCode::CycleRepeats);
+    let why = indicator(&r, I::CycleAmplitude).reason.clone().unwrap();
+    assert_eq!(why.args["count"], ArgValue::Number(3.0));
 }
 
 /// Линейная система колеблется на границе устойчивости: автоколебаний у неё не бывает,

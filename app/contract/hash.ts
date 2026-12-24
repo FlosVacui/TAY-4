@@ -1,3 +1,3 @@
 // Создано вместе с generated.ts, руками не правится.
 /** Метка контракта: сверяется с ядром при запуске (ADR-0004, раздел 8). */
-export const CONTRACT_HASH = '9c235e7ea2d723f5';
+export const CONTRACT_HASH = 'd0951111be9a2989';

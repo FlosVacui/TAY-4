@@ -718,11 +718,11 @@ test('UC-07: автоколебания реле при шести τ; Esc, «П
     await expect(quality('cycleAmplitude')).not.toHaveText('');
     expect(Math.abs((await numberOf('cycleAmplitude')) / amplitude - 1), tau).toBeLessThan(0.008);
     expect(Math.abs((await numberOf('cycleFrequency')) / omega - 1), tau).toBeLessThan(0.006);
-    await expect(quality('settlingTime')).toContainText(/не установился|not settled/i);
+    await expect(quality('settlingTime')).toContainText(/^Автоколебания|^Limit cycle/);
   }
   // Ниже области существования колебания затухают
   await setA('0.35');
-  await expect(quality('cycleAmplitude')).toContainText(/колебаний в окне нет|no steady oscillations/i);
+  await expect(quality('cycleAmplitude')).toContainText(/колебаний в окне нет|no limit cycle/i);
   // Выше границы — ещё не установились: числа нет, сказано, на сколько меняется
   await setA('5.5');
   await expect(quality('cycleAmplitude')).toContainText(/ещё не установились.*−2[.,]\d %|not steady yet.*−2[.,]\d %/);

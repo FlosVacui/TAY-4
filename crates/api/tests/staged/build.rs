@@ -908,10 +908,10 @@ pub(crate) fn process_relay(fx: &Fixture, second: bool) -> Envelope<StudyResult>
     let (at, top) = (fx.one("stepq", "tpeak"), fx.one("stepq", "ymax"));
     d.marks.push(process_mark(MarkKind::Peak, at, top));
     let items = vec![
-        missing(I::SteadyState, ReasonCode::NotSettled),
+        missing(I::SteadyState, ReasonCode::CycleLasts),
         on_process(item(I::Maximum, five(top, Unit::None)), at, top),
         on_process(seconds(I::PeakTime, at), at, top),
-        missing(I::SettlingTime, ReasonCode::NotSettled),
+        missing(I::SettlingTime, ReasonCode::CycleLasts),
         item(I::CycleAmplitude, five(fx.one("cycle", "amplitude"), Unit::None)),
         item(I::CycleFrequency, five(fx.one("cycle", "omega"), Unit::RadPerS)),
     ];

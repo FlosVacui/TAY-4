@@ -736,6 +736,73 @@ struct Words {
     border: bool,
     /// Обратная связь единичная.
     unit: bool,
+    /// Предела нет из-за установившихся колебаний.
+    cycle: bool,
+}
+
+/// Колебания нелинейной системы и что о них известно. М-K-124.
+struct Seen {
+    /// `None` — система линейная: автоколебаний у неё не бывает.
+    swing: Option<Swing>,
+    /// С какого момента воздействия постоянны.
+    since: quality::Indicator,
+    /// N в этих колебаниях работает, а не только включена.
+    engaged: bool,
+}
+
+impl Seen {
+    fn new(
+        run: &Run,
+        curve: &quality::Curve,
+        since: quality::Indicator,
+        model: Option<&dyn Model>,
+    ) -> Self {
+        let law = run.process.model().nonlinearity();
+        if is_proportional(law) {
+            return Self { swing: None, since, engaged: false };
+        }
+        let (t, start) = (curve.times(), since.unwrap_or(0.0));
+        let found = swing(t, curve.values(), start, model);
+        // Полином нелинеен всюду, у остальных законов работа N — это события
+        let works = |from: f64| law.kind() == 7 || run.switched_after(from);
+        let end = t.last().copied().unwrap_or(0.0);
+        let late = start + (end - start) * 2.0 / 3.0;
+        let (swing, engaged) = match found {
+            Swing::Steady(c) => (found, works(c.from)),
+            Swing::Changing { from, .. }
+            | Swing::Repeating { from, .. }
+            | Swing::Jittering { from, .. } => (found, works(from)),
+            // Полного периода нет, а N ещё переключается: это начало колебаний, а не их
+            // отсутствие (R-4.3c-43)
+            Swing::Few | Swing::None if run.switched_after(late) => (Swing::Few, true),
+            // Воздействие успокоилось поздно: «колебаний нет» по остатку не сказать
+            Swing::None if start > 0.5 * end && run.switched_after(start) => (Swing::Few, true),
+            Swing::Few | Swing::None => (found, false),
+        };
+        Self { swing: Some(swing), since, engaged }
+    }
+
+    /// Колебания уже не прекратятся: предела у процесса нет.
+    fn lasts(&self) -> bool {
+        let stays = match self.swing {
+            Some(Swing::Steady(_) | Swing::Repeating { .. } | Swing::Jittering { .. }) => true,
+            // Пятая часть нынешнего размаха: затухание даёт почти ноль
+            Some(Swing::Changing { limit, .. }) => limit > 0.2,
+            _ => false,
+        };
+        stays && self.engaged && self.since.is_ok()
+    }
+
+    /// Говорить ли о колебаниях: у процесса, который установился, — только если они
+    /// остаются.
+    fn shown(&self, settled: bool) -> bool {
+        self.swing.is_some() && (!settled || self.lasts())
+    }
+}
+
+/// Закон на деле линеен: тип 1 или полином из одной первой степени (R-4.3c-41).
+fn is_proportional(law: &Nonlinearity) -> bool {
+    law.is_linear() || (law.kind() == 7 && law.params()[1..].iter().all(|a| *a == 0.0))
 }
 
 /// Панель процесса и отметки к ней. М-K-120.
@@ -781,28 +848,28 @@ impl Panel {
             Self { items: Vec::new(), marks: Vec::new(), guides: Vec::new(), notes: Vec::new() };
         // Длины столбцов равны всегда: отказать нечему
         let Ok(curve) = quality::Curve::with_nodes(&track.t, y, &nodes) else { return out };
-        let q = step_quality(&curve, basis, width, model);
+        let own = process.model();
+        let seen = Seen::new(run, &curve, since, model);
+        let mut q = step_quality(&curve, basis, width, model);
+        // Колебания остаются, сколько ни жди: предела у процесса нет, какой бы узкой
+        // рядом со средним ни была их полоса (R-4.3c-40)
+        if seen.lasts() {
+            q = step_quality(&curve, Steady::Absent(Missing::Departing), width, model);
+        }
         let at = |t: f64| -> Option<f64> {
             let exact = model.and_then(|m| m.at(t)).map(|p| p.0);
             exact.or_else(|| between_nodes(&track.t, y, t))
         };
-        let own = process.model();
         // Отказ счёта — причина остаётся прежней: корни справа или на оси
         let border = steady.output == Err(Missing::Unstable)
             && is_on_boundary(own, task.pade, task.cancel).unwrap_or(false);
-        let words = Words { border, unit: has_unit_feedback(own) };
+        // Размах ещё меняется — причина прежняя, «не установился»
+        let cycle = seen.lasts() && !matches!(seen.swing, Some(Swing::Changing { .. }));
+        let words = Words { border, unit: has_unit_feedback(own), cycle };
         out.fill(&q, &steady, width, &at, window, words);
         out.integrals(process);
-        let mut swings = false;
-        if !own.nonlinearity().is_linear() && q.settled.is_err() {
-            let found = swing(curve.times(), curve.values(), since.unwrap_or(0.0), model);
-            // Полином нелинеен всюду, у остальных законов работа N — это события
-            let engaged = own.nonlinearity().kind() == 7
-                || matches!(found, Swing::Steady(c) if run.switched_after(c.from));
-            swings = out.swing(found, since, engaged);
-        }
         // У колебаний среднее хвоста и дрейф ничего не значат (R-4.3c-37)
-        if !swings {
+        if !seen.shown(q.settled.is_ok()) || !out.swing(&seen) {
             out.tail(&q);
         }
         out
@@ -828,6 +895,7 @@ impl Panel {
         };
         let put = |id, value: Result<Value, Missing>, t: Option<f64>| match value {
             Ok(v) => Indicator { source, at: t.and_then(place), ..item(id, v) },
+            Err(_) if words.cycle => absent(id, Problem::note(ReasonCode::CycleLasts)),
             Err(Missing::Unstable) if words.border => {
                 absent(id, Problem::note(ReasonCode::OnBoundary))
             }
@@ -918,23 +986,32 @@ impl Panel {
     /// Колебания нелинейной системы. «Автоколебания» — только установившиеся, при
     /// постоянных воздействиях и когда нелинейность в них участвует; иначе причина.
     /// `true` — колебания есть. R-4.3c-30, R-4.3c-31.
-    fn swing(&mut self, found: Swing, since: quality::Indicator, engaged: bool) -> bool {
+    fn swing(&mut self, seen: &Seen) -> bool {
         use IndicatorId as I;
         let note = Problem::note;
+        let found = seen.swing.unwrap_or(Swing::None);
         let reason = match found {
             Swing::None => note(ReasonCode::NoCycle),
-            _ if since.is_err() => note(ReasonCode::CycleForced),
+            _ if seen.since.is_err() => note(ReasonCode::CycleForced),
             Swing::Few => note(ReasonCode::CycleTooFew),
-            Swing::Changing(change) => {
-                note(ReasonCode::CycleChanging).text("change", number_text(change, 2))
+            Swing::Repeating { count, .. } => note(ReasonCode::CycleRepeats).count("count", count),
+            Swing::Jittering { wander, .. } => {
+                note(ReasonCode::CycleJitters).text("change", number_text(wander, 2))
             }
-            Swing::Steady(_) if !engaged => note(ReasonCode::CycleLinear),
+            Swing::Changing { change, .. } => {
+                // «Изменился на 6,5·10⁻⁸ %» рядом с «не установились» только сбивает
+                let slow = if change.abs() < 0.01 { "yes" } else { "no" };
+                note(ReasonCode::CycleChanging)
+                    .text("slow", slow)
+                    .text("change", number_text(change, 2))
+            }
+            Swing::Steady(_) if !seen.engaged => note(ReasonCode::CycleLinear),
             Swing::Steady(cycle) => {
                 let digits = |n, unit| Value::significant(n, unit, 3);
                 self.items.push(item(I::CycleAmplitude, digits(cycle.amplitude, Unit::None)));
                 // Меньше процента — та же точность, с какой установились сами колебания
-                if cycle.mean.abs() > 0.01 * cycle.amplitude {
-                    self.items.push(item(I::CycleMean, digits(cycle.mean, Unit::None)));
+                if cycle.middle.abs() > 0.01 * cycle.amplitude {
+                    self.items.push(item(I::CycleMean, five(cycle.middle, Unit::None)));
                 }
                 self.items.push(item(I::CycleFrequency, digits(cycle.omega, Unit::RadPerS)));
                 return true;
