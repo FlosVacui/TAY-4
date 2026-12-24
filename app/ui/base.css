@@ -1,5 +1,5 @@
-/* Простой вид каркаса 4.3: только токены 3.4. Дальше — Astra 6.3. */
 @import '../../docs/design/tokens/tokens.css';
+@import './fonts/faces.css';
 
 *,
 *::before,
@@ -8,7 +8,8 @@
 }
 
 html,
-body {
+body,
+#app {
   height: 100%;
   margin: 0;
 }
@@ -17,62 +18,31 @@ body {
   background: var(--color-bg);
   color: var(--color-text);
   font: var(--typo-body);
-  font-variant-numeric: tabular-nums;
   overflow: hidden;
 }
 
+body,
 button,
 input,
 select,
-textarea {
-  color: inherit;
-  font: inherit;
-}
-
-button,
-select,
-input,
-textarea {
-  background: var(--color-surface);
-  border: var(--border-hairline) solid var(--color-border-control);
-  border-radius: var(--radius-sm);
-  min-height: var(--size-control);
-}
-
-button {
-  cursor: pointer;
-  padding: 0 var(--space-4);
-}
-
-button:hover:not(:disabled) {
-  background: var(--color-surface-hover);
-}
-
-button:disabled {
-  border-color: var(--color-border);
-  color: var(--color-text-disabled);
-  cursor: default;
-}
-
-button.main {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-on-accent);
-}
-
-button.plain {
-  background: none;
-  border-color: transparent;
-}
-
-:focus-visible {
-  outline: var(--border-focus) solid var(--color-focus);
-  outline-offset: var(--border-hairline);
+textarea,
+kbd {
+  font-variant-numeric: tabular-nums;
 }
 
 h2 {
   font: var(--typo-heading);
   margin: 0;
+}
+
+strong,
+b {
+  font-weight: var(--font-weight-semibold);
+}
+
+small,
+[data-part='status'] {
+  font: var(--typo-label);
 }
 
 .muted {
@@ -83,17 +53,116 @@ h2 {
   color: var(--color-negative);
 }
 
-/* Прокручиваемая область с заголовком: Схема, Свойства, Значения, Показатели */
+:where(button, select, input, textarea) {
+  background: var(--color-surface);
+  border: var(--border-hairline) solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font: inherit;
+  min-height: var(--size-control);
+  min-width: var(--size-target-min);
+  transition: background-color var(--motion-fast) var(--easing-standard),
+    border-color var(--motion-fast) var(--easing-standard);
+}
+
+:where(select, textarea) {
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+}
+
+button {
+  cursor: pointer;
+  padding: 0 var(--space-4);
+}
+
+button.plain {
+  background: transparent;
+  border-color: transparent;
+}
+
+:where(select, textarea, input[type='text']):enabled:hover {
+  border-color: var(--color-text-muted);
+}
+
+button:enabled:hover {
+  background: var(--color-surface-hover);
+  border-color: var(--color-text-muted);
+}
+
+button:enabled:active {
+  background: var(--color-surface-pressed);
+}
+
+button.plain[aria-pressed='true']:enabled {
+  background: var(--color-accent-subtle);
+  border-color: var(--color-accent-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+button.main:enabled {
+  background: var(--color-accent);
+  border-color: transparent;
+  color: var(--color-on-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+button.main:enabled:hover {
+  background: var(--color-accent-hover);
+}
+
+button.main:enabled:active {
+  background: var(--color-accent-pressed);
+}
+
+:is(button, select, input, textarea):disabled {
+  background: var(--color-surface-2);
+  border-color: var(--color-border-subtle);
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+button.plain:disabled {
+  background: transparent;
+  border-color: transparent;
+}
+
+:focus-visible {
+  outline: var(--border-focus) solid var(--color-focus);
+  outline-offset: calc(-1 * var(--border-focus));
+}
+
+:is(button, select, input, textarea):focus-visible {
+  box-shadow: inset 0 0 0 var(--border-focus-ring) var(--color-focus-inner);
+}
+
+@media (forced-colors: active) {
+  button.main:enabled,
+  button[role='tab'][aria-selected='true']:enabled {
+    forced-color-adjust: none;
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+
+  :is(button, select, input, textarea):focus-visible {
+    outline-style: double;
+    outline-color: currentColor;
+    outline-width: var(--border-focus-ring);
+    outline-offset: calc(-1 * var(--border-focus-ring));
+  }
+}
+
 .area {
   background: var(--color-surface);
   border-bottom: var(--border-hairline) solid var(--color-border);
-  padding: var(--space-3) var(--space-4);
+  padding: 0 var(--space-4) var(--space-2);
 }
 
 .area > h2 {
-  margin-bottom: var(--space-3);
-}
-
-#app {
-  height: 100%;
+  align-items: center;
+  background: var(--color-surface-2);
+  border-bottom: var(--border-hairline) solid var(--color-border);
+  display: flex;
+  margin: 0 calc(-1 * var(--space-4)) var(--space-3);
+  min-height: var(--size-heading);
+  padding-inline: var(--space-4);
 }

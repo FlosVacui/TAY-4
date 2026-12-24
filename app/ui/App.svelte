@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TabButton from './TabButton.svelte';
   import type { Area } from '../view';
   import { t, useView } from '../view';
   import './base.css';
@@ -55,15 +56,13 @@
         <div class="center" data-part="center">
           <div class="tabs" data-area="tabs" role="tablist" aria-label={t('area.tabs')}>
             {#each $tabs.items as item (item.id)}
-              <button
-                role="tab"
-                class="plain"
-                aria-selected={item.id === $tabs.active}
-                data-tab={item.id}
-                onclick={item.select}
-              >
-                {item.label}{{ busy: ' …', stale: ' ↻', error: ' !', none: '' }[item.status]}
-              </button>
+              <TabButton
+                tab={item.id}
+                label={item.label}
+                active={item.id === $tabs.active}
+                select={item.select}
+                status={item.status}
+              />
             {/each}
           </div>
           {#key $tabs.active}<TabArea id={$tabs.active} />{/key}
@@ -109,15 +108,8 @@
     background: var(--color-surface-2);
     border-bottom: var(--border-hairline) solid var(--color-border);
     display: flex;
-    height: var(--layout-tabbar);
-  }
-  .tabs button {
-    border-radius: 0;
+    flex: none;
     min-height: var(--layout-tabbar);
-  }
-  .tabs button[aria-selected='true'] {
-    background: var(--color-surface);
-    border-bottom: var(--border-selected) solid var(--color-accent);
-    font-weight: var(--font-weight-semibold);
+    overflow-x: auto;
   }
 </style>

@@ -8,6 +8,17 @@
 
   let host: HTMLDivElement;
   let canvas: HTMLCanvasElement;
+  // Canvas сам не меняет уже нарисованный текст после загрузки локальных шрифтов.
+  let fontsReady = $state(false);
+  $effect(() => {
+    const css = getComputedStyle(host);
+    const font = css.getPropertyValue('--font-size-sm') + ' ' + css.getPropertyValue('--font-family-figure');
+    void Promise.allSettled([document.fonts.load(font), document.fonts.load('italic ' + font)])
+      .then(() => {
+        fontsReady = true;
+      });
+  });
+
   /** Плотность экрана: канва — в физических точках. */
   let density = $state(1);
   let size = $state({ width: 0, height: 0 });
@@ -49,6 +60,7 @@
     canvas.height = Math.round(size.height * density);
     context.setTransform(density, 0, 0, density, 0, 0);
     void theme;
+    void fontsReady;
     if (!plot) return;
     const faded = status === 'stale' || status === 'error';
     // Тема меняет токены: цвета читаются при каждом рисовании

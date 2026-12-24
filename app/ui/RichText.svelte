@@ -12,7 +12,7 @@
 <style>
   sub,
   sup {
-    font-size: 0.75em;
+    font-size: var(--font-size-sm);
     line-height: 0;
   }
 </style>

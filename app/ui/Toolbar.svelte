@@ -10,10 +10,15 @@
     <div class="group">
       {#each group as command (command.id)}
         <button
+          class={{ main: command.id === 'calc.recalc', plain: command.id !== 'calc.recalc' }}
           disabled={!command.enabled}
+          aria-pressed={command.checked}
           title={[richText(command.label), command.key].filter(Boolean).join(' — ')}
-          onclick={command.run}><RichText value={command.label.slice(0, 1)} /></button
+          onclick={command.run}
         >
+          <RichText value={command.label.slice(0, 1)} />
+          {#if command.id === 'calc.recalc' && command.key}<kbd>{command.key}</kbd>{/if}
+        </button>
       {/each}
     </div>
   {/each}
@@ -34,7 +39,19 @@
     display: flex;
     gap: var(--space-2);
   }
+  .group + .group {
+    border-inline-start: var(--border-hairline) solid var(--color-border);
+    padding-inline-start: var(--space-4);
+  }
   button {
+    min-height: var(--size-button);
     white-space: nowrap;
+  }
+  kbd {
+    border: var(--border-hairline) solid currentColor;
+    border-radius: var(--radius-sm);
+    font: var(--typo-label);
+    margin-inline-start: var(--space-2);
+    padding: 0 var(--space-2);
   }
 </style>

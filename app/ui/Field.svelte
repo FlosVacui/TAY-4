@@ -24,7 +24,7 @@
 
   function keydown(event: KeyboardEvent) {
     const input = event.currentTarget as HTMLInputElement | HTMLTextAreaElement;
-    if (event.key === 'Escape' && draft !== null) {
+    if (event.key === 'Escape' && !event.shiftKey && draft !== null) {
       // Первый Esc возвращает значение, счёт не прерывает (3.2, раздел 6)
       draft = null;
       event.stopPropagation();
@@ -32,8 +32,9 @@
     } else if (event.key === 'Enter' && !(field.kind === 'formula' && event.shiftKey)) {
       event.preventDefault();
       commit();
-      if (wrong?.char !== undefined) input.setSelectionRange(wrong.char - 1, wrong.char);
-      else if (!stay) next(input);
+      if (wrong) {
+        if (wrong.char !== undefined) input.setSelectionRange(wrong.char - 1, wrong.char);
+      } else if (!stay) next(input);
       else input.select();
     }
   }
@@ -61,6 +62,8 @@
     <input
       id={uid}
       type="checkbox"
+      role="switch"
+      aria-checked={field.text === 'on'}
       checked={field.text === 'on'}
       disabled={field.disabled}
       onchange={(e) => field.commit(e.currentTarget.checked ? 'on' : '')}
@@ -68,6 +71,8 @@
   {:else if field.kind === 'formula'}
     <textarea
       id={uid}
+      aria-invalid={wrong !== null}
+      aria-describedby={wrong ? `${uid}-error` : undefined}
       rows="2"
       maxlength="400"
       value={text}
@@ -97,7 +102,9 @@
   {/if}
   {#if field.unit}<span class="muted">{field.unit}</span>{/if}
   {#if wrong}
-    <span class="error negative" id="{uid}-error" role="alert">{view.message(wrong.problem).title}</span>
+    <span class="error negative" id="{uid}-error" role="alert">
+      <b aria-hidden="true">!</b> {view.message(wrong.problem).title}
+    </span>
   {/if}
 </div>
 
@@ -112,24 +119,79 @@
     white-space: nowrap;
   }
   input[type='text'] {
+    padding: 0 var(--space-3);
+    width: var(--size-field-value);
+  }
+  :global([data-area='settings']) input[type='text'],
+  :global([data-area='properties']) input[type='text'] {
     padding: 0 var(--space-2);
     width: var(--size-field-num);
   }
-  input[aria-invalid='true'] {
-    border-color: var(--color-negative);
-    border-width: var(--border-selected);
+  :is(input, textarea)[aria-invalid='true'] {
+    background: var(--color-negative-subtle);
+    border: var(--border-selected) solid var(--color-negative);
   }
-  input[type='checkbox'] {
-    height: var(--size-target-min);
-    min-height: 0;
-    width: var(--size-target-min);
+  input[role='switch'] {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-round);
+    cursor: pointer;
+    display: grid;
+    grid-template-areas: 'track';
+    height: var(--size-control);
+    margin: 0;
+    padding-inline: var(--space-2);
+    place-items: center;
+    width: calc(var(--size-switch-w) + var(--space-4));
+  }
+  input[role='switch']::before,
+  input[role='switch']::after {
+    border-radius: var(--radius-round);
+    content: '';
+    grid-area: track;
+    forced-color-adjust: none;
+  }
+  input[role='switch']::before {
+    background: var(--color-border-control);
+    height: var(--size-switch-h);
+    width: var(--size-switch-w);
+  }
+  input[role='switch']::after {
+    background: var(--color-surface);
+    height: var(--size-switch-knob);
+    justify-self: start;
+    margin-inline: var(--space-1);
+    width: var(--size-switch-knob);
+  }
+  input[role='switch']:enabled:hover {
+    background: var(--color-accent-subtle);
+  }
+  input[role='switch']:checked::before {
+    background: var(--color-accent);
+  }
+  input[role='switch']:checked::after {
+    background: var(--color-on-accent);
+    justify-self: end;
+  }
+  input[role='switch']:disabled {
+    cursor: not-allowed;
+  }
+  input[role='switch']:disabled::before {
+    background: var(--color-border-subtle);
   }
   .wide {
     align-items: stretch;
     flex-direction: column;
+    min-width: 0;
+  }
+  textarea {
+    font-family: var(--font-family-mono);
+    resize: vertical;
   }
   .error {
     flex-basis: 100%;
     font: var(--typo-label);
+    overflow-wrap: anywhere;
   }
 </style>

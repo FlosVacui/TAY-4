@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TabButton from './TabButton.svelte';
   import type { TabId } from '../view';
   import { t, useTab, useView } from '../view';
   import DataTable from './DataTable.svelte';
@@ -18,12 +19,11 @@
 <div class="tab" data-part="tab" data-status={$tab.status}>
   <div class="views" role="tablist" aria-label={$tab.views.find((v) => v.id === $tab.activeView)?.label}>
     {#each $tab.views as item (item.id)}
-      <button
-        role="tab"
-        class="plain"
-        aria-selected={item.id === $tab.activeView}
-        onclick={() => view.selectView(id, item.id)}>{item.label}</button
-      >
+      <TabButton
+        label={item.label}
+        active={item.id === $tab.activeView}
+        select={() => view.selectView(id, item.id)}
+      />
     {/each}
   </div>
   {#if $tab.settings.length > 0}
@@ -94,9 +94,9 @@
     margin: 0;
     padding: var(--space-1) var(--space-4);
   }
-  .views button[aria-selected='true'] {
-    border-bottom: var(--border-selected) solid var(--color-accent);
-    font-weight: var(--font-weight-semibold);
+  .views {
+    gap: 0;
+    padding-block: var(--space-2);
   }
   .state {
     min-height: var(--layout-cursorbar);
