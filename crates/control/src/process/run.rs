@@ -10,12 +10,14 @@ use tay4_core::poly::RBig;
 use tay4_core::{Complex, ETA, Error};
 
 use crate::calc::Mode;
+use crate::error::BadElement;
 use crate::process::ProcessModel;
 use crate::process::dense::{Dense, Track};
 use crate::process::error::{Halt, ProcessError, Result};
 use crate::process::flow::{Flow, Phase};
 use crate::process::sampled::Grid11;
 use crate::process::window::{Grid, Pole, lattice};
+use crate::random::TooManySteps;
 use crate::scheme::Position;
 
 /// Выдаваемая величина. М-F-005, М-F-018.
@@ -71,9 +73,9 @@ pub struct Settings {
     /// четверть памяти `options.max_bytes`, истории остаётся три четверти. В
     /// режиме 1.1 не действует: там показатели считаются по узлам. М-F-014.
     pub dense: bool,
-    /// Корни характеристического многочлена — для проверки шага РК4. `None` —
-    /// неизвестны: проверка не делается, и [`Process::step_check`] об этом
-    /// говорит. М-F-011.
+    /// Корни характеристического многочлена ([`crate::process::poles`]) — для
+    /// проверки шага РК4. `None` — неизвестны: проверка не делается, и
+    /// [`Process::step_check`] об этом говорит. М-F-011.
     pub poles: Option<Vec<Pole>>,
     /// Допуски интегратора и пределы шагов, памяти, переключений. Исходные —
     /// М-F-013, М-F-016; менять их стоит только проверкам. При счёте в несколько
@@ -152,6 +154,8 @@ pub struct Process {
     /// Шаг в f64 — для прямоугольников.
     h: f64,
     check: StepCheck,
+    /// Входы, у которых импульс короче шага РК4.
+    short: Vec<Position>,
     stage: Stage,
 }
 
@@ -180,11 +184,13 @@ impl Process {
         let mut outputs = settings.outputs.clone();
         let mut check = StepCheck::NotNeeded;
         let mut sums = None;
+        let mut short = Vec::new();
         let mut weights = None;
         let part = if settings.dense { settings.options.max_bytes / 4 } else { 0 };
         let engine = if settings.mode == Mode::Compat11 {
             let steps = compat_delays(model, &h)?;
             check = check_step(model, &h, settings.poles.as_deref())?;
+            short = short_pulses(model, &h);
             if settings.integrals {
                 // Ошибка в правом конце шага — последним столбцом.
                 outputs.push(Quantity::Error);
@@ -196,7 +202,9 @@ impl Process {
             Engine::Compat(Box::new(Rk4::new(system, 0.0, step, &start, memory).map_err(fail)?))
         } else {
             let longest = model.delays().iter().max();
-            output_ring(longest.unwrap_or(&RBig::ZERO), &h).map_err(fail)?;
+            // Отказ бывает один: τ/h не помещается — хотя бы и в 64 бита.
+            output_ring(longest.unwrap_or(&RBig::ZERO), &h)
+                .map_err(|_| ProcessError::DelayTooLong)?;
             let max_bytes = settings.options.max_bytes - part;
             let options = Options { max_bytes, ..settings.options };
             let flow = Flow::new(model, line, outputs).map_err(fail)?;
@@ -228,6 +236,7 @@ impl Process {
             track: weights.map(|(first, out)| Track::new((first, &out), part, from)),
             h: h.to_f64().value(),
             check,
+            short,
             stage: Stage::Running,
         })
     }
@@ -348,6 +357,15 @@ impl Process {
         self.check
     }
 
+    /// Входы, у которых импульс типа 9 короче шага РК4: метод 1.1 видит его в
+    /// одной-двух стадиях или не видит вовсе, и площадь не сохраняется. Это обязано
+    /// попасть в замечания ответа. В основном режиме список пуст: там площадь
+    /// точна. М-F-011.
+    #[must_use]
+    pub fn short_pulses(&self) -> &[Position] {
+        &self.short
+    }
+
     /// I₁ и I₂ от начала опыта до [`Process::time`]; `None` — не заказаны.
     /// Основной режим — состояния интегратора, режим 1.1 — правые прямоугольники.
     /// М-F-017, М-G-007.
@@ -391,6 +409,7 @@ impl Process {
 
     fn advance(&mut self, cancel: &impl Cancel, out: &mut impl Sink) -> Result<()> {
         let Some(&end) = self.nodes.last() else { return Ok(()) };
+        self.check_fronts(end)?;
         self.draw_calendar(end + 4.0 * resolution(end), cancel)?;
         let mut sink = Window {
             out,
@@ -411,6 +430,32 @@ impl Process {
         end.map_err(|e| ProcessError::core(e, self.time()))?;
         // Переполнение интеграла — тоже отказ, а не бесконечность в ответе.
         self.integrals().map(|_| ())
+    }
+
+    /// Не слишком ли часты фронты периодических воздействий. Каждый фронт — конец
+    /// шага: больше предела шагов их не посчитать. А если на одно разрешение по
+    /// времени приходится больше одного фронта, они сольются, и сигнал станет
+    /// другим. Режим 1.1 ограничивает число фронтов сам. М-F-006, М-F-013.
+    fn check_fronts(&self, end: f64) -> Result<()> {
+        let limit = match &self.engine {
+            Engine::Integrals(s) => s.options().max_steps,
+            Engine::Main(s) => s.options().max_steps,
+            Engine::Compat(_) => return Ok(()),
+        };
+        for position in Position::SIGNALS {
+            let Some(s) = self.model.signal(position) else { continue };
+            let step = match s.kind() {
+                8 => 0.5 * s.params()[1].value(),
+                10 => s.params()[1].value(),
+                _ => continue,
+            };
+            let start = self.nodes.first().copied().unwrap_or(0.0);
+            if step <= resolution(end) || (end - start) / step > limit as f64 {
+                let element = BadElement { position, kind: s.kind(), param: Some(1) };
+                return Err(ProcessError::TooManyEdges(TooManySteps { element }));
+            }
+        }
+        Ok(())
     }
 
     /// Довести календарь воздействий до `until`. Миллион ступеней — это около
@@ -492,6 +537,15 @@ fn compat_delays(model: &ProcessModel, h: &RBig) -> Result<[usize; 4]> {
         return Err(ProcessError::DelayBelowStep);
     }
     Ok(steps)
+}
+
+/// Входы с импульсом короче шага. М-F-006, М-F-011.
+fn short_pulses(model: &ProcessModel, h: &RBig) -> Vec<Position> {
+    let short = |p: &Position| {
+        let pulse = model.signal(*p).filter(|s| s.kind() == 9);
+        pulse.is_some_and(|s| s.params()[0].value() != 0.0 && s.params()[1].exact() < *h)
+    };
+    Position::SIGNALS.into_iter().filter(short).collect()
 }
 
 /// Не раскачивает ли шаг устойчивую моду. М-F-011.

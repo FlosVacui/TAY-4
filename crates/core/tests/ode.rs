@@ -1011,7 +1011,7 @@ impl Events<i8> for Sliding {
 fn m_f_016_sliding_is_refused() {
     let mut out = Trajectory::new();
     let mut s = start(Sliding, &[0.5], 1);
-    assert_eq!(s.run(&grid(0.0, 1.0, 10), &(), &mut out), Err(Error::EventFailure));
+    assert_eq!(s.run(&grid(0.0, 1.0, 10), &(), &mut out), Err(Error::Sliding));
     // Готовый префикс — до t = 0,5 включительно.
     assert_eq!(out.times().len(), 6);
     assert!((s.time() - 0.5).abs() < 1e-9);

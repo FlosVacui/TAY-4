@@ -232,7 +232,7 @@ RHO, M_IN = U + 2.0 ** -64, 16         # ρ_вх пары Б; грубая гр�
 
 
 def quirks(v):
-    """Причуды Delphi, которые у варианта возможны (§6 f_process.md)."""
+    """Причуды Delphi, которые у варианта возможны (§6 f_process.md): по типам блоков, а не по найденной причине."""
     s = pm.System(v, pm.Arith(), stages='spec')
     out = []
     if any(L.tauq for L in s.links.values()):
@@ -349,9 +349,9 @@ def check_delphi(exe, jobs):
             kinds.setdefault(' + '.join(why) or 'нет причины', []).append(name)
             if not ok:
                 bad += 1
-                print(f'  {name}: причуды {why}; программа/модель spec {ours:.2g}, модель delphi/выгрузка {theirs:.2g}')
+                print(f'  {name}: возможные причуды {why}; программа/модель spec {ours:.2g}, модель delphi/выгрузка {theirs:.2g}')
     for why, names in sorted(kinds.items()):
-        print(f'  {why}: {len(names)} — {", ".join(names)}')
+        print(f'  возможные причуды {why}: {len(names)} — {", ".join(names)}')
     return bad
 
 

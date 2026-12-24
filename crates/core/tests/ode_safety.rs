@@ -1038,7 +1038,7 @@ fn r_18_uncounted_sliding_is_refused() {
             false
         });
         let (s, _, end) = solve(s, &[level + 0.2, 0.1], (1, 0), &grid(0.0, 1.0, limit));
-        assert_eq!(end, Err(Error::EventFailure));
+        assert_eq!(end, Err(Error::Sliding));
         assert!(s.stats().accepted < 5000, "{:?}", s.stats());
         assert!((s.time() - 0.2).abs() < 0.05, "{}", s.time());
     }
@@ -1064,12 +1064,35 @@ fn short_step(gap: f64, terms: f64, record: impl Fn(&At) -> f64 + 'static) -> Do
 }
 
 #[test]
+fn m_f_016_instant_return_is_sliding() {
+    // Функция события зависит от режима: каждый режим сразу требует другого, а
+    // время не движется
+    let mut s = Sys::new(1, TimeLaw::Polynomial, |_, d| d[0] = -1.0);
+    s.guard = Some(Box::new(|p| p.y[0] - 0.1 * p.mode.0 as f64));
+    s.noise = Box::new(|p| p.state(0));
+    s.surfaces =
+        Box::new(|m| vec![surface(0, 0.0, if m.0 > 0 { Direction::Down } else { Direction::Up })]);
+    s.switch = Box::new(|_, _, cause, next| {
+        let crossed = matches!(cause, Cause::Cross(_));
+        if crossed {
+            next.0 = -next.0;
+        }
+        crossed
+    });
+    let (s, _, end) = solve(s, &[0.5], (1, 0), &grid(0.0, 1.0, 10));
+    assert_eq!(end, Err(Error::Sliding));
+    assert!((s.time() - 0.4).abs() < 1e-9, "{}", s.time());
+    assert!(s.stats().accepted < 50, "{:?}", s.stats());
+}
+
+#[test]
 fn steep_signal_near_zero_on_a_short_step() {
     // Сигнал 10⁶(t − 1) на шаге в 10⁻¹³ с: время стоит с ошибкой 10⁻¹⁶, значение —
     // 10⁻¹⁰, а сам сигнал не больше 10⁻⁷. Делить шаг бесполезно.
     let record = |p: &At| 1e6 * (p.t - 1.0);
-    for gap in [1e-9, 2.3e-13, 1e-14] {
-        let (s, _, end) = short_step(gap, 2e6, record);
+    // Слагаемые в 500 раз меньше крутизны: спасает округление времени, а не их
+    for (gap, terms) in [(1e-9, 2e6), (2.3e-13, 2e6), (1e-14, 2e6), (2.3e-13, 2e3)] {
+        let (s, _, end) = short_step(gap, terms, record);
         assert_eq!(end, Ok(()), "{gap:e}");
         // ∫ 10⁶(t − 1,5)dt на [0,5; 2]
         assert!((s.state()[0] + 375_000.0).abs() < 1e-6, "{}", s.state()[0]);

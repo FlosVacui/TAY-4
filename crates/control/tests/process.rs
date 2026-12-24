@@ -12,7 +12,7 @@ use tay4_control::process::curve::{Jump, JumpNode};
 use tay4_control::process::study::{portrait, step_response};
 use tay4_control::process::window::{DurationSource, cells, clamp_range};
 use tay4_control::process::{Curve, Grid, Pole, duration};
-use tay4_control::{Halt, LetterValues, Process, ProcessError, Settings, Side, Value};
+use tay4_control::{Halt, LetterValues, Process, ProcessError, Quantity, Settings, Side, Value};
 use tay4_core::Complex;
 use tay4_core::cancel::Cancel;
 use tay4_core::ode::{Event, Kind, Options, Sink, Trajectory};
@@ -98,6 +98,9 @@ fn m_f_002_grid() {
     assert_eq!(Grid::with_step(&q("0"), &q("1"), &q("0")).unwrap_err(), ProcessError::Interval);
     let close = q("49") + RBig::ONE / RBig::from(10).pow(14);
     assert_eq!(Grid::new(&q("49"), &close, 10).unwrap_err().halt(), Some(Halt::StepAccuracy));
+    // Предел один и тот же, как бы сетку ни задали
+    assert_eq!(bad("0", "50", 1_000_001).halt(), Some(Halt::StepBudget));
+    assert_eq!(grid("0", "50", 1_000_000).intervals(), 1_000_000);
     let fine = Grid::with_step(&q("0"), &q("50"), &q("1e-9")).unwrap_err();
     assert_eq!((fine.halt(), fine.message()), (Some(Halt::StepBudget), Some("MSG-065")));
     // «Продолжить» и «Повторить»
@@ -336,7 +339,146 @@ fn m_f_013_large_gain_keeps_the_accuracy() {
     }
 }
 
+#[test]
+fn m_f_013_gain_of_the_nonlinearity() {
+    // R с усилением 10⁻⁶ и N с наклоном 10⁶: состояние R порядка 10⁻⁶, и u с общим
+    // atol была бы неверна на 6 E_тр. Те же уравнения без масштаба — эталон
+    let run = |r: &str, n: Option<Cell<'_>>, s: Settings| {
+        let r = [r];
+        let mut cells = vec![(W, 21, &["1/(100p+1)"][..]), (R, 21, &r), (H, 1, &["0.1"]), STEP];
+        cells.extend(n);
+        ok(&model(&cells), &grid("0", "20", 20), &s)
+    };
+    let options = Options { rtol: 1e-12, atol: 1e-15, ..Options::default() };
+    let tight = Settings { options, ..main_mode() };
+    let want = run("1/(0.01p^2+0.02p+1)", None, tight);
+    let scaled = "1/(10000p^2+20000p+1000000)";
+    for n in [
+        (N, 8, &["1000000", "1000000"][..]),
+        (N, 12, &["-0.001", "-1000", "0.001", "1000"]),
+        (N, 7, &["1000000"]),
+    ] {
+        let r = run(scaled, Some(n), main_mode());
+        let mut top = 0.0_f64;
+        for k in 0..=20 {
+            top = top.max(want.at(k, U).abs());
+            near(r.at(k, U), want.at(k, U), 100.0 * (1e-9 * top + 1e-12));
+        }
+    }
+}
+
+#[test]
+fn m_f_010_relay_before_a_changing_u() {
+    // Порядок N → R: выход реле постоянен, а u — нет: R динамическое или v
+    // меняется. В историю идёт u, а не выход реле. s = t − 0,5
+    let lag = (W, 21, &["exp(-0.5p)/(p+1)"][..]);
+    let relay = (N, 3, &["1", "0.1"][..]);
+    let e = tay4_core::math::exp;
+    let (sin, cos) = (tay4_core::math::sin(1.5), tay4_core::math::cos(1.5));
+    for (cell, want) in [
+        ((R, 21, &["1/(p+1)"][..]), 1.0 - e(-1.5) * 2.5),
+        ((InV, 3, &["1", "1", "0"]), 1.0 - e(-1.5) + 0.5 * (sin - cos + e(-1.5))),
+    ] {
+        let m = model_nr(&[lag, relay, OPEN, STEP, cell]);
+        near(ok(&m, &grid("0", "2", 10), &main_mode()).last(Y), want, 1e-9);
+    }
+}
+
+#[test]
+fn m_f_010_large_disturbances_that_cancel() {
+    // f = A + 1, z = A, v = sin 9t: разность точна, история обязана быть точной и
+    // при редких узлах. Допуск от суммы слагаемых давал ошибку y до 1156 E_тр
+    let lag = (W, 21, &["exp(-0.5p)/(0.05p+1)"][..]);
+    let wave = (InV, 3, &["1", "9", "0"][..]);
+    let tight = Options { rtol: 1e-12, atol: 1e-15, ..Options::default() };
+    let tight = Settings { options: tight, ..main_mode() };
+    for n in [10, 20, 200] {
+        let want = ok(&model(&[lag, wave, STEP]), &grid("0", "5", n), &tight);
+        near(want.last(Y), 1.719_061_84, 1e-8);
+        for (a, f, size) in [
+            ("1000", "1001", 1e3),
+            ("100000", "100001", 1e5),
+            ("1000000", "1000001", 1e6),
+            ("100000000", "100000001", 1e8),
+        ] {
+            // Меньше округления самих слагаемых допуск записи не бывает: 32u·Σ
+            let rounding = 32.0 * f64::EPSILON / 2.0 * 4.0 * size;
+            let m = model(&[lag, wave, (InF, 1, &[f]), (InZ, 1, &[a])]);
+            let r = ok(&m, &grid("0", "5", n), &main_mode());
+            let mut top = 0.0_f64;
+            for k in 0..=n {
+                top = top.max(want.at(k, Y).abs());
+                near(r.at(k, Y), want.at(k, Y), 100.0 * (1e-9 * top + 1e-12) + rounding);
+            }
+        }
+    }
+}
+
+#[test]
+fn m_f_010_delay_beyond_any_count() {
+    // τ/h не помещается и в 64 бита: это запаздывание велико, а не ошибка программы
+    let m = model(&[LAG, (H, 21, &["exp(-800000000000000000p)"]), STEP]);
+    for s in [main_mode(), compat()] {
+        assert_eq!(refusal(&m, &grid("0", "10", 250), &s), ProcessError::DelayTooLong);
+    }
+}
+
+#[test]
+fn m_f_006_fronts_closer_than_the_resolution() {
+    // Счёт не зависает: отказ сразу, с названием входа и причиной
+    for (kind, p) in [
+        (10, ["1", "1e-22"]),
+        (10, ["1", "1e-30"]),
+        (8, ["1", "1e-30"]),
+        (8, ["1", "1e-15"]),
+        (8, ["1", "1e-6"]),
+    ] {
+        let m = model(&[LAG, (InG, kind, &p), STEP]);
+        let r = run(&m, &grid("0", "50", 50), &main_mode());
+        let Err(ProcessError::TooManyEdges(steps)) = &r.end else { panic!("{:?}", r.end) };
+        assert_eq!((steps.element.position, steps.element.param), (InG, Some(1)));
+        assert_eq!(
+            (halted(&r.end), r.process.stats().unwrap().accepted),
+            (Some(Halt::StepBudget), 0)
+        );
+    }
+    // Короткое окно: фронтов немного, но они слились бы
+    let m = model(&[LAG, (InG, 10, &["1", "1e-15"]), STEP]);
+    let r = run(&m, &grid("0", "1e-9", 10), &main_mode());
+    assert_eq!(halted(&r.end), Some(Halt::StepBudget));
+    ok(&model(&[LAG, (InG, 8, &["1", "0.01"]), STEP]), &grid("0", "5", 50), &main_mode());
+}
+
 // ---------------------------------------------------------------- режим 1.1
+
+#[test]
+fn m_f_011_front_between_grid_points() {
+    // y′ = f, фронт a = 3 внутри шага h = 0,01: стадии за ним видят a. До середины
+    // это k₂, k₃ и k₄ — 5/6 шага, после неё — одна k₄
+    for (t1, part) in [("0.103", 5.0 / 6.0), ("0.107", 1.0 / 6.0)] {
+        let m = model(&[INTEGRATOR, OPEN, (InF, 6, &["3", t1])]);
+        let y = ok(&m, &grid("0", "0.2", 20), &compat()).last(Y);
+        near(y, 3.0 * (0.09 + 0.01 * part), 1e-15);
+    }
+}
+
+#[test]
+fn m_f_011_pulse_shorter_than_the_step() {
+    // S = 1, h = 0,01: при d = 10⁻⁶ площадь — 1/6·S·h/d. Метод таков, но ответ
+    // обязан об этом сказать
+    let m =
+        |d: &str| model(&[INTEGRATOR, OPEN, (InF, 9, &["1", d, "0.5"]), (InV, 9, &["0", d, "0"])]);
+    let g = grid("0", "1", 100);
+    let r = ok(&m("0.000001"), &g, &compat());
+    assert_eq!(r.process.short_pulses(), [InF]);
+    near(r.last(Y), 1e4 / 6.0, 1e-9);
+    let r = ok(&m("0.01"), &g, &compat());
+    assert!(r.process.short_pulses().is_empty());
+    near(r.last(Y), 1.0, 1e-13);
+    let r = ok(&m("0.000001"), &g, &main_mode());
+    assert!(r.process.short_pulses().is_empty());
+    near(r.last(Y), 1.0, 1e-13);
+}
 
 #[test]
 fn m_f_011_sides_and_memory() {
@@ -583,11 +725,70 @@ fn m_f_016_jump_goes_straight_to_the_final_region() {
 }
 
 #[test]
+fn m_f_008_band_over_zero_keeps_the_relay_alive() {
+    // a < δ: полоса накрывает ноль. Непрерывный вход проходит |ξ| < η, и память не
+    // должна там погаснуть: выход меняет знак в нуле, как у РК4 при любом шаге.
+    // В начале опыта вход ровно ноль: до b + δ реле выключено
+    let y = |kind, p: &[&str], s: &Settings, n| {
+        let m = model(&[LAG, OPEN, (N, kind, p), (InF, 3, &["0.0002", "1", "0"])]);
+        ok(&m, &grid("0", "4", n), s)
+    };
+    // y(4) = Σ ±∫e^(s−4)ds: u включается при sin t = (b + δ)/A, знак меняет в π
+    let e = tay4_core::math::exp;
+    let turn = e(core::f64::consts::PI - 4.0);
+    for (kind, p, on) in [
+        (5, &["1", "0.00005", "0.00006"][..], 0.927_295_218_001_612_2),
+        (2, &["1", "0.00005", "0.00005"], 0.848_062_078_981_481),
+    ] {
+        let r = y(kind, p, &main_mode(), 40);
+        near(r.last(Y), (turn - e(on - 4.0)) - (1.0 - turn), 1e-9);
+        assert_eq!((r.at(0, U), r.at(10, U), r.last(U)), (0.0, 1.0, -1.0));
+        let flips = r.out.jumps(U).filter(|j| (j.0 - core::f64::consts::PI).abs() < 1e-9);
+        assert_eq!(flips.count(), 1);
+        near(y(kind, p, &compat(), 4000).last(Y), r.last(Y), 1e-3);
+        // Скачок входа ровно в ноль реле выключает — в обоих режимах
+        for s in [main_mode(), compat()] {
+            let m = model(&[LAG, OPEN, (N, kind, p), STEP, (InV, 6, &["-1", "0.5"])]);
+            let r = ok(&m, &grid("0", "1", 10), &s);
+            assert_eq!((r.at(4, U), r.last(U)), (1.0, 0.0));
+        }
+    }
+}
+
+#[test]
+fn m_f_016_sliding_has_its_own_reason() {
+    // R136, R148, R160. Тип 6: включение и выключение — на одном пороге a − δ
+    let cases: [([&str; 4], [&str; 3], &str, f64); 3] = [
+        (["5.2536", "0", "0.45376", "0.26778"], ["0.61011", "0.6229", "1.3829"], "0.74206", 5.98),
+        (["7.4693", "0", "1.262", "0.1758"], ["1.2121", "0.19218", "0.39209"], "1.3795", 5.92),
+        (["8.6846", "0", "0.5171", "0.1525"], ["0.56305", "0.1213", "0.16821"], "0.89987", 3.41),
+    ];
+    for (w, n, f, end) in cases {
+        let m = model_nr(&[(W, 5, &w), (N, 6, &n), (InF, 1, &[f])]);
+        let r = run(&m, &grid("0", "10", 2000), &main_mode());
+        assert_eq!(halted(&r.end), Some(Halt::Sliding), "{end}");
+        let last = *r.out.times().last().unwrap();
+        assert!((last - end).abs() < 0.02, "{last}");
+        // На редкой сетке причина та же
+        let r = run(&m, &grid("0", "10", 20), &main_mode());
+        assert_eq!(halted(&r.end), Some(Halt::Sliding), "{end}");
+        // Режим 1.1 досчитывает
+        ok(&m, &grid("0", "10", 1000), &compat());
+    }
+    // Цикл с запаздыванием на редкой сетке: сто переключений на одном пороге, но
+    // не сгущаются — это не скольжение
+    let m = model(&[(W, 21, &["exp(-0.1p)/(p+1)"]), (N, 10, &["2"]), (InF, 1, &["2"])]);
+    let r = run(&m, &grid("0", "50", 1), &main_mode());
+    assert_eq!(halted(&r.end), Some(Halt::Event));
+    ok(&m, &grid("0", "50", 500), &main_mode());
+}
+
+#[test]
 fn m_f_016_sliding_is_refused() {
     // Квантователь в быстрой петле: скольжение по границе кванта
     let m = model(&[LAG, (N, 10, &["1"]), (InF, 1, &["0.7"])]);
     let r = run(&m, &grid("0", "10", 2000), &main_mode());
-    assert_eq!(halted(&r.end), Some(Halt::Event));
+    assert_eq!(halted(&r.end), Some(Halt::Sliding));
     let e = r.end.clone().unwrap_err();
     // Готовая часть остаётся и верна до скольжения: y = 1 − e⁻ᵗ, порог 0,2
     let n = r.out.times().len();
@@ -943,6 +1144,14 @@ fn m_f_014_dense_steps_survive_stops_and_windows() {
     let late = ok(&m, &grid("1", "2", 20), &s);
     let d = late.process.dense().unwrap();
     assert_eq!((d.moments().next(), d.at(0.9, Side::At)), (Some(1.0), None));
+    // Фронт на единицу последнего разряда раньше границы окна: шаг начат до неё, а
+    // моменты всё равно от границы и строго растут
+    let m = model(&[LAG, (InF, 6, &["1", ".999999999999999"])]);
+    let late = ok(&m, &grid("1", "2", 20), &s);
+    let moments: Vec<f64> = late.process.dense().unwrap().moments().collect();
+    assert_eq!(moments[0], 1.0);
+    assert!(moments.windows(2).all(|w| w[0] < w[1]));
+    let m = model(&rich());
     // Режим 1.1 и расчёт без заказа плотного вывода не дают
     assert!(ok(&m, &grid("0", "1", 20), &compat()).process.dense().is_none());
     let none = Settings { dense: true, ..compat() };
@@ -955,6 +1164,15 @@ fn m_f_014_dense_steps_survive_stops_and_windows() {
     assert_eq!(halted(&r.end), Some(Halt::Memory));
     let steps = r.process.dense().unwrap().moments().count();
     assert!((100..200).contains(&steps), "{steps}");
+    // Истории при этом остаётся ровно три четверти: отказ там же, где с её пределом
+    let m = model(&[(W, 21, &["exp(-9p)/(p+1)"]), STEP]);
+    let end = |dense, max_bytes| {
+        let options = Options { max_bytes, ..Options::default() };
+        run(&m, &grid("5", "10", 500), &Settings { dense, options, ..main_mode() }).end
+    };
+    assert_eq!(halted(&end(true, 40_000)), Some(Halt::Memory));
+    assert_eq!(end(true, 40_000), end(false, 30_000));
+    assert_ne!(end(true, 40_000), end(false, 40_000));
     assert!(
         r.process.snapshot_bytes()
             > ok(&model(&[LAG, STEP]), &grid("0", "1", 10), &main_mode()).process.snapshot_bytes()
@@ -1053,6 +1271,37 @@ fn m_f_019_cancelled_run_goes_on() {
 }
 
 #[test]
+fn m_f_013_step_budget_belongs_to_the_window() {
+    // Жёсткая схема и предел 500 шагов: остановки ответа не меняют. Прежде счётчик
+    // обнулял каждый вызов, и с остановками окно досчитывалось
+    let m = model(&[(W, 21, &["1/((p+1)(0.001p+1))"]), STEP]);
+    let g = grid("0", "10", 40);
+    let limited = |max_steps| Settings {
+        options: Options { max_steps, ..Options::default() },
+        ..main_mode()
+    };
+    let whole = run(&m, &g, &limited(500));
+    assert_eq!(halted(&whole.end), Some(Halt::StepBudget));
+    let mut p = Process::new(&m, &g, &limited(500)).unwrap();
+    let (stop, mut out, mut stops) = (Every(60, AtomicUsize::new(0)), Trajectory::new(), 0);
+    let end = loop {
+        match p.resume(&m, &stop, &mut out) {
+            Err(ProcessError::Cancelled) => stops += 1,
+            end => break end,
+        }
+    };
+    assert!(stops > 3, "{stops}");
+    assert_eq!((end, out), (whole.end, whole.out));
+    // Следующее окно начинает новый счёт
+    let mild = model(&[LAG, STEP]);
+    let mut p = Process::new(&mild, &grid("0", "10", 200), &limited(300)).unwrap();
+    for _ in 0..4 {
+        p.resume(&mild, &(), &mut ()).unwrap();
+    }
+    assert!(p.stats().unwrap().accepted > 600);
+}
+
+#[test]
 fn m_f_019_other_variant() {
     let mut v = variant(&rich());
     let m = model_of(&v);
@@ -1120,6 +1369,23 @@ fn prehistory_is_not_announced() {
     let mut all = Promise::default();
     Process::new(&m, &g, &s).unwrap().run(&(), &mut all).unwrap();
     assert_eq!((all.0, all.1), (10, 10));
+    // Узлов предыстории не больше, чем интервалов окна, хотя h_в в ней — 4990
+    let late = ok(&model(&[LAG, STEP]), &grid("49.9", "50", 10), &main_mode());
+    let steps = late.process.stats().unwrap().accepted;
+    assert!(steps < 500, "{steps}");
+    near(late.last(Y), 0.5, 1e-9);
+}
+
+#[test]
+fn events_have_the_ordered_columns_only() {
+    // С интегралами режим 1.1 считает ещё и ошибку: наружу она не выходит
+    let m = model(&[LAG, (N, 3, &["-1", "0.1"]), (InF, 6, &["1", "0.5"])]);
+    for s in [main_mode(), compat()] {
+        let s = Settings { outputs: vec![Quantity::Y], integrals: true, ..s };
+        let r = ok(&m, &grid("0", "1", 100), &s);
+        assert!(!r.out.events.is_empty());
+        assert!(r.out.events.iter().all(|e| (e.left.len(), e.right.len()) == (1, 1)));
+    }
 }
 
 #[test]
@@ -1137,6 +1403,23 @@ fn curve_keeps_both_sides_of_a_jump() {
     assert_eq!((c.column(0)[6], c.column(0)[7]), (-2.0, 2.0));
     near(c.column(1)[11] - c.column(1)[10], 1.0, 1e-14);
     assert!(c.t.windows(2).all(|w| w[0] <= w[1]));
+    // Два события в один момент — один скачок: от левого предела до правого
+    let mut out = Trajectory::new();
+    let event = |a: f64, b: f64| Event {
+        t: 0.5,
+        kind: Kind::Jump,
+        counted: false,
+        left: vec![a],
+        right: vec![b],
+    };
+    out.begin(3, 1).unwrap();
+    out.node(0.0, &[0.0]).unwrap();
+    out.event(event(0.0, 1.0)).unwrap();
+    out.event(event(1.0, 3.0)).unwrap();
+    out.node(1.0, &[3.0]).unwrap();
+    let c = Curve::new(&out, &[0]);
+    assert_eq!((&c.t[..], c.column(0)), (&[0.0, 0.5, 0.5, 1.0][..], &[0.0, 0.0, 3.0, 3.0][..]));
+    assert_eq!(c.jumps, [Jump { at: 1, node: JumpNode::None }]);
     // Величины, которые не прыгали, лишних точек не получают
     assert_eq!(Curve::new(&r.out, &[1]).t.len(), 11);
     assert!(Curve::new(&r.out, &[99]).column(0).is_empty());

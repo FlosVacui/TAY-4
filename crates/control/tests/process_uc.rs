@@ -6,9 +6,12 @@
 mod common;
 
 use common::*;
-use tay4_control::Position::{G, InF, N, R, W};
-use tay4_control::ProcessModel;
+use tay4_control::Position::{G, H, InF, N, R, W};
+use tay4_control::process::window::DurationSource;
+use tay4_control::process::{StepCheck, duration, poles};
+use tay4_control::{Halt, LetterValues, LinearModel, Mode, Process, ProcessModel, Settings};
 use tay4_core::math::{ln, sin};
+use tay4_core::pade::PadeOrder;
 
 /// Кривая с наклонами: между узлами — кубический многочлен Эрмита.
 struct Hermite {
@@ -186,11 +189,7 @@ fn uc_07_below_and_above_the_region() {
 #[test]
 fn harmonic_input_against_the_exact_answer() {
     // y′ = −y + sin(20t): (sin 20t − 20cos 20t + 20e⁻ᵗ)/401, редкая сетка
-    let m = model(&[
-        (W, 21, &["1/(p+1)"]),
-        (tay4_control::Position::H, 1, &["0"]),
-        (InF, 3, &["1", "20", "0"]),
-    ]);
+    let m = model(&[(W, 21, &["1/(p+1)"]), (H, 1, &["0"]), (InF, 3, &["1", "20", "0"])]);
     let r = ok(&m, &grid("0", "10", 2), &main_mode());
     // Четверть периода — π/40 с
     assert!(r.process.stats().unwrap().accepted >= 128);
@@ -200,4 +199,75 @@ fn harmonic_input_against_the_exact_answer() {
         let want = (sin(20.0 * t) - 20.0 * tay4_core::math::cos(20.0 * t) + 20.0 * e) / 401.0;
         near(r.at(k, Y), want, 1e-10);
     }
+}
+
+#[test]
+fn duration_from_the_real_roots() {
+    // Старшая мода m — из независимого счёта (mpmath, 30 знаков); T = 6/|m| при
+    // m < −0,6, иначе 10 с
+    let gain = |share: f64| format!("{:.12}", share * critical());
+    let gains = [gain(0.1), gain(0.15), gain(0.4)];
+    let uc_05 = |i: usize| vec![(W, 21, vec![PLANT]), (R, 1, vec![&gains[i][..]])];
+    let uc_06 = vec![(W, 21, vec!["0.92058/((0.73p+1)(0.37p+1))"]), (R, 6, vec!["1", "0"])];
+    let uc_04 = vec![
+        (W, 21, vec!["exp(-0.1755p)/((1.17p+1)(0.73p+1)(0.37p+1))"]),
+        (R, 1, vec![&gains[2][..]]),
+    ];
+    let fast = vec![(W, 21, vec!["1/((0.1p+1)(0.2p+1))"])];
+    let triple = vec![(W, 21, vec!["1/(0.5p+1)^3"]), (H, 1, vec!["0"])];
+    for (cells, m, end) in [
+        (uc_05(0), -0.787_068_693_176, "7.6"),
+        (uc_05(1), -0.695_912_621_662, "8.6"),
+        (uc_05(2), -0.398_961_344_990, "10"),
+        (uc_06, -0.407_707_432_741, "10"),
+        (uc_04, -0.167_931_23, "10"),
+        (fast, -7.5, "0.8"),
+        (triple, -2.0, "3"),
+    ] {
+        let mut cells: Vec<Cell<'_>> = cells.iter().map(|(p, k, t)| (*p, *k, &t[..])).collect();
+        cells.push(STEP);
+        let v = variant(&cells);
+        let model = model_of(&v);
+        for mode in [Mode::Main, Mode::Compat11] {
+            let found = poles(&model, PadeOrder::P4, mode, &()).unwrap().unwrap();
+            let top = found.iter().map(|p| p.value.re).fold(f64::MIN, f64::max);
+            near(top, m, if mode == Mode::Main { 1e-7 } else { 1e-3 });
+            assert_eq!(duration(&model, Some(&found)), (q(end), DurationSource::Poles), "{m}");
+        }
+        // Тот же многочлен, что в линейном расчёте
+        let linear = LinearModel::build(&v, &LetterValues::from(&v.letters), PadeOrder::P4);
+        let roots = tay4_core::roots::find(linear.unwrap().characteristic(), &()).unwrap();
+        let found = poles(&model, PadeOrder::P4, Mode::Main, &()).unwrap().unwrap();
+        assert_eq!(roots.groups().len(), found.len());
+        // Круг корня передан: без него проверка шага РК4 поверила бы центру
+        assert!(found.iter().all(|p| p.radius > 0.0 && p.radius < 1e-3), "{m}");
+        for (a, b) in roots.groups().iter().zip(&found) {
+            assert!((a.center - b.value).abs() <= a.radius + b.radius, "{m}");
+        }
+        // К концу такого окна процесс затух: от скачка осталось меньше 2 %, у
+        // тройного корня — (1 + 6 + 18)·e⁻⁶ = 6,2 %
+        if end != "10" {
+            let y = |to| ok(&model, &grid("0", to, 100), &main_mode()).last(Y);
+            assert!((y(end) / y("40") - 1.0).abs() < if end == "3" { 0.063 } else { 0.02 }, "{m}");
+        }
+    }
+    // При включённой N корни не нужны; отмена — это отмена, а не «нет корней»
+    let relay = relay("1.0");
+    assert_eq!(duration(&relay, None), (q("10"), DurationSource::Nonlinear));
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    let end = poles(&relay, PadeOrder::P4, Mode::Main, &stop);
+    assert_eq!(end, Err(tay4_control::ProcessError::Cancelled));
+}
+
+#[test]
+fn rk4_step_against_the_real_roots() {
+    // W = 1/((0,1p + 1)(0,2p + 1)), H = 1: p = −7,5 ± 6,61j. Шаг 0,4 с раскачивает
+    // эту моду, шаг 0,2 с — нет
+    let m = model(&[(W, 21, &["1/((0.1p+1)(0.2p+1))"]), STEP]);
+    let found = poles(&m, PadeOrder::P4, Mode::Compat11, &()).unwrap();
+    let s = Settings { poles: found, ..compat() };
+    let stable = Process::new(&m, &grid("0", "4", 20), &s).unwrap();
+    assert_eq!(stable.step_check(), StepCheck::Passed);
+    let e = Process::new(&m, &grid("0", "4", 10), &s).unwrap_err();
+    assert_eq!(e.halt(), Some(Halt::Rk4Unstable));
 }

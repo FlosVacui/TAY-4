@@ -4,7 +4,7 @@
 //! | Что | Где |
 //! |---|---|
 //! | Система: звенья, N, воздействия, порядок блоков | [`ProcessModel`] |
-//! | Длительность, окно, сетка выдачи | [`window`]: [`duration`], [`Grid`] |
+//! | Корни, длительность, окно, сетка выдачи | [`window`]: [`poles()`], [`duration`], [`Grid`] |
 //! | Счёт, отмена, «Продолжить», I₁ и I₂ | [`Process`], [`Settings`] |
 //! | Переходная и весовая, фазовый портрет | [`study`] |
 //! | Готовая кривая со скачками | [`Curve`] |
@@ -29,7 +29,7 @@ pub use curve::Curve;
 pub use dense::Dense;
 pub use error::{Halt, ProcessError};
 pub use run::{Process, Quantity, Settings, StepCheck};
-pub use window::{Grid, Pole, duration};
+pub use window::{Grid, Pole, duration, poles};
 
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::poly::RBig;

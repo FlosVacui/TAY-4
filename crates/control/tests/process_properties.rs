@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::*;
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 use tay4_control::process::Curve;
 use tay4_control::{
     BlockOrder, LetterValues, Position, Process, ProcessError, ProcessModel, Settings, Value,
@@ -61,12 +62,25 @@ fn build(v: &Variant) -> Option<ProcessModel> {
 }
 
 fn limited(s: Settings) -> Settings {
-    let options = Options { max_steps: 20_000, max_bytes: 1 << 22, ..Options::default() };
+    let options = Options { max_steps: 2000, max_bytes: 1 << 22, ..Options::default() };
     Settings { options, integrals: true, ..s }
 }
 
+/// Обычный прогон — 400 случаев с постоянным зерном: ответ повторяется. Большой
+/// перебор — `PROCESS_CASES=20000`, зерно тогда случайное. Упрощение найденного
+/// примера — не дольше 20 с.
+fn config() -> ProptestConfig {
+    let many = std::env::var("PROCESS_CASES").ok().and_then(|n| n.parse().ok());
+    ProptestConfig {
+        cases: many.unwrap_or(400),
+        rng_seed: if many.is_some() { RngSeed::Random } else { RngSeed::Fixed(56) },
+        max_shrink_time: 20_000,
+        ..ProptestConfig::default()
+    }
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(400))]
+    #![proptest_config(config())]
 
     #[test]
     fn always_an_answer_or_a_reason(v in any_variant()) {
@@ -115,12 +129,9 @@ proptest! {
             if last == Err(ProcessError::Cancelled) {
                 continue;
             }
-            // Предел шагов — на вызов: остановленный счёт вправе уйти дальше
-            if end.is_ok() || last.is_err() {
-                prop_assert_eq!(&last, &end);
-                prop_assert_eq!(&one, &two);
-                prop_assert_eq!(whole.state(), parts.state());
-            }
+            prop_assert_eq!(&last, &end);
+            prop_assert_eq!(&one, &two);
+            prop_assert_eq!(whole.state(), parts.state());
         }
     }
 }

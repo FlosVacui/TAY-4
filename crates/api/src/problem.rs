@@ -163,6 +163,9 @@ reasons! {
     StepAccuracy = "stepAccuracy",
     /// Слишком частые переключения.
     TooManySwitches = "tooManySwitches",
+    /// Скользящий режим: у закона N нет гистерезиса, переключения сгущаются на
+    /// пороге. Процесс можно посчитать в режиме 1.1.
+    SlidingMode = "slidingMode",
     /// Неустойчивость шага РК4.
     UnstableStep = "unstableStep",
     /// Запаздывание заменено дробью Паде.
@@ -348,6 +351,7 @@ fn process_reason(error: tay4_core::Error) -> Option<ReasonCode> {
         E::StepBudget => ReasonCode::StepLimit,
         E::HistoryMemory => ReasonCode::MemoryLimit,
         E::EventFailure => ReasonCode::TooManySwitches,
+        E::Sliding => ReasonCode::SlidingMode,
         E::Rk4Unstable => ReasonCode::UnstableStep,
         _ => return None,
     })
@@ -421,6 +425,7 @@ mod tests {
             E::Rk4Unstable,
             E::DelayTooLong,
             E::TimeGrid,
+            E::Sliding,
         ];
         // Новый код в crates/core обязан попасть и сюда. Номера идут блоками.
         let decided: Vec<_> = known.iter().map(|e| format!("\"{}\"", e.code())).collect();
@@ -444,6 +449,7 @@ mod tests {
             (E::StepBudget, ReasonCode::StepLimit),
             (E::HistoryMemory, ReasonCode::MemoryLimit),
             (E::EventFailure, ReasonCode::TooManySwitches),
+            (E::Sliding, ReasonCode::SlidingMode),
             (E::Rk4Unstable, ReasonCode::UnstableStep),
         ] {
             let problem = from_core(error);

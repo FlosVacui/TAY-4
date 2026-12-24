@@ -3,10 +3,14 @@
 use std::sync::Arc;
 
 use tay4_core::axis::nice_axis;
+use tay4_core::cancel::Cancel;
 use tay4_core::ode::{resolution, round_ratio};
+use tay4_core::pade::PadeOrder;
 use tay4_core::poly::RBig;
-use tay4_core::{Complex, Dd};
+use tay4_core::roots::{self, Group, Status};
+use tay4_core::{Bounded, Complex, Dd, Error};
 
+use crate::calc::Mode;
 use crate::process::ProcessModel;
 use crate::process::error::{Halt, ProcessError, Result};
 
@@ -21,6 +25,53 @@ pub struct Pole {
     pub value: Complex,
     /// Радиус круга; ноль — значение точное.
     pub radius: f64,
+}
+
+impl From<&Group> for Pole {
+    /// Группа корней: центр и круг, в котором лежат все её корни. М-C-018.
+    fn from(group: &Group) -> Self {
+        Self { value: group.center, radius: group.radius }
+    }
+}
+
+/// Корни характеристического многочлена системы, по которой идёт процесс.
+/// Запаздывание заменено дробью Паде; без запаздываний это в точности собственные
+/// значения для проверки шага РК4 ([`crate::Settings::poles`]). Режим 1.1 ищет
+/// корни своим методом. М-F-001, М-F-011.
+///
+/// Многочлен строится по звеньям процесса: в них подставлены и буквы C, D.
+/// `None` — корни не разделены или коэффициенты вне диапазона: длительность тогда
+/// берётся запасная, и на графике это надо отметить.
+///
+/// # Errors
+/// [`ProcessError::Cancelled`].
+pub fn poles(
+    model: &ProcessModel,
+    pade: PadeOrder,
+    mode: Mode,
+    cancel: &dyn Cancel,
+) -> Result<Option<Vec<Pole>>> {
+    let found = characteristic(model, pade).and_then(|d| match mode {
+        Mode::Main => roots::find(&d, cancel),
+        Mode::Compat11 => roots::compat::find(&d, cancel),
+    });
+    match found {
+        Err(Error::Cancelled) => Err(ProcessError::Cancelled),
+        Ok(r) if r.status() == Status::Ready => {
+            Ok(Some(r.groups().iter().map(Pole::from).collect()))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// D = d_R·d_W·d_H·d_G + n_R·n_G·d_H·d_W + n_R·n_W·n_H·d_G. М-B-035, М-B-036.
+fn characteristic(model: &ProcessModel, pade: PadeOrder) -> tay4_core::Result<Bounded> {
+    let part = |i: usize| model.links()[i].with_pade(pade);
+    let [(nw, dw), (nr, dr), (nh, dh), (ng, dg)] = [part(0)?, part(1)?, part(2)?, part(3)?];
+    let open = dr.mul(&dw)?.mul(&dh)?.mul(&dg)?;
+    let local = nr.mul(&ng)?.mul(&dh)?.mul(&dw)?;
+    let main = nr.mul(&nw)?.mul(&nh)?.mul(&dg)?;
+    open.add(&local)?.add(&main)
 }
 
 impl From<Complex> for Pole {
@@ -42,9 +93,8 @@ pub enum DurationSource {
 
 /// Длительность нового окна [0; T], с, и её источник. М-F-001, М-K-050.
 ///
-/// `poles` — корни характеристического многочлена с дробями Паде
-/// ([`crate::LinearModel::characteristic`]); `None` — поиск корней не сошёлся.
-/// При включённой N корни не нужны.
+/// `poles` — корни характеристического многочлена с дробями Паде: ответ
+/// [`poles()`]; `None` — поиск не сошёлся. При включённой N корни не нужны.
 ///
 /// T = max(0,1; RoundEven(60/|m|)/10) при m = max Re p < −0,6, иначе 10 с.
 #[must_use]
@@ -119,10 +169,14 @@ impl Grid {
     ///
     /// # Errors
     /// [`ProcessError::Interval`] — n = 0, пустой отрезок или начало раньше нуля;
-    /// «точность шага», если соседние узлы в f64 не различаются.
+    /// «ресурс шагов» — интервалов больше миллиона; «точность шага» — соседние узлы
+    /// в f64 не различаются.
     pub fn new(from: &RBig, to: &RBig, n: usize) -> Result<Self> {
         if n == 0 || from >= to || *from < RBig::ZERO {
             return Err(ProcessError::Interval);
+        }
+        if n > MAX_NODES {
+            return Err(ProcessError::Halted { halt: Halt::StepBudget, at: 0.0 });
         }
         let nodes = lattice(from, &((to - from) / RBig::from(n)), 0, n)?;
         Ok(Self { from: from.clone(), to: to.clone(), nodes })
@@ -141,17 +195,13 @@ impl Grid {
     /// М-F-002.
     ///
     /// # Errors
-    /// Как у [`Grid::new`]; [`ProcessError::Interval`] — шаг не больше нуля;
-    /// «ресурс шагов» — интервалов больше миллиона.
+    /// Как у [`Grid::new`]; [`ProcessError::Interval`] — шаг не больше нуля.
     pub fn with_step(from: &RBig, to: &RBig, step: &RBig) -> Result<Self> {
         if *step <= RBig::ZERO || from >= to {
             return Err(ProcessError::Interval);
         }
         let n = round_ratio(&(to - from), step).unwrap_or(u64::MAX).max(1);
-        match usize::try_from(n) {
-            Ok(n) if n <= MAX_NODES => Self::new(from, to, n),
-            _ => Err(ProcessError::Halted { halt: Halt::StepBudget, at: 0.0 }),
-        }
+        Self::new(from, to, usize::try_from(n).unwrap_or(usize::MAX))
     }
 
     /// Начало.

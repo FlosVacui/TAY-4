@@ -7,11 +7,11 @@
 
 use core::array::from_fn;
 
-use tay4_core::Result;
 use tay4_core::nonlin::{Branch, Line, Memory, Nonlinearity};
 use tay4_core::ode::{
     Cause, Delay, Delays, Direction, ErrorSignal, Events, Point, Probe, Surface, System, TimeLaw,
 };
+use tay4_core::{ETA, Result};
 
 use crate::process::ProcessModel;
 use crate::process::drive::Drive;
@@ -35,6 +35,11 @@ const SPEED: usize = 1;
 const FROM_U: usize = 0;
 const FROM_Y: usize = 1;
 const RATES: usize = 2;
+
+/// Столько фронтов в пределах одного разрешения по времени применяются по
+/// одному; остальные — сразу. Обычно их один-два: частые отсекает проверка до
+/// счёта.
+const MAX_MERGED: u32 = 64;
 
 /// Дискретное состояние процесса.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +132,8 @@ pub(crate) struct Flow {
     drives: [Drive; 4],
     /// Все воздействия ступенчатые.
     stepped: bool,
+    /// u постоянно, пока постоянен выход N.
+    shelf: bool,
     delays: Vec<Delay>,
     slots: Slots,
     /// Сигналы истории, которые кто-нибудь читает; их места — номера в `Delay`.
@@ -182,6 +189,10 @@ impl Flow {
         };
         let drives = Position::SIGNALS.map(|p| model.signal(p).map_or(Drive::Level, Drive::new));
         let history = net.history_scales();
+        // Порядок N → R: u постоянно, если R статическое, а v ступенчатое.
+        let shelf = !law.is_linear()
+            && !lash
+            && (net.ends_with_n() || (net.has_static_r() && drives[2].is_level()));
         let none = Gain::of(0, 0, |_| 0.0);
         let mut flow = Self {
             scales: net.scales(),
@@ -191,6 +202,7 @@ impl Flow {
             law,
             line,
             stepped: drives.iter().all(Drive::is_level),
+            shelf,
             drives,
             delays,
             slots,
@@ -346,8 +358,11 @@ impl Flow {
     /// Применить все фронты не позже `until`: уровни — правые.
     fn apply_edges(&self, until: f64, phase: &mut Phase) {
         phase.rest = false;
+        let mut left = MAX_MERGED;
         while phase.next <= until {
-            phase.since = phase.next;
+            // Уровням нужны только последние фронты: дальше перебирать нечего.
+            phase.since = if left > 0 { phase.next } else { until };
+            left = left.saturating_sub(1);
             let settled = self.drives.iter().map(Drive::settled).filter(|&t| t > phase.since);
             let edge = self.line.next_edge(phase.since).unwrap_or(f64::INFINITY);
             // Нечисло — календарь кончился: ядро откажет.
@@ -398,7 +413,10 @@ impl Flow {
         }
         let memory = left.map_or(next.memory, |(x, y)| self.law.remember(x, y, &next.memory));
         let old = self.through(next, xi);
-        let y = self.law.output(xi, &memory);
+        // Скачок меньше η — тот же вход с округлением: память остаётся
+        let landed = left.is_none_or(|(x, _)| (x - xi).abs() >= ETA);
+        let y =
+            if landed { self.law.output_landed(xi, &memory) } else { self.law.output(xi, &memory) };
         self.settle_memory(xi, y, &memory, next);
         self.is_stepped() && y != old
     }
@@ -607,6 +625,13 @@ impl Delays<Phase> for Flow {
             let value = if what % RATES == FROM_U { w.u() } else { w.h_input() };
             *o = value * self.history[what % RATES];
         }
+    }
+
+    fn constant(&self, phase: &Phase) -> bool {
+        // Выход N на площадке — одно число. До u он доходит без изменений, если N
+        // стоит второй, а если первой — то через статическое R при ступенчатом v.
+        let flat = phase.branch.line.is_some_and(|l| l.slope == 0.0);
+        flat && self.shelf && self.signals == [FROM_U]
     }
 
     fn terms(&self, at: &Point<'_, Phase>, out: &mut [f64]) {

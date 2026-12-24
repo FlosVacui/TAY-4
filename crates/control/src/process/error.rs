@@ -18,8 +18,13 @@ pub enum Halt {
     Memory,
     /// «Точность шага». М-F-013.
     StepAccuracy,
-    /// «Событие»: дребезг, скольжение, неразличимые переключения. М-F-016.
+    /// «Событие»: дребезг, неразличимые переключения. М-F-016.
     Event,
+    /// «Скользящий режим»: переключения сгущаются на одном пороге. У закона нет
+    /// гистерезиса (тип 6, квантователь), и основной режим дальше не считает.
+    /// Процесс можно посчитать в режиме 1.1: его шаг постоянен. Этот совет
+    /// обязан быть в сообщении. М-F-016.
+    Sliding,
     /// «Неустойчивость шага РК4» — до старта, только режим 1.1. М-F-011.
     Rk4Unstable,
     /// «Неконечное состояние».
@@ -96,6 +101,7 @@ impl ProcessError {
             Error::HistoryMemory => Halt::Memory,
             Error::StepAccuracy => Halt::StepAccuracy,
             Error::EventFailure => Halt::Event,
+            Error::Sliding => Halt::Sliding,
             Error::Rk4Unstable => Halt::Rk4Unstable,
             Error::RangeHigh | Error::RangeLow => Halt::Overflow,
             Error::NotFinite => Halt::NotFinite,

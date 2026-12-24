@@ -160,6 +160,8 @@ pub(crate) struct Net {
     pub(crate) w: Block,
     order: BlockOrder,
     linear: bool,
+    /// Наибольший наклон N, не меньше 1.
+    slope: f64,
     /// 1 + K при мгновенном G.
     one_plus_k: f64,
     dim: usize,
@@ -178,9 +180,20 @@ impl Net {
             w: Block::new(w, kw, w1)?,
             order: model.block_order(),
             linear: model.nonlinearity().is_linear(),
+            slope: model.nonlinearity().steepness().max(1.0),
             one_plus_k: (model.loop_gain() + Dd::ONE).to_f64(),
             dim: model.order(),
         })
+    }
+
+    /// N — последний блок прямой цепи: её выход и есть u.
+    pub(crate) fn ends_with_n(&self) -> bool {
+        self.order == BlockOrder::RN
+    }
+
+    /// У R нет своих состояний.
+    pub(crate) fn has_static_r(&self) -> bool {
+        self.r.den.is_empty()
     }
 
     pub(crate) fn dim(&self) -> usize {
@@ -274,9 +287,9 @@ impl Net {
     /// Допуск atol задан для сигналов схемы. Состояние звена с усилением 10⁹
     /// само порядка 10⁻⁹, и прежний atol дал бы ошибку y в тысячные доли.
     /// Поэтому допуск состояния делится на его вес в выходе звена и на усиление
-    /// остального пути до y.
+    /// остального пути до y, в том числе на наибольший наклон N.
     pub(crate) fn scales(&self) -> Vec<f64> {
-        let (after_r, after_h) = self.gains();
+        let [_, after_r, after_h] = self.gains();
         let block = |b: &Block, after: f64| {
             let scale = 1.0 / (b.weight() * after);
             // Меньше 10⁻²⁰⁰ допуск уже ничего не значит, а ноль запрещён.
@@ -291,17 +304,21 @@ impl Net {
         .concat()
     }
 
-    /// Усиление пути от u и от y + z до y.
-    fn gains(&self) -> (f64, f64) {
-        let after_r = self.w.gain();
-        (after_r, after_r * self.r.gain())
+    /// Усиление пути до y: от u, от выхода R и от входа прямой цепи.
+    fn gains(&self) -> [f64; 3] {
+        let after_u = self.w.gain();
+        let all = after_u * self.slope * self.r.gain();
+        match self.order {
+            BlockOrder::RN => [after_u, after_u * self.slope, all],
+            BlockOrder::NR => [after_u, after_u, all],
+        }
     }
 
     /// Множители сигналов истории u и y + z — степени двойки: допуск записи
     /// переносится на y так же, как у состояний. М-F-010.
     pub(crate) fn history_scales(&self) -> [f64; 2] {
-        let (after_r, after_h) = self.gains();
-        [after_r.max(self.g.gain() * after_h), self.h.gain() * after_h]
+        let [after_u, _, after_h] = self.gains();
+        [after_u.max(self.g.gain() * after_h), self.h.gain() * after_h]
             .map(|x| ldexp(1.0, exponent(x).unwrap_or(0).clamp(0, 400)))
     }
 }
