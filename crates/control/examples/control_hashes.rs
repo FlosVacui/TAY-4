@@ -329,7 +329,7 @@ fn hex(data: &[u8]) -> String {
 type Group = (&'static str, fn(&mut Bytes));
 
 fn main() {
-    let groups: [Group; 6] = [
+    let groups: &[Group] = &[
         ("control-systems", systems),
         ("control-freq", frequency),
         ("control-formula", formulas),
@@ -338,7 +338,7 @@ fn main() {
         ("control-process", processes),
         ("control-files", variant_files),
     ];
-    for (name, fill) in groups {
+    for &(name, fill) in groups {
         let mut out = Bytes::default();
         fill(&mut out);
         println!("{name:<16} {} {}", hex(&out.0), out.0.len());
