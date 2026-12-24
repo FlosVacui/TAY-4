@@ -33,6 +33,8 @@ export interface PlotModel {
     caption: Rich;
     /** Закреплённая — рисуется тоньше. */
     held: boolean;
+    /** Один из сотен вариантов перебора: фон, в легенде его нет. */
+    quiet?: boolean;
     /** Ломаные x0, y0, x1, y1…; разрыв — новая ломаная. */
     lines: Float32Array[];
     /** Места маркеров: x0, y0, x1, y1… */

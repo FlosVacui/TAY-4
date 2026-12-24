@@ -22,6 +22,8 @@ export interface SettingSpec {
 }
 
 export interface ViewSpec {
+  /** Готовую часть и ход показывать не чаще, мс: сотни кривых рисуются дольше, чем считаются. */
+  pace?: number;
   id: string;
   label: Key;
   /** Место задачи: `freq.nyquist`. */
@@ -189,12 +191,14 @@ const minimum = (id: 'minimum' | 'minimumTable', show: 'plot' | 'table'): ViewSp
   label: `view.${id}`,
   place: 'minimum',
   show,
+  pace: 1000,
   demand: () => true,
   study: (p, variant) => {
     const refused = noLetters(variant);
     if (refused) return refused;
     const b = sweep(p.minimumB, 'B', variant);
-    return { kind: 'minimum', a: p.minimumA, ...(b && { b }), settling: p.settling };
+    const show = p.minimumVariant !== '' && { show: Number(p.minimumVariant) };
+    return { kind: 'minimum', a: p.minimumA, ...(b && { b }), settling: p.settling, ...show };
   },
   settings: [
     ...gridFields('minimumA', 'A'),
@@ -208,6 +212,15 @@ const minimum = (id: 'minimum' | 'minimumTable', show: 'plot' | 'table'): ViewSp
       rule: NUMBER_RULES.settling,
       read: (p) => p.settling,
       write: (text) => ({ settling: text }),
+    },
+    {
+      id: 'minimumVariant',
+      label: 'set.minimumVariant',
+      hint: 'set.minimumVariant.hint',
+      kind: 'number',
+      rule: NUMBER_RULES.minimumVariant,
+      read: (p) => p.minimumVariant,
+      write: (text) => ({ minimumVariant: text }),
     },
   ],
 });

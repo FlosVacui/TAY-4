@@ -72,7 +72,7 @@ function section(tab: Tab, held: boolean, words: Words): Section {
     empty: rows.length > 0 ? '' : words.t(answer ? 'ind.none' : 'ind.notYet'),
     columns: ids.map((id) => ({
       id,
-      label: id === 'settlingTime' ? [...words.rich(`ind.${id}`), ...parseRich(` (${tab.band})`)] : words.rich(`ind.${id}`),
+      label: id === 'settlingTime' && tab.spec.id === 'process' ? [...words.rich(`ind.${id}`), ...parseRich(` (${tab.band})`)] : words.rich(`ind.${id}`),
       info: words.t(`ind.${id}.info`),
     })),
     rows,

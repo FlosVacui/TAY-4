@@ -354,6 +354,70 @@ reasons! {
     CriticalUnresolved = "criticalUnresolved",
     /// То же с границами участка.
     CriticalUnresolvedAt = "criticalUnresolvedAt",
+    /// Поиск минимума: N включена, время регулирования не задано.
+    SettlingRequired = "settlingRequired",
+    /// Поиск минимума: шаг счёта не из меню 1.1.
+    SearchStep = "searchStep",
+    /// Сколько вариантов посчитано.
+    VariantsCounted = "variantsCounted",
+    /// Последний завершённый вариант прерванного поиска.
+    SearchStoppedAt = "searchStoppedAt",
+    /// Сколько вариантов пропущено и почему.
+    VariantsSkipped = "variantsSkipped",
+    /// Пропуск: корень у порога устойчивости.
+    SkipOnThreshold = "skipOnThreshold",
+    /// Пропуск: корни не посчитаны.
+    SkipNoRoots = "skipNoRoots",
+    /// Пропуск: значение буквы вне диапазона чисел.
+    SkipOutOfRange = "skipOutOfRange",
+    /// Пропуск: мгновенная петля через N.
+    SkipNonlinearLoop = "skipNonlinearLoop",
+    /// Пропуск: запаздывание G меньше разрешения шага.
+    SkipDelayBelowStep = "skipDelayBelowStep",
+    /// Пропуск: предел шагов.
+    SkipStepLimit = "skipStepLimit",
+    /// Пропуск: предел памяти истории.
+    SkipMemory = "skipMemory",
+    /// Пропуск: точность шага не достигнута.
+    SkipStepAccuracy = "skipStepAccuracy",
+    /// Пропуск: предел переключений.
+    SkipSwitches = "skipSwitches",
+    /// Пропуск: скользящий режим.
+    SkipSliding = "skipSliding",
+    /// Пропуск: шаг РК4 неустойчив.
+    SkipUnstableStep = "skipUnstableStep",
+    /// Пропуск: процесс вышел за диапазон чисел.
+    SkipOverflow = "skipOverflow",
+    /// Пропуск по другой причине.
+    SkipOther = "skipOther",
+    /// Лучшие — только среди посчитанных.
+    OnlyAmongCounted = "onlyAmongCounted",
+    /// Скользящий режим считает режим 1.1.
+    SearchTryCompat = "searchTryCompat",
+    /// Общий отрезок интегралов и вариант, который его задал.
+    CommonHorizon = "commonHorizon",
+    /// Режим 1.1: у каждого варианта свой отрезок (Q-033).
+    OwnHorizons = "ownHorizons",
+    /// Лучший вариант — на краю диапазона.
+    BestAtEdge = "bestAtEdge",
+    /// Второй вариант не хуже в пределах ошибки счёта.
+    BestIsClose = "bestIsClose",
+    /// У скольких вариантов шаг РК4 не проверен.
+    VariantsStepUnchecked = "variantsStepUnchecked",
+    /// У скольких вариантов импульс короче шага РК4.
+    VariantsShortPulse = "variantsShortPulse",
+    /// У скольких вариантов точность y ограничена округлением.
+    VariantsRounding = "variantsRounding",
+    /// Кривых меньше, чем вариантов.
+    CurvesShown = "curvesShown",
+    /// Варианта с таким номером нет.
+    NoSuchVariant = "noSuchVariant",
+    /// Показанный вариант и его оценки.
+    VariantShown = "variantShown",
+    /// Выбранный вариант неустойчив: кривой нет.
+    VariantUnstable = "variantUnstable",
+    /// Выбранный вариант не посчитан: кривой нет.
+    VariantUncounted = "variantUncounted",
     /// Корень ушёл через бесконечность: старший коэффициент обратился в ноль.
     RootEscapes = "rootEscapes",
     /// Шаг A велик для запаздывания: часть пересечений могла остаться незамеченной.

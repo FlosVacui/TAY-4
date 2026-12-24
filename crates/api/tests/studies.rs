@@ -22,6 +22,7 @@ use tay4_api::{Envelope, Outcome, Sink, run, sync};
 use tay4_core::cancel::Cancel;
 
 mod curves;
+mod minimum;
 mod process;
 
 const POSITIONS: [Position; 9] = [
@@ -551,7 +552,6 @@ fn what_is_not_connected_says_so() {
     let band = Band::Five;
     let steady = SteadyRef::Tail;
     let studies = [
-        Study::Minimum { a: step("0", "1", "1"), b: None, settling: String::new() },
         Study::DescribingFunction {},
         Study::Harmonic {},
         Study::StepByRoots {},

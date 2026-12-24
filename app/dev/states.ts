@@ -272,6 +272,19 @@ const specials: StateSpec[] = [
       await pause(200);
     },
   },
+  ...(['skipped', 'chosen'] as const).map(
+    (name): StateSpec => ({
+      id: `special-search-${name}`,
+      group: 'Особые случаи',
+      title: name === 'skipped' ? 'поиск минимума: часть вариантов не посчитана' : 'поиск минимума: кривая выбранного варианта',
+      options: { scenario: 'search', tab: 'minimum' },
+      prepare: async ({ view, session }, pause) => {
+        if (name === 'chosen') session.run({ t: 'params.set', patch: { minimumVariant: '4' } });
+        view.recalc();
+        await pause(200);
+      },
+    }),
+  ),
   {
     id: 'special-stale-summary',
     group: 'Особые случаи',

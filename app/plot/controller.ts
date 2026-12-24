@@ -113,6 +113,12 @@ const STYLES = 9;
 /** Подписей об участках без значения — не больше этого: остальное в замечаниях. */
 const HOLES = 4;
 const EMPTY = new Float64Array();
+const EMPTY_SPOTS = new Float32Array();
+/** Стиль фона: последний, у лучших вариантов его не бывает. */
+const QUIET = STYLES - 1;
+
+/** Рядовой вариант поиска минимума. */
+const quietly = ({ kind }: Diagram, { role }: Curve): boolean => kind === 'minimumError' && role === 'branch';
 const INDICATOR_MARKS = new Set([
   'gainCrossover',
   'phaseCrossover',
@@ -167,6 +173,8 @@ export class PlotController implements PlotInput {
   #cache: PlotModel | null = null;
   /** Разложенные облака: растущему столбцу досчитываются только новые точки. */
   readonly #clouds = new WeakMap<object, Cloud>();
+  /** Ломаные вариантов перебора по столбцу y. */
+  readonly #lines = new WeakMap<Float64Array, { field: string; lines: Float32Array[] }>();
 
   /** `changed` вызывается, когда жест изменил модель. */
   constructor(core: SyncCore, texts: PlotTexts, changed: () => void) {
@@ -485,7 +493,7 @@ export class PlotController implements PlotInput {
           curve,
           points: { x: col(curve.x), y: col(curve.y) },
           param: curve.param ? col(curve.param.col) : null,
-          style: { role: curve.role, index: (index + (own ? 0 : i)) % STYLES },
+          style: { role: curve.role, index: quietly(diagram, curve) ? QUIET : (index + (own ? 0 : i)) % STYLES },
           caption: this.#texts.curve(diagram, curve),
           held: n > 0,
           diagram,
@@ -510,9 +518,14 @@ export class PlotController implements PlotInput {
       const my = maps.y[s.curve.axis] as AxisMap;
       // Кривая из одних точек видна только маркерами
       const line = s.curve.join === 'line';
-      const path = line ? trace(s.points, maps.x, my, width) : [];
+      const quiet = quietly(s.diagram, s.curve);
+      const path = quiet ? this.#background(s.points, maps.x, my) : line ? trace(s.points, maps.x, my, width) : [];
       const tangled = s.curve.role === 'branch' && path.reduce((n, l) => n + l.length / 2, 0) > PATH;
       const lines = tangled ? [] : path;
+      // Сотни одинаковых линий: ни цветов, ни маркеров на них не хватит
+      if (quiet) {
+        return { style: s.style, caption: s.caption, held: true, quiet: true, lines, markers: EMPTY_SPOTS };
+      }
       const markers =
         line && !tangled
           ? markersAlong(lines, this.#metrics.markerStep, s.style.index, width, height)
@@ -539,6 +552,20 @@ export class PlotController implements PlotInput {
     };
     this.#cache = model;
     return model;
+  }
+
+  /**
+   * Вариант перебора: пока поле то же, готовую ломаную незачем строить заново — на
+   * каждом куске счёта их сотни, а новых единицы.
+   */
+  #background(points: Points, mx: AxisMap, my: AxisMap): Float32Array[] {
+    const { width, height } = this.#size;
+    const field = [width, height, mx.from(0), mx.from(width), my.from(0), my.from(height)].join();
+    const known = this.#lines.get(points.y);
+    if (known?.field === field) return known.lines;
+    const lines = trace(points, mx, my, width);
+    this.#lines.set(points.y, { field, lines });
+    return lines;
   }
 
   /**
@@ -738,8 +765,10 @@ export class PlotController implements PlotInput {
       }
       const answer = this.#core.ask({ kind: 'cursorText', parts, lang: this.#texts.lang });
       if (!answer.ok) return [];
-      const text = answer.reply.parts
-        .map((p) => this.#texts.value(p.quantity, p.unit, p.text))
+      // У вариантов перебора подписей в легенде нет: чья это кривая, говорит курсор
+      const name = s.diagram.kind === 'minimumError' ? [s.caption.map((part) => part.text).join('')] : [];
+      const text = name
+        .concat(answer.reply.parts.map((p) => this.#texts.value(p.quantity, p.unit, p.text)))
         .concat(s.curve.runs.flatMap((r) => (r.from <= index && index <= r.to ? this.#texts.point(r.code) : [])))
         .filter(Boolean)
         .join('   ');

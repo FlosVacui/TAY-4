@@ -165,6 +165,24 @@ pub(crate) fn sensitive() -> Scenario {
     }
 }
 
+/// Поиск минимума по двум буквам с пропусками: неустойчивые узлы и скользящий режим.
+/// W = A/(0,5p + 1), квантователь q = 0,25; G = B.
+pub(crate) fn search() -> Scenario {
+    let mut system = plane().system;
+    put(&mut system, &[(0, 3, &["A", "0.5"]), (1, 1, &["1"]), (4, 10, &["0.25"])]);
+    system.letters = Letters { a: Some("1".into()), ..Letters::default() };
+    let a = StepGrid { from: "0.5".into(), to: "5".into(), step: "0.5".into() };
+    let find = |show| Study::Minimum { a: a.clone(), b: None, settling: "8".into(), show };
+    let studies = [Study::Summary {}, find(None), find(Some(0)), find(Some(4))];
+    Scenario {
+        id: "search",
+        title: "Поиск минимума: часть вариантов не посчитана".into(),
+        params: json!({ "minimumA": a, "settling": "8" }),
+        answers: studies.map(|study| answer(&system, study)).into(),
+        system,
+    }
+}
+
 /// Звенья с этими номерами, без букв.
 fn put(system: &mut SystemInput, kinds: &[(usize, u32, &[&str])]) {
     for (k, kind, params) in kinds {
@@ -265,6 +283,7 @@ pub(crate) fn drop_repeats(scenario: &mut Scenario) {
                 | Study::Nichols { .. }
                 | Study::Weight {}
                 | Study::PhasePortrait {}
+                | Study::Minimum { .. }
         );
         let repeat = big && seen.contains(&a.study);
         if big {
@@ -300,6 +319,7 @@ pub(crate) fn replace(scenario: &mut Scenario) {
                 | Study::Process { .. }
                 | Study::Weight {}
                 | Study::PhasePortrait {}
+                | Study::Minimum { .. }
         );
         if !connected {
             continue;
@@ -324,6 +344,15 @@ pub(crate) fn replace(scenario: &mut Scenario) {
                     Study::Process { from: None, to, second: *second, band: *band, resume: None };
                 let whole = self::answer(&answer.system, study).result.unwrap();
                 compare(answer, &whole, &wanted, &name);
+            }
+            // Эталон — режим 1.1 (CONTROL 2): у каждого варианта свой отрезок. Сверяется
+            // он, а хранится основной режим
+            Study::Minimum { .. } => {
+                let mut own = request(&answer.system, &answer.study);
+                own.meta.calc.mode = CalcMode::Compat11;
+                let old = tay4_api::run(&own, &mut Silent, &());
+                let Outcome::Done(old) = old else { panic!("{name}: {old:?}") };
+                curves::minimum(&old, &wanted, &name);
             }
             _ => compare(answer, &got, &wanted, &name),
         }

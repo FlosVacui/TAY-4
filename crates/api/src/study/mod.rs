@@ -3,6 +3,7 @@
 
 mod frequency;
 mod functions;
+mod minimum;
 mod partition;
 mod plot;
 mod process;
@@ -74,6 +75,7 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
             | Study::Process { .. }
             | Study::Weight {}
             | Study::PhasePortrait {}
+            | Study::Minimum { .. }
     );
     if !connected {
         return Outcome::Failed(Problem::not_ready(), None);
@@ -103,6 +105,10 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
             let (second, band) = (*second, *band);
             let wish = process::Wish { window, second, band, resume: resume.as_ref() };
             return process::process(&task, request, &wish, sink);
+        }
+        Study::Minimum { a, b, settling, show } => {
+            let wish = minimum::Wish { a, b: b.as_ref(), settling, show: *show };
+            return minimum::minimum(&task, request, &wish, sink);
         }
         Study::Weight {} => response::weight(&task),
         Study::PhasePortrait {} => response::phase_portrait(&task),

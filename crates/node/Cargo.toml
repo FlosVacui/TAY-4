@@ -22,6 +22,8 @@ probe = []
 tay4-api = { path = "../api" }
 # parallel: узлы годографа и куски кривых считаются в потоках (R-2.3-13)
 tay4-core = { path = "../core", features = ["parallel"] }
+# parallel: варианты поиска минимума (FR-MIN-009). Сам модуль его не вызывает
+tay4-control = { path = "../control", features = ["parallel"] }
 napi = { version = "3.18", default-features = false, features = ["napi4"] }
 napi-derive = "3"
 rayon = "1"

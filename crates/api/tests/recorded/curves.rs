@@ -314,3 +314,27 @@ fn indicators(got: &Reply, wanted: &Reply, name: &str) {
         }
     }
 }
+
+/// Лучшие по каждому критерию — те же варианты с теми же оценками, что пометил
+/// эталон среди всех.
+pub(super) fn minimum(got: &Reply, wanted: &Reply, name: &str) {
+    let (mine, all) = (&got.meta.tables[0], &wanted.meta.tables[0]);
+    let read = |row: &tay4_api::reply::Row, k: usize| number(&row.cells[k]).unwrap();
+    for (criterion, best) in mine.rows.iter().enumerate() {
+        let marked = |r: &&tay4_api::reply::Row| {
+            matches!(&r.cells[criterion + 1], Cell::Value { code: Some(_), .. })
+        };
+        let theirs = all.rows.iter().find(marked).unwrap();
+        // Столбцы: у ядра — № и буквы, у эталона — только A
+        let first = best.cells.len() - 3;
+        near(read(best, 1), read(theirs, 0), 0.0, &format!("{name}: A лучшего"));
+        // Delphi не доходит до конца отрезка один-пять шагов (Q-006): потеряно не больше
+        // пяти слагаемых по h·|e|, |e| ≤ 1, а отрезок длиннее tрег не больше чем в 1,7 раза
+        let settling = read(theirs, 3);
+        let lost = 5.0 * 1.7 * settling / 2000.0;
+        for (k, limit) in [(0, lost), (1, lost), (2, 0.0)] {
+            let (g, w) = (read(best, first + k), read(theirs, 1 + k));
+            near(g, w, limit, &format!("{name}: критерий {criterion}, столбец {k}"));
+        }
+    }
+}

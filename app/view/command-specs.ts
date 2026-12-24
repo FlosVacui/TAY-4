@@ -233,8 +233,17 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       id: 'calc.continue',
       label: 'cmd.continue',
       keys: ['Shift+F9'],
-      enabled: () => view.tab.resumable !== null,
+      enabled: () => view.tab.resumable,
       run: () => view.tab.resume(),
+    },
+    {
+      id: 'calc.acceptBest',
+      label: 'cmd.acceptBest',
+      enabled: () => !params().locked && view.tab.best !== null,
+      run: () => {
+        const values = view.tab.best;
+        if (values) view.send({ t: 'letters.accept', values });
+      },
     },
     {
       id: 'calc.stop',

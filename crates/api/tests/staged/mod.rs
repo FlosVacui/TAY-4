@@ -98,7 +98,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         add(Study::RouthGrid { a: Some(grid('A')), b: None }, "rthgrid", build::routh(fx));
     }
     if fx.has("min", "count") {
-        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new() };
+        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new(), show: None };
         add(study, "min, cls.e", build::minimum(fx));
     }
     let how = "scheme, freqq; точки между узлами — по многочленам scheme";

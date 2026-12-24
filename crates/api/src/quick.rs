@@ -791,7 +791,8 @@ mod tests {
         assert_eq!(lane(&job(Study::RouthGrid { a, b })), Lane::Long);
         assert_eq!(lane(&job(Study::RouthGrid { a: None, b: None })), Lane::Fast);
         assert_eq!(lane(&job(Study::Summary {})), Lane::Fast);
-        let minimum = Study::Minimum { a: grid("0", "1", "1"), b: None, settling: String::new() };
+        let minimum =
+            Study::Minimum { a: grid("0", "1", "1"), b: None, settling: String::new(), show: None };
         assert_eq!(lane(&job(minimum)), Lane::Long);
     }
 

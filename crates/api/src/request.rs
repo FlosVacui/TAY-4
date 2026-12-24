@@ -312,6 +312,10 @@ pub enum Study {
         b: Option<StepGrid>,
         /// Заданное время регулирования; пусто или 0 — не задано.
         settling: String,
+        /// Номер варианта, чью кривую показать вместе с лучшими. На итог не влияет.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        show: Option<u32>,
     },
     /// Нули и полюсы.
     PoleZero {
