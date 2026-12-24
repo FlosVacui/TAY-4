@@ -271,7 +271,64 @@ def test_c2_ignored_fields_are_reported():
     c2['author'] = 'x'
     got = load(c2)
     assert got.source == 'c2' and 'formula' not in got.doc['elements'][0] and 'author' not in got.doc
-    assert got.warnings == ['поле «author» не читается', 'запись 1: поле «formula» не читается']
+    assert got.warnings == ['поля не читаются: author, запись 1: formula'] and got.partial
+
+
+def test_long_lists_of_fields_are_cut():
+    """В предупреждении — первые 20 имён, каждое до 32 знаков, и сколько ещё."""
+    extra = {f'поле {i}': 1 for i in range(1, 21)}
+    twenty = ', '.join(extra)
+    c2, doc = bad.base_c2(), bad.base()
+    assert load({**c2, **extra}).warnings == ['поля не читаются: ' + twenty]
+    assert load({**c2, **extra, 'x': 1, 'y': 1}).warnings == [f'поля не читаются: {twenty} и ещё 2']
+    got = load({**doc, **extra, 'x': 1})
+    assert got.warnings == [f'неизвестные поля сохранены без изменений: {twenty} и ещё 1']
+    assert v3.to_c2(got.doc).losses == [f'неизвестные поля: {twenty} и ещё 1']
+    assert load({**doc, 'я' * 33: 1}).warnings == [f"неизвестные поля сохранены без изменений: {'я' * 32}…"]
+
+
+# --- Прочитано не всё ------------------------------------------------------------------------------------------------
+
+def test_skipped_text_is_reported_and_backed_up(tmp_path):
+    """Пропущенное при чтении запись поверх файла потеряла бы: нужна копия (variant-v3.md, раздел 6)."""
+    vrt, c2 = v3.to_vrt(bad.base()).data, v3.to_c2(bad.base()).data
+    note = 'строка 10: знаки после позиции 255 не читаются; таких строк 2'
+    cases = [
+        (vrt, 'x.vrt', [], False),
+        (vrt + b'\x1a', 'x.vrt', [], False),                                                        # конец файла DOS
+        (vrt + b' ' * 300, 'x.vrt', [], False),
+        (vrt.replace(b'\r\n', b'  my note\r\n', 1), 'x.vrt', ['запись 1: знаки после позиции 164 не читаются'], True),
+        (vrt + (b' ' * 255 + b'my note\r\n') * 2, 'x.vrt', [note], True),
+        (c2, 'x.json', [], False),
+        (c2.replace(b'{', b'{"note": 1,', 1), 'x.json', ['поля не читаются: note'], True),
+        (v3.codecs.BOM_UTF8 + vrt, 'x.vrt', ['снята метка UTF-8 в начале файла'], False),
+        (b'', 'x.vrt', None, False),
+        (b'\r\n', 'x.vrt', None, True),
+        (vrt[:-3], 'x.vrt', ['запись 9: последняя строка обрывается; файл, возможно, оборван, проверьте параметры'], True),
+    ]
+    for data, name, warnings, copied in cases:
+        path = tmp_path / name
+        path.write_bytes(data)
+        assert v3.needs_backup(path, 'vrt' if name == 'x.vrt' else 'c2') is copied, warnings
+        if warnings is not None:
+            got = v3.read_bytes(data, name)
+            assert (got.warnings, got.partial, got.doc) == (warnings, copied, load(bad.base()).doc)
+
+
+def test_cut_vrt_never_gives_another_system_silently():
+    """Обрыв в любом байте: либо отказ, либо предупреждение, либо тот же вариант (R-5.9a-2)."""
+    lines = bad.base_vrt()
+    lines.append(lines.pop(0)[:4] + ''.join(p.ljust(8) for p in ('2.25', '12.5', '0.125')).ljust(160))   # W — последняя, как в 1.1
+    data = '\r\n'.join(lines).encode() + b'\r\n'
+    whole, other = v3.read_bytes(data, 'x.vrt').doc, 0
+    for size in range(len(data)):
+        try:
+            got = v3.read_bytes(data[:size], 'x.vrt')
+        except v3.VariantError:
+            continue
+        assert got.doc == whole or got.partial, size
+        other += got.doc != whole
+    assert other > 10
 
 
 def test_c2_round_trip_as_written_by_delphi():

@@ -10,6 +10,9 @@ on:
       - 'crates/**'
       - 'fixtures/**'
       - 'oracle/**'
+      - 'schemas/**'
+      - 'tools/variant_v3.py'
+      - 'tools/tests/variant_bad_cases.py'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'clippy.toml'
@@ -20,6 +23,9 @@ on:
       - 'crates/**'
       - 'fixtures/**'
       - 'oracle/**'
+      - 'schemas/**'
+      - 'tools/variant_v3.py'
+      - 'tools/tests/variant_bad_cases.py'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'clippy.toml'
@@ -167,6 +173,11 @@ jobs:
         run: cargo test --locked --release -p tay4-control --test fuzz_formula
         env:
           FUZZ_ITER: 1000000
+      - name: Файлы варианта — сверка с эталонным преобразователем, фаззинг (10⁶ входов)
+        run: |
+          cargo build --locked --release --example variant_files
+          python crates/control/scripts/files_check.py target/release/examples/variant_files | tee -a "$GITHUB_STEP_SUMMARY"
+          FUZZ_ITER=250000 cargo test --locked --release -p tay4-control --test fuzz_files
       - name: Раус, определители Гурвица, узлы сеток
         run: |
           cargo build --locked --release --example routh_eval
