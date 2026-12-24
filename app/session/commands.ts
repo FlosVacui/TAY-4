@@ -34,6 +34,8 @@ export type FileCommand =
   | { t: 'file.open'; window: 'same' | 'new' }
   | { t: 'file.save' }
   | { t: 'file.saveAs' }
+  /** Разовая выгрузка для CONTROL 2: текущий файл не меняется (FR-FIL-010). */
+  | { t: 'file.saveControl2' }
   | { t: 'file.recent'; id: number }
   | { t: 'file.example'; id: string }
   | { t: 'file.draft'; id: string; action: 'open' | 'remove' };
@@ -43,7 +45,11 @@ export type ShellCommand =
   | { t: 'shell.quit' }
   | { t: 'shell.restartCore' }
   | { t: 'shell.saveLog' }
-  | { t: 'shell.window' };
+  | { t: 'shell.window' }
+  /** Ответ на вопрос главного процесса: имя нажатой кнопки или `null` — закрыли. */
+  | { t: 'shell.answer'; id: number; button: string | null }
+  /** Текст в буфер обмена: у окна такого права нет. */
+  | { t: 'shell.copy'; text: string };
 
 export type AnyCommand = SessionCommand | FileCommand | ShellCommand;
 

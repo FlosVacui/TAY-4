@@ -130,7 +130,7 @@ pub struct StepGrid {
 pub struct NodeGrid {
     /// От.
     pub from: String,
-    /// До.
+    /// До; пусто — удвоенный модуль значения буквы, у нуля — 1 (FR-ANL-008).
     pub to: String,
     /// Узлов.
     pub nodes: u32,
@@ -194,6 +194,22 @@ pub enum Band {
     Two,
 }
 
+/// Установившееся значение закреплённой кривой (R-5.8-6). Модели у неё нет:
+/// точный предел приходит вместе с точками, иначе показатели берут хвост и
+/// помечаются `source: tail`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum SteadyRef {
+    /// Точный предел Φ(0).
+    Exact {
+        /// y∞.
+        value: f64,
+    },
+    /// Предела нет или он неизвестен: опора — хвост кривой.
+    Tail,
+}
+
 /// Что считать.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -223,8 +239,10 @@ pub enum Study {
     },
     /// Критерий Рауса на сетке A×B.
     RouthGrid {
-        /// Диапазон A.
-        a: StepGrid,
+        /// Диапазон A; нет — A не задана. Без букв таблица — одна клетка.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        a: Option<StepGrid>,
         /// Диапазон B; нет — B не задана.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
@@ -341,6 +359,8 @@ pub enum Study {
         diagram: DiagramKind,
         /// Полоса.
         band: Band,
+        /// Опора: y∞, с которым кривая посчитана.
+        steady: SteadyRef,
     },
     /// Рисунок в файл.
     Figure(Box<FigureRequest>),

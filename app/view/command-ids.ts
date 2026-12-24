@@ -5,6 +5,7 @@ export type CommandId =
   | 'file.openWindow'
   | 'file.save'
   | 'file.saveAs'
+  | 'file.saveControl2'
   | 'file.quit'
   | 'output.picture'
   | 'output.export'

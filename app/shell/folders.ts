@@ -6,6 +6,8 @@ export interface Folders {
   /** Рядом с программой лежит вариант: всё своё — рядом (FR-FIL-008). */
   portable: boolean;
   journal: string;
+  /** Варианты, рисунки, таблицы (FR-FIL-008). */
+  variants: string;
   /** Служебные данные Chromium: во временной папке, имя — хеш папки настроек. */
   chromium: string;
 }
@@ -22,6 +24,7 @@ export function folders(
   program: string,
   profile: string,
   temp: string,
+  documents: string,
   exists: (path: string) => boolean = existsSync,
 ): Folders {
   const portable = ['CONTROL.vrt', 'CONTROL.json'].some((name) => exists(join(program, name)));
@@ -29,6 +32,7 @@ export function folders(
   const name = createHash('sha256').update(own.toLowerCase()).digest('hex').slice(0, 16);
   return {
     portable,
+    variants: portable ? program : join(documents, 'TAY-4'),
     journal: portable ? join(own, 'CONTROL.log') : join(own, 'logs', 'control.log'),
     chromium: join(temp, `tay4-${name}`),
   };

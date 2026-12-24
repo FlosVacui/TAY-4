@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use sha2::{Digest, Sha256};
+use tay4_control::quality::{FrequencyMark, FrequencyPlot, frequency_mark, steady_state};
 use tay4_control::{
     BlockOrder, Channel, Formula, HarmonicModel, LetterValues, LinearModel, Mode, NumberText,
     Position, ProcessModel, Side, Value, Variant, files, link, step_by_roots,
@@ -243,6 +244,66 @@ fn signals(o: &mut Bytes) {
     }
 }
 
+/// Точный предел выхода и отметки на частотных графиках.
+fn quality(o: &mut Bytes) {
+    let mut r = Rng(5);
+    for i in 0..1500 {
+        let mut v = random_variant(&mut r);
+        for p in Position::SIGNALS {
+            v.select(p, 1).unwrap();
+            v.set_param(p, 1, 0, r.value(-3, 3)).unwrap();
+        }
+        let pade = PadeOrder::ALL[i % 5];
+        match ProcessModel::build(&v, &LetterValues::default(), BlockOrder::RN) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(m) => match steady_state(&m, pade, 10.0, &()) {
+                Err(e) => o.text(e.code()),
+                Ok(s) => {
+                    for x in [s.output, s.reference, s.error] {
+                        match x {
+                            Ok(x) => o.f(x),
+                            Err(e) => o.text(&format!("{e:?}")),
+                        }
+                    }
+                }
+            },
+        }
+        let Ok(m) = LinearModel::build(&v, &LetterValues::default(), pade) else { continue };
+        let response = m.response();
+        for plot in [FrequencyPlot::Bode(Channel::Closed), FrequencyPlot::Magnitude] {
+            let omega = r.number(0, 9) + 0.01;
+            match frequency_mark(&response, plot, FrequencyMark::Resonance, omega) {
+                Ok(Ok(p)) => {
+                    o.f(p.x);
+                    o.f(p.y);
+                }
+                other => o.text(&format!("{other:?}")),
+            }
+        }
+    }
+}
+
+/// Файлы варианта: байты записи в трёх форматах, отказы и места.
+fn variant_files(o: &mut Bytes) {
+    let mut r = Rng(5);
+    for i in 0..1500 {
+        let mut v = random_variant(&mut r);
+        v.random_seed = (i % 3 != 0).then_some(i);
+        v.set_order([None, Some(BlockOrder::RN), Some(BlockOrder::NR)][r.below(3) as usize]);
+        v.set_title(["", "Реле \"1\"", "\u{85}😀"][r.below(3) as usize]).unwrap();
+        let mut data = files::to_v3(&v).unwrap();
+        o.0.extend(&data);
+        o.0.extend(files::to_control2(&v).data);
+        match files::to_vrt(&v) {
+            Ok(e) => o.0.extend(e.data),
+            Err(why) => o.text(&format!("{why:?}")),
+        }
+        let at = r.below(data.len() as u64) as usize;
+        data[at] = b"\"{}[],:0a\\"[r.below(10) as usize];
+        o.text(&format!("{:?}", files::read(&data, "x.json").map(|l| l.warnings)));
+    }
+}
+
 /// Исследования окна «Анализ»: автоколебания схемы и характеристики по корням.
 fn analysis(o: &mut Bytes) {
     let mut r = Rng(6);
@@ -274,27 +335,6 @@ fn analysis(o: &mut Bytes) {
     }
 }
 
-/// Файлы варианта: байты записи в трёх форматах, отказы и места.
-fn variant_files(o: &mut Bytes) {
-    let mut r = Rng(5);
-    for i in 0..1500 {
-        let mut v = random_variant(&mut r);
-        v.random_seed = (i % 3 != 0).then_some(i);
-        v.set_order([None, Some(BlockOrder::RN), Some(BlockOrder::NR)][r.below(3) as usize]);
-        v.set_title(["", "Реле \"1\"", "\u{85}😀"][r.below(3) as usize]).unwrap();
-        let mut data = files::to_v3(&v).unwrap();
-        o.0.extend(&data);
-        o.0.extend(files::to_control2(&v).data);
-        match files::to_vrt(&v) {
-            Ok(e) => o.0.extend(e.data),
-            Err(why) => o.text(&format!("{why:?}")),
-        }
-        let at = r.below(data.len() as u64) as usize;
-        data[at] = b"\"{}[],:0a\\"[r.below(10) as usize];
-        o.text(&format!("{:?}", files::read(&data, "x.json").map(|l| l.warnings)));
-    }
-}
-
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -303,16 +343,17 @@ fn hex(data: &[u8]) -> String {
 type Group = (&'static str, fn(&mut Bytes));
 
 fn main() {
-    let groups: [Group; 7] = [
+    let groups: &[Group] = &[
         ("control-systems", systems),
         ("control-freq", frequency),
         ("control-formula", formulas),
         ("control-nonlin", nonlinearities),
         ("control-signals", signals),
+        ("control-quality", quality),
         ("control-files", variant_files),
         ("control-analysis", analysis),
     ];
-    for (name, fill) in groups {
+    for &(name, fill) in groups {
         let mut out = Bytes::default();
         fill(&mut out);
         println!("{name:<16} {} {}", hex(&out.0), out.0.len());

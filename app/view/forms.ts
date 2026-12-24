@@ -1,4 +1,5 @@
 import type { FieldRule, Problem, StepGrid, SyncCore, Viewport } from '../contract';
+import { problem } from '../contract';
 import { parseRich } from '../i18n';
 import type { PlotController } from '../plot';
 import type { SessionClient } from '../session';
@@ -121,7 +122,10 @@ export function calcForm(context: FormContext): void {
   );
 }
 
-/** «Семейство по A»: значения считает ядро; до 5.2 форма покажет его отказ. */
+/**
+ * «Семейство по A»: значения проверяет и считает ядро. Кривых, которые можно
+ * построить семейством, пока нет (5.5, 5.6), и форма говорит это сама.
+ */
 export function familyForm(context: FormContext, start: StepGrid): void {
   const { words, core } = context;
   form(
@@ -139,7 +143,7 @@ export function familyForm(context: FormContext, start: StepGrid): void {
       ),
     ({ from = '', to = '', step = '' }) => {
       const answer = core.ask({ kind: 'familyValues', a: { from, to, step } });
-      return answer.ok ? null : answer.problem;
+      return answer.ok ? problem('MSG-034', 'notReady', { severity: 'info' }) : answer.problem;
     },
   );
 }

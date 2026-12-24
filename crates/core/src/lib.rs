@@ -24,6 +24,7 @@ pub mod nonlin;
 pub mod ode;
 pub mod pade;
 pub mod poly;
+pub mod quality;
 pub mod response;
 pub mod roots;
 pub mod routh;

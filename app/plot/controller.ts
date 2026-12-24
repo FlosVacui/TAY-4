@@ -17,7 +17,7 @@ import type { AxisMap } from './geometry';
 import { axisMap, equalize } from './geometry';
 import type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from './model';
 import type { Points } from './trace';
-import { markersAlong, nearest, trace } from './trace';
+import { markersAlong, nearest, pointsInside, trace } from './trace';
 
 /** Слова диаграммы: их даёт `view`, сам слой словаря не знает. */
 export interface PlotTexts {
@@ -424,7 +424,11 @@ export class PlotController implements PlotInput {
               const at = [maps.x.to(v), my.to(y[i] ?? NaN)];
               return at.every(Number.isFinite) ? [Float32Array.of(...at, ...at)] : [];
             });
-      const markers = markersAlong(lines, this.#metrics.markerStep, s.style.index, width, height);
+      // Кривая из одних точек видна только маркерами: каждая точка — свой
+      const markers =
+        s.curve.join === 'line'
+          ? markersAlong(lines, this.#metrics.markerStep, s.style.index, width, height)
+          : pointsInside(lines, width, height);
       return { style: s.style, caption: s.caption, held: s.held, lines, markers };
     });
     const marks = this.#marks(source, shown, maps);

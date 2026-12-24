@@ -2,6 +2,8 @@
 import type { Clock, Envelope, FromCore, JobRequest, PortLike, StudyResult, ToCore } from '../../contract';
 import { CONTRACT_HASH, envelope } from '../../contract';
 import type { Engine, EngineEvent } from '../../core-host';
+import type { Variant } from '../../session';
+import { DEFAULT_VARIANT } from '../../session';
 
 export class FakeClock implements Clock {
   #now = 0;
@@ -130,6 +132,18 @@ export function job(study: JobRequest['study'] = { kind: 'summary' }): Envelope<
     study,
   });
 }
+
+/** Система, которая собирается: W = A/(p + 1), R = 1, G = B. При B = −1 — MSG-011. */
+export const WORKING: Variant = {
+  ...DEFAULT_VARIANT,
+  letters: {},
+  elements: DEFAULT_VARIANT.elements.map((e) => {
+    const own = { W: { type: 3, params: ['A', '1'] }, R: { params: ['1'] }, G: { params: ['B'] } }[
+      e.position as string
+    ];
+    return { ...e, ...own };
+  }),
+};
 
 export const MINIMUM: JobRequest['study'] = {
   kind: 'minimum',
