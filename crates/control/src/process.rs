@@ -1,5 +1,35 @@
 //! Сборка «звенья»: всё, что нужно процессу и поиску минимума
-//! (М-B-014, М-B-030…М-B-034; М-F-003…М-F-009).
+//! (М-B-014, М-B-030…М-B-034; М-F-003…М-F-009), и сам процесс.
+//!
+//! | Что | Где |
+//! |---|---|
+//! | Система: звенья, N, воздействия, порядок блоков | [`ProcessModel`] |
+//! | Длительность, окно, сетка выдачи | [`window`]: [`duration`], [`Grid`] |
+//! | Счёт, отмена, «Продолжить», I₁ и I₂ | [`Process`], [`Settings`] |
+//! | Переходная и весовая, фазовый портрет | [`study`] |
+//! | Готовая кривая со скачками | [`Curve`] |
+//! | y и ẏ между узлами, моменты шагов | [`Dense`] |
+//! | Отказы с номером сообщения | [`ProcessError`] |
+//!
+//! Основной режим — Дорман–Принс с точным запаздыванием и событиями, режим 1.1 —
+//! РК4 с постоянным шагом; они отдельные (ADR-0002, правило 5).
+
+pub mod curve;
+pub mod dense;
+mod drive;
+pub mod error;
+mod flow;
+mod net;
+pub mod run;
+mod sampled;
+pub mod study;
+pub mod window;
+
+pub use curve::Curve;
+pub use dense::Dense;
+pub use error::{Halt, ProcessError};
+pub use run::{Process, Quantity, Settings, StepCheck};
+pub use window::{Grid, Pole, duration};
 
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::poly::RBig;
@@ -154,6 +184,14 @@ impl ProcessModel {
     #[must_use]
     pub fn signals(&self) -> Signals {
         Signals::new(&self.signals, self.seed)
+    }
+
+    /// Та же система с единичной ступенькой на входе f и нулями на остальных
+    /// входах: переходная и весовая функции. Исходная модель не меняется.
+    /// М-K-080.
+    #[must_use]
+    pub fn with_unit_step(&self) -> Self {
+        Self { signals: Signal::unit_step(), ..self.clone() }
     }
 }
 

@@ -159,6 +159,17 @@ impl Signal {
         Ok(Self { kind, params: *p, law })
     }
 
+    /// Воздействия f, g, v, z опыта с единичной ступенькой: f — тип 6 (1; 0),
+    /// остальные — тот же тип с нулями. М-K-080.
+    pub(crate) fn unit_step() -> [Self; 4] {
+        [1.0, 0.0, 0.0, 0.0].map(|level| {
+            let mut params = [Scalar::ZERO; 9];
+            params[0] = Scalar::finite(level);
+            let start = Edge { exact: RBig::ZERO, time: 0.0 };
+            Self { kind: 6, params, law: Law::From { start, level } }
+        })
+    }
+
     /// Номер типа.
     #[must_use]
     pub fn kind(&self) -> u8 {

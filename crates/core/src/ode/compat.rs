@@ -204,6 +204,11 @@ impl<S: Sampled> Rk4<S> {
         &self.y
     }
 
+    /// Система с правом правки: как у [`super::Dopri5::system_mut`].
+    pub fn system_mut(&mut self) -> &mut S {
+        &mut self.system
+    }
+
     /// Зафиксированная память.
     #[must_use]
     pub fn memory(&self) -> &S::Memory {

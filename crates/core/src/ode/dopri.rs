@@ -4,8 +4,8 @@ use super::history::{History, Reader, lagrange};
 use super::scan::{Cell, Tracker, VALUE_REST, bernstein, fifth_power};
 use super::tableau::{self, C, Dense, STAGES};
 use super::{
-    Cause, Delays, Direction, Event, Events, Kind, Options, Point, Probe, Sink, Surface, System,
-    TimeLaw, Unfinished, check_nodes, not_finite,
+    Cause, Delays, Direction, Event, Events, Kind, Options, Point, Probe, Sink, Step, Surface,
+    System, TimeLaw, Unfinished, check_nodes, not_finite,
 };
 use crate::U;
 use crate::cancel::Cancel;
@@ -19,6 +19,9 @@ use core::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 const MAX_REJECTS: u32 = 50;
 /// Повторов локализации одного события.
 const MAX_LOCALIZE: u32 = 50;
+/// Доля слагаемых сигнала истории, по которой берётся допуск записи: в сто раз строже
+/// допуска самих слагаемых и много грубее их округления, в том числе по времени.
+const TERMS: f64 = 1e-2;
 /// Предел участков истории на один шаг.
 const MAX_PARTS: usize = 4096;
 /// Наименьшая доля пробы, до которой делится участок истории.
@@ -335,6 +338,13 @@ impl<S: System> Dopri5<S> {
     #[must_use]
     pub fn system(&self) -> &S {
         &self.system
+    }
+
+    /// Система с правом правки: дополнить её данными о будущем — например,
+    /// календарём воздействий следующего окна (М-F-019). Правая часть и режимы
+    /// до [`Dopri5::time`] меняться не должны: счёт этого не проверяет.
+    pub fn system_mut(&mut self) -> &mut S {
+        &mut self.system
     }
 
     /// Счётчики работы.
@@ -705,6 +715,8 @@ impl<S: System> Dopri5<S> {
                 t1 = t + 0.5 * h;
                 continue;
             }
+            let dense = Dense { t, t1, h, y0: &self.y, y1: &self.y1, r: &self.buf.r };
+            out.step(&Step::new(dense))?;
             self.accept(t1, h, error, rejects > 0);
             if let Some(hit) = hit.filter(|h| !h.cut) {
                 self.cross(hit.index, out)?;
@@ -1026,15 +1038,29 @@ impl<S: System> Dopri5<S> {
             if bad.is_some() {
                 break;
             }
-            let good = (0..signals).all(|s| {
-                let v = [0, 1, 2, 3, 4].map(|j| grid[2 * j * signals + s]);
-                let size = v.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
-                let unit = self.options.atol + self.options.rtol * size;
-                CHECKS.iter().all(|(i, w)| {
-                    let p = weighted(w, &v);
-                    (p - grid[i * signals + s]).abs() <= unit
+            let fits = |terms: &[f64]| {
+                (0..signals).all(|s| {
+                    let v = [0, 1, 2, 3, 4].map(|j| grid[2 * j * signals + s]);
+                    let size = v.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
+                    let unit = self.options.atol + self.options.rtol * size.max(TERMS * terms[s]);
+                    CHECKS.iter().all(|(i, w)| {
+                        let p = weighted(w, &v);
+                        (p - grid[i * signals + s]).abs() <= unit
+                    })
                 })
-            });
+            };
+            row.fill(0.0);
+            let mut good = fits(&row);
+            if !good {
+                // Сумма, в которой слагаемые сократились, точнее них не бывает:
+                // деление участка этого не лечит.
+                delays.terms(&point.at(b), &mut row);
+                bad = not_finite(&row);
+                if bad.is_some() {
+                    break;
+                }
+                good = fits(&row);
+            }
             if good {
                 parts.push((point.dense.time(a), point.dense.time(b)));
                 for s in 0..signals {

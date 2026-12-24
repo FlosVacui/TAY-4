@@ -41,6 +41,7 @@ pub use formula::{Formula, FormulaError, FormulaReason};
 pub use linear::{Channel, ChannelFraction, LinearModel, Opening};
 pub use link::LinkView;
 pub use process::ProcessModel;
+pub use process::{Grid, Halt, Process, ProcessError, Quantity, Settings};
 pub use random::{DelphiRandom, TooManySteps};
 // Типы ядра, из которых состоят модели.
 pub use response::{ChannelPoint, JwTerms, Response};
