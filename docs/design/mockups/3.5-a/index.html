@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТАУ-4 · Две концепции рабочего окна</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#e9eef4;color:#14263b;font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+header{background:#112339;color:white;display:flex;align-items:center;padding:18px 2vw;gap:18px}
+header b{font-size:20px;letter-spacing:.03em}
+header span{font-size:13px;font-weight:600;letter-spacing:.08em;color:#93e5da}
+header a{margin-left:auto;color:white}
+main{padding:1.4vw 2vw}
+h1{font-size:clamp(22px,2vw,34px);font-weight:600;letter-spacing:-.03em;margin:0 0 16px}
+form{display:flex;gap:14px;align-items:end;flex-wrap:wrap}
+label{display:grid;gap:4px;color:#41546a;font-size:13px;font-weight:600}
+select{font:500 15px "Segoe UI",system-ui;background:white;border:1px solid #879bb2;color:#13273f;border-radius:6px;padding:8px 26px 8px 10px}
+#display{min-width:190px}
+#cards{display:grid;gap:1.4vw;grid-template-columns:repeat(2,minmax(0,1fr))}
+#cards.solo{grid-template-columns:1fr}
+figure{margin:24px 0 0;min-width:0}
+figure[hidden]{display:none}
+figcaption{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:17px;font-weight:600}
+figcaption a{color:#1750a3;font-size:14px;font-weight:500}
+img{display:block;width:100%;height:auto;box-shadow:0 3px 14px #15345318}
+figure p{margin:12px 0;color:#465770;max-width:76ch}
+details{margin-top:16px;border-top:1px solid #b6c4d2;padding:14px 0}
+summary{cursor:pointer;font-weight:600}
+details img{max-width:1280px;margin-top:12px}
+footer{color:#455872;margin:16px 0;font-size:14px}
+@media(max-width:980px){#cards{grid-template-columns:1fr}form{gap:8px}main{padding:16px}header{padding:12px}}
+</style>
+<header><b>ТАУ-4</b><span>ЭТАП А</span>Статичные макеты рабочего окна</header>
+<main>
+<h1>Параметры или сравнение</h1>
+<form>
+<label>Состояние<select id="scene">
+<option value="nyquist">Найквист · пять кривых</option>
+<option value="step">Переходный процесс</option>
+<option value="analysis">Анализ · 12 видов</option>
+<option value="long">Длинные подписи</option>
+<option value="error">Ошибка ввода</option>
+<option value="stale">Устаревший результат</option>
+</select></label>
+<label>Размер окна<select id="width"><option value="1280">1280 × 640</option><option value="1920">1920 × 1080</option></select></label>
+<label>Тема<select id="theme"><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="hc">Высокий контраст</option></select></label>
+<label>Язык окна<select id="lang"><option value="ru">Русский</option><option value="en">English</option></select></label>
+<label>Показать<select id="display"><option value="both">Обе концепции</option><option value="input">А1 · Параметры</option><option value="plot">А2 · Сравнение</option></select></label>
+</form>
+<section id="cards" aria-live="polite">
+<figure id="input">
+<figcaption>А1 · Параметры <a download>Сохранить PNG</a></figcaption>
+<img alt="Постоянно открытые свойства слева, поле исследования в центре, показатели справа">
+<p>Схема, формула и четыре поля объекта открыты одновременно. Удобно менять несколько параметров подряд и сразу проверять результат.</p>
+</figure>
+<figure id="plot">
+<figcaption>А2 · Сравнение <a download>Сохранить PNG</a></figcaption>
+<img alt="Вертикальный ряд исследований слева, широкое поле диаграммы, общая колонка справа">
+<p>Больше места графику. Образцы линий находятся прямо в таблице сравнения. Поле A доступно постоянно, остальные параметры звена открываются по запросу.</p>
+</figure>
+</section>
+<details><summary>Исходный стенд на 8c74845 · пять кривых, русский язык</summary>
+<p>Для ориентира показан исходный стенд. На нём выбран другой вариант семейства. Сравнивайте численные данные между А1 и А2.</p>
+<img alt="Исходный экран без изменений этапа А"></details>
+<footer>Для просмотра крупным планом выберите одну концепцию. Для проверки в исходном размере сохраните PNG. Кнопки внутри снимков неактивны.</footer>
+</main>
+<script>
+const files = null
+const byId=id=>document.getElementById(id)
+function update(){
+  const [scene,width,theme,lang,display]=['scene','width','theme','lang','display'].map(id=>byId(id).value)
+  const src=name=>files?files[name]:'images/'+name
+  byId('cards').className=display==='both'?'':'solo'
+  for(const id of ['input','plot']){
+    const fig=byId(id),name=[id,scene,width,lang,theme].join('-')+'.png'
+    fig.hidden=display!=='both'&&id!==display
+    fig.querySelector('img').src=src(name)
+    fig.querySelector('a').href=src(name)
+    fig.querySelector('a').download=name
+  }
+  document.querySelector('details img').src=src('base-'+width+'-ru-'+theme+'.png')
+}
+document.querySelector('form').addEventListener('change',update)
+update()
+</script>
+</html>
