@@ -137,13 +137,22 @@ fn m_g_005_horizon() {
         (4.52, 4.55),
         (37.5, 37.5),
         (50.0, 50.0),
-        (0.35, 0.350_000_000_000_000_03),
+        (0.35, 0.35),
+        (0.7, 0.7),
         (0.1, 0.1),
         (0.06, 0.1),
         (0.01, 0.05),
         (0.25, 0.25),
     ] {
         assert_eq!(horizon(settling), Ok(end), "{settling}");
+    }
+    // Любое tр по корням (десятые) и по полю: T — десятичная дробь с двумя знаками,
+    // прочитанная как f64, не меньше tр и не больше чем на клетку длиннее
+    for hundredths in 1..=5000_u32 {
+        let settling = f64::from(hundredths) / 100.0;
+        let end = horizon(settling).unwrap();
+        assert_eq!(format!("{end:.2}").parse(), Ok(end), "{settling}");
+        assert!(end >= settling && end < settling + 0.05, "{settling} {end}");
     }
     let n = |s: &str| variant::intervals(&text(s).number().exact());
     let steps = crate::calc::STEPS.map(n);
