@@ -6,7 +6,7 @@
 
 use crate::complex::{Complex, ComplexDd, Cx, Real};
 use crate::dd::Dd;
-use crate::math::{exponent, ldexp};
+use crate::math::{cos, exponent, ldexp, sin};
 use crate::poly::Bounded;
 
 /// 2π в double-double.
@@ -44,6 +44,15 @@ const INV_FACTORIAL: [Dd; 26] = [
     Dd::raw(9.183_689_863_795_546e-29, 1.430_315_039_678_732_2e-45),
 ];
 
+/// 2⁵⁰ рад: дальше остаток ωτ по модулю 2π недостоверен. М-B-050.
+pub(super) const MAX_PHASE: f64 = 1_125_899_906_842_624.0;
+
+/// Поворот задержки ωτ. Масштаб сомножителей сохраняет точность и при τ около
+/// края f64; если результат вне диапазона, — ближайшее f64 или бесконечность.
+pub(super) fn turn(tau: Dd, omega: Dd) -> Dd {
+    tau.checked_mul(omega).unwrap_or_else(|_| (tau.to_f64() * omega.to_f64()).into())
+}
+
 fn inv_factorial(k: usize) -> Dd {
     if k < 2 { Dd::ONE } else { INV_FACTORIAL[k - 2] }
 }
@@ -65,7 +74,14 @@ pub(super) fn reduce_turns(x: Dd) -> (f64, Dd) {
 /// Множитель [`crate::tf::delay_factor`] верен до u. В сумме, где слагаемые
 /// почти уничтожаются, эта ошибка растёт в κ раз, поэтому здесь синус и косинус
 /// считаются рядом: ошибка — 2⁻¹⁰² от единицы и приведение аргумента.
+///
+/// Модуль — единица при любом x (М-B-050). За 2⁵⁰ на остаток не хватает
+/// точности, а ряд от него расходился бы: там берётся f64, и фаза недостоверна.
 pub(super) fn unit_phase(x: Dd) -> ComplexDd {
+    if x.abs() > MAX_PHASE.into() || !x.is_finite() {
+        let x = if x.to_f64().is_finite() { x.to_f64() } else { 0.0 };
+        return Complex::new(cos(x), -sin(x)).into();
+    }
     let (_, r) = reduce_turns(x);
     let q = (r / HALF_PI).to_f64().round_ties_even();
     let r = r - HALF_PI * q;

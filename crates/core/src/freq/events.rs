@@ -6,12 +6,12 @@ use core::cell::Cell;
 use super::model::Channel;
 use super::phase::Phase;
 use super::search::{AxisZero, Equation, Event, Search};
-use super::{Cause, Found, Gap, Limit, Outcome, PhaseValue, PointCode};
-use crate::ETA;
+use super::{Cause, Found, Gap, Limit, Outcome, PhaseValue, PointCode, merged};
 use crate::cancel::Cancel;
 use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::tf::Trust;
+use crate::{EPS_ZERO, ETA};
 
 /// Диапазон частот поиска, рад/с: 0 < from ≤ to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,7 +160,7 @@ pub struct FrequencyTable {
 }
 
 impl FrequencyTable {
-    /// Поиск закончен и не дал ни одной частоты: MSG-017. М-E-011, §8.
+    /// Поиск закончен и не дал ни одной частоты. М-E-011, §8.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         fn none<T>(o: &Outcome<T>) -> bool {
@@ -252,20 +252,15 @@ impl<'a> Context<'a> {
         let mut failure = None;
         let mut out = self.first(&search, range, trusted, &mut |e| {
             events = true;
-            if falling && !(e.left > 0 && e.right < 0) {
-                return None;
-            }
             let touch = e.left == e.right;
             match self.ch.at(e.omega) {
-                // касание сменой знака не подтверждено: проверить сам модуль
-                Ok(p) if touch && p.excess.is_none_or(|x| x.abs() > 1e-6) => {
-                    let near = 1e-12 * e.omega;
-                    let (from, to) = (e.omega - near, e.omega + near);
-                    doubts.push(Gap { from, to, cause: Cause::Unresolved });
+                // срез в зоне самого полюса: ни значения, ни фазы нет
+                Ok(p) if p.code() != 0 => {
+                    doubts.push(beside(e.omega, e.spread));
                     None
                 }
-                Ok(p) if p.code() == 0 => Some(Cut { omega: e.omega, phase: phase.at(&p), touch }),
-                Ok(_) => None,
+                Ok(_) if falling && !(e.left > 0 && e.right < 0) => None,
+                Ok(p) => Some(Cut { omega: e.omega, phase: phase.at(&p), touch }),
                 Err(e) => {
                     failure = Some(e);
                     None
@@ -276,6 +271,7 @@ impl<'a> Context<'a> {
             return Err(e);
         }
         out.gaps.append(&mut doubts);
+        out.gaps = merged(out.gaps);
         if out.found == Found::None(Absence::NotFound) && !events && out.is_complete() {
             out.found = Found::None(side_reason(&search, range));
         }
@@ -297,15 +293,22 @@ impl<'a> Context<'a> {
             return Ok(self.level_interval(phase, range, trusted, wanted));
         }
         let hi = range.to.min(trusted);
-        let mut found = None;
+        let (mut found, mut doubts) = (None, Vec::new());
         let skip = |a: f64, b: f64| phase.misses(a, b, wanted);
         let mut gaps = search.scan(range.from, hi, Some(&skip), &mut |e| {
-            if e.left == e.right && !touches {
+            let touch = e.left == e.right;
+            let Ok(p) = self.ch.at(e.omega) else { return false };
+            let (Ok(level), Ok(phi)) = (p.level(), phase.at(&p).degrees) else {
+                // В самом нуле или полюсе фазы нет, это не пересечение. Рядом
+                // с ним пересечение есть, но точка от него неотличима
+                if !self.is_axis_zero(e.omega) {
+                    doubts.push(beside(e.omega, e.spread));
+                }
+                return false;
+            };
+            if touch && !touches {
                 return false;
             }
-            let Ok(p) = self.ch.at(e.omega) else { return false };
-            // нуль и полюс лежат на оси, но фазы в них нет
-            let (Ok(level), Ok(phi)) = (p.level(), phase.at(&p).degrees) else { return false };
             let turn = odd_level(phi);
             // положительная полуось даёт чётный уровень
             if (phi - turn).abs() > 1.0 || !wanted(turn) {
@@ -329,7 +332,15 @@ impl<'a> Context<'a> {
                 })
             }
         };
-        Ok(Outcome { found, gaps })
+        gaps.append(&mut doubts);
+        Ok(Outcome { found, gaps: merged(gaps) })
+    }
+
+    /// Частота — сам нуль или полюс на оси, а не точка рядом.
+    fn is_axis_zero(&self, omega: f64) -> bool {
+        let same =
+            |z: &AxisZero| (z.omega - Dd::from(omega)).abs().to_f64() <= f64::EPSILON * omega;
+        self.zeros.iter().any(same)
     }
 
     /// Проходит ли фаза нужный уровень только скачком на нуле или полюсе.
@@ -385,6 +396,13 @@ fn tail(phase: &Phase<'_>, from: f64, range: Range) -> Gap {
     Gap { from: from.max(range.from), to: range.to, cause }
 }
 
+/// Окрестность, где точка неотличима от нуля или полюса (2⁻⁴⁹ω), а пара корней
+/// вокруг него — от касания (2⁻⁴⁶ω); `spread` — ошибка самой частоты. §8.
+fn beside(omega: f64, spread: f64) -> Gap {
+    let near = 16.0 * EPS_ZERO * omega + spread;
+    Gap { from: omega - near, to: omega + near, cause: Cause::Unresolved }
+}
+
 fn untrusted(from: f64, to: f64) -> Gap {
     Gap { from, to, cause: Cause::Untrusted }
 }
@@ -415,16 +433,22 @@ pub fn crossings(
     let search = cx.search(eq);
     let hi = range.to.min(cx.ch.trusted_phase()).min(phase.reach());
     let mut r = Crossings { points: Vec::new(), coincidence: None, gaps: Vec::new() };
+    let mut doubts = Vec::new();
     if search.is_identity() {
         r.coincidence = (hi >= range.from).then_some((range.from, hi));
     } else {
         r.gaps = search.scan(range.from, hi, None, &mut |e| {
-            if let Some(z) = cx.ch.at(e.omega).ok().and_then(|p| p.nyquist().ok()) {
-                let value = if line == AxisLine::Real { z.re } else { z.im };
-                r.points.push(Crossing { omega: e.omega, value, touch: e.left == e.right });
+            match cx.ch.at(e.omega).ok().and_then(|p| p.nyquist().ok()) {
+                Some(z) => {
+                    let value = if line == AxisLine::Real { z.re } else { z.im };
+                    r.points.push(Crossing { omega: e.omega, value, touch: e.left == e.right });
+                }
+                None if cx.is_axis_zero(e.omega) => {}
+                None => doubts.push(beside(e.omega, e.spread)),
             }
             false
         })?;
+        r.gaps.append(&mut doubts);
     }
     // M = 0 — на обеих осях
     for z in phase.axis_points() {
@@ -438,6 +462,7 @@ pub fn crossings(
     if hi < range.to {
         r.gaps.push(tail(phase, hi, range));
     }
+    r.gaps = merged(r.gaps);
     Ok(r)
 }
 
@@ -535,7 +560,7 @@ pub fn peak(ch: &Channel, to: f64, cancel: &dyn Cancel) -> Result<Outcome<Peak>>
     };
     let trusted = ch.trusted_modulus();
     let hi = range.to.min(trusted);
-    let mut gaps = Vec::new();
+    let (mut gaps, mut doubts) = (Vec::new(), Vec::new());
     let mut best = origin;
     let level = Search::new(ch, level_of(ch, Dd::ONE)?, &[], cancel);
     // постоянный модуль: стационарна каждая точка, максимум — в нуле
@@ -548,7 +573,7 @@ pub fn peak(ch: &Channel, to: f64, cancel: &dyn Cancel) -> Result<Outcome<Peak>>
     // участок, где |Φ| заведомо ниже уже найденного, разбирать незачем: иначе
     // рябь от задержки в хвосте кривой тратила бы бюджет
     let low = |a: f64, b: f64| search.modulus_bound(a, b).is_some_and(|m| m < highest.get());
-    let mut consider = |omega: f64, place: PeakPlace| -> Result<()> {
+    let mut consider = |omega: f64, spread: f64, place: PeakPlace| -> Result<()> {
         let p = ch.at(omega)?;
         let inside = place == PeakPlace::Inside;
         let top = if inside { search.top_near(omega) } else { None };
@@ -558,8 +583,10 @@ pub fn peak(ch: &Channel, to: f64, cancel: &dyn Cancel) -> Result<Outcome<Peak>>
                 best = Peak { omega, value, place, ratio: ratio(value), trust };
                 highest.set(value);
             }
+            Ok(_) => {}
             Err(PointCode::Pole) => unbounded = true,
-            _ => {}
+            // значение ниже ошибки счёта: пик здесь может быть любым
+            Err(_) => doubts.push(beside(omega, spread)),
         }
         Ok(())
     };
@@ -571,19 +598,20 @@ pub fn peak(ch: &Channel, to: f64, cancel: &dyn Cancel) -> Result<Outcome<Peak>>
         } else {
             gaps = search.scan(from, hi, Some(&low), &mut |e| {
                 if e.left > 0 && e.right < 0 {
-                    failure = consider(e.omega, PeakPlace::Inside);
+                    failure = consider(e.omega, e.spread, PeakPlace::Inside);
                 }
                 failure.is_err()
             })?;
         }
     }
     failure?;
-    consider(hi, PeakPlace::Edge)?;
+    consider(hi, 0.0, PeakPlace::Edge)?;
     if hi < range.to {
         gaps.push(untrusted(hi, range.to));
     }
+    gaps.append(&mut doubts);
     let found = if unbounded { Found::None(Absence::Unbounded) } else { Found::At(best) };
-    Ok(Outcome { found, gaps })
+    Ok(Outcome { found, gaps: merged(gaps) })
 }
 
 /// Уровень k·|F(0)|² как уравнение |N|² = λ²|D|².

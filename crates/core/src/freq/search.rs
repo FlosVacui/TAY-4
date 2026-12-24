@@ -6,9 +6,10 @@
 //! больших m корни производных делят участок на монотонные куски (теорема
 //! Ролля). Иначе участок делится.
 
+use super::isolate::{Layer, Zone, solve};
 use super::model::{Channel, Local, Loose, Side};
 use super::phase::{MAX_STEPS, Stride, around};
-use super::series::{EXP_TAIL, Field, exp_series, narrow, shift, unit_phase};
+use super::series::{EXP_TAIL, Field, exp_series, narrow, shift, turn, unit_phase};
 use super::{Cause, Gap};
 use crate::EPS_ZERO;
 use crate::U_DD;
@@ -37,6 +38,9 @@ pub(super) struct Event {
     pub(super) omega: f64,
     pub(super) left: i8,
     pub(super) right: i8,
+    /// Ширина зоны, где остаток неотличим от нуля: корень известен с этой
+    /// точностью.
+    pub(super) spread: f64,
 }
 
 /// Нуль числителя (`num`) или знаменателя (`den`) на оси: кратности.
@@ -197,64 +201,28 @@ impl<T: Field> Real<T> {
         (MAX_RANK + 1, best)
     }
 
-    /// g^(m)(h)/m!; ноль — если меньше ошибки.
-    fn derivative(&self, m: usize, h: f64) -> f64 {
+    /// g^(m)(h)/m! и граница ошибки.
+    fn measure(&self, m: usize, h: f64) -> (f64, f64) {
         let (mut v, mut noise) = (T::ZERO, 0.0);
         for k in (m..self.g.len()).rev() {
             let c = binomial(k, m);
             v = v.times(h) + self.g[k].times(c);
             noise = noise * h.abs() + self.noise[k] * c;
         }
-        let v = v.approx();
+        (v.approx(), noise)
+    }
+
+    /// g^(m)(h)/m!; ноль — если меньше ошибки.
+    fn derivative(&self, m: usize, h: f64) -> f64 {
+        let (v, noise) = self.measure(m, h);
         if v.abs() <= noise { 0.0 } else { v }
     }
-}
 
-/// Корень непрерывной `f` на [a; b] с разными знаками на концах: ложное
-/// положение; если участок не сузился вдвое, следующий шаг — середина.
-/// Останов — соседние числа f64 или точный нуль. М-E-010.
-fn solve(f: &mut dyn FnMut(f64) -> f64, a: f64, b: f64, fa: f64, fb: f64) -> f64 {
-    let (mut a, mut b, mut fa, mut fb) = (a, b, fa, fb);
-    let mut halve = false;
-    for _ in 0..300 {
-        let width = b - a;
-        let middle = a + width * 0.5;
-        if !(middle > a && middle < b) {
-            break;
-        }
-        let mut x = middle;
-        if !halve {
-            let step = width * (fa / (fa - fb));
-            // шаг от ближнего конца удваивается: корень попадает в узкую скобку
-            x = if step < width * 0.125 {
-                a + 2.0 * step
-            } else if width - step < width * 0.125 {
-                b - 2.0 * (width - step)
-            } else {
-                a + step
-            };
-            // корень в последнем разряде у конца
-            if x <= a {
-                x = a.next_up();
-            } else if x >= b {
-                x = b.next_down();
-            }
-            if !(x > a && x < b) {
-                x = middle;
-            }
-        }
-        let fx = f(x);
-        if fx == 0.0 {
-            return x;
-        }
-        if (fx > 0.0) == (fa > 0.0) {
-            (a, fa) = (x, fx);
-        } else {
-            (b, fb) = (x, fx);
-        }
-        halve = b - a > width * 0.5;
+    /// Границы |g^(m)(h)/m!|: сверху и снизу.
+    fn range(&self, m: usize, h: f64) -> (f64, f64) {
+        let (v, noise) = self.measure(m, h);
+        (v.abs() + noise, v.abs() - noise)
     }
-    if fa.abs() <= fb.abs() { a } else { b }
 }
 
 fn sign(x: f64) -> i8 {
@@ -267,35 +235,27 @@ fn sign(x: f64) -> i8 {
     }
 }
 
-/// Точки деления участка: корни производных порядка m − 1 … 1. `None` — знак
-/// производной на краю не виден за шумом: корень у края был бы потерян.
-fn stationary(g: &Real<Dd>, m: usize, rho: f64) -> Option<Vec<f64>> {
-    let mut points: Vec<f64> = Vec::new();
-    for j in (1..m).rev() {
-        let mut nodes = vec![-rho];
-        nodes.append(&mut points);
-        nodes.push(rho);
-        let values: Vec<f64> = nodes.iter().map(|&h| g.derivative(j, h)).collect();
-        if values[0] == 0.0 || values[nodes.len() - 1] == 0.0 {
-            return None;
-        }
-        for i in 0..nodes.len() {
-            if values[i] == 0.0 && i > 0 && i + 1 < nodes.len() {
-                points.push(nodes[i]);
-            }
-            if i + 1 < nodes.len() && values[i] * values[i + 1] < 0.0 {
-                let mut f = |h: f64| g.derivative(j, h);
-                points.push(solve(&mut f, nodes[i], nodes[i + 1], values[i], values[i + 1]));
-            }
-        }
-    }
-    Some(points)
+/// Находка на участке.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Finding {
+    Event(Event),
+    /// Остаток неотличим от нуля, и сколько здесь корней — неизвестно.
+    Blind(f64, f64),
 }
+
+/// Пара корней ближе 2⁻⁴⁶ω ≈ 1,4·10⁻¹⁴ω — касание: столько же дают несколько
+/// округлений самой частоты. Дальше неразличимая пара — неразрешённый участок.
+const TOUCH: i32 = -46;
+
+/// Корень один, но известен хуже 2⁻³⁰ω: это уже участок, а не частота. Тот же
+/// порог 10⁻⁹ делает недостоверным значение точки.
+const VAGUE: i32 = -30;
 
 /// Что известно об участке.
 enum Verdict {
-    /// События и запас: чем он меньше единицы, тем длиннее следующий участок.
-    Events(Vec<Event>, f64),
+    /// Находки по порядку и запас: чем он меньше единицы, тем длиннее
+    /// следующий участок.
+    Events(Vec<Finding>, f64),
     /// Доказать ничего нельзя или корень попал на край: нужен другой участок.
     Split(f64),
 }
@@ -358,9 +318,10 @@ impl<'a> Search<'a> {
             }
             Equation::RealAxis | Equation::ImaginaryAxis => {
                 if !tau.is_zero() {
-                    let turn = unit_phase(tau * c);
-                    let extra = 8.0 * T::UNIT + 4.0 * U_DD * (1.0 + (tau * c).to_f64().abs());
-                    let z = n.z.clone().scale(narrow(turn));
+                    let angle = turn(tau, c);
+                    let rotation = unit_phase(angle);
+                    let extra = 8.0 * T::UNIT + 4.0 * U_DD * (1.0 + angle.to_f64().abs());
+                    let z = n.z.clone().scale(narrow(rotation));
                     let z = match s {
                         // длина ряда не подсказка: у усиления он и так из
                         // одного члена
@@ -450,10 +411,15 @@ impl<'a> Search<'a> {
             return Verdict::Split(q);
         }
         let omega = |h: f64| (c + Dd::from(h).ldexp(s)).to_f64();
-        let Some(mut inner) = stationary(&g, m, rho) else { return Verdict::Split(1.5) };
-        let mut nodes = vec![-rho];
-        nodes.append(&mut inner);
-        nodes.push(rho);
+        // зоны корней производных порядка m − 1 … 1
+        let mut zones: Vec<Zone> = Vec::new();
+        for j in (1..m).rev() {
+            let layer = Layer { value: &|h| g.derivative(j, h), range: &|h| g.range(j, h) };
+            let Some(next) = layer.descend(&zones, (j + 1) as f64, rho) else {
+                return Verdict::Split(1.5);
+            };
+            zones = next;
+        }
         // Остаток, делённый на (ω − ω₀)^k: в стороне от нуля — прямым счётом.
         // У ряда старшие члены верны лишь до f64, и вдали от центра малое
         // значение утонуло бы в этой ошибке и сошло бы за касание
@@ -470,48 +436,65 @@ impl<'a> Search<'a> {
                 if odd && h < 0.0 { -v } else { v }
             }
         };
-        let values: Vec<f64> = nodes.iter().map(|&h| value(h)).collect();
-        let last = nodes.len() - 1;
-        if values[0] == 0.0 || values[last] == 0.0 {
+        let layer = Layer { value: &value, range: &|h| g.range(0, h) };
+        let Some(zones) = layer.descend(&zones, 1.0, rho) else {
             return Verdict::Split(1.5);
-        }
-        let mut events: Vec<Event> = Vec::new();
-        let mut i = 0;
-        while i < last {
-            let left = values[i];
-            if values[i + 1] == 0.0 {
-                // касание или кратный корень; соседние нулевые узлы — одна группа
-                let mut k = i + 1;
-                while values[k + 1] == 0.0 {
-                    k += 1;
-                }
-                let (from, to) = (omega(nodes[i + 1]), omega(nodes[k]));
-                if to - from > ldexp(to, -26) {
+        };
+        let mut found = Vec::new();
+        for z in zones {
+            let (left, right) = (value(z.lo), value(z.hi));
+            let (from, to) = (omega(z.lo), omega(z.hi));
+            let event = |omega: f64| {
+                let (left, right) = (sign(left), sign(right));
+                Finding::Event(Event { omega, left, right, spread: to - from })
+            };
+            if z.single && (to - from <= ldexp(to, VAGUE) || !self.is_blind(&layer, &z)) {
+                let gap = zero.map(|_| (omega(z.at) - c.to_f64()).abs());
+                let Some(x) = self.refine(omega(z.at), from, to, gap) else {
                     return Verdict::Split(1.5);
-                }
-                let at = omega(0.5 * (nodes[i + 1] + nodes[k]));
-                events.push(Event { omega: at, left: sign(left), right: sign(values[k + 1]) });
-                i = k + 1;
-                continue;
-            }
-            let right = values[i + 1];
-            if left * right < 0.0 {
-                let root = if zero.is_some() {
-                    let h = solve(&mut |h| value(h), nodes[i], nodes[i + 1], left, right);
-                    let gap = (omega(h) - c.to_f64()).abs();
-                    let Some(x) = self.polish(omega(h), gap) else {
-                        return Verdict::Split(1.5);
-                    };
-                    x
-                } else {
-                    let (a, b) = (omega(nodes[i]), omega(nodes[i + 1]));
-                    solve(&mut |x| self.value(x.into()), a, b, left, right)
                 };
-                events.push(Event { omega: root, left: sign(left), right: sign(right) });
+                found.push(event(x));
+            } else if value(z.at) != 0.0 {
+                // зона — ошибка старших членов ряда: на коротком участке она
+                // уже, и корни разделятся
+                return Verdict::Split(1.5);
+            } else if !z.single && to - from <= ldexp(to, TOUCH) {
+                found.push(event(omega(z.at)));
+            } else if self.is_blind(&layer, &z) {
+                found.push(Finding::Blind(from, to));
+            } else {
+                return Verdict::Split(1.5);
             }
-            i += 1;
         }
-        Verdict::Events(events, q)
+        Verdict::Events(found, q)
+    }
+
+    /// Зона не сузится от деления участка: её занимает сам остаток, который в
+    /// double-double неотличим от нуля, а не ошибка старших членов ряда.
+    fn is_blind(&self, layer: &Layer<'_>, z: &Zone) -> bool {
+        let quarter = 0.25 * (z.hi - z.lo);
+        [z.at - 0.5 * quarter, z.at + 0.5 * quarter]
+            .into_iter()
+            .any(|h| h > z.lo && h < z.hi && (layer.value)(h) == 0.0)
+    }
+
+    /// Уточняет единственный корень на [from; to] прямым счётом остатка.
+    /// Рядом с нулём стороны, который в стороне на `gap`, скобка до него не
+    /// доходит. `None` — корень прямым счётом не подтверждён.
+    fn refine(&self, x: f64, from: f64, to: f64, gap: Option<f64>) -> Option<f64> {
+        let mut f = |x: f64| self.value(x.into());
+        let (fa, fb) = (f(from), f(to));
+        let clear = gap.is_none_or(|g| to - from < 0.5 * g);
+        if clear && fa * fb < 0.0 {
+            return Some(solve(&mut f, from, to, fa, fb));
+        }
+        // концы зоны после округления до f64 могли сойтись с корнем
+        [-52, -46, -38, -30, -22].into_iter().map(|k| ldexp(x, k)).find_map(|w| {
+            let (a, b) = (x - w, x + w);
+            let (fa, fb) = (f(a), f(b));
+            let clear = gap.is_none_or(|g| w < 0.5 * g);
+            (clear && fa * fb < 0.0).then(|| solve(&mut f, a, b, fa, fb))
+        })
     }
 
     /// Ряд остатка на участке радиуса r; `zero` — вынести нуль в центре.
@@ -570,18 +553,6 @@ impl<'a> Search<'a> {
         top.is_finite().then_some(top)
     }
 
-    /// Уточняет корень ряда прямым счётом остатка: у ряда старшие члены верны
-    /// лишь до f64. Скобка не доходит до нуля стороны, он в стороне на `gap`.
-    /// `None` — корень прямым счётом не подтверждён.
-    fn polish(&self, x: f64, gap: f64) -> Option<f64> {
-        let mut f = |x: f64| self.value(x.into());
-        [-46, -38, -30, -22].into_iter().map(|k| ldexp(x, k)).find_map(|w| {
-            let (a, b) = (x - w, x + w);
-            let (fa, fb) = (f(a), f(b));
-            (w < 0.5 * gap && fa * fb < 0.0).then(|| solve(&mut f, a, b, fa, fb))
-        })
-    }
-
     /// На какие степени (ω − ω₀) делить стороны.
     fn deflation(&self, z: &AxisZero) -> (usize, usize) {
         match self.eq {
@@ -633,10 +604,14 @@ impl<'a> Search<'a> {
         if lo > hi {
             return Ok(gaps);
         }
-        // края расширены: корень на краю диапазона остаётся внутри участка
-        let edge = |k: i32| lo - ldexp(lo, k);
+        // Края расширены: корень на краю диапазона остаётся внутри участка.
+        // Отступ ограничен и поворотом задержки: при ωτ = 10¹² доля 2⁻²⁰ω — это
+        // миллион оборотов до самого диапазона
+        let radian = 1.0 / self.turn_limit();
+        let margin = |x: f64, k: i32| ldexp(x, k).min(0.25 * radian).max(ldexp(x, -50));
+        let edge = |k: i32| lo - margin(lo, k);
         let mut a = (-20..-8).map(edge).find(|&a| self.value(a.into()) != 0.0).unwrap_or(edge(-8));
-        let end = hi + ldexp(hi, -20);
+        let end = hi + margin(hi, -20);
         let inside = |e: &Event| e.omega >= lo * (1.0 - 1e-15) && e.omega <= hi * (1.0 + 1e-15);
         let mut stride = Stride::new(a / 8.0);
         let mut budget = MAX_STEPS;
@@ -675,9 +650,14 @@ impl<'a> Search<'a> {
                 }
             }
             if let Some((events, b, q)) = step {
-                for e in events {
-                    if inside(&e) && visit(e) {
-                        return Ok(gaps);
+                for finding in events {
+                    match finding {
+                        Finding::Event(e) if inside(&e) && visit(e) => return Ok(gaps),
+                        Finding::Event(_) => {}
+                        Finding::Blind(from, to) if to >= lo && from <= hi => {
+                            push_gap(&mut gaps, from.max(lo), to.min(hi));
+                        }
+                        Finding::Blind(..) => {}
                     }
                 }
                 a = b;
@@ -687,7 +667,11 @@ impl<'a> Search<'a> {
             }
             stride.failed(lack);
             if stride.width < ldexp(a, -44) {
-                let mut width = ldexp(a, -40);
+                // участки подряд растут: у широкой зоны иначе ушёл бы бюджет
+                let mut width = match gaps.last() {
+                    Some(g) if g.to >= a => (g.to - g.from).max(ldexp(a, -40)),
+                    _ => ldexp(a, -40),
+                };
                 let mut b = a + width;
                 while b < end && self.value(b.into()) == 0.0 {
                     width *= 2.0;
@@ -821,7 +805,7 @@ mod tests {
         let (n, d) = (search.ch.num.value(omega), search.ch.den.value(omega));
         let square = |z: ComplexDd| z.re * z.re + z.im * z.im;
         let (zn, zd) = (n.z.c[0], d.z.c[0]);
-        let turned = zn * unit_phase(search.ch.tau * omega);
+        let turned = zn * unit_phase(turn(search.ch.tau, omega));
         let cross = turned * zd.conj();
         match search.eq {
             Equation::Level(m, k) => {
@@ -848,7 +832,7 @@ mod tests {
     /// Ряд с его границами содержит остаток во всех точках участка. Проверяются
     /// f64 и double-double, короткие и длинные участки: на длинных слагаемые с
     /// задержкой известны только границей.
-    fn check<T: Field>(search: &Search<'_>, c: f64, r: f64) -> bool {
+    fn check<T: Field + Into<Dd>>(search: &Search<'_>, c: f64, r: f64) -> bool {
         let s = exponent(r).unwrap() + 1;
         let tau = search.ch.tau.to_f64().abs();
         if search.is_axis() && tau * ldexp(1.0, s) > 1.0 {
@@ -862,6 +846,7 @@ mod tests {
             Equation::Slope => 2 * (n.z.e + d.z.e),
             _ => n.z.e + d.z.e,
         };
+        let mut tight = false;
         for i in -8..=8 {
             let h = rho * f64::from(i) / 8.0;
             let (mut v, mut noise) = (T::ZERO, 0.0);
@@ -869,14 +854,29 @@ mod tests {
                 v = v.times(h) + g.g[k];
                 noise = noise * h.abs() + g.noise[k];
             }
-            let (want, e) = exact(search, Dd::from(c) + Dd::from(h).ldexp(s), s);
-            let want = want.ldexp(e - order).to_f64();
-            // у разности в `exact` своя ошибка: h² = 2⁻⁶⁰
-            let slack = 1e-15 * want.abs() + if g.loose.value > 0.0 { 0.0 } else { 1e-14 };
-            let error = (v.approx() - want).abs();
+            let omega = Dd::from(c) + Dd::from(h).ldexp(s);
+            let (want, e) = exact(search, omega, s);
+            let want = want.ldexp(e - order);
+            // У эталона своя ошибка. Уровень и оси: та же граница в точке.
+            // Производная: разность с шагом 2⁻³⁰
+            let slack = if matches!(search.eq, Equation::Slope) {
+                1e-14 + 1e-15 * want.to_f64().abs()
+            } else {
+                let (n1, d1) = (search.ch.num.value(omega), search.ch.den.value(omega));
+                let scale = match search.eq {
+                    Equation::Level(_, k) => 2 * n1.z.e + (2 * (d1.z.e - n1.z.e) + k).max(0),
+                    _ => n1.z.e + d1.z.e,
+                };
+                ldexp(search.residual(n1, &d1, omega, None).noise[0], scale - order)
+            };
+            let v: Dd = v.into();
+            let error = (v - want).abs().to_f64();
             let bound = noise + g.loose.value + slack;
+            tight |= noise > 0.0 && error > 0.0 && g.loose.value == 0.0;
             assert!(error <= bound, "{:?} c={c} r={r} h={h}: {error:e} > {bound:e}", search.eq);
         }
+        // ошибка счёта в участке видна: иначе границу и не проверили
+        assert!(tight || g.loose.value > 0.0);
         g.loose.value > 0.0
     }
 
@@ -933,56 +933,6 @@ mod tests {
         // меньше ошибки — ноль; ошибка растёт с |h|
         let g = real(&[0.0, 1.0], &[0.25, 0.5], 0.0);
         assert_eq!([0.4, 0.75, -0.75].map(|h| g.derivative(0, h)), [0.0, 0.75, -0.75]);
-    }
-
-    #[test]
-    fn m_e_010_stationary_points() {
-        // h³ − h/4: производная — ноль при ±1/√12
-        let g = real(&[0.0, -0.25, 0.0, 1.0], &[0.0; 4], 0.0);
-        let points = stationary(&g, 3, 1.0).unwrap();
-        let want = 1.0 / 12f64.sqrt();
-        for x in [-want, want] {
-            assert!(points.iter().any(|p| (p - x).abs() < 1e-15), "{points:?}");
-        }
-        assert!(stationary(&g, 1, 1.0).unwrap().is_empty());
-        // (h − 1/4)⁴: кратный корень всех производных
-        let g = real(&[1.0 / 256.0, -1.0 / 16.0, 3.0 / 8.0, -1.0, 1.0], &[0.0; 5], 0.0);
-        let points = stationary(&g, 4, 1.0).unwrap();
-        assert!(!points.is_empty() && points.iter().all(|p| (p - 0.25).abs() < 1e-7), "{points:?}");
-        // знак g′ на краю тонет в шуме: участок надо менять
-        let g = real(&[0.0, 2.0, 1.0], &[0.0, 0.1, 0.0], 0.0);
-        assert_eq!(stationary(&g, 2, 1.0), None);
-        assert_eq!(stationary(&g, 2, 0.9), Some(vec![]));
-    }
-
-    #[test]
-    fn m_e_010_false_position_with_halving() {
-        let run = |f: &dyn Fn(f64) -> f64, a: f64, b: f64| {
-            let mut calls = 0;
-            let mut g = |x: f64| {
-                assert!(x > a && x < b);
-                calls += 1;
-                f(x)
-            };
-            (solve(&mut g, a, b, f(a), f(b)), calls)
-        };
-        // прямая, парабола в обе стороны, кубика с пологим концом
-        let (x, calls) = run(&|x| x - 1.0 / 3.0, 0.0, 1.0);
-        assert!((x - 1.0 / 3.0).abs() <= 1e-16 && calls < 12, "{x} {calls}");
-        for (f, root) in [
-            ((|x| x * x - 2.0) as fn(f64) -> f64, 2f64.sqrt()),
-            (|x| 2.0 - x * x, 2f64.sqrt()),
-            (|x| (x - 1.7) * (x - 1.7) * (x - 1.7), 1.7),
-            (|x| x * x * x * x * x * x - 60.0, 1.978_602_446_467_926_4),
-        ] {
-            let (x, calls) = run(&f, 0.5, 3.0);
-            assert!((x - root).abs() <= 5e-16, "{x} ≠ {root}");
-            assert!(calls < 100, "{calls}");
-        }
-        // скачок: ответ — один из двух соседних f64
-        let (x, calls) = run(&|x| if x < 1.1 { -1.0 } else { 5.0 }, 1.0, 2.0);
-        assert!((x - 1.1).abs() <= f64::EPSILON && calls <= 110, "{x} {calls}");
-        assert_eq!([2.5, -1.0, 0.0, f64::NAN].map(sign), [1, -1, 0, 0]);
     }
 
     /// Граница модуля не ниже самого модуля и близка к нему на коротком участке.

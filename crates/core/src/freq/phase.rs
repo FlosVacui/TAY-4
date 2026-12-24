@@ -3,7 +3,7 @@
 
 use super::model::{Channel, Local, MAX_MULTIPLICITY, Side, multiplicity};
 use super::search::AxisZero;
-use super::series::{EXP_TERMS, Field, TWO_PI, unit_phase};
+use super::series::{EXP_TERMS, Field, TWO_PI, turn, unit_phase};
 use super::{AxisPoint, Cause, Gap, PhaseValue, Point, PointCode};
 use crate::EPS_ZERO;
 use crate::cancel::Cancel;
@@ -158,7 +158,7 @@ fn seek_zero(side: &Side, a: f64, b: f64) -> Option<(Dd, usize)> {
         }
         let len = full_len(side).min(MAX_MULTIPLICITY + 1);
         let r: Local = side.local(c, s, len);
-        if let Some(m) = multiplicity(&r, ldexp(omega, -98 - s), ldexp(omega, -20 - s)) {
+        if let Some(m) = multiplicity(&r, ldexp(omega, -98 - s), ldexp(omega, -s)) {
             return Some((c, m));
         }
     }
@@ -552,7 +552,7 @@ impl<'a> Phase<'a> {
         }
         let (principal, turns, doubt) = self.turns(point);
         let trust = if doubt { trust.max(Trust::Unreliable) } else { trust };
-        let delay = self.channel.tau * omega;
+        let delay = turn(self.channel.tau, omega.into());
         let radians = TWO_PI * turns + principal - delay;
         let degrees = (radians * DEGREES).to_f64();
         if degrees.is_finite() {
@@ -589,5 +589,24 @@ impl<'a> Phase<'a> {
         let whole = turns.round_ties_even();
         // сумма углов обязана совпасть с углом самого значения
         (principal, whole, !known || (turns - whole).abs() * TAU > slack)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Poly;
+    use crate::freq::Term;
+
+    /// Слагаемое, известное лишь границей, на корень не делится: обход нуля на
+    /// таком участке ничего не доказывает.
+    #[test]
+    fn detour_needs_every_term_in_the_series() {
+        let poly = |c: &[f64]| Bounded::from(&Poly::new(c.to_vec()).unwrap());
+        let term = |tau: f64| Term::new(vec![poly(&[1.0, 0.0, 1.0])], tau.into()).unwrap();
+        let one = Term::new(vec![poly(&[1.0])], Dd::ZERO).unwrap();
+        let ch = Channel::new(&[term(0.0), term(5.0)], &[one]).unwrap();
+        assert_eq!(image(&ch.num, Dd::ONE, 0.4, 1), TURNED);
+        assert!(image(&ch.num, Dd::ONE, 0.01, 1) < 1.0);
     }
 }

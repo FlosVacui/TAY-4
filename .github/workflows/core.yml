@@ -86,9 +86,7 @@ jobs:
           python-version: '3.13'
 
       - name: Тесты
-        run: |
-          cargo test --locked --workspace
-          cargo test --locked -p tay4-core --features parallel --test freq
+        run: cargo test --locked --workspace
 
       - name: Тесты с признаком parallel
         run: cargo test --locked -p tay4-core --features parallel

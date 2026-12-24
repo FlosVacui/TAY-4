@@ -1,7 +1,7 @@
 //! Частотные характеристики: точка, развёрнутая фаза, пересечения, запасы
 //! (М-E-001…М-E-011).
 //!
-//! Модуль не знает о схеме CONTROL. Вход — [`Channel`]: отношение двух сумм
+//! Схемы системы модуль не знает. Вход — [`Channel`]: отношение двух сумм
 //! слагаемых P(p)·e^(−τp); одиночная передаточная функция [`crate::Tf`] —
 //! частный случай. Порядок работы:
 //! 1. [`Channel::at`] — значение в точке: модуль, уровень, координаты
@@ -21,6 +21,7 @@
 mod cancel;
 mod curve;
 mod events;
+mod isolate;
 mod model;
 mod phase;
 mod search;
@@ -103,6 +104,19 @@ pub struct Outcome<T> {
     /// Неразрешённые участки **до** найденного события; если события нет — на
     /// всём диапазоне. Непустой список — поиск неполный.
     pub gaps: Vec<Gap>,
+}
+
+/// Собирает участки по возрастанию; перекрытые и соседние сливаются.
+fn merged(mut gaps: Vec<Gap>) -> Vec<Gap> {
+    gaps.sort_by(|a, b| a.from.total_cmp(&b.from));
+    let mut out: Vec<Gap> = Vec::new();
+    for g in gaps {
+        match out.last_mut().filter(|last| last.to >= g.from && last.cause == g.cause) {
+            Some(last) => last.to = last.to.max(g.to),
+            None => out.push(g),
+        }
+    }
+    out
 }
 
 impl<T> Outcome<T> {

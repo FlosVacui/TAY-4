@@ -82,7 +82,7 @@ fn vanishes(f: &Bounded, omega: Dd) -> bool {
     let s = exponent(omega.to_f64()).unwrap_or(0);
     let r = side.local(omega, s, f.degree() + 1);
     let w = ldexp(omega.to_f64(), -s);
-    multiplicity(&r, w * EPS_ZERO, ldexp(w, -20)).is_some()
+    multiplicity(&r, w * EPS_ZERO, w).is_some()
 }
 
 /// Слагаемое без множителя p² + ω²; один сомножитель делится.

@@ -347,8 +347,11 @@ fn m_e_006_weak_delay_costs_nothing() {
 fn m_e_011_skipped_intervals_have_no_level() {
     let num = [term(vec![p(&[1.0])], 3.8), term(vec![p(&[0.3, 4.2])], 2.6)];
     let sums = Channel::new(&num, &[term(vec![p(&[1.0, 2.0])], 0.0)]).unwrap();
+    // слагаемое, известное лишь границей, отклоняет вектор на 60°
+    let num = [term(vec![p(&[0.87])], 8.0), term(vec![p(&[1.0])], 1.2)];
+    let wide = Channel::new(&num, &[term(vec![p(&[1.0])], 0.0)]).unwrap();
     let mut skipped = 0;
-    for c in [delayed(&[3.0], &[1.0, 1.0], 5.0), sums] {
+    for c in [delayed(&[3.0], &[1.0, 1.0], 5.0), sums, wide] {
         let f = track(&c, 100.0);
         for wanted in [180.0, -180.0, -540.0, -5220.0] {
             for i in 0..300 {
@@ -501,6 +504,17 @@ fn m_e_007_nyquist_steps() {
     let c = delayed(&[1.0], &[1.0], 1e4);
     let r = nyquist(&c, false, 0.1, &FIELD, &[], &[], &()).unwrap();
     assert!(r.truncated.is_some_and(|w| w < 1e4) && r.points.len() <= 100_000);
+    // R-5.5-7: отметки правее усечённой кривой — отдельные точки
+    let marks = [0.01, 1.0, 100.0, 2000.0];
+    let r = nyquist(&c, false, 0.1, &FIELD, &marks, &[], &()).unwrap();
+    let end = r.truncated.unwrap();
+    assert!(end > 1.0 && end < 100.0 && r.complete, "{end}");
+    for (i, w) in marks.iter().enumerate() {
+        let q: Vec<_> = r.points.iter().filter(|q| q.mark == Some(i)).collect();
+        assert_eq!((q.len(), q[0].omega), (1, *w));
+        assert!(q[0].omega < end || !q[0].joined);
+        assert_eq!(q[0].at, c.at(*w).unwrap().nyquist());
+    }
     // Проверки входа и отмена
     let bad = [
         Field { pixel: (0.0, 0.01), ..FIELD },
@@ -809,6 +823,301 @@ fn gain_with_a_delay() {
     let c = Channel::new(&num, &[term(vec![p(&[1.0])], 3.387)]).unwrap();
     let k = *panel(&c).critical.value().unwrap();
     assert!((k.omega - 3.824).abs() < 0.01 && k.turn == 180.0, "{k:?}");
+}
+
+/// R-5.5-2: |e^(−jωτ)| = 1 при любом конечном ωτ. М-B-050.
+#[test]
+fn huge_delay_keeps_the_modulus() {
+    for tau in [ldexp(1.0, 49), ldexp(1.0, 70), 1e34, ldexp(1.0, 120), 1e60, 1e300, 1.7e307] {
+        for omega in [1.0, 0.1, 1e-3] {
+            let c = delayed(&[2.0], &[1.0, 1.0], tau);
+            let (q, plain) = (c.at(omega).unwrap(), ratio(&[2.0], &[1.0, 1.0]).at(omega).unwrap());
+            near(q.modulus().unwrap(), plain.modulus().unwrap(), 5e-16);
+            near(q.level().unwrap(), plain.level().unwrap(), 1e-14);
+            assert_eq!(q.modulus_trust(), Trust::Reliable);
+            let sure = tau * omega <= ldexp(1.0, 50);
+            assert_eq!(q.phase_trust() == Trust::Reliable, sure, "{tau:e} {omega}");
+            // в градусах предел f64 наступает раньше
+            let degrees = track(&c, 1.0).at(&q).degrees;
+            assert!(degrees.is_ok() || tau * omega > 1e300, "{tau:e} {omega}");
+        }
+        // срез от задержки не зависит
+        let c = delayed(&[2.0], &[1.0, 1.0], tau);
+        let m = margins(&track(&c, 100.0), Range::TABLE, &()).unwrap();
+        near(m.cut.value().unwrap().omega, 3f64.sqrt(), 1e-15);
+        assert!(m.cut.is_complete());
+    }
+    // Разные задержки: число с пометкой, а если от поворота зависит всё, — причина
+    for (tau, known) in [(1.1e15, true), (ldexp(1.0, 60), true), (1e60, false), (1e300, false)] {
+        let q = sum(&[(1.0, 0.0), (0.5, tau)]).at(1.0).unwrap();
+        assert_eq!(q.modulus().is_ok(), known, "{tau:e} {:?}", q.modulus());
+        assert!(
+            q.modulus().map_or_else(|e| e == PointCode::Undetermined, |a| a > 0.5 && a < 1.5),
+            "{tau:e} {:?}",
+            q.modulus()
+        );
+        assert_eq!(q.modulus_trust() == Trust::Unreliable, tau > ldexp(1.0, 50));
+    }
+}
+
+/// R-5.5-4: слагаемое без сомножителей — единица, ошибка у неё как у [1].
+#[test]
+fn term_without_factors_is_one() {
+    let c = |one: Vec<Bounded>| {
+        let den = [term(one.clone(), 0.0), term(one, 1.0)];
+        Channel::new(&[term(vec![p(&[1.0])], 0.0)], &den).unwrap()
+    };
+    let (empty, one) = (c(vec![]), c(vec![p(&[1.0])]));
+    for ch in [&empty, &one] {
+        assert_eq!(ch.at(PI).unwrap().value(), Err(PointCode::Pole));
+    }
+    let (a, b) = (empty.at(2.0).unwrap(), one.at(2.0).unwrap());
+    assert_eq!(a.value(), b.value());
+    assert!(a.error() > 0.0 && a.error() == b.error(), "{:e} {:e}", a.error(), b.error());
+}
+
+/// Раскрытый K/(p² + 0,1p + 1)ⁿ: у пика значение теряет цифры в 21ⁿ раз.
+fn blurred(k: f64, n: usize) -> Channel {
+    Channel::from_ratio(&p(&[k]), &whole(&power(&[1.0, 0.1, 1.0], n))).unwrap()
+}
+
+/// R-5.5-3: пара срезов ниже ошибки счёта — участок с границами, а не касание
+/// и не «среза нет».
+#[test]
+fn unresolved_pair_is_a_gap() {
+    // вершина |0,1jω/…|: ω² = 1 − 0,005, |D|² = (0,01 − 0,000025)
+    let top = |n: usize| crate::math::pow(0.01 - 0.000_025, n as f64 / 2.0);
+    let peak_at = 0.995f64.sqrt();
+    // срезы 0,99788341173 и 0,99788341370; у max|M| = 1 − 5·10⁻¹⁴ срезов нет
+    for (n, excess) in [(12, 1e-15), (12, -5e-14), (15, 1e-14)] {
+        let c = blurred(top(n) * (1.0 + excess), n);
+        let (m, t) = (panel(&c), table(&c));
+        for gaps in [&m.cut.gaps, &t.cut.gaps] {
+            assert!(
+                gaps.iter().any(|g| g.from <= peak_at && peak_at <= g.to && g.to - g.from < 1e-5),
+                "{n} {excess:e}: {gaps:?}"
+            );
+        }
+        assert_eq!(
+            (m.cut.found, t.cut.found),
+            (Found::None(Absence::NotFound), Found::None(Absence::NotFound))
+        );
+        assert!(!t.is_empty());
+    }
+    // Пара, которая видна, находится: |M| у пика 1 + 10⁻⁶
+    let c = blurred(top(12) * (1.0 + 1e-6), 12);
+    let m = panel(&c);
+    assert!(m.cut.is_complete() && m.cut.value().unwrap().omega > peak_at);
+    // Срез один, но значение у него известно лишь до 10⁻⁵: участок. Тот же
+    // срез при n = 12 — частота
+    for (n, sharp) in [(12, true), (20, false)] {
+        let m = panel(&blurred(top(n) * 2.0, n));
+        assert_eq!(m.cut.value().is_some(), sharp, "{n}: {:?}", m.cut);
+        assert_eq!(m.cut.is_complete(), sharp, "{n}");
+        // |D|² = (1 − ω²)² + 0,01ω² = 0,009975·4^(1/n)
+        let d2 = 0.009_975 * crate::math::pow(4.0, 1.0 / n as f64);
+        let w = (0.995 + (d2 - 0.009_975).sqrt()).sqrt();
+        assert!(sharp || m.cut.gaps.iter().any(|g| g.from < w && w < g.to), "{w} {:?}", m.cut);
+    }
+    // Значение целиком ниже ошибки: |M| = 1 при ω = 1 не проверить
+    let c = blurred(1e-30, 30);
+    let m = panel(&c);
+    assert!(m.cut.gaps.iter().any(|g| g.from < 1.0 && g.to > 0.99), "{:?}", m.cut);
+}
+
+/// R-5.5-1, R-5.5-3: каналы ревью. Эталон — mpmath, 90 знаков.
+#[test]
+fn clusters_of_the_review() {
+    // |M| = 10⁻¹²/Π|p² + 2·10⁻⁵ω_k p + ω_k²|: пик 1,237 между близкими парами
+    let quad = |w: f64| p(&[1.0, 2e-5 * w, w * w]);
+    let den = term([1.0, 1.0001, 1.0002].map(quad).to_vec(), 0.0);
+    let c = Channel::new(&[term(vec![p(&[1e-12])], 0.0)], &[den]).unwrap();
+    near(peak(&c, 1e4, &()).unwrap().value().unwrap().value, 1.237_126_390_1, 1e-9);
+    let (m, t) = (panel(&c), table(&c));
+    assert!(m.cut.is_complete() && t.cut.is_complete());
+    near(m.cut.value().unwrap().omega, 1.000_107_395_432_589_9, 1e-15);
+    near(t.cut.value().unwrap().omega, 1.000_092_603_976_2, 1e-13);
+    // K/(p² + 0,1p + 1)¹² раскрыт: срезы 0,99788341172573 и 0,99788341370357
+    let half = [
+        1.0,
+        1.2,
+        12.66,
+        13.42,
+        72.6495,
+        67.98792,
+        250.096924,
+        205.9755192,
+        575.59154895,
+        414.64671622,
+        933.3858798066,
+        582.39799266012,
+    ];
+    let mut den = half.to_vec();
+    den.push(1093.803509713201);
+    den.extend(half.iter().rev());
+    let c = ratio(&[9.752605481768801e-13], &den);
+    for gaps in [panel(&c).cut.gaps, table(&c).cut.gaps] {
+        let known = |w: f64| gaps.iter().any(|g| g.from <= w && w <= g.to);
+        assert!(known(0.997_883_411_725_73) && known(0.997_883_413_703_57), "{gaps:?}");
+    }
+}
+
+/// Замкнутая система из четырёх пар с разносом 10⁻⁷ (K0274 из `freq_check.py`):
+/// пик 1,18·10⁻⁹ стоит там, где знаменатель ниже ошибки счёта. Найденный
+/// меньший пик без участка был бы неверным ответом. М-K-071.
+#[test]
+fn peak_below_the_noise_is_a_gap() {
+    let n = [
+        [1.0, 1.722_363_504_778_672_6e-9, 0.016_036_787_177_466_334],
+        [1.0, 3.431_714_439_111_028_5e-8, 0.016_036_776_888_664_287],
+    ];
+    let d = [
+        [1.0, 1.235_160_053_087_862_8e-8, 0.016_036_773_028_617_547],
+        [1.0, 2.263_544_967_256_933e-9, 0.016_036_788_547_763_88],
+        [1.0, 9.787_560_770_410_56e-9, 0.016_036_774_135_371_842],
+        [1.0, 5.703_892_974_888_249e-9, 0.016_036_773_164_074_706],
+    ];
+    let k = p(&[4.21621e-19]);
+    let den =
+        [term(d.map(|c| p(&c)).to_vec(), 0.0), term(vec![k.clone(), p(&n[0]), p(&n[1])], 0.0)];
+    let c = Channel::new(&[term(vec![k, p(&n[0]), p(&d[2]), p(&d[3])], 0.0)], &den).unwrap();
+    let t = peak(&c, 1e4, &()).unwrap();
+    let known =
+        t.gaps.iter().any(|g| g.from <= 0.126_636_381_397_492 && 0.126_636_381_397_493 <= g.to);
+    let value = t.value().map(|t| t.value);
+    assert!(known || value.is_some_and(|v| (v - 1.177_875e-9).abs() < 1e-14), "{t:?}");
+}
+
+/// То же в раскрытом виде (K0282, зерно 1): место стационарной точки известно
+/// до 2⁻³⁰ω, а значение в ней — нет. Такая точка тоже участок.
+#[test]
+fn stationary_point_without_a_value_is_a_gap() {
+    let nw = p(&[1.0, 1.273_605_479_088_011_5e-8, 0.312_016_457_568_642_1]);
+    let nh = p(&[1.0, 8.309_453_751_755_441e-9, 0.312_016_507_071_680_3]);
+    let dw = whole(&[
+        p(&[1.0, 1.171_356_165_450_000_9e-7, 0.312_016_558_973_899_74]),
+        p(&[1.0, 6.399_863_099_657_243e-8, 0.312_016_551_770_887_83]),
+    ]);
+    let dh = whole(&[
+        p(&[1.0, 9.909_193_614_696_716e-8, 0.312_016_314_382_360_7]),
+        p(&[1.0, 7.208_379_282_140_602e-9, 0.312_016_320_322_788_9]),
+    ]);
+    let k = p(&[5.13329e-16]);
+    let den = whole(&[dw, dh.clone()]).add(&whole(&[k.clone(), nw.clone(), nh])).unwrap();
+    let c = Channel::from_ratio(&whole(&[k, nw, dh]), &den).unwrap();
+    let t = peak(&c, 1e4, &()).unwrap();
+    let known = |g: &Gap| g.from <= 0.558_584_208_9 && g.to >= 0.558_584_209_2;
+    assert!(t.gaps.iter().any(known), "{t:?}");
+}
+
+/// Четыре пары в 10⁻⁸…10⁻⁶ω от оси (K0256 из `freq_check.py`): в раскрытой
+/// сумме ошибка счёта прячет, где стоят корни. Это не полюс на оси, и максимум
+/// не «неограничен». §8.
+#[test]
+fn cluster_beside_the_axis_is_not_a_pole() {
+    let n = p(&[1.0, 4.738_135_568_072_706e-8, 76.251_403_966_254_61]);
+    let w = [
+        p(&[1.0, 7.498_436_922_380_92e-8, 76.251_442_151_244_83]),
+        p(&[1.0, 5.123_964_616_928_604_7e-8, 76.251_455_196_880_13]),
+    ];
+    let h = [
+        p(&[1.0, 3.962_280_059_239_827e-7, 76.251_441_391_520_22]),
+        p(&[1.0, 2.056_864_087_138_745_7e-6, 76.251_502_347_092_01]),
+    ];
+    let k = p(&[2.27061e-17]);
+    let den =
+        [term(w.iter().chain(&h).cloned().collect(), 0.0), term(vec![k.clone(), n.clone()], 0.0)];
+    let num = [k, n].into_iter().chain(h).collect();
+    let c = Channel::new(&[term(num, 0.0)], &den).unwrap();
+    assert_eq!(track(&c, 1e2).axis_points(), []);
+    let t = peak(&c, 1e4, &()).unwrap();
+    assert!(t.value().is_some() && !t.is_complete(), "{t:?}");
+}
+
+/// R-5.5-5: срез ближе 2⁻⁴⁹ω к полюсу не определяется, поиск возвращает участок.
+#[test]
+fn cut_beside_a_pole_is_a_gap() {
+    for b in [1.0f64, 0.3, 0.7, 2.1] {
+        let pole = b.sqrt();
+        for k in [1e-18, 1e-17, 1e-16, 5e-16, 1e-15, 2e-15, 3.5e-15, 1e-14, 1e-13] {
+            let m = panel(&ratio(&[k], &[1.0, 0.0, b]));
+            let found = m.cut.value().is_some_and(|c| (c.omega - pole).abs() < 1e-12);
+            let known = |g: &Gap| g.from <= pole && pole <= g.to && g.to - g.from < 1e-11;
+            assert!(found || m.cut.gaps.iter().any(known), "{b} {k:e}: {:?}", m.cut);
+        }
+        // дальше от полюса срез — обычная частота
+        let m = panel(&ratio(&[1e-11], &[1.0, 0.0, b]));
+        assert!(m.cut.is_complete() && m.cut.value().is_some());
+    }
+    // пик ω = 1 с |M| = 1,9: срезы в ±6·10⁻¹⁵ от него — два среза, не касание
+    let c = ratio(&[1.5e-14], &[1.0, 8e-15, 1.0]);
+    let (m, t) = (panel(&c), table(&c));
+    let (falling, first) = (m.cut.value().unwrap(), t.cut.value().unwrap());
+    near(first.omega, 1.0 - 6.344e-15, 3e-16);
+    near(falling.omega, 1.0 + 6.344e-15, 3e-16);
+    assert!(!first.touch && !falling.touch);
+}
+
+/// R-5.5-10: при огромной задержке отступ за край диапазона не тратит бюджет.
+#[test]
+fn huge_delay_at_the_edge_of_the_range() {
+    for k in [30, 40, 50] {
+        let c = delayed(&[0.5], &[1.0], ldexp(1.0, k));
+        let m = panel(&c);
+        let w = m.critical.value().unwrap().omega;
+        assert!(m.critical.is_complete(), "{k}");
+        // соседние пересечения стоят через 2π/τ
+        assert!(w >= 1e-4 && w <= 1e-4 + 2.1 * PI * ldexp(1.0, -k), "{k} {w}");
+    }
+}
+
+/// Бюджет поиска исчерпан: остаток диапазона — участок, а не «|M| < 1».
+#[test]
+fn m_e_010_exhausted_search_is_a_gap() {
+    // |D| ≥ 0,03, |M| ≤ 0,33, но минимумов |D| на диапазоне 1,6·10⁹
+    let den = [term(vec![p(&[1.0])], 0.0), term(vec![p(&[0.97])], 1e6)];
+    let c = Channel::new(&[term(vec![p(&[0.01])], 0.0)], &den).unwrap();
+    let m = panel(&c);
+    assert_eq!(m.cut.found, Found::None(Absence::NotFound));
+    let last = m.cut.gaps.last().unwrap();
+    assert_eq!((last.to, last.cause), (1e4, Cause::Unresolved));
+    assert!(last.from < 1.0, "{last:?}");
+}
+
+/// Путь фазы кончился раньше диапазона: дальше критических частот нет, а есть
+/// участок.
+#[test]
+fn m_e_011_critical_stops_with_the_phase() {
+    let c = blurred(1.0, 30);
+    let f = track(&c, 10.0);
+    let reach = f.gap(10.0).unwrap().from;
+    // −5220° проходится при ω ≈ 1,6, но номер оборота там неизвестен
+    let range = Range::new(1.3, 10.0).unwrap();
+    let m = margins(&f, range, &()).unwrap();
+    assert_eq!(m.critical.found, Found::None(Absence::NotFound));
+    assert_eq!(m.critical.gaps, [Gap { from: 1.3, to: 10.0, cause: Cause::Unresolved }]);
+    let r = crossings(&f, Range::new(0.1, 10.0).unwrap(), AxisLine::Real, &()).unwrap();
+    assert!(!r.points.is_empty() && r.points.iter().all(|q| q.omega <= reach));
+    assert_eq!(r.gaps.last().unwrap().to, 10.0);
+}
+
+/// Радиус корня: далёкий корень с большим радиусом номеру оборота не мешает,
+/// близкий — мешает.
+#[test]
+fn m_e_005_radius_of_a_root() {
+    let far = ratio(&[1.0], &[1.0, 1000.0]);
+    let root = |re: f64, im: f64, radius: f64| RootZ { z: Complex::new(re, im), order: 1, radius };
+    let f = Phase::from_roots(&far, &[], &[root(-1000.0, 0.0, 1.0)]).unwrap();
+    assert_eq!(f.at(&far.at(50.0).unwrap()).trust, Trust::Reliable);
+    let near_axis = ratio(&[1.0], &[1.0, 0.002, 1.0]);
+    let im = (1.0 - 1e-6f64).sqrt();
+    let pair = |r| [root(-1e-3, im, r), root(-1e-3, -im, r)];
+    for (radius, omega, trust) in
+        [(9e-4, 1.0, Trust::Unreliable), (9e-4, 1.5, Trust::Reliable), (1e-9, 1.0, Trust::Reliable)]
+    {
+        let f = Phase::from_roots(&near_axis, &[], &pair(radius)).unwrap();
+        assert_eq!(f.at(&near_axis.at(omega).unwrap()).trust, trust, "{radius} {omega}");
+    }
 }
 
 /// Импульсная система: p заменяет z = e^(jωT), и zᵏ — слагаемое с τ = −kT.

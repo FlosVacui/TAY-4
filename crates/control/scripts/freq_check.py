@@ -10,6 +10,8 @@
   корни точных многочленов от ω², их число даёт последовательность Штурма.
   Остальные: 60 000 узлов по lg ω в numpy, у каждой смены знака должна стоять
   найденная частота;
+* скопления: слабо затухающие пары около одной частоты с разносом до 10⁻⁷, те
+  же точные корни;
 * таблица, запасы, максимум и полоса — выбор первого события по правилам
   М-E-011, М-K-101…103 из полного списка, найденного здесь;
 * оракул `margins` и `freq` с ключом `sp`: сценарии, CORE и каждый десятый
@@ -17,7 +19,7 @@
 * пара Б: окна `lah`, `lah11`, `nyq`, `ach`, `freqq`, `freqqa`, `frqtab` против
   `fixtures/delphi`. Известные отличия Delphi — `fixtures/DISCREPANCIES.md`.
 
-    python crates/control/scripts/freq_check.py [--random N] [--seed S] [--part K/N] [--ids R005,…]
+    python crates/control/scripts/freq_check.py [--random N] [--clusters N] [--seed S] [--part K/N] [--ids R005,…]
 
 Код 0 — сверх допуска ничего нет.
 """
@@ -257,51 +259,61 @@ def sturm_roots(p, lo, hi):
                     out.append((q2m(b), m))
                     continue
                 for _ in range(12):
-                    c = short((a + b) / 2)
+                    c = short(a, b)
                     v = P.evalp(f, c)
                     if v == 0:
                         a = b = c
                         break
                     a, b = (a, c) if (v > 0) == (sb > 0) else (c, b)
-                g = [q2m(c) for c in f]
-                x, y = q2m(a), q2m(b)
-                if x != y:
-                    x = bisect(lambda t: mp.polyval(g, t), x, y)
+                # у скопления многочлен степени 14 теряет до 110 цифр
+                with mp.workdps(250):
+                    g = [q2m(c) for c in f]
+                    x, y = q2m(a), q2m(b)
+                    if x != y:
+                        x = bisect(lambda t: mp.polyval(g, t), x, y)
                 out.append((x, m))
                 continue
-            c = short((a + b) / 2)
+            c = short(a, b)
             cc = changes(c)
             stack += [(a, c, ca, cc), (c, b, cc, cb)]
     return sorted(out)
 
 
-def short(x):
-    """Дробь с коротким знаменателем рядом с x: иначе бисекция раздувает числа."""
-    return x.limit_denominator(10**9) if x > F(1, 10**5) else F(round(x * 10**30), 10**30)
+def short(a, b):
+    """Середина [a; b], дробь с коротким знаменателем: иначе бисекция раздувает
+    числа. Корни скопления ближе 10⁻⁹, поэтому знаменатель растёт с делением."""
+    x = (a + b) / 2
+    if x <= F(1, 10**5):
+        return F(round(x * 10**30), 10**30)
+    return x.limit_denominator(max(10**9, int(100 / (b - a))))
 
 
 def bisect(f, a, b):
-    """Корень со сменой знака: бисекция, затем секущие."""
+    """Корень со сменой знака: бисекция, затем секущие. Если секущие не сошлись
+    (рядом другой корень), бисекция продолжается."""
     fa = f(a)
-    for _ in range(40):
-        c = (a + b) / 2
-        v = f(c)
-        if v == 0:
-            return c
-        if (v > 0) == (fa > 0):
-            a = c
-        else:
-            b = c
-    x, y = a, b
-    fx, fy = f(x), f(y)
-    for _ in range(12):
-        if fx == fy:
-            break
-        z = y - fy * (y - x) / (fy - fx)
-        if not a <= z <= b:
-            break
-        x, fx, y, fy = y, fy, z, f(z)
-    return y
+    for _ in range(4):
+        for _ in range(40):
+            c = (a + b) / 2
+            v = f(c)
+            if v == 0:
+                return c
+            if (v > 0) == (fa > 0):
+                a = c
+            else:
+                b = c
+        x, y = a, b
+        fx, fy = f(x), f(y)
+        for _ in range(12):
+            if fx == fy:
+                break
+            z = y - fy * (y - x) / (fy - fx)
+            if not a <= z <= b:
+                break
+            x, fx, y, fy = y, fy, z, f(z)
+            if abs(y - x) <= abs(y) * mp.mpf(10)**-40:
+                return y
+    return (a + b) / 2
 
 
 def slopes(s, w):
@@ -455,6 +467,35 @@ def found(o):
     return o["found"].get("at") if o else None
 
 
+def stuck(t, s, got):
+    """Путь фазы остановлен там, где значение ниже ошибки счёта: дальше фазы и
+    частот нет по праву."""
+    if not got["gap"] or s.rational is None:
+        return False
+    a = mp.mpf(f64(got["gap"][0][0]))
+    if max(relative(s, s.value(a * (1 + k * mp.mpf(10)**-7))[1]) for k in range(9)) < 1e-10:
+        return False
+    kind = "путь фазы остановлен: значение ниже ошибки счёта"
+    t.rows[kind] = (t.rows.get(kind, (0, 0))[0] + 1, 0.0)
+    return True
+
+
+def hidden(t, s, gaps, what):
+    """Участки, где поиск вправе не ответить: у раскрытой суммы скопление теряет
+    столько цифр, что ошибка счёта больше 10⁻¹⁰ значения. Остальные — отказ."""
+    out = []
+    for g in gaps:
+        a, b = mp.mpf(f64(g[0])), mp.mpf(f64(g[1]))
+        if relative(s, s.value((a + b) / 2)[1]) > 1e-10 and b - a < a * 1e-6:
+            out.append((a, b))
+    kind = "неразрешённый участок: значение ниже ошибки счёта"
+    n = t.rows.get(kind, (0, 0))[0]
+    if out:
+        t.rows[kind] = (n + len(out), 0.0)
+    t.same("поиск без неразрешённых участков", len(gaps) - len(out), 0, f"{what} {gaps}")
+    return out
+
+
 def check_events(t, s, got, what):
     cuts = [found(c) for c in got["cuts"] if found(c)]
     omegas = [f64(c["w"]) for c in cuts]
@@ -466,8 +507,7 @@ def check_events(t, s, got, what):
         kind = "неполный поиск: бюджет, оборотов задержки больше 1000"
         n = t.rows.get(kind, (0, 0))[0]
         t.rows[kind] = (n + len(spent), 0.0)
-        t.same("поиск без неразрешённых участков", [g for g in part["gaps"] if g not in spent],
-               [], what)
+        hidden(t, s, [g for g in part["gaps"] if g not in spent], what)
     # полюсы и нули на оси: в них оси пересекаются, но события нет
     on_axis = [f64(a[0]) for a in got["axis_points"]]
     regular = lambda w: all(abs(w - a) > 1e-9 * a for a in on_axis)  # noqa: E731
@@ -500,14 +540,18 @@ def check_events(t, s, got, what):
         if events["cut"] is None:
             t.same("совпадение на интервале", "interval" in got["cuts"][0]["found"], True, what)
         else:
-            match(t, "А: срезы", s, omegas, merge(events["cut"]), 0, what)
-            for c, (w, m) in zip(cuts, merge(events["cut"])):
+            blind = [g for c in got["cuts"] for g in hidden(t, s, c["gaps"], what)]
+            want = [e for e in merge(events["cut"]) if not any(a <= e[0] <= b for a, b in blind)]
+            match(t, "А: срезы", s, omegas, want, 0, what)
+            for c, (w, m) in zip(cuts, want):
                 t.same("касание среза", c["touch"], m % 2 == 0, f"{what} {mp.nstr(w, 8)}")
         if "axis" in events:
             if events["axis"] is None:
                 t.same("совпадение на интервале", got["axis"]["coincidence"], True, what)
             else:
-                want = [e for e in merge(events["axis"]) if regular(e[0]) and e[0] < 1000]
+                blind = hidden(t, s, got["axis"]["gaps"], what) if s.rational else []
+                want = [e for e in merge(events["axis"]) if regular(e[0]) and e[0] < 1000
+                        and not any(a <= e[0] <= b for a, b in blind)]
                 mine = [w for w, _, _ in axis if regular(w)]
                 match(t, "А: ось Re", s, mine, want, 1, what)
     check_choice(t, s, got, cuts, axis, what)
@@ -525,12 +569,12 @@ def check_choice(t, s, got, cuts, axis, what):
     falling = None
     for c in cuts:
         w = mp.mpf(f64(c["w"]))
-        if not c["touch"] and abs(s.value(w * (1 + mp.mpf(10)**-9))[0]) < 1:
+        if not c["touch"] and abs(s.value(w * (1 + mp.mpf(10)**-20))[0]) < abs(s.value(w)[0]):
             falling = c["w"]
             break
     mine = found(got["panel"]["cut"])
     if not (mine and f64(mine["w"]) == 1e-4):
-        t.same("панель: нисходящий срез", mine and mine["w"], falling, what)
+        same(t, s, "панель: нисходящий срез", mine and f64(mine["w"]), falling and f64(falling), what, 0)
     if s.rational is None or got["axis"]["coincidence"]:
         return
     left = {180.0: None, -180.0: None}
@@ -546,12 +590,12 @@ def check_choice(t, s, got, cuts, axis, what):
             first = (w, turn)
     for key, turn in (("plus", 180.0), ("minus", -180.0)):
         mine = found(got["table"][key])
-        same(t, "таблица: уровень ±180°", mine and f64(mine["w"]), left[turn], f"{what} {turn}")
+        same(t, s, "таблица: уровень ±180°", mine and f64(mine["w"]), left[turn], f"{what} {turn}")
         if mine:
             check_level(t, s, mine, what)
     mine = found(got["panel"]["critical"])
     if first or (mine and f64(mine["w"]) < 1e3):
-        same(t, "панель: ω₁₈₀", mine and f64(mine["w"]), first and first[0], what)
+        same(t, s, "панель: ω₁₈₀", mine and f64(mine["w"]), first and first[0], what)
         if mine and first:
             t.same("панель: номер уровня", mine["turn"], first[1] + panel - start, what)
             check_level(t, s, mine, what)
@@ -563,9 +607,11 @@ def check_choice(t, s, got, cuts, axis, what):
                180 / mp.pi * (4 * U * abs(phi) + relative(s, kappa)), what)
 
 
-def same(t, kind, a, b, what):
-    """Одна и та же частота, найденная двумя обходами: до двух ulp."""
-    ok = a == b or (a and b and abs(a - b) <= 4 * U * b)
+def same(t, s, kind, a, b, what, which=1):
+    """Одна и та же частота, найденная двумя обходами: до двух ulp или до
+    удвоенного допуска, если значение у корня теряет цифры."""
+    ok = a == b or (a and b and abs(a - b) <= 4 * U * b) or (
+        a and b and abs(a - b) <= 2 * tolerance_omega(s, b, slopes(s, mp.mpf(b))[which]))
     t.same(kind, bool(ok), True, f"{what}: {a} и {b}")
 
 
@@ -594,7 +640,11 @@ def check_peak(t, s, got, events, what):
         if size(w) > best[1]:
             best = (w, size(w))
     mine = found(top)
-    t.same("максимум доказан", top["gaps"], [], what)
+    blind = hidden(t, s, top["gaps"], what)
+    near = lambda a, b: a * (1 - mp.mpf(10)**-9) <= best[0] <= b * (1 + mp.mpf(10)**-9)  # noqa: E731
+    if any(near(a, b) for a, b in blind):
+        t.same("максимум в неразрешённом участке", f64(mine["a"]) <= best[1], True, what)
+        return
     _, kappa = s.value(best[0]) if best[0] else (0, mp.mpf(4))
     e = 4 * U + relative(s, kappa)
     t.near("А: max|M|", f64(mine["a"]), best[1], e * best[1], what)
@@ -606,6 +656,9 @@ def check_peak(t, s, got, events, what):
         t.near("А: ω_р", f64(mine["w"]), best[0],
                mp.sqrt(2 * e * best[1] / curve) + 4 * U * best[0], what)
     if n[-1] == 0:
+        return
+    if size(0) < 1e-9:
+        t.same("M не определён при A₀ < 10⁻⁹", mine["m"], None, what)
         return
     t.near("А: M", f64(mine["m"]), best[1] / size(0), (2 * e + 4 * U) * best[1] / size(0), what)
     fall = next((w for w, m in merge(events["band"]) if m % 2 == 1
@@ -835,6 +888,8 @@ def check(job):
                 continue
             if pade and not model["delay"]:
                 continue        # без запаздывания это та же система
+            if stuck(t, s, got):
+                continue
             check_points(t, s, got, what)
             check_events(t, s, got, what)
     if known and v["id"] not in ("X031", "X032"):
@@ -844,6 +899,37 @@ def check(job):
         if v["id"][:2] in ("UC", "CO") or v["id"][-1] == "5":
             check_oracle(t, v, row, fx)
     return t
+
+
+def cluster_variant(r, i):
+    """Скопление слабо затухающих пар около одной частоты, М-E-010: разнос от
+    10⁻⁷ до 10⁻², 2–4 полюса, до двух нулей, усиление около уровня пика."""
+    s, center = 10**r.uniform(-7, -2), 10**r.uniform(-1.5, 1.5)
+
+    def quads(n):
+        out = []
+        for _ in range(n):
+            w = center * (1 + s * r.uniform(-3, 3))
+            out.append((2 * s * 10**r.uniform(-1.7, 0.5) * w, w * w))
+        return out
+    den = quads(r.randint(2, 4))
+    num = quads(r.choice([0, 0, 1, 2]) if len(den) > 2 else 0)
+
+    def size(w):
+        a = math.prod(abs(complex(b - w * w, c * w)) for c, b in num)
+        return a / math.prod(abs(complex(b - w * w, c * w)) for c, b in den)
+    top = max(size(center * (1 + 4 * s * k / 200)) for k in range(-200, 201))
+    text = lambda q: "*".join(f"(p^2+{c!r}*p+{b!r})" for c, b in q) or "1"  # noqa: E731
+    # половина пар — в W, половина — в H; обратной связи G нет. Степень
+    # числителя W ниже степени знаменателя
+    link = lambda k: {"type": 21, "params": [],  # noqa: E731
+                      "formula": f"{text(num[k::2])}/({text(den[k::2])})"}
+    return {"id": f"K{i:04}", "elements": {
+        "W": link(0),
+        "R": {"type": 1, "params": [f"{10**r.uniform(-0.4, 0.4) / top:.5e}"]},
+        "H": link(1),
+        "G": {"type": 1, "params": ["0"]},
+    }, "letters": {}, "pade": 2, "openpt": 1}
 
 
 def grid_of(v):
@@ -862,6 +948,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--random", type=int, default=150)
+    ap.add_argument("--clusters", type=int, default=60, help="скоплений корней")
     ap.add_argument("--seed", type=int, default=55)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--ids", default="")
@@ -871,6 +958,7 @@ def main():
     fixtures = json.loads((ROOT / "fixtures/variants.json").read_text(encoding="utf-8"))["variants"]
     r = random.Random(a.seed)
     variants = fixtures + [sc.random_variant(r, i) for i in range(a.random)]
+    variants += [cluster_variant(r, i) for i in range(a.clusters)]
     if a.ids:
         variants = [v for v in variants if v["id"] in a.ids.split(",")]
     part, parts = map(int, a.part.split("/"))

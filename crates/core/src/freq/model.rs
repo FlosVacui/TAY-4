@@ -2,8 +2,8 @@
 //! суммой, и его значение в точке (М-E-001…М-E-004, `e_freq.md`, §8).
 
 use super::series::{
-    EXP_TAIL, EXP_TERMS, Field, Prep, Series, exp_series, narrow, product_error, shift, shift_c,
-    unit_phase,
+    EXP_TAIL, EXP_TERMS, Field, MAX_PHASE, Prep, Series, exp_series, narrow, product_error, shift,
+    shift_c, turn, unit_phase,
 };
 use super::{Limit, NO_SIDES, Point, PointCode, Sides};
 use crate::complex::{ComplexDd, Cx};
@@ -15,11 +15,8 @@ use crate::tf::{Tf, Trust};
 use crate::{EPS_ZERO, U_DD};
 
 /// Предел суммарной степени слагаемого: дальше Горнер без нормировки шагов
-/// мог бы переполниться. Система CONTROL — до 60.
+/// мог бы переполниться.
 pub const MAX_ORDER: usize = 400;
-
-/// 2⁵⁰ рад: дальше остаток ωτ по модулю 2π недостоверен. М-B-050.
-pub(super) const MAX_PHASE: f64 = 1_125_899_906_842_624.0;
 
 /// Относительная ошибка значения, с которой точка получает пометку: верных
 /// цифр меньше девяти. Обычная точка держит 2⁻⁹⁰.
@@ -34,7 +31,7 @@ pub struct Term {
 }
 
 impl Term {
-    /// Слагаемое из сомножителей и запаздывания. Сомножители не
+    /// Слагаемое из сомножителей и запаздывания; пустой список — единица. Сомножители не
     /// перемножаются: так точнее, и общий множитель виден по структуре.
     /// Запаздывание — точная сумма τ звеньев. М-B-051.
     ///
@@ -114,7 +111,7 @@ impl Group {
         if self.rel.is_zero() {
             return (r, 0.0);
         }
-        let r = r.scale(narrow(unit_phase(self.rel * c)));
+        let r = r.scale(narrow(unit_phase(turn(self.rel, c))));
         if len == 1 {
             return (r, 0.0);
         }
@@ -381,14 +378,16 @@ impl Side {
         let mut sum = (ComplexDd::ZERO, 0.0, i32::MIN);
         let mut terms = 0.0;
         for g in &self.groups {
-            let (mut z, mut m, mut e) = (ComplexDd::ONE, 0.0, 0);
+            // пустое произведение — единица, и ошибка у неё своя
+            let unit = if g.prep.is_empty() { 1.0 } else { 0.0 };
+            let (mut z, mut m, mut e) = (ComplexDd::ONE, unit, 0);
             for p in &g.prep {
                 let (x, mx, ex) = p.value(omega);
                 m = product_error::<Dd>((z.abs(), m), (x.abs(), mx));
                 (z, e) = (z * x, e + ex);
             }
             if !g.rel.is_zero() {
-                z = z * unit_phase(g.rel * omega);
+                z = z * unit_phase(turn(g.rel, omega));
             }
             let top = e.max(sum.2);
             let (a, b) = (sum.2.saturating_sub(top), e - top);
@@ -439,15 +438,20 @@ impl Side {
         if a > quick.z.m[0] * ldexp(self.degree as f64 + 1.0 + self.max_rel() * omega, -40) {
             return Some(0);
         }
+        let lost =
+            a <= 2.0 * quick.noise[0] || (self.groups.len() > 1 && a <= EPS_ZERO * quick.terms);
+        // За 2⁻⁴⁹ω задержка поворачивает заметно: младшие члены ряда о корне в
+        // этой зоне не говорят. Таков ωτ > 2⁴⁶
+        if EPS_ZERO * omega * self.max_rel() > 0.125 {
+            return if lost { None } else { Some(0) };
+        }
         let s = exponent(omega).unwrap_or(0).min(-exponent(self.max_rel()).unwrap_or(-2000) - 1);
         let len = (self.degree + 1).min(MAX_MULTIPLICITY + 1) + usize::from(self.groups.len() > 1);
         let r: Local = self.local(omega.into(), s, len);
         let near = ldexp(omega, -s) * EPS_ZERO;
-        if let Some(m) = multiplicity(&r, near, ldexp(omega, -s - 20)) {
+        if let Some(m) = multiplicity(&r, near, ldexp(omega, -s)) {
             return Some(m);
         }
-        let lost =
-            a <= 2.0 * quick.noise[0] || (self.groups.len() > 1 && a <= EPS_ZERO * quick.terms);
         if lost { None } else { Some(0) }
     }
 }
@@ -460,11 +464,13 @@ fn binomial(n: usize, k: usize) -> f64 {
 }
 
 /// Наибольшее m, при котором младшие m коэффициентов объясняются m корнями не
-/// дальше `near` от центра или шумом счёта; шум не должен разбрасывать эти
-/// корни дальше `spread`. §8.
-pub(super) fn multiplicity(r: &Local, near: f64, spread: f64) -> Option<usize> {
+/// дальше `near` от центра или шумом счёта. `near` и `omega` — в единицах ряда. §8.
+pub(super) fn multiplicity(r: &Local, near: f64, omega: f64) -> Option<usize> {
     let explained = |m: usize| {
         let top = r.z.abs(m);
+        // Ошибка 2⁻⁸⁰ сдвигает корень кратности m на 2^(−80/m)ω. Если шум
+        // допускает больше, место корня неизвестно, и нулём оси он не признан
+        let spread = ldexp(omega, -(80 / m as i32).clamp(20, 46));
         top > 4.0 * r.noise[m]
             && (0..m).all(|k| {
                 let d = (m - k) as i32;
@@ -481,7 +487,7 @@ fn delay_trust(omega: f64, tau: Dd) -> Trust {
     let x = omega * tau.to_f64();
     if !x.is_finite() {
         Trust::Undefined
-    } else if (tau * omega).abs() > MAX_PHASE.into() {
+    } else if turn(tau, omega.into()).abs() > MAX_PHASE.into() {
         Trust::Unreliable
     } else {
         Trust::Reliable
@@ -523,8 +529,8 @@ impl Channel {
     /// и множители p сокращаются. Вход не меняется. М-E-001, §8.
     ///
     /// # Errors
-    /// [`Error::ZeroChannel`] — числитель тождественно нулевой (в CONTROL —
-    /// MSG-013); [`Error::DivisionByZero`] — знаменатель тождественно нулевой;
+    /// [`Error::ZeroChannel`] — числитель тождественно нулевой;
+    /// [`Error::DivisionByZero`] — знаменатель тождественно нулевой;
     /// [`Error::RangeLow`], [`Error::RangeHigh`]; [`Error::OutOfDomain`] —
     /// нуль суммы в начале координат порядка больше 24.
     pub fn new(num: &[Term], den: &[Term]) -> Result<Self> {
@@ -632,7 +638,7 @@ impl Channel {
         if trust.1 == Trust::Undefined {
             return Ok(Point::new(omega, Err(PointCode::DelayOverflow), trust));
         }
-        Ok(self.fraction(omega).and_then(|f| f.turned(self.tau * omega)).map_or_else(
+        Ok(self.fraction(omega).and_then(|f| f.turned(turn(self.tau, omega.into()))).map_or_else(
             |code| Point::new(omega, Err(code), trust),
             |f| {
                 let doubt = if f.error > DOUBTFUL { Trust::Unreliable } else { Trust::Reliable };

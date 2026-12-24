@@ -200,7 +200,7 @@ pub struct Nyquist {
     /// Построена до конца; `false` — счёт отменён.
     pub complete: bool,
     /// Кривая не показана с этой частоты: оборотов задержки больше, чем
-    /// вмещает предел в 100 000 точек.
+    /// вмещает предел в 100 000 точек. Отметки правее — отдельные точки.
     pub truncated: Option<f64>,
 }
 
@@ -251,6 +251,13 @@ pub fn nyquist(
         // оборот вынесенной или внутренней задержки не заменяется хордой
         let pieces = curve.pieces(last, omega);
         if curve.points.len() as f64 + pieces > NYQUIST_LIMIT as f64 {
+            // отметка правее показанной кривой считается отдельно. М-E-008
+            for (omega, mark) in extra.filter(|e| e.1.is_some()) {
+                curve.node(omega, mark)?;
+                if let Some(point) = curve.points.last_mut() {
+                    point.joined = false;
+                }
+            }
             return result(curve.points, true, Some(last));
         }
         let from = last;
