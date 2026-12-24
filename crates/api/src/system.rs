@@ -9,6 +9,7 @@ use tay4_control::{
 };
 use tay4_core::pade::PadeOrder;
 
+use crate::diagram::Subject;
 use crate::problem::{MsgCode, Place, Position, Problem, ReasonCode, from_core};
 use crate::request::{self, CalcMode, CalcParams, ElementInput, SystemInput};
 
@@ -238,8 +239,8 @@ pub(crate) fn each_from_build(error: &BuildError) -> Vec<Problem> {
 /// Отказ расчёта на сетке: сборка узла или ядро.
 #[derive(Debug)]
 pub(crate) enum NodeError {
-    /// Система узла не собралась.
-    Build(BuildError),
+    /// Система узла не собралась; второе — значения A и B, меняющиеся по сетке.
+    Build(BuildError, Vec<Subject>),
     /// Отказ ядра, в том числе отмена.
     Core(tay4_core::Error),
 }
@@ -253,7 +254,14 @@ impl From<tay4_core::Error> for NodeError {
 impl NodeError {
     pub(crate) fn problem(&self) -> Problem {
         match self {
-            Self::Build(e) => from_build(e),
+            Self::Build(e, node) => {
+                let p = from_build(e);
+                if node.is_empty() {
+                    return p;
+                }
+                let at = p.at.as_deref().cloned().unwrap_or_default();
+                p.at(Place { node: Some(node.clone()), ..at })
+            }
             Self::Core(e) => from_core(*e),
         }
     }

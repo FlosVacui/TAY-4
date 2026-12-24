@@ -6,7 +6,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import type { Clock, FileFormat, Problem, SyncCore } from '../contract';
 import { problem } from '../contract';
 import type { Dictionary, Key } from '../i18n';
-import type { CommandReply, FileCommand, SessionHost, Snapshot } from '../session';
+import type { CommandReply, FileCommand, SessionHost, Snapshot, Variant } from '../session';
 import { Autosave } from '../session';
 import type { Notice } from './bridge';
 import type { Hooks } from './disk';
@@ -20,8 +20,11 @@ export interface Screen {
   pickOpen(id: number, folder: string): Promise<string | null>;
   /** Системный диалог «Сохранить как». */
   pickSave(id: number, path: string, kind: 'own' | 'control2'): Promise<string | null>;
-  /** Вопрос в окне: имя кнопки каталога; `null` — закрыли или окна нет. */
-  ask(id: number, reason: Problem): Promise<Key | null>;
+  /**
+   * Вопрос: имя кнопки каталога; `null` — закрыли. Окна нет или оно зависло —
+   * вопрос задаёт система. `buttons` — вместо кнопок каталога.
+   */
+  ask(id: number, reason: Problem, buttons?: readonly Key[]): Promise<Key | null>;
   notify(id: number, notice: Notice): void;
   /** Новое окно для сеанса. */
   open(id: number): void;
@@ -37,8 +40,8 @@ interface Held {
   off: () => void;
   /** Идёт открытие или «Сохранить как»: второй диалог не нужен. */
   busy: boolean;
-  /** Вопрос MSG-068 уже на экране. */
-  asking: boolean;
+  /** Вопрос MSG-068 на экране; завершается вместе с тем, что по нему сделано. */
+  asking: Promise<void> | null;
 }
 
 const refusedNow: CommandReply = { ok: false, problem: problem('MSG-034', 'notReady', { severity: 'info' }) };
@@ -90,7 +93,7 @@ export class Documents {
       if (!before || snapshot.variant === before.variant || snapshot.opened !== before.opened) return;
       autosave.touch(snapshot.sliding !== null);
     });
-    this.#held.set(id, { document, autosave, off, busy: false, asking: false });
+    this.#held.set(id, { document, autosave, off, busy: false, asking: null });
   }
 
   /** Сеанс закрыт. */
@@ -130,25 +133,50 @@ export class Documents {
   }
 
   /**
-   * Можно ли закрыть вариант: отложенное записано, о незаписанном спросили
-   * (MSG-062). `false` — пользователь передумал.
+   * Можно ли расстаться с вариантом: отложенное записано, о незаписанном
+   * спросили (MSG-062). Возвращает вариант, с которым можно расстаться: правка,
+   * сделанная позже, — уже другой вариант, см. `settled`. `null` — пользователь
+   * передумал.
    */
-  async leave(id: number): Promise<boolean> {
-    await this.#flush(id);
-    while (this.#unsaved(id)) {
-      const name = this.#nameOf(id);
-      const answer = await this.#screen.ask(id, problem('MSG-062', undefined, { args: { name } }));
-      if (answer === 'dlg.dontSave') return true;
-      if (answer !== 'dlg.saveAs') return false;
-      await this.#saveAs(id, false);
-    }
-    return true;
+  leave(id: number): Promise<Variant | null> {
+    return this.#part(id);
   }
 
-  /** Окна больше не будет: спросить можно только системным диалогом. */
+  /** Терять нечего: всё записано или пользователь отказался именно от этого варианта. */
+  settled(id: number, left?: Variant | null): boolean {
+    const snapshot = this.#host.get(id)?.snapshot;
+    return !snapshot?.file.dirty || snapshot.variant === left;
+  }
+
+  /**
+   * Окна больше не будет. Отменить нечего, поэтому вопрос повторяется, пока
+   * вариант не сохранён или пользователь сам не выбрал «Не сохранять».
+   */
   async rescue(id: number): Promise<void> {
-    await this.#flush(id);
-    if (this.#unsaved(id)) await this.#saveAs(id, false);
+    const buttons: Key[] = ['dlg.saveAs', 'dlg.dontSave'];
+    for (;;) {
+      const left = await this.#part(id, buttons);
+      if (left !== null || !this.#host.get(id)) return;
+    }
+  }
+
+  async #part(id: number, buttons?: readonly Key[]): Promise<Variant | null> {
+    for (;;) {
+      const [session, held] = [this.#host.get(id), this.#held.get(id)];
+      if (!session || !held) return null;
+      await this.#flush(id);
+      // О чужой версии уже спрашивают: ответ может всё решить
+      if (held.asking) await held.asking;
+      const { variant, file } = session.snapshot;
+      if (!file.dirty) return variant;
+      // Правку сделали, пока шла запись: файл есть, помех нет — дописать
+      if (file.path !== undefined && !file.problem && held.autosave.pending) continue;
+      const reason = problem('MSG-062', undefined, { args: { name: this.#nameOf(id) } });
+      const answer = await this.#screen.ask(id, reason, buttons);
+      if (answer === 'dlg.dontSave') return session.snapshot.variant;
+      if (answer !== 'dlg.saveAs') return null;
+      await this.#saveAs(id, false);
+    }
   }
 
   /** Дождаться идущей записи. */
@@ -162,10 +190,6 @@ export class Documents {
     const held = this.#held.get(id);
     await held?.autosave.flush();
     await held?.document.idle();
-  }
-
-  #unsaved(id: number): boolean {
-    return this.#host.get(id)?.snapshot.file.dirty ?? false;
   }
 
   #nameOf(id: number): string {
@@ -193,7 +217,8 @@ export class Documents {
       return;
     }
     const refused = this.#settle(id, saved, variant);
-    if (saved.t === 'external') await this.#external(id);
+    // Вопрос уже задан: на новую чужую версию ответит он же
+    if (saved.t === 'external') await (held.asking ? undefined : this.#external(id));
     else if (refused) await this.#failed(id, refused);
   }
 
@@ -232,31 +257,52 @@ export class Documents {
   }
 
   /** Файл изменила другая программа: какая версия верна (MSG-068). */
-  async #external(id: number): Promise<void> {
+  #external(id: number): Promise<void> {
     const held = this.#held.get(id);
-    if (!held || held.asking) return;
-    held.asking = true;
-    let answer: Key | null;
-    try {
-      const reason = problem('MSG-068', undefined, { args: { name: this.#nameOf(id) } });
-      answer = await this.#screen.ask(id, reason);
-    } finally {
-      held.asking = false;
-    }
-    // Закрыли без ответа: автозапись стоит, причина — в строке состояния
-    if (answer === 'dlg.reread') await this.#reread(id);
-    else if (answer === 'dlg.saveAs') await this.#saveAs(id, false);
-    else if (answer === 'dlg.replace') {
+    if (!held) return Promise.resolve();
+    held.asking ??= this.#choose(id, held).finally(() => {
+      held.asking = null;
+    });
+    return held.asking;
+  }
+
+  async #choose(id: number, held: Held): Promise<void> {
+    const reason = problem('MSG-068', undefined, { args: { name: this.#nameOf(id) } });
+    for (;;) {
+      const answer = await this.#screen.ask(id, reason);
+      if (answer === 'dlg.reread') await this.#reread(id);
+      else if (answer === 'dlg.saveAs') await this.#saveAs(id, false);
+      // Закрыли без ответа: автозапись стоит, причина — в строке состояния
+      if (answer !== 'dlg.replace') return;
       held.autosave.resume();
       await this.#save(id, true);
+      // Пока заменяли, файл изменился ещё раз: спросить снова
+      if (this.#host.get(id)?.snapshot.file.problem?.msg !== 'MSG-068') return;
     }
   }
 
+  /** Взять файл с диска. Своя правка сначала пишется в файл рядом. */
   async #reread(id: number): Promise<void> {
-    const path = this.#held.get(id)?.document.path;
-    if (!path) return;
+    const [session, held] = [this.#host.get(id), this.#held.get(id)];
+    const path = held?.document.path;
+    if (!session || !held || !path) return;
     const file = await this.#read(id, path);
-    if (file) this.#adopt(id, file);
+    if (!file) return;
+    let kept: Variant | null = null;
+    // Пока писалась копия, вариант могли поправить ещё раз
+    while (!this.settled(id, kept)) {
+      kept = session.snapshot.variant;
+      const copy = await held.document.keepOwn(kept, this.#screen.words().t('file.ownEdit'));
+      if ('problem' in copy) {
+        this.#screen.log('write', copy.problem.reason ?? 'unknown');
+        await this.#failed(id, copy.problem);
+        return;
+      }
+      this.#screen.log('write', 'ok');
+      const name = basename(copy.path);
+      this.#say(id, { reason: 'own_edit_kept', args: { name }, severity: 'info' }, 'info');
+    }
+    this.#adopt(id, file);
   }
 
   // --------------------------------------------------------------- открыть
@@ -294,10 +340,17 @@ export class Documents {
       void removeStale(path);
       return;
     }
-    if (!(await this.leave(id))) return;
-    // Прощаясь с прежним вариантом, программа могла записать этот же файл
-    const fresh = await this.#read(id, path);
-    if (fresh) this.#adopt(id, fresh);
+    for (;;) {
+      const left = await this.leave(id);
+      if (left === null) return;
+      // Прощаясь с прежним вариантом, программа могла записать этот же файл
+      const fresh = await this.#read(id, path);
+      if (!fresh) return;
+      // Пока он читался, прежний вариант могли поправить
+      if (!this.settled(id, left)) continue;
+      this.#adopt(id, fresh);
+      return;
+    }
   }
 
   async #read(id: number, path: string): Promise<ReadFile | null> {
@@ -344,10 +397,16 @@ export class Documents {
 
   /** «Новый вариант»: имя занимается сразу, файл — при первой правке. */
   async #create(id: number): Promise<void> {
-    if (!(await this.leave(id))) return;
     const [session, held] = [this.#host.get(id), this.#held.get(id)];
     if (!session || !held) return;
-    const path = await this.#free(id);
+    let path: string | null;
+    let left: Variant | null;
+    do {
+      left = await this.leave(id);
+      if (left === null) return;
+      path = await this.#free(id);
+      // Пока искали имя, прежний вариант могли поправить
+    } while (!this.settled(id, left));
     held.document.assign(path);
     const file = path === null ? { name: null } : { name: basename(path), path };
     if (path !== null) this.#host.claim(id, path, basename(path));
@@ -420,7 +479,8 @@ export class Documents {
       try {
         const confirm = async (losses: Problem[]) =>
           (await this.#screen.ask(id, this.#lossesOf(losses))) === 'dlg.save';
-        saved = await held.document.saveAs(path, format, variant, confirm, export2);
+        const own = this.#host.ownerOf(path) === id;
+        saved = await held.document.saveAs(path, format, variant, confirm, { keep: export2, own });
       } finally {
         this.#reserved.delete(key);
       }

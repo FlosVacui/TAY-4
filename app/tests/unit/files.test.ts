@@ -1,13 +1,13 @@
 // Файл пользователя не теряется: настоящий диск, своя временная папка, окон нет
 // (variant-v3, раздел 6; FR-FIL-004…006, 009, 010).
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FileFormat, Problem } from '../../contract';
 import type { Key } from '../../i18n';
 import { Dictionary } from '../../i18n';
-import type { FileCommand, Session } from '../../session';
+import type { FileCommand, Session, Variant } from '../../session';
 import { AUTOSAVE, SessionHost, selected } from '../../session';
 import type { Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
@@ -56,6 +56,8 @@ function program(hooks?: Hooks) {
   const clock = new FakeClock();
   const host = new SessionHost(core, (path) => path.toLowerCase());
   const asked: Problem[] = [];
+  /** Чего ждёт ответ: пользователь думает. */
+  const during: { answer?: Promise<void> } = {};
   const answers: (Key | null)[] = [];
   const picks: (string | null)[] = [];
   const notices: Notice[] = [];
@@ -71,7 +73,7 @@ function program(hooks?: Hooks) {
       pickSave: () => Promise.resolve(picks.shift() ?? null),
       ask: (_, reason) => {
         asked.push(reason);
-        return Promise.resolve(answers.shift() ?? null);
+        return (during.answer ?? Promise.resolve()).then(() => answers.shift() ?? null);
       },
       notify: (_, notice) => void notices.push(notice),
       open: (id) => void opened.push(id),
@@ -106,7 +108,7 @@ function program(hooks?: Hooks) {
   };
   const file = () => session.snapshot.file;
   const letter = () => session.snapshot.variant.letters.A;
-  return { host, documents, session, id, run, open, edit, live, file, letter, asked, answers, picks, notices, opened, activated, log };
+  return { host, documents, session, id, run, open, edit, live, file, letter, asked, during, answers, picks, notices, opened, activated, log };
 }
 
 describe('открыть и сохранить', () => {
@@ -279,7 +281,8 @@ describe('записать не удалось', () => {
     writeFileSync(at('a.json'), old);
     const hooks: Hooks = {
       write: okWrite,
-      rename: () => Promise.reject(Object.assign(new Error(), { code: 'EIO' })),
+      rename: (from, to) =>
+        to.endsWith('.bak') ? okRename(from, to) : Promise.reject(Object.assign(new Error(), { code: 'EIO' })),
     };
     const p = program(hooks);
     await p.open(at('a.json'));
@@ -390,10 +393,17 @@ describe('файл изменила другая программа (MSG-068)', 
     expect(p.asked).toHaveLength(1);
   });
 
-  it('«Перечитать» — в окне то, что в файле', async () => {
+  it('«Перечитать» — в окне то, что в файле, а своя правка — в копии рядом', async () => {
     const p = await changed();
     p.answers.push('dlg.reread');
     await p.live();
+    expect(names()).toEqual(['a — моя правка.json', 'a.json']);
+    expect(text('a — моя правка.json')).toContain('"A": "3"');
+    expect(p.notices.at(-1)?.problem).toMatchObject({
+      reason: 'own_edit_kept',
+      args: { name: 'a — моя правка.json' },
+    });
+    expect(text('a.json')).toBe(p.foreign);
     expect(p.letter()).toBe('99');
     expect(p.file()).toMatchObject({ dirty: false });
     expect(p.file().problem).toBeUndefined();
@@ -424,6 +434,74 @@ describe('файл изменила другая программа (MSG-068)', 
     p.edit('6');
     await p.live();
     expect(text('b.json')).toContain('"A": "6"');
+  });
+
+  it('«Сохранить как» под тем же именем: чужая версия остаётся в .bak', async () => {
+    const p = await changed();
+    p.answers.push('dlg.saveAs');
+    p.picks.push(at('a.json'));
+    await p.live();
+    expect(text('a.json')).toContain('"A": "3"');
+    expect(text('a.json.bak')).toBe(p.foreign);
+    expect(p.file()).toMatchObject({ name: 'a.json', dirty: false });
+  });
+
+  it('«Перечитать» без своей правки копии не делает', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program();
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), example('uc-05.json').replace(/"A": "[^"]*"/, '"A": "99"'));
+    p.answers.push('dlg.reread');
+    await p.run({ t: 'file.save' });
+    expect([names(), p.letter()]).toEqual([['a.json'], '99']);
+  });
+
+  it('своя правка не сохранилась — файл не перечитывается, работа остаётся в окне', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program({ write: failing('ENOSPC'), rename: okRename });
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), example('uc-01.json'));
+    p.answers.push('dlg.reread');
+    p.edit('3');
+    await p.live();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068', 'MSG-060']);
+    expect([p.letter(), p.file().dirty]).toEqual(['3', true]);
+  });
+
+  it('пока файл заменяли, его изменили ещё раз: вопрос повторяется, все версии целы', async () => {
+    const hooks: Hooks = { write: okWrite, rename: okRename };
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program(hooks);
+    await p.open(at('a.json'));
+    const alien = (n: number) => example('uc-05.json').replace(/"A": "[^"]*"/, `"A": "9${n}"`);
+    writeFileSync(at('a.json'), alien(1));
+    let writes = 0;
+    hooks.write = async (file, data) => {
+      // Копия, затем временный файл: в этот миг соседняя программа пишет ещё раз
+      if ((writes += 1) === 2) writeFileSync(at('a.json'), alien(2));
+      await file.writeFile(data);
+    };
+    p.answers.push('dlg.replace', 'dlg.replace');
+    p.edit('3');
+    await p.live();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068', 'MSG-068']);
+    expect(text('a.json')).toContain('"A": "3"');
+    expect([text('a.json.bak'), text('a.json.bak2')]).toEqual([alien(1), alien(2)]);
+  });
+
+  it('автозапись сверяет файл и перед самой заменой', async () => {
+    const hooks: Hooks = { write: okWrite, rename: okRename };
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program(hooks);
+    await p.open(at('a.json'));
+    hooks.write = async (file, data) => {
+      await file.writeFile(data);
+      writeFileSync(at('a.json'), 'чужое');
+    };
+    p.edit('3');
+    await p.live();
+    expect(text('a.json')).toBe('чужое');
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
   });
 
   it('изменила за миг до замены — тоже видно', async () => {
@@ -532,6 +610,77 @@ describe('старые форматы (variant-v3, раздел 6, «Имя и �
 });
 
 describe('сохранить как и новый вариант', () => {
+  it('копия — весь файл, какого бы размера он ни был', async () => {
+    // Больше предела чтения: в копию обязан попасть и хвост
+    const big = Buffer.concat([Buffer.alloc(6 * 1024 * 1024, 'x'), Buffer.from('хвост')]);
+    writeFileSync(at('диплом.json'), big);
+    const p = program();
+    p.edit('3');
+    p.picks.push(at('диплом.json'));
+    await p.run({ t: 'file.saveAs' });
+    expect(readFileSync(at('диплом.json.bak')).equals(big)).toBe(true);
+    expect(text('диплом.json')).toContain('"A": "3"');
+    // То же — у «Заменить», если чужая программа дописала файл до такого размера
+    writeFileSync(at('диплом.json'), big);
+    p.answers.push('dlg.replace');
+    p.edit('4');
+    await p.live();
+    expect(readFileSync(at('диплом.json.bak')).equals(big)).toBe(true);
+    expect(names()).toEqual(['диплом.json', 'диплом.json.bak']);
+    expect(text('диплом.json')).toContain('"A": "4"');
+  });
+
+  it('большой файл не скопировался целиком — запись не идёт', async () => {
+    const big = Buffer.alloc(6 * 1024 * 1024, 'x');
+    writeFileSync(at('диплом.json'), big);
+    let parts = 0;
+    const p = program({
+      write: (file, data) => ((parts += 1) > 5 ? failing('ENOSPC')(file, data) : okWrite(file, data)),
+      rename: okRename,
+    });
+    p.edit('3');
+    p.picks.push(at('диплом.json'));
+    await p.run({ t: 'file.saveAs' });
+    expect(p.asked[0]).toMatchObject({ msg: 'MSG-060', reason: 'backup_failed' });
+    expect(names()).toEqual(['диплом.json']);
+    expect(readFileSync(at('диплом.json')).equals(big)).toBe(true);
+    expect(p.file().dirty).toBe(true);
+  });
+
+  it('большой файл изменился в хвосте, пока шла запись: замены нет', async () => {
+    writeFileSync(at('диплом.json'), Buffer.alloc(5 * 1024 * 1024, 'x'));
+    const p = program({
+      write: async (file, data) => {
+        await file.writeFile(data);
+        // Начало прежнее, длина другая
+        if (data.length < 100_000) appendFileSync(at('диплом.json'), 'ещё');
+      },
+      rename: okRename,
+    });
+    p.edit('3');
+    p.picks.push(at('диплом.json'));
+    await p.run({ t: 'file.saveAs' });
+    expect(text('диплом.json').endsWith('ещё')).toBe(true);
+    expect(p.file().dirty).toBe(true);
+  });
+
+  it('под своим именем копия появляется только целой', async () => {
+    writeFileSync(at('a.json'), as('control2'));
+    const seen: string[][] = [];
+    const p = program({
+      write: async (file, data) => {
+        seen.push(names());
+        await file.writeFile(data);
+      },
+      rename: okRename,
+    });
+    await p.open(at('a.json'));
+    p.edit('3');
+    await p.live();
+    expect(seen[0]?.filter((name) => name.endsWith('.bak'))).toEqual([]);
+    expect(names()).toEqual(['a.json', 'a.json.bak']);
+  });
+
   it('.vrt с потерями: спросить до записи; «Отмена» ничего не пишет', async () => {
     writeFileSync(at('a.json'), example('uc-05.json'));
     const p = program();
@@ -569,6 +718,12 @@ describe('сохранить как и новый вариант', () => {
     await p.run({ t: 'file.saveControl2' });
     expect(text('к2.json')).toContain('CONTROL 2 variant');
     expect(p.file().name).toBe('a.json');
+    // Дальше правки идут в прежний файл, а выгрузка стоит
+    const exported = text('к2.json');
+    p.edit('5');
+    await p.live();
+    expect(text('a.json')).toContain('"A": "5"');
+    expect(text('к2.json')).toBe(exported);
     expect(p.host.ownerOf(at('к2.json'))).toBeNull();
   });
 
@@ -590,6 +745,47 @@ describe('сохранить как и новый вариант', () => {
     expect(text('b.json')).toBe(example('uc-01.json'));
   });
 
+  it('два окна сохраняют под одним именем сразу: имя достаётся одному', async () => {
+    let free: () => void = () => undefined;
+    const gate = new Promise<void>((done) => (free = done));
+    const p = program({
+      write: async (file, data) => {
+        if (data.length > 0) await gate;
+        await file.writeFile(data);
+      },
+      rename: okRename,
+    });
+    const other = p.host.open() as Session;
+    p.documents.attach(other.id);
+    p.edit('3');
+    other.run({ t: 'letters.set', letter: 'A', text: '4' });
+    p.picks.push(at('a.json'), at('a.json'));
+    const first = p.run({ t: 'file.saveAs' });
+    await new Promise((done) => void setTimeout(done, 30));
+    await p.documents.run(other.id, { t: 'file.saveAs' });
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-071']);
+    free();
+    await first;
+    expect(text('a.json')).toContain('"A": "3"');
+    expect(other.snapshot.file.dirty).toBe(true);
+  });
+
+  it('два экземпляра программы: у второго — следующий номер', async () => {
+    for (let i = 0; i < 10; i += 1) {
+      const [p, q] = [program(), program()];
+      await p.run({ t: 'file.new' });
+      await q.run({ t: 'file.new' });
+      p.edit('3');
+      q.edit('4');
+      await Promise.all([p.live(), q.live()]);
+      await Promise.all([p.live(0), q.live(0)]);
+      expect([...p.asked, ...q.asked]).toEqual([]);
+      expect(p.file().name).not.toBe(q.file().name);
+      expect(text(p.file().name ?? '')).toContain('"A": "3"');
+      expect(text(q.file().name ?? '')).toContain('"A": "4"');
+    }
+  });
+
   it('новый вариант: свободный номер занят сразу, файл — при первой правке', async () => {
     writeFileSync(at('Вариант 1.json'), 'чужой');
     const p = program();
@@ -609,7 +805,7 @@ describe('сохранить как и новый вариант', () => {
   it('«без имени»: автозаписи нет, уход спрашивает (MSG-062)', async () => {
     writeFileSync(at('a.json'), example('uc-05.json'));
     const p = program();
-    expect(await p.documents.leave(p.id)).toBe(true);
+    expect(await p.documents.leave(p.id)).not.toBeNull();
     p.edit('3');
     await p.live(60_000);
     expect(names()).toEqual(['a.json']);
@@ -620,7 +816,7 @@ describe('сохранить как и новый вариант', () => {
     // «Сохранить как», а в диалоге файла передумали — вопрос снова
     p.answers.push('dlg.saveAs', 'dlg.saveAs');
     p.picks.push(null, at('мой.json'));
-    expect(await p.documents.leave(p.id)).toBe(true);
+    expect(await p.documents.leave(p.id)).not.toBeNull();
     expect(text('мой.json')).toContain('"A": "3"');
   });
 
@@ -640,7 +836,7 @@ describe('сохранить как и новый вариант', () => {
     const p = program();
     await p.open(at('a.json'));
     p.edit('3');
-    expect(await p.documents.leave(p.id)).toBe(true);
+    expect(await p.documents.leave(p.id)).toBe(p.session.snapshot.variant);
     expect(p.asked).toEqual([]);
     expect(text('a.json')).toContain('"A": "3"');
   });
@@ -657,6 +853,109 @@ describe('сохранить как и новый вариант', () => {
   });
 });
 
+describe('расставание с вариантом', () => {
+  it('без окна: вопрос повторяется, пока не сохранено', async () => {
+    writeFileSync(at('занят.json'), example('uc-05.json'));
+    chmodSync(at('занят.json'), 0o444);
+    const p = program();
+    p.edit('3');
+    p.answers.push(
+      'dlg.saveAs', // файл только для чтения
+      'dlg.ok',
+      'dlg.saveAs', // диалог закрыли
+      null, // вопрос закрыли без ответа
+      'dlg.saveAs', // .vrt с потерями: передумали
+      'dlg.cancel',
+      'dlg.saveAs',
+    );
+    p.picks.push(at('занят.json'), null, at('старый.vrt'), at('мой.json'));
+    await p.documents.rescue(p.id);
+    expect(p.asked.map((q) => q.msg)).toEqual([
+      'MSG-062', 'MSG-060', 'MSG-062', 'MSG-062', 'MSG-062', 'MSG-059', 'MSG-062',
+    ]);
+    expect(text('мой.json')).toContain('"A": "3"');
+    expect(p.file().dirty).toBe(false);
+  });
+
+  it('без окна: конец — и по явному «Не сохранять»', async () => {
+    const p = program();
+    p.edit('3');
+    p.answers.push(null, null, 'dlg.dontSave');
+    await p.documents.rescue(p.id);
+    expect(p.asked).toHaveLength(3);
+    expect(names()).toEqual([]);
+  });
+
+  it('согласие расстаться относится к тому варианту, о котором спросили', async () => {
+    const p = program();
+    p.edit('3');
+    p.answers.push('dlg.dontSave');
+    const left = (await p.documents.leave(p.id)) as Variant;
+    expect(p.documents.settled(p.id, left)).toBe(true);
+    p.edit('4');
+    expect(p.documents.settled(p.id, left)).toBe(false);
+  });
+
+  it('правка во время последней записи дописывается без вопроса', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const hooks: Hooks = { write: okWrite, rename: okRename };
+    const p = program(hooks);
+    await p.open(at('a.json'));
+    hooks.write = async (file, data) => {
+      hooks.write = okWrite;
+      p.edit('4');
+      await file.writeFile(data);
+    };
+    p.edit('3');
+    expect(await p.documents.leave(p.id)).not.toBeNull();
+    expect(p.asked).toEqual([]);
+    expect(text('a.json')).toContain('"A": "4"');
+  });
+
+  it('открывают другой вариант, а прежний ещё правят: вопрос задаётся снова', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program();
+    p.edit('3');
+    p.answers.push('dlg.dontSave', 'dlg.saveAs');
+    p.picks.push(at('a.json'), at('мой.json'));
+    const opening = p.run({ t: 'file.open', window: 'same' });
+    // Ответ уже дан, файл ещё читается
+    while (p.answers.length > 1) await new Promise((done) => void setImmediate(done));
+    p.edit('7');
+    await opening;
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-062', 'MSG-062']);
+    expect(text('мой.json')).toContain('"A": "7"');
+    expect(p.file().name).toBe('a.json');
+  });
+
+  it('уход, когда файл не записался: MSG-062, отказ расстаться оставляет работу', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program({ write: failing('ENOSPC'), rename: okRename });
+    await p.open(at('a.json'));
+    p.edit('3');
+    p.answers.push('dlg.cancel');
+    expect(await p.documents.leave(p.id)).toBeNull();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-062']);
+    expect([p.letter(), p.file().dirty]).toEqual(['3', true]);
+    expect(text('a.json')).toBe(example('uc-05.json'));
+  });
+
+  it('уход, когда файл изменён снаружи: сначала MSG-068, и второго вопроса нет', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program();
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), example('uc-01.json'));
+    p.edit('3');
+    p.answers.push('dlg.replace');
+    // Пользователь отвечает не сразу
+    p.during.answer = new Promise((done) => void setTimeout(done, 50));
+    expect(await p.documents.leave(p.id)).not.toBeNull();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    expect(text('a.json')).toContain('"A": "3"');
+    expect(text('a.json.bak')).toBe(example('uc-01.json'));
+  });
+});
+
 describe('диск', () => {
   it('брошенные временные файлы: только свои и только старше суток', async () => {
     const own = `a.json.${'0f'.repeat(8)}.tmp`;
@@ -668,9 +967,47 @@ describe('диск', () => {
     expect(names()).toEqual(rest.sort());
   });
 
+  it.runIf(process.platform !== 'linux')('длинное имя записывается, а слишком длинное для копии — отказ с причиной', async () => {
+    for (const length of [200, 230, 240, 250, 255]) {
+      const name = `${'в'.repeat(length - 5)}.json`;
+      writeFileSync(at(name), example('uc-05.json'));
+      const p = program();
+      await p.open(at(name));
+      p.edit('3');
+      await p.live();
+      expect(p.file(), String(length)).toMatchObject({ dirty: false });
+      expect(text(name)).toContain('"A": "3"');
+      rmSync(at(name));
+    }
+    expect(names()).toEqual([]);
+    const old = `${'в'.repeat(247)}.json`;
+    writeFileSync(at(old), as('control2'));
+    const p = program();
+    await p.open(at(old));
+    p.edit('3');
+    await p.live();
+    expect(p.file().problem).toMatchObject({ reason: 'backup_failed', args: { code: 'file_name_too_long' } });
+    expect([names(), text(old)]).toEqual([[old], as('control2')]);
+    p.answers.push('dlg.saveAs', 'dlg.ok');
+    p.picks.push(at(`${'в'.repeat(260)}.json`));
+    await p.run({ t: 'file.save' });
+    expect(p.asked.at(-1)).toMatchObject({ msg: 'MSG-060', reason: 'file_name_too_long' });
+    // Брошенный временный файл длинного имени убирается так же
+    const long = `${'в'.repeat(220)}.json`;
+    await writeAtomic(at(long), Buffer.from('x'), {
+      hooks: { write: okWrite, rename: () => Promise.resolve() },
+    });
+    const left = names().find((name) => name.endsWith('.tmp')) as string;
+    utimesSync(at(left), 1000, 1000);
+    expect(await removeStale(at(long))).toEqual([left]);
+  });
+
   it('копия не затирает прежних', async () => {
-    for (const n of ['1', '2', '3']) await backup(at('a'), Buffer.from(n));
-    expect(names()).toEqual(['a.bak', 'a.bak2', 'a.bak3']);
+    for (const n of ['1', '2', '3']) {
+      writeFileSync(at('a'), n);
+      await backup(at('a'));
+    }
+    expect(names()).toEqual(['a', 'a.bak', 'a.bak2', 'a.bak3']);
     expect(text('a.bak3')).toBe('3');
   });
 

@@ -10,7 +10,7 @@ import { WasmCore, problem } from '../contract';
 import { Supervisor } from '../core-host';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { CommandReply, CoreState, FileCommand, ShellCommand } from '../session';
+import type { CommandReply, CoreState, FileCommand, ShellCommand, Variant } from '../session';
 import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand } from '../session';
 import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
@@ -108,8 +108,9 @@ interface Opened {
   late: Notice[];
   /** Страница не отвечает: ответа на вопрос от неё не дождаться. */
   hung: boolean;
-  /** `asked` — идут вопросы перед закрытием, `agreed` — закрывать можно. */
-  closing: 'no' | 'asked' | 'agreed';
+  /** `asked` — идут вопросы перед закрытием, `agreed` — закрывать можно, `dead` —
+   * страницы нет, вариант сохраняется без неё. */
+  closing: 'no' | 'asked' | 'agreed' | 'dead';
 }
 
 /** По номеру содержимого: так проверяется отправитель. */
@@ -155,20 +156,37 @@ function connect(window: BrowserWindow): void {
   if (core) window.webContents.postMessage(CHANNELS.port, null, [core.openPort()]);
 }
 
-/** Страница окна не открылась. Других окон нет — программа не запустилась. */
+/** Страница окна не открылась. Терять нечего и окон ещё не было — программа не запустилась. */
 function dead(opened: Opened): void {
-  if (!started) return fail();
+  if (!started && documents.settled(opened.session)) return fail();
+  if (opened.closing === 'dead') return;
+  opened.closing = 'dead';
+  // Есть что спасать: дальше сбой — повод для журнала, а не для выхода
+  started = true;
   if (!hidden) showFault();
-  saveAndDestroy(opened);
+  toSystem(opened.window);
+  rescue(opened.session, () => opened.window.destroy());
 }
 
-/** Страницы нет или она зависла: незаписанное — системным диалогом, и окно закрыть. */
-function saveAndDestroy({ window, session: id }: Opened): void {
-  dropQuestions(window);
-  documents
-    .rescue(id)
-    .catch(caught)
-    .finally(() => window.destroy());
+/** Сеансов без окна, которые ещё сохраняются: программа их ждёт. */
+let rescuing = 0;
+let quitAfterRescue = false;
+
+/** Страницы нет: незаписанное сохраняется системными диалогами, потом `done`. */
+function rescue(id: number, done: () => void): void {
+  rescuing += 1;
+  let attempts = 3;
+  const attempt = (): Promise<void> =>
+    documents.rescue(id).catch((error: unknown) => {
+      caught(error);
+      // Сбой программы — не отказ пользователя: спросить ещё раз
+      return attempts-- > 0 && !documents.settled(id) ? attempt() : undefined;
+    });
+  void attempt().then(() => {
+    rescuing -= 1;
+    done();
+    if (rescuing === 0 && (quitAfterRescue || windows.size === 0)) app.quit();
+  });
 }
 
 // ------------------------------------------------------------- вопросы о файлах
@@ -176,6 +194,7 @@ function saveAndDestroy({ window, session: id }: Opened): void {
 /** Вопрос в окне и кто ждёт ответа. */
 interface Pending {
   window: BrowserWindow;
+  reason: Problem;
   buttons: readonly Key[];
   answer(button: Key | null): void;
 }
@@ -185,16 +204,46 @@ let lastQuestion = 0;
 const openedOf = (id: number): Opened | undefined =>
   [...windows.values()].find((opened) => opened.session === id && !opened.window.isDestroyed());
 
-/** Окна нет — нет и ответа. */
-function ask(id: number, reason: Problem): Promise<Key | null> {
+/** Вопрос в окне; окна нет, оно зависло или ещё не открылось — системный. */
+function ask(id: number, reason: Problem, own?: readonly Key[]): Promise<Key | null> {
+  const buttons = own ?? entry(reason.msg ?? 'MSG-067').buttons;
   const opened = openedOf(id);
-  if (!opened?.greeted) return Promise.resolve(null);
-  const { buttons } = entry(reason.msg ?? 'MSG-067');
+  if (!opened?.greeted || opened.hung || opened.closing === 'dead') return askSystem(reason, buttons);
   const question: Question = { id: ++lastQuestion, problem: reason, buttons };
   return new Promise((answer) => {
-    questions.set(question.id, { window: opened.window, buttons, answer });
+    questions.set(question.id, { window: opened.window, reason, buttons, answer });
     opened.window.webContents.send(CHANNELS.ask, question);
   });
+}
+
+/** Тот же вопрос системным окном: странице отвечать нечем. */
+async function askSystem(reason: Problem, buttons: readonly Key[]): Promise<Key | null> {
+  const book = words();
+  const { title, text, todo } = book.message(reason);
+  // Esc — отмена, а где её нет — выбор файла: он ничего не теряет
+  const cancel = buttons.indexOf('dlg.cancel');
+  const { response } = await dialog.showMessageBox({
+    type: 'warning',
+    title: 'ТАУ-4: CONTROL',
+    message: title,
+    detail: [text, todo].filter(Boolean).join('\n'),
+    buttons: buttons.map((key) => book.t(key)),
+    cancelId: cancel < 0 ? Math.max(buttons.indexOf('dlg.saveAs'), 0) : cancel,
+    noLink: true,
+  });
+  return buttons[response] ?? null;
+}
+
+/** Страница больше не ответит: её вопросы задаёт система. */
+function toSystem(window: BrowserWindow): void {
+  for (const [id, pending] of questions) {
+    if (pending.window !== window) continue;
+    questions.delete(id);
+    askSystem(pending.reason, pending.buttons).then(pending.answer, (error: unknown) => {
+      caught(error);
+      pending.answer(null);
+    });
+  }
 }
 
 /** Ответ окна: только на свой вопрос и только кнопкой из каталога. */
@@ -277,30 +326,59 @@ function forget(id: number): void {
 async function closeWindow(opened: Opened): Promise<void> {
   if (opened.closing !== 'no') return;
   opened.closing = 'asked';
-  opened.closing = (await documents.leave(opened.session)) ? 'agreed' : 'no';
-  if (opened.closing === 'agreed' && !opened.window.isDestroyed()) opened.window.close();
+  let agreed = false;
+  try {
+    agreed = await released(opened.session);
+  } finally {
+    // Пока спрашивали, страница могла пропасть: тогда закрывает не это место
+    if (stillAsked(opened)) opened.closing = agreed ? 'agreed' : 'no';
+  }
+  // С этого мига правки окна не принимаются: сохранять их было бы некому
+  if (opened.closing !== 'agreed' || opened.window.isDestroyed()) return;
+  // Зависшая страница на обычное закрытие не ответит
+  if (opened.hung) opened.window.destroy();
+  else opened.window.close();
+}
+
+const stillAsked = ({ closing }: Opened): boolean => closing === 'asked';
+
+/** С вариантом всё решено, и после ответа его не правили. */
+async function released(id: number): Promise<boolean> {
+  for (;;) {
+    const left = await documents.leave(id);
+    if (left === null) return false;
+    if (documents.settled(id, left)) return true;
+  }
 }
 
 let quitting: 'no' | 'asked' | 'agreed' = 'no';
-/** Сеансов без окна, которые ещё сохраняются: программа их ждёт. */
-let rescuing = 0;
-
 /** Выход: «Отмена» в любом окне прерывает его целиком (ADR-0005, раздел 5). */
 async function quit(): Promise<void> {
   if (quitting !== 'no') return;
   quitting = 'asked';
   const active = BrowserWindow.getFocusedWindow();
-  const all = [...windows.values()].sort((a, b) => Number(b.window === active) - Number(a.window === active));
-  for (const { session: id, greeted } of all) {
-    // Страница не открылась: править было негде и спросить некого
-    if (greeted && !(await documents.leave(id))) {
-      quitting = 'no';
-      return;
+  /** С каким вариантом каждого сеанса пользователь согласился расстаться. */
+  const left = new Map<number, Variant>();
+  try {
+    for (;;) {
+      // Пока спрашивали одно окно, другое, уже отпущенное, могли поправить:
+      // выход — только когда решено со всеми сразу
+      const open = [...windows.values()].filter(({ session: id }) => !documents.settled(id, left.get(id)));
+      const next = open.find(({ window }) => window === active) ?? open[0];
+      if (!next) break;
+      const variant = await documents.leave(next.session);
+      if (variant) left.set(next.session, variant);
+      // Сеанс мог закрыться сам, пока его спрашивали
+      else if (host.get(next.session)) return;
     }
+    quitting = 'agreed';
+  } finally {
+    if (stillQuitting()) quitting = 'no';
   }
-  quitting = 'agreed';
+  for (const { window, hung } of windows.values()) if (hung) window.destroy();
   app.quit();
 }
+const stillQuitting = (): boolean => quitting === 'asked';
 
 function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   const window = new BrowserWindow({
@@ -360,6 +438,13 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   });
   webContents.on('render-process-gone', () => {
     journal.write({ e: 'window', state: 'gone' });
+    // Вариант уже сохраняют без страницы
+    if (opened.closing === 'dead') return;
+    // С вариантом всё решено: открывать окно заново незачем
+    if (opened.closing === 'agreed' || quitting === 'agreed') {
+      window.destroy();
+      return;
+    }
     host.windowGone(id);
     const count = crashes.get(id) ?? new CrashCount();
     crashes.set(id, count);
@@ -369,29 +454,24 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
     dropQuestions(window);
     if (next === 'refuse') {
       journal.write({ e: 'window', state: 'refused' });
-      // Окна не будет, а вариант цел: незаписанное сохраняется системным диалогом
+      // Окна не будет, а вариант цел: незаписанное сохраняется системными диалогами
       if (!hidden) dialog.showErrorBox('ТАУ-4: CONTROL', words().t('app.windowRefused'));
-      rescuing += 1;
-      const done = () => {
-        rescuing -= 1;
-        forget(id);
-        if (windows.size === 0) app.quit();
-      };
-      documents.rescue(id).then(done, (error: unknown) => {
-        caught(error);
-        done();
-      });
+      rescue(id, () => forget(id));
     } else openWindow(id, next);
     window.destroy();
   });
   window.on('close', (event) => {
-    if (opened.closing === 'agreed' || quitting === 'agreed' || !opened.greeted) return;
+    if (opened.closing === 'agreed' || quitting === 'agreed') return;
+    // Страница ещё не открылась, и вариант цел: спрашивать не о чем
+    if (!opened.greeted && documents.settled(id)) return;
     event.preventDefault();
-    if (opened.hung) saveAndDestroy(opened);
-    else closeWindow(opened).catch(caught);
+    closeWindow(opened).catch(caught);
   });
   window.on('unresponsive', () => {
     opened.hung = true;
+    // На обычное закрытие и на открытый вопрос страница уже не ответит
+    if (opened.closing === 'agreed' || quitting === 'agreed') window.destroy();
+    else toSystem(window);
   });
   window.on('responsive', () => {
     opened.hung = false;
@@ -470,6 +550,8 @@ ipcMain.handle(CHANNELS.command, (event, raw: unknown): CommandReply | Promise<C
   const from = sender(event);
   const command = parseCommand(raw);
   if (!from || !command) return refused;
+  // Окно уже отпущено: правку сохранять было бы некому
+  if (quitting === 'agreed' || from.closing === 'agreed' || from.closing === 'dead') return refused;
   return isOutside(command) ? outside(command, from) : host.run(from.session, command);
 });
 
@@ -480,7 +562,7 @@ ipcMain.on(CHANNELS.fault, (event, raw: unknown) => {
   journal.write({ e: 'fault', where: 'window', name: typeof name === 'string' ? name : '?' });
   if (fatal !== true) return;
   // Окно поздоровалось, но вид не собрало: первым окном это — сбой запуска
-  if (windows.size === 1) started = false;
+  if (windows.size === 1 && !from.reopened) started = false;
   dead(from);
 });
 
@@ -525,6 +607,7 @@ app.on('window-all-closed', () => app.quit());
 app.on('before-quit', (event) => {
   if (rescuing > 0) {
     event.preventDefault();
+    quitAfterRescue = true;
     return;
   }
   // Окон нет — нет и вопросов

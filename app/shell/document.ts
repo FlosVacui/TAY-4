@@ -1,7 +1,6 @@
 // Файл одного сеанса: что в нём было, в каком он формате и как его заменить
 // (variant-v3, раздел 6). Байты делает ядро, диск — `disk.ts`. Окон и Electron
 // здесь нет: вопросы пользователю задаёт `documents.ts`.
-import { createHash } from 'node:crypto';
 import { mkdir, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import type { FileFormat, Problem, SaveRule, SyncCore } from '../contract';
@@ -9,7 +8,18 @@ import { problem } from '../contract';
 import type { Variant } from '../session';
 import { dataOf } from '../session';
 import type { Hooks } from './disk';
-import { DiskError, backup, createNew, diskProblem, readBytes, writable, writeAtomic } from './disk';
+import {
+  DiskError,
+  MAX_FILE,
+  backup,
+  createNew,
+  digest,
+  digestOf,
+  diskProblem,
+  readBytes,
+  writable,
+  writeAtomic,
+} from './disk';
 
 /** Прочитанный файл. */
 export interface ReadFile {
@@ -35,8 +45,6 @@ export type Saved =
 
 const same = (a: Uint8Array | null, b: Uint8Array | null): boolean =>
   a === b || (a !== null && b !== null && Buffer.compare(a, b) === 0);
-const keyOf = (path: string, data: Uint8Array) =>
-  `${path}|${createHash('sha256').update(data).digest('hex')}`;
 const EMPTY = new Uint8Array();
 
 /** Отказ чтения или записи вместе с именем файла. */
@@ -143,7 +151,13 @@ export class Document {
         const losses = this.#lossesSaid ? [] : plan.losses;
         if (!same(current, data)) {
           const copy = replace || plan.backup;
-          if (!(await this.#put(path, data, current, copy))) return { t: 'external' };
+          if (!(await this.#put(path, data, current, copy))) {
+            // Имя нового варианта заняли между чтением и созданием
+            if (current === null && this.#known === null && this.#numbered) {
+              return await this.#aside(variant, numbered(path));
+            }
+            return { t: 'external' };
+          }
         }
         this.#format = plan.format;
         this.#known = data;
@@ -157,14 +171,15 @@ export class Document {
 
   /**
    * «Сохранить как». `confirm` получает список потерь до записи. `keep` — разовая
-   * выгрузка: текущий файл остаётся прежним.
+   * выгрузка: текущий файл остаётся прежним. `own` — это файл самого сеанса:
+   * если в нём чужая версия, она сначала копируется (MSG-068).
    */
   saveAs(
     path: string,
     format: FileFormat,
     variant: Variant,
     confirm: (losses: Problem[]) => Promise<boolean>,
-    keep = false,
+    { keep = false, own = false }: { keep?: boolean; own?: boolean } = {},
   ): Promise<Saved> {
     return this.#next(async () => {
       try {
@@ -173,14 +188,15 @@ export class Document {
         if (plan.losses.length > 0 && !(await confirm(plan.losses))) return { t: 'cancelled' };
         const data = Buffer.from(plan.text, 'utf8');
         const to = plan.newJson ? await this.#fresh(beside(path), data) : path;
-        if (!plan.newJson && !same(current, data) && !(await this.#put(path, data, current, plan.backup))) {
+        const copy = plan.backup || (own && !same(current, this.#known));
+        if (!plan.newJson && !same(current, data) && !(await this.#put(path, data, current, copy))) {
           // Замену разрешили другому содержимому
           return { t: 'external' };
         }
         if (!keep) {
           this.#become(to, plan.format, data);
           this.#lossesSaid = true;
-        } else if (to === this.#path) this.#known = data;
+        } else if (own) this.#known = data;
         return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes };
       } catch (error) {
         return { t: 'failed', problem: failure(path, error) };
@@ -204,17 +220,21 @@ export class Document {
     if (current === null) return this.#create(path, data);
     // Файл «только для чтения» — отказ сразу, до копии
     await writable(path);
-    if (copy && current.length > 0 && !this.#copies.has(keyOf(path, current))) {
+    // Файл больше предела прочитан не весь: сверять и копировать нужно целиком
+    const large = current.length > MAX_FILE;
+    const seen = large ? await digest(path) : digestOf(current);
+    if ((copy || large) && current.length > 0 && !this.#copies.has(`${path}|${seen}`)) {
+      let made: string;
       try {
-        await backup(path, current, this.#hooks);
+        ({ digest: made } = await backup(path, this.#hooks));
       } catch (error) {
         const { reason, args } = diskProblem(error);
         throw new Refused(problem('MSG-060', 'backup_failed', { args: { code: args.code ?? reason } }));
       }
-      this.#copies.add(keyOf(path, current));
+      this.#copies.add(`${path}|${made}`);
     }
     return writeAtomic(path, data, {
-      unchanged: async () => same(await readBytes(path), current),
+      unchanged: async () => (await digest(path)) === seen,
       ...(this.#hooks && { hooks: this.#hooks }),
     });
   }
@@ -231,6 +251,23 @@ export class Document {
       if (same(await readBytes(path).catch(() => null), EMPTY)) await unlink(path).catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * Своя правка — в новый файл рядом, а файл сеанса остаётся прежним: так
+   * «Перечитать» её не теряет. Возвращает имя.
+   */
+  keepOwn(variant: Variant, label: string): Promise<{ path: string } | { problem: Problem }> {
+    return this.#next(async () => {
+      const path = this.#path ?? '';
+      try {
+        const { text } = this.#plan(variant, 'v3', `${path}.json`, 'exact', null);
+        const stem = join(dirname(path), `${basename(path, extname(path))} — ${label}.json`);
+        return { path: await this.#fresh(beside(stem), Buffer.from(text, 'utf8')) };
+      } catch (error) {
+        return { problem: failure(path, error) };
+      }
+    });
   }
 
   /** Первое свободное имя из списка: чужой файл не затирается. */

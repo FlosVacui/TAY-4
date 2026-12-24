@@ -1,18 +1,19 @@
 //! D-разбиение по одной и по двум буквам (FR-ANL-008, FR-ANL-009; М-K-060…063).
 //!
-//! Сторону узла и границу решает счёт корней по Раусу, поэтому они точны и без
-//! самих корней. Числа η нет до 5.4: точки кривой η пусты, и это сказано.
+//! Сторону узла и границу решает счёт корней по Раусу. Число η дают сами корни
+//! (М-K-012); там, где они не разделены, точка кривой пуста, и это сказано.
 
-use tay4_control::Letter;
 use tay4_control::slider::shortest_text;
+use tay4_control::{Letter, Scalar};
 use tay4_core::grid::Grid;
+use tay4_core::poly::Bounded;
 use tay4_core::routh::{
     Degeneracy, EtaNode, NodeKind, Partition2, Segment, partition_1d_in_portions,
     partition_2d_in_rows,
 };
 
 use super::routh::grid_number;
-use super::{Task, degenerate_notes, done, stability_degree, subject};
+use super::{Task, degenerate_notes, done, subject};
 use crate::Envelope;
 use crate::diagram::{
     Axis, Curve, CurveRole, Diagram, DiagramKind, Frame, Guide, Join, Mark, MarkKind, MarkValue,
@@ -28,12 +29,26 @@ use crate::run::Sink;
 const NODES_1: u32 = 1000;
 const NODES_2: u32 = 60;
 
-fn nodes(g: &NodeGrid, most: u32) -> Result<Grid, Problem> {
+/// Правый край, если его не задали: 2·|значение|, у нуля и пустого — 1.
+/// FR-ANL-008.
+fn default_end(value: &Scalar) -> String {
+    let end = 2.0 * value.value().abs();
+    // Удвоенное наибольшее f64 не представимо; у самых малых чисел запись
+    // «минус нуль» дала бы пустой отрезок
+    if end < 1e-300 { "1".into() } else { shortest_text(end.min(1.7e308)) }
+}
+
+fn nodes(task: &Task<'_>, letter: Letter, g: &NodeGrid, most: u32) -> Result<Grid, Problem> {
     let wrong = || Problem::new(MsgCode::M037);
     if !(2..=most).contains(&g.nodes) {
         return Err(wrong());
     }
-    Grid::by_count(&grid_number(&g.from)?, &grid_number(&g.to)?, g.nodes as usize)
+    let to = if g.to.trim().is_empty() {
+        default_end(&task.variant.letters.get(letter).number())
+    } else {
+        g.to.clone()
+    };
+    Grid::by_count(&grid_number(&g.from)?, &grid_number(&to)?, g.nodes as usize)
         .map_err(|_| wrong())
 }
 
@@ -111,29 +126,31 @@ pub(super) fn one(
         L::B if has_b => Letter::B,
         _ => return Err(missing_letter()),
     };
-    let grid = nodes(range, NODES_1)?;
+    let grid = nodes(task, letter, range, NODES_1)?;
     let node = |x: f64| match letter {
         Letter::B => task.node(None, Some(x)),
         _ => task.node(Some(x), None),
     };
     let total = range.nodes;
-    let found =
-        partition_1d_in_portions(&grid, node, stability_degree, task.cancel, |from, part| {
-            // узлов не больше 1000
-            sink.progress((from + part.len()) as u32, total);
-        });
+    let eta_of = |d: &Bounded| task.stability_degree(d);
+    let found = partition_1d_in_portions(&grid, node, eta_of, task.cancel, |from, part| {
+        // узлов не больше 1000
+        sink.progress((from + part.len()) as u32, total);
+    });
     let found = found.map_err(|e| e.problem())?;
     let all: Vec<_> = found.nodes.iter().collect();
     let mut notes = counters(&all)?;
 
     let eta: Vec<f64> = found.nodes.iter().map(|n| n.eta.unwrap_or(f64::NAN)).collect();
     let runs = holes(&found.nodes);
-    if found.nodes.iter().any(|n| n.eta.is_none() && has_number(n.kind)) {
-        notes.push(Problem::note(ReasonCode::EtaUnavailable));
+    let lost = found.nodes.iter().filter(|n| n.eta.is_none() && has_number(n.kind)).count();
+    if lost > 0 {
+        notes.push(Problem::note(ReasonCode::EtaUnavailable).count("count", lost));
     }
     if found.boundaries.is_empty() {
         notes.push(Problem::note(ReasonCode::NoCriticalValue));
     }
+    notes.extend(task.pade_note());
     let stable: Vec<f64> = (found.x.iter().zip(&found.nodes))
         .filter(|(_, n)| n.kind == NodeKind::Stable)
         .map(|(x, _)| *x)
@@ -221,9 +238,10 @@ pub(super) fn two(
     if task.linear_letters() != [true, true] {
         return Err(missing_letter());
     }
-    let (ga, gb) = (nodes(a, NODES_2)?, nodes(b, NODES_2)?);
+    let (ga, gb) = (nodes(task, Letter::A, a, NODES_2)?, nodes(task, Letter::B, b, NODES_2)?);
     let node = |x: f64, y: f64| task.node(Some(x), Some(y));
-    let found = partition_2d_in_rows(&ga, &gb, node, stability_degree, task.cancel, |j, _| {
+    let eta = |d: &Bounded| task.stability_degree(d);
+    let found = partition_2d_in_rows(&ga, &gb, node, eta, task.cancel, |j, _| {
         sink.progress(j as u32 + 1, b.nodes);
     });
     let found = found.map_err(|e| e.problem())?;
@@ -236,6 +254,7 @@ pub(super) fn two(
     if found.segments.is_empty() && found.unresolved.is_empty() {
         notes.push(Problem::note(ReasonCode::NoCriticalValue));
     }
+    notes.extend(task.pade_note());
     let (stable_a, stable_b) = stable_nodes(&found);
     let (line_a, line_b, runs) = boundary(&found.segments);
     let mut marks = Vec::new();

@@ -174,11 +174,11 @@ const partitionField = (id: PartitionName, label: Key, name: string, hint: Key):
 });
 const RANGE_A = [
   partitionField('partitionAFrom', 'set.from', 'A', 'set.range.hint'),
-  partitionField('partitionATo', 'set.to', 'A', 'set.range.hint'),
+  partitionField('partitionATo', 'set.to', 'A', 'set.partitionTo.hint'),
 ];
 const RANGE_B = [
   partitionField('partitionBFrom', 'set.from', 'B', 'set.range.hint'),
-  partitionField('partitionBTo', 'set.to', 'B', 'set.range.hint'),
+  partitionField('partitionBTo', 'set.to', 'B', 'set.partitionTo.hint'),
 ];
 const rangeOf = (p: SessionParams, letter: string, nodes: number) =>
   letter === 'B'

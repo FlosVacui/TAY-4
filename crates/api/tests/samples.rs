@@ -81,7 +81,7 @@ fn samples_are_fresh_and_valid() {
     let mut names = Vec::new();
     let mut all = staged::all();
     all.iter_mut().for_each(recorded::replace);
-    all.push(recorded::plane());
+    all.extend([recorded::plane(), recorded::cluster()]);
     for scenario in all {
         for answer in &scenario.answers {
             if let Some(result) = &answer.result {

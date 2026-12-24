@@ -66,10 +66,13 @@ export class Dictionary {
   message(problem: Pick<Problem, 'msg' | 'reason' | 'args' | 'at'>): MessageText {
     const book = MESSAGES[this.lang];
     const args = { ...problem.args };
-    const { line, column, path = '' } = problem.at ?? {};
+    const { line, column, path = '', node } = problem.at ?? {};
     // Место в файле варианта: по нему файл исправляют в редакторе
     const place =
       line === undefined || column === undefined ? '' : ` ${this.t(path === '' ? 'file.place' : 'file.placePath', { line, column, path })}`;
+    // Узел сетки, в котором отказала сборка
+    const local = (text: string) => (this.lang === 'ru' ? text.replace('.', ',') : text).replace('-', '\u2212');
+    const at = node && this.t('place.node', { at: node.map((s) => `${s.letter} = ${local(s.text)}`).join(', ') });
     const reason = problem.reason ? this.#format(book.reasons[problem.reason], args) + place : '';
     if (!problem.msg) return { title: reason, text: '', todo: '' };
     const { title, text, todo } = book.messages[problem.msg];
@@ -77,7 +80,7 @@ export class Dictionary {
     const known = missing.length > 0 ? '' : this.#format(text, args);
     return {
       title: this.#format(title, args),
-      text: [known, reason].filter((part) => part !== '').join(' '),
+      text: [known, reason, at].filter(Boolean).join(' '),
       todo: this.#format(todo, args),
     };
   }

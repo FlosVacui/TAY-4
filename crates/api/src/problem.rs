@@ -373,10 +373,14 @@ reasons! {
     FileNotFound = "file_not_found",
     /// Это не файл: папка или устройство.
     FileNotRegular = "file_not_regular",
+    /// Имя файла длиннее, чем разрешает система.
+    FileNameTooLong = "file_name_too_long",
     /// Диск или сетевая папка недоступны.
     FolderUnavailable = "folder_unavailable",
     /// Копия прежнего файла не удалась: запись не шла.
     BackupFailed = "backup_failed",
+    /// «Перечитать»: своя правка осталась в файле рядом.
+    OwnEditKept = "own_edit_kept",
 }
 
 /// Подстановка в текст сообщения.
@@ -432,6 +436,9 @@ pub struct Place {
     /// Поле файла: указатель RFC 6901, `/elements/0/params/1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Узел сетки: при каких A и B отказала сборка.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<Vec<crate::diagram::Subject>>,
 }
 
 /// Сообщение без слов: код, причина, место и подстановки.

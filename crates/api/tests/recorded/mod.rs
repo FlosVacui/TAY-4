@@ -36,7 +36,7 @@ fn answer(system: &SystemInput, study: Study) -> Answer {
     let Outcome::Done(result) = outcome else { panic!("{study:?}: {outcome:?}") };
     Answer {
         kind: "recorded",
-        from: "ядро; числа — М-K-062, тест studies".into(),
+        from: "ядро; числа — тест studies".into(),
         system: system.clone(),
         study,
         result: Some(result),
@@ -79,6 +79,34 @@ pub(crate) fn plane() -> Scenario {
             "partitionAFrom": "0", "partitionATo": "3",
             "partitionBFrom": "0.5", "partitionBTo": "2",
         }),
+        answers: studies.map(|study| answer(&system, study)).into(),
+        system,
+    }
+}
+
+/// Корни не разделяются: близость к оси и η не определены, и это видно.
+/// W = A/((p + 1)³⁰(p + 2)¹⁸), R = 1.
+pub(crate) fn cluster() -> Scenario {
+    let mut system = plane().system;
+    let set = |e: &mut ElementInput, kind, params: &[&str], formula: Option<&str>| {
+        e.kind = kind;
+        e.params = params.iter().map(|p| (*p).to_owned()).collect();
+        e.formula = formula.map(str::to_owned);
+    };
+    set(&mut system.elements[0], 21, &[], Some("A/((p+1)^30*(p+2)^18)"));
+    set(&mut system.elements[1], 1, &["1"], None);
+    system.letters = Letters { a: Some("1".into()), ..Letters::default() };
+    let a = StepGrid { from: "0".into(), to: "1".into(), step: "0.25".into() };
+    let range = NodeGrid { from: "0".into(), to: String::new(), nodes: 200 };
+    let studies = [
+        Study::Summary {},
+        Study::RouthGrid { a: Some(a.clone()), b: None },
+        Study::DPartition1 { letter: Letter::A, range },
+    ];
+    Scenario {
+        id: "cluster",
+        title: "Корни не разделены: порядок 48".into(),
+        params: json!({ "routhA": a }),
         answers: studies.map(|study| answer(&system, study)).into(),
         system,
     }
@@ -148,12 +176,13 @@ fn count(cell: &Cell) -> (f64, Option<CellCode>) {
     }
 }
 
-/// Корней 5.4 ещё нет: близость к оси известна только у точных корней.
+/// Звёздочка — только с основанием, а близость определена: корни этих систем
+/// разделяются.
 fn near(cell: &Cell, name: &str) {
     let Cell::Value { code, near, .. } = cell else { panic!("{name}: {cell:?}") };
-    let exact = *near == Some(NearAxis::Exact);
-    assert!(exact || *near == Some(NearAxis::Unresolved), "{name}: {near:?}");
-    assert!(exact || *code != Some(CellCode::Border), "{name}: звезда без основания");
+    let star = matches!(near, Some(NearAxis::Exact | NearAxis::Noise));
+    assert!(star || *near == Some(NearAxis::Away), "{name}: {near:?}");
+    assert!(star || *code != Some(CellCode::Border), "{name}: звезда без основания");
 }
 
 fn values(r: &Envelope<StudyResult>, column: usize) -> Vec<f64> {

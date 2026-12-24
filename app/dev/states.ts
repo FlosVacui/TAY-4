@@ -211,14 +211,31 @@ const specials: StateSpec[] = [
   {
     id: 'special-routh-ab',
     group: 'Особые случаи',
-    title: 'Раус по A и B: «0*», близость к оси не определена, «Принять» — у клетки',
+    title: 'Раус по A и B: «0*», «Принять» — у клетки',
     options: { scenario: 'plane', tab: 'routh' },
+  },
+  {
+    id: 'special-routh-unresolved',
+    group: 'Особые случаи',
+    title: 'Раус: близость корней к оси не определена',
+    options: { scenario: 'cluster', tab: 'routh' },
+  },
+  {
+    id: 'special-eta-gaps',
+    group: 'Особые случаи',
+    title: 'D-разбиение: η не посчитана, корни не разделены',
+    options: { scenario: 'cluster', tab: 'analysis' },
+    prepare: async (stand, pause) => {
+      stand.view.selectView('analysis', 'dPartition1');
+      stand.view.recalc();
+      await pause(200);
+    },
   },
   ...(['dPartition2', 'dPartition1'] as const).map(
     (view): StateSpec => ({
       id: `special-${view}`,
       group: 'Особые случаи',
-      title: view === 'dPartition2' ? 'D-разбиение по A и B' : 'D-разбиение по A: чисел η ещё нет',
+      title: view === 'dPartition2' ? 'D-разбиение по A и B' : 'D-разбиение по A: кривая η и границы',
       options: { scenario: 'plane', tab: 'analysis' },
       prepare: async (stand, pause) => {
         stand.view.selectView('analysis', view);

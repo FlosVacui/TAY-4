@@ -15,12 +15,15 @@ pub(super) fn summary(task: &Task<'_>) -> Envelope<StudyResult> {
     let mut order = 0;
     let mut state = StabilityState::Unknown;
     let mut right = 0;
-    match LinearModel::build(&task.variant, &task.values, task.pade) {
+    let mut pade = None;
+    match task.build(&task.values) {
         Ok(model) => match routh(model.characteristic(), task.cancel) {
             Ok(r) => {
                 // порядок не больше 60
                 order = model.order() as u32;
                 right = r.count.right as u32;
+                let delayed = model.links().iter().any(|link| link.delay() > 0.0);
+                pade = delayed.then(|| model.pade().order());
                 state = match r.stability() {
                     Stability::Stable => StabilityState::Stable,
                     Stability::Boundary => StabilityState::Border,
@@ -49,6 +52,7 @@ pub(super) fn summary(task: &Task<'_>) -> Envelope<StudyResult> {
     };
     let summary = Summary {
         order,
+        pade,
         state,
         right,
         nonlinear: task.variant.is_nonlinear(),
@@ -60,15 +64,31 @@ pub(super) fn summary(task: &Task<'_>) -> Envelope<StudyResult> {
 }
 
 /// Собирается ли система для корней и частотных расчётов, а с точкой
-/// размыкания — есть ли числитель разомкнутой системы (М-K-137).
+/// размыкания — есть ли числитель разомкнутой системы (М-K-137). `blocks` — N и
+/// воздействия, которые меняет ползунок: негодное значение в них видит только
+/// сборка для процесса.
 pub(crate) fn trial(
     task: &(tay4_control::Variant, tay4_core::pade::PadeOrder),
     open: Option<tay4_control::Opening>,
+    blocks: &[Position],
 ) -> Option<Problem> {
     let (variant, pade) = task;
     let build = || -> Result<(), BuildError> {
         let model = LinearModel::build(variant, &(&variant.letters).into(), *pade)?;
         open.map_or(Ok(()), |o| model.reduced(tay4_control::Channel::Open(o)).map(drop))
     };
-    build().err().map(|e| from_build(&e))
+    if let Err(e) = build() {
+        return Some(from_build(&e));
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    let order = variant.order().unwrap_or_default();
+    let refusal = ProcessModel::build(variant, &(&variant.letters).into(), order).err()?;
+    let own = |p: &Problem| {
+        let place = p.at.as_ref().and_then(|a| a.position);
+        blocks.iter().any(|b| place == Some((*b).into()))
+    };
+    // Ошибки прочих блоков ползунок не вносил
+    each_from_build(&refusal).into_iter().find(own)
 }

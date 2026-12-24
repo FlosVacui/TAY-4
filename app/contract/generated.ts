@@ -857,7 +857,7 @@ export type NodeGrid = {
  */
 from: string, 
 /**
- * До.
+ * До; пусто — удвоенный модуль значения буквы, у нуля — 1 (FR-ANL-008).
  */
 to: string, 
 /**
@@ -944,7 +944,11 @@ column?: number,
 /**
  * Поле файла: указатель RFC 6901, `/elements/0/params/1`.
  */
-path?: string, };
+path?: string, 
+/**
+ * Узел сетки: при каких A и B отказала сборка.
+ */
+node?: Array<Subject>, };
 
 /**
  * Куда поставить курсор по щелчку на показателе.
@@ -1068,7 +1072,7 @@ to: number, };
 /**
  * Уточнение к сообщению: почему отказ или почему значения нет.
  */
-export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "folder_unavailable" | "backup_failed";
+export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "backup_failed" | "own_edit_kept";
 
 /**
  * Что новая задача делает с прежней того же ключа (ADR-0003, раздел 3).
@@ -1358,6 +1362,11 @@ export type Summary = {
  * Порядок характеристического многочлена; 0 — система не собрана.
  */
 order: number, 
+/**
+ * Порядок дроби Паде, который вошёл в порядок системы; нет — запаздывания
+ * нет.
+ */
+pade?: number, 
 /**
  * Устойчивость.
  */
@@ -1652,7 +1661,12 @@ pade: number,
 /**
  * Точка размыкания, у которой нужен ненулевой числитель; нет — не важен.
  */
-open?: OpenAt, } | { "kind": "parseVariant", 
+open?: OpenAt, 
+/**
+ * N и воздействия, значения которых меняет ползунок: их проверяет
+ * сборка для процесса.
+ */
+blocks?: Array<Position>, } | { "kind": "parseVariant", 
 /**
  * Имя файла: важно только расширение.
  */

@@ -74,9 +74,9 @@ describe('UC-03 на настоящем ядре', () => {
     expect(m.status).toBe('ready');
     expect(cells(m)).toHaveLength(13);
     expect(cells(m).slice(10)).toEqual([['10', '0'], ['11', '2'], ['12', '2']]);
-    // Корней 5.4 нет: звёздочка не выдумана, и это сказано у клетки и под таблицей
-    expect(m.table?.rows[3]?.cells[1]).toMatchObject({ near: 'unknown', hint: 'Близость корней к мнимой оси не определена' });
-    expect(m.notes.join()).toContain('не определена: звёздочки может не хватать. Таких клеток — 13.');
+    // Корни далеко от оси: пометок у клеток нет
+    expect(m.table?.rows[3]?.cells[1]?.near).toBeUndefined();
+    expect(m.notes).toEqual([]);
     expect(m.table?.rows[1]?.current).toBe(true);
     m.table?.rows[11]?.accept?.();
     await p.live();
@@ -104,18 +104,23 @@ describe('UC-03 на настоящем ядре', () => {
     expect(copied).toContain('W_{\\text{раз}}(p) = \\frac{');
   });
 
-  it('D-разбиение: граница — Kкр, чисел η нет и это сказано', async () => {
+  it('D-разбиение: кривая η, граница — Kкр; отрезок — по значению буквы', async () => {
     const p = open(UC03, 'analysis');
     p.view.selectView('analysis', 'dPartition1');
     p.model().input.resize(560, 440);
-    const field = p.model().settings.find((f) => f.id === 'partitionATo');
-    field?.commit('12');
+    const field = () => p.model().settings.find((f) => f.id === 'partitionATo');
+    // Поле пусто: 0…2·|A| подставляет ядро (FR-ANL-008)
+    expect(field()?.text).toBe('');
+    p.view.recalc();
+    await p.live();
+    expect(p.model().plot?.xTicks.at(-1)?.label).toBe('2,0');
+    field()?.commit('12');
     p.view.recalc();
     await p.live();
     const m = p.model();
     expect(m.status).toBe('ready');
-    expect(m.notes[0]).toBe('Узлов: 200, устойчивых: 169.');
-    expect(m.notes[1]).toContain('ещё не подключена');
+    expect(m.notes).toEqual(['Узлов: 200, устойчивых: 169.']);
+    expect(m.plot?.curves[0]?.lines).toHaveLength(1);
     // Узлы у самого края поля тоже видны: 169 устойчивых точек
     expect(m.plot?.curves[1]?.markers).toHaveLength(2 * 169);
     expect(m.plot?.labels.map((l) => richText(l.text))).toEqual(['A = 10,185']);
@@ -123,6 +128,27 @@ describe('UC-03 на настоящем ядре', () => {
     p.view.selectView('analysis', 'dPartition2');
     await p.live();
     expect(p.model().problem?.problem.msg).toBe('MSG-036');
+  });
+
+  it('запаздывание: порядок и числа названы вместе с дробью Паде', async () => {
+    const delayed = {
+      ...UC03,
+      elements: UC03.elements.map((e) => (e.position === 'W' ? { ...e, params: ['A', '0.3', '0.73', '0.37'] } : e)),
+    };
+    const p = open(delayed, 'routh');
+    await p.live();
+    expect(read(p.view.status).stability?.text).toBe('Порядок 7 (Паде 4): устойчива');
+    expect(p.model().notes.join()).toContain('дробью Паде порядка 4');
+  });
+
+  it('отказ узла сетки: назван узел', async () => {
+    const formula = {
+      ...UC03,
+      elements: UC03.elements.map((e) => (e.position === 'W' ? { ...e, type: 21, params: [], formula: '1/(A*(p+1))' } : e)),
+    };
+    const p = open(formula, 'routh');
+    await p.live();
+    expect(p.model().problem?.text.text).toMatch(/Отказ — в узле сетки A = 0\.$/);
   });
 
   it('что не подключено — так и говорит', async () => {
@@ -248,6 +274,26 @@ describe('ползунок на настоящем ядре', () => {
     expect(b().problem).toBeUndefined();
     b().end();
     expect(b().position).toBe(110);
+  });
+
+  it('негодное значение N и воздействия не записывается (М-K-137)', async () => {
+    const variant = {
+      ...WORKING,
+      letters: { A: '1', B: '0' },
+      elements: WORKING.elements.map((e) => {
+        if (e.position === 'N') return { ...e, type: 3, params: ['1', '1'] };
+        return e.position === 'f' ? { ...e, type: 5, params: ['1', '1'] } : e;
+      }),
+    };
+    const s = new Session(1, core, { variant });
+    const target = { by: 'param', position: 'f', type: 5, index: 0 } as const;
+    s.run({ t: 'slider.start', gesture: 1, target });
+    expect(s.run({ t: 'slider.move', gesture: 1, text: '0.5' })).toMatchObject({ ok: true });
+    expect(s.run({ t: 'slider.move', gesture: 1, text: '0' })).toMatchObject({
+      ok: false,
+      problem: { msg: 'MSG-057', at: { position: 'f' }, args: { value: '0', old: '0.5' } },
+    });
+    expect(s.snapshot.variant.elements.find((e) => e.position === 'f')?.params[0]).toBe('0.5');
   });
 
   it('границы равны, значение вне отрезка, система и так не собирается', async () => {

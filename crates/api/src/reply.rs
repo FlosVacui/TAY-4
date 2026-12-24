@@ -48,6 +48,11 @@ pub enum StabilityState {
 pub struct Summary {
     /// Порядок характеристического многочлена; 0 — система не собрана.
     pub order: u32,
+    /// Порядок дроби Паде, который вошёл в порядок системы; нет — запаздывания
+    /// нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pade: Option<u32>,
     /// Устойчивость.
     pub state: StabilityState,
     /// Правых корней.

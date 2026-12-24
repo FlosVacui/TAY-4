@@ -243,10 +243,10 @@ fn uc03_routh_and_hurwitz_meet_at_the_same_gain() {
     let table = &r.tables[0];
     assert_eq!(table.columns.len(), 2);
     let counts: Vec<_> = texts(table).into_iter().map(|r| r[1].clone()).collect();
-    assert_eq!(counts, [vec!["0?"; 11], vec!["2?"; 2]].concat());
+    // Корни далеко от оси: ни звёздочек, ни «не определено»
+    assert_eq!(counts, [vec!["0"; 11], vec!["2"; 2]].concat());
     assert_eq!(table.rows[11].subject[0].text, "11");
-    assert_eq!(reasons(&r.notes), [ReasonCode::AxisUnresolved]);
-    assert_eq!(r.notes[0].args["count"], ArgValue::Number(13.0));
+    assert!(r.notes.is_empty());
     // Гурвиц: последние определители меняют знак там же
     let signs = |a| {
         let r = ask(uc03(a), Study::Hurwitz {}).unwrap().meta;
@@ -272,9 +272,9 @@ fn two_letters_make_rows_of_b_and_columns_of_a() {
     assert_eq!(head[3], (Quantity::LetterA, Some(2.0)));
     assert_eq!(t.columns[3].subject[0].text, "2");
     let want = [
-        ["0.5", "0?", "0?", "0?", "0?", "0*"],
-        ["1", "0?", "0?", "0*", "2?", "2?"],
-        ["1.5", "0?", "0?", "2?", "2?", "2?"],
+        ["0.5", "0", "0", "0", "0", "0*"],
+        ["1", "0", "0", "0*", "2", "2"],
+        ["1.5", "0", "0", "2", "2", "2"],
     ];
     assert_eq!(texts(t), want);
     assert_eq!((t.rows[1].subject[0].letter, &*t.rows[1].subject[0].text), (Letter::B, "1"));
@@ -298,11 +298,8 @@ fn stars_and_degenerate_cells() {
     );
     let r = ask(s, Study::RouthGrid { a: Some(step("-2", "0", "1")), b: None }).unwrap().meta;
     let column: Vec<_> = texts(&r.tables[0]).into_iter().map(|r| r[1].clone()).collect();
-    assert_eq!(column, ["0?", "В", "0?"]);
-    assert_eq!(
-        reasons(&r.notes),
-        [ReasonCode::NodesZeroCharacteristic, ReasonCode::AxisUnresolved]
-    );
+    assert_eq!(column, ["0", "В", "0"]);
+    assert_eq!(reasons(&r.notes), [ReasonCode::NodesZeroCharacteristic]);
     // D = (p² + 1)(p − 1)(p − 2): « 2*», корни на оси точные
     let w: &[&str] = &["1/((p^2+1)*(p-1)*(p-2)-1)"];
     let s = system(&[(Position::W, 21, w), (Position::R, 1, &["1"])], "", "");
@@ -310,6 +307,104 @@ fn stars_and_degenerate_cells() {
     // Букв в звеньях нет — одна клетка (FR-RTH-001)
     assert_eq!(texts(&r.tables[0]), [["2*"]]);
     assert!(r.notes.is_empty());
+    // D = (p + 1)(p² + 1) + 10⁻¹⁷: добавка меньше шума ввода, корни — на оси
+    let one = |w: &str| {
+        let s = system(&[(Position::W, 21, &[w]), (Position::R, 1, &["1"])], "", "");
+        ask(s, Study::RouthGrid { a: None, b: None }).unwrap().meta
+    };
+    let r = one("1/(p^3+p^2+p+1e-17)");
+    assert_eq!((texts(&r.tables[0]), r.notes.len()), (vec![vec!["0*".to_owned()]], 0));
+    // Корни степени 48 у −1 и −2 не разделяются: близость не выдумывается
+    let r = one("1/((p+1)^30*(p+2)^18)");
+    assert_eq!(texts(&r.tables[0]), [["0?"]]);
+    assert_eq!(reasons(&r.notes), [ReasonCode::AxisUnresolved]);
+    // Там же пуста и кривая η, и это сказано числом узлов
+    let w: &[&str] = &["A/((p+1)^30*(p+2)^18)"];
+    let s = system(&[(Position::W, 21, w), (Position::R, 1, &["1"])], "1", "");
+    let study = Study::DPartition1 { letter: Letter::A, range: nodes("0.5", "1", 3) };
+    let r = ask(s, study).unwrap();
+    let runs = &r.meta.diagrams[0].curves[0].runs;
+    assert!(runs.iter().all(|run| run.code == PointCode::Unavailable) && !runs.is_empty());
+    let lost = r.meta.notes.iter().find(|n| n.reason == Some(ReasonCode::EtaUnavailable));
+    assert_eq!(lost.unwrap().args["count"], ArgValue::Number(3.0));
+}
+
+/// М-B-015, М-B-030: формула с нулевым числителем считается, как тип 5 с K = 0.
+#[test]
+fn zero_gain_of_a_formula_keeps_the_poles() {
+    let row = |w: (u32, &[&str])| {
+        let s = system(&[(Position::W, w.0, w.1), (Position::R, 10, &["1.17"])], "1", "");
+        let r = ask(s, Study::RouthGrid { a: Some(step("0", "12", "1")), b: None });
+        texts(&r.unwrap().meta.tables[0])
+    };
+    let typed = row((5, &["A", "0", "0.73", "0.37"]));
+    assert_eq!(row((21, &["A/((0.73p+1)(0.37p+1))"])), typed);
+    assert_eq!(typed[0], ["0", "0"]);
+}
+
+/// Отказ сборки называет узел: иначе не понять, что чинить (FR-RTH-009).
+#[test]
+fn refused_node_is_named() {
+    let node = |s, study| {
+        let p = ask(s, study).unwrap_err();
+        let node = p.at.as_ref().and_then(|a| a.node.clone()).unwrap();
+        let node: Vec<_> = node.into_iter().map(|s| (s.letter, s.text)).collect();
+        (p.msg.unwrap(), p.at.unwrap().position, node)
+    };
+    // Деление на A: в нуле формулы нет
+    let w: &[&str] = &["1/(A*p+B)"];
+    let s = || system(&[(Position::W, 21, w), (Position::R, 1, &["1"])], "1", "1");
+    let grid = Study::RouthGrid { a: Some(step("0", "2", "1")), b: Some(step("0", "1", "0.5")) };
+    let zero = |t: &str| t.to_owned();
+    assert_eq!(
+        node(s(), grid),
+        (MsgCode::M012, Some(Position::W), vec![(Letter::A, zero("0")), (Letter::B, zero("0"))])
+    );
+    let study = Study::DPartition1 { letter: Letter::A, range: nodes("0", "2", 5) };
+    assert_eq!(node(s(), study), (MsgCode::M007, Some(Position::W), vec![(Letter::A, zero("0"))]));
+    // Отказ не от сетки узла не называет
+    let w: &[&str] = &["1", "-1", "1", "1"];
+    let s = system(&[(Position::W, 5, w)], "1", "");
+    let p = ask(s, Study::Hurwitz {}).unwrap_err();
+    assert_eq!(p.at.unwrap().node, None);
+}
+
+/// Числа по дроби Паде не выдаются за точные.
+#[test]
+fn pade_is_named_wherever_it_is_used() {
+    let of = |tau: &str| {
+        let w: &[&str] = &["A", tau, "0.73", "0.37"];
+        system(&[(Position::W, 5, w), (Position::R, 10, &["1.17"])], "1", "0.3")
+    };
+    let studies = |both: bool| {
+        let a = || nodes("0", "2", 5);
+        let mut all = vec![
+            Study::TransferFunctions { open: OpenAt::H },
+            Study::Hurwitz {},
+            Study::RouthGrid { a: Some(step("0", "2", "1")), b: None },
+            Study::DPartition1 { letter: Letter::A, range: a() },
+        ];
+        if both {
+            all.push(Study::DPartition2 { a: a(), b: nodes("0", "1", 5) });
+        }
+        all
+    };
+    let said = |s: SystemInput, study: Study| {
+        let r = ask(s, study).unwrap().meta;
+        let note = r.notes.iter().find(|n| n.reason == Some(ReasonCode::PadeUsed)).cloned();
+        note.map(|n| n.args["order"].clone())
+    };
+    for study in studies(false) {
+        assert_eq!(said(of("0"), study.clone()), None, "{study:?}");
+        assert_eq!(said(of("0.3"), study.clone()), Some(ArgValue::Number(4.0)), "{study:?}");
+    }
+    // Запаздывание — буква сетки: при B = 0 его нет, а в сетке есть
+    for study in studies(true) {
+        assert_eq!(said(of("B"), study.clone()), Some(ArgValue::Number(4.0)), "{study:?}");
+    }
+    let s = summary(of("0.3"));
+    assert_eq!((s.order, s.pade), (7, Some(4)));
+    assert_eq!(summary(of("0")).pade, None);
 }
 
 #[test]
@@ -360,12 +455,15 @@ fn partition_by_one_letter_finds_the_critical_gain() {
     assert!((mark.x - critical).abs() < 1e-12 * critical, "{}", mark.x);
     assert_eq!((mark.kind, mark.y), (MarkKind::Critical, 0.0));
     assert_eq!(mark.subject[0].text.parse::<f64>().unwrap().to_string().len(), 15);
-    // Чисел η нет, и это сказано и в точках, и замечанием
+    // η — у каждого узла, знак — по ту же сторону границы. М-K-012
     let eta = &d.curves[0];
-    assert!(r.columns[eta.y as usize].iter().all(|v| v.is_nan()));
-    assert!(eta.runs.iter().all(|run| run.code == PointCode::Unavailable));
-    let notes = reasons(&r.meta.notes);
-    assert_eq!(notes, [ReasonCode::PartitionNodes, ReasonCode::EtaUnavailable]);
+    assert!(eta.runs.is_empty());
+    let (x, y) = (&r.columns[eta.x as usize], &r.columns[eta.y as usize]);
+    assert!(x.iter().zip(y).all(|(x, y)| (*y > 0.0) == (*x < critical)));
+    // При A = 0 корни — полюсы звеньев: ближе всех 1/1,17
+    assert!((y[0] - 1.0 / 1.17).abs() < 1e-14, "{}", y[0]);
+    assert!(d.home.y[0].from < y[199] && y[199] < 0.0 && d.home.y[0].to > y[0]);
+    assert_eq!(reasons(&r.meta.notes), [ReasonCode::PartitionNodes]);
     // Узлы 0…168 из 200 ниже Kкр, у A = 0 корни звеньев
     assert_eq!(r.meta.notes[0].args["stable"], ArgValue::Number(169.0));
     let none = ask(uc03("1"), study(nodes("0", "5", 10))).unwrap();
@@ -388,6 +486,38 @@ fn partition_by_two_letters_follows_the_analytic_boundary() {
     }
     assert_eq!(r.columns[d.curves[1].x as usize].len(), 1040);
     assert_eq!((d.marks[0].kind, d.marks[0].x, d.marks[0].y), (MarkKind::Current, 1.75, 1.0));
+}
+
+/// М-K-062: A = 1,75, η на концах B = 1 и 2.
+#[test]
+fn stability_degree_matches_the_control_numbers() {
+    let study = Study::DPartition1 { letter: Letter::B, range: nodes("1", "2", 2) };
+    let r = ask(plane(), study).unwrap();
+    let eta = &r.columns[r.meta.diagrams[0].curves[0].y as usize];
+    for (got, want) in eta.iter().zip([0.026_073_55, -0.021_686_33]) {
+        assert!((got - want).abs() < 5e-9, "{got}");
+    }
+}
+
+/// FR-ANL-008: правый край по умолчанию — 2·|значение|, у нуля и пустого — 1.
+#[test]
+fn partition_range_follows_the_value() {
+    let end = |a: &str| {
+        let study = Study::DPartition1 { letter: Letter::A, range: nodes("0", "", 5) };
+        let r = ask(uc03(a), study).unwrap();
+        r.columns[0][4]
+    };
+    let cases =
+        [("8", 16.0), ("-8", 16.0), ("0.05", 0.1), ("0", 1.0), ("", 1.0), ("1.7e308", 1.7e308)];
+    for (a, want) in cases {
+        assert_eq!(end(a), want, "{a}");
+    }
+    // Граница UC-03А попадает в отрезок уже при A = 8
+    let study = Study::DPartition1 { letter: Letter::A, range: nodes("0", "", 200) };
+    assert_eq!(ask(uc03("8"), study).unwrap().meta.diagrams[0].marks.len(), 1);
+    let study = Study::DPartition2 { a: nodes("0", "", 3), b: nodes("0", "", 3) };
+    let home = ask(plane(), study).unwrap().meta.diagrams[0].home.clone();
+    assert_eq!((home.x.to, home.y[0].to), (3.5, 2.0));
 }
 
 #[test]
@@ -539,7 +669,7 @@ fn formula_dialog() {
 #[test]
 fn trial_build_agrees_with_the_calculation() {
     let trial = |system, open| {
-        let reply = quick(SyncRequest::TrialBuild { system, pade: 4, open });
+        let reply = quick(SyncRequest::TrialBuild { system, pade: 4, open, blocks: vec![] });
         let Ok(SyncReply::TrialBuild { problem }) = reply else { panic!("{reply:?}") };
         problem.and_then(|p| p.msg)
     };
@@ -555,4 +685,33 @@ fn trial_build_agrees_with_the_calculation() {
     let zero = system(&[(Position::W, 10, &["1"])], "", "");
     assert_eq!(trial(zero.clone(), None), None);
     assert_eq!(trial(zero, Some(OpenAt::H)), Some(MsgCode::M013));
+}
+
+/// М-K-137: негодное значение N или воздействия видит сборка для процесса.
+#[test]
+fn trial_build_checks_the_moved_blocks() {
+    let trial = |n: &[&str], signal: &[&str], blocks: &[Position]| {
+        let s = system(
+            &[
+                (Position::W, 3, &["1", "1"]),
+                (Position::R, 1, &["1"]),
+                (Position::N, 3, n),
+                (Position::F, 5, signal),
+            ],
+            "",
+            "",
+        );
+        let asked =
+            SyncRequest::TrialBuild { system: s, pade: 4, open: None, blocks: blocks.into() };
+        let Ok(SyncReply::TrialBuild { problem }) = quick(asked) else { panic!() };
+        problem.map(|p| (p.msg.unwrap(), p.at.unwrap().position.unwrap()))
+    };
+    let (n, f) = (Position::N, Position::F);
+    let (good, bad) = (&["1", "0.5"][..], &["0", "1"][..]);
+    assert_eq!(trial(good, good, &[n, f]), None);
+    // Меандр с нулевым периодом
+    assert_eq!(trial(good, bad, &[f]), Some((MsgCode::M007, f)));
+    // Ошибка чужого блока ползунку не мешает, и без просьбы процесс не собирается
+    assert_eq!(trial(good, bad, &[n]), None);
+    assert_eq!(trial(good, bad, &[]), None);
 }

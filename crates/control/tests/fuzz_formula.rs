@@ -51,6 +51,17 @@ struct Exact {
     n: Vec<RBig>,
     d: Vec<RBig>,
     tau: RBig,
+    /// У нуля: сколько p было бы в числителе и отказ, если знаменателя нет.
+    zeros: usize,
+    late: Option<Why>,
+}
+
+fn ratio(n: Vec<RBig>, d: Vec<RBig>, tau: RBig) -> Exact {
+    Exact { n, d, tau, zeros: 0, late: None }
+}
+
+fn low(c: &[RBig]) -> usize {
+    c.iter().take_while(|x| **x == RBig::ZERO).count()
 }
 
 fn trim(mut c: Vec<RBig>) -> Vec<RBig> {
@@ -84,7 +95,7 @@ fn eps() -> RBig {
 }
 
 fn constant(x: RBig) -> Exact {
-    Exact { n: vec![x], d: vec![RBig::ONE], tau: RBig::ZERO }
+    ratio(vec![x], vec![RBig::ONE], RBig::ZERO)
 }
 
 impl Exact {
@@ -94,7 +105,18 @@ impl Exact {
             return Err(Why::DivisionByZero);
         }
         if is_zero(&n) {
-            return Ok(constant(RBig::ZERO));
+            // М-B-015, шаг 3: отказ откладывается до итога
+            let k = self.zeros.min(low(&d));
+            d.drain(..k);
+            let high = d.len() > 241;
+            let late = self.late.or(high.then_some(Why::IntermediateDegreeTooHigh));
+            if let Some(why) = late {
+                return Ok(Self { late: Some(why), ..constant(RBig::ZERO) });
+            }
+            if d.last().is_some_and(|x| *x < RBig::ZERO) {
+                d.iter_mut().for_each(|x| *x = -x.clone());
+            }
+            return Ok(Self { zeros: self.zeros - k, ..ratio(vec![RBig::ZERO], d, self.tau) });
         }
         while n[0] == RBig::ZERO && d[0] == RBig::ZERO {
             n.remove(0);
@@ -106,7 +128,7 @@ impl Exact {
         if d.last().is_some_and(|x| *x < RBig::ZERO) {
             n.iter_mut().chain(d.iter_mut()).for_each(|x| *x = -x.clone());
         }
-        Ok(Self { n, d, tau: self.tau })
+        Ok(ratio(n, d, self.tau))
     }
 
     fn negate(mut self) -> Self {
@@ -114,23 +136,49 @@ impl Exact {
         self
     }
 
+    fn order(&self) -> usize {
+        if is_zero(&self.n) { self.zeros } else { low(&self.n) }
+    }
+
     fn times(&self, b: &Self) -> Result<Self, Why> {
-        Self { n: mul(&self.n, &b.n), d: mul(&self.d, &b.d), tau: &self.tau + &b.tau }.normal()
+        Self {
+            zeros: self.order() + b.order(),
+            late: self.late.or(b.late),
+            ..ratio(mul(&self.n, &b.n), mul(&self.d, &b.d), &self.tau + &b.tau)
+        }
+        .normal()
     }
 
     fn over(&self, b: &Self) -> Result<Self, Why> {
         if is_zero(&b.n) {
             return Err(Why::DivisionByZero);
         }
-        Self { n: mul(&self.n, &b.d), d: mul(&self.d, &b.n), tau: &self.tau - &b.tau }.normal()
+        Self {
+            zeros: self.order() + low(&b.d),
+            late: self.late,
+            ..ratio(mul(&self.n, &b.d), mul(&self.d, &b.n), &self.tau - &b.tau)
+        }
+        .normal()
     }
 
     fn plus(self, b: Self) -> Result<Self, Why> {
-        if is_zero(&self.n) {
+        let both = is_zero(&self.n) && is_zero(&b.n);
+        if is_zero(&self.n) && !both {
             return Ok(b);
         }
-        if is_zero(&b.n) {
+        if is_zero(&b.n) && !both {
             return Ok(self);
+        }
+        let zeros = if self.d == b.d {
+            self.order().min(b.order())
+        } else {
+            (self.order() + low(&b.d)).min(b.order() + low(&self.d))
+        };
+        let late = self.late.or(b.late);
+        if both {
+            let d = if self.d == b.d { self.d } else { mul(&self.d, &b.d) };
+            let tau = if self.tau == RBig::ZERO { b.tau } else { self.tau };
+            return Self { zeros, late, ..ratio(vec![RBig::ZERO], d, tau) }.normal();
         }
         // «равны» — в пределах 10⁻¹²(1 + |τ₁| + |τ₂|)
         let limit = eps() * (RBig::ONE + abs(&self.tau) + abs(&b.tau));
@@ -154,15 +202,15 @@ impl Exact {
         } else {
             (add(mul(&self.n, &b.d), mul(&b.n, &self.d)), mul(&self.d, &b.d))
         };
-        Self { n, d, tau: self.tau }.normal()
+        Self { zeros, ..ratio(n, d, self.tau) }.normal()
     }
 
     fn exp(&self) -> Result<Self, Why> {
-        if abs(&self.tau) > eps() {
-            return Err(Why::NestedExp);
-        }
         if is_zero(&self.n) {
             return Ok(constant(RBig::ONE));
+        }
+        if abs(&self.tau) > eps() {
+            return Err(Why::NestedExp);
         }
         if self.d.len() != 1 || self.n.len() != 2 || self.n[0] != RBig::ZERO {
             return Err(Why::BadExpArgument);
@@ -171,7 +219,7 @@ impl Exact {
         if a < RBig::ZERO {
             return Err(Why::BadExpArgument);
         }
-        Ok(Self { n: vec![RBig::ONE], d: vec![RBig::ONE], tau: a })
+        Ok(ratio(vec![RBig::ONE], vec![RBig::ONE], a))
     }
 }
 
@@ -187,7 +235,7 @@ fn expression(r: &mut Rng, depth: usize, level: usize) -> (String, Result<Exact,
             (3, t.to_owned(), Ok(constant(rational(&plain))))
         }
         2 => {
-            let p = Exact { n: vec![RBig::ZERO, RBig::ONE], d: vec![RBig::ONE], tau: RBig::ZERO };
+            let p = ratio(vec![RBig::ZERO, RBig::ONE], vec![RBig::ONE], RBig::ZERO);
             (3, r.pick(&["p", "P"]).to_owned(), Ok(p))
         }
         3 => {
@@ -239,7 +287,7 @@ fn expression(r: &mut Rng, depth: usize, level: usize) -> (String, Result<Exact,
                 let (t, x) =
                     [("-p/2", "0.5"), ("-1.25p", "1.25"), ("-A*p", A), ("-0p", "0")][r.below(4)];
                 let n = vec![RBig::ZERO, -rational(x)];
-                (t.to_owned(), Ok(Exact { n, d: vec![RBig::ONE], tau: RBig::ZERO }))
+                (t.to_owned(), Ok(ratio(n, vec![RBig::ONE], RBig::ZERO)))
             };
             (3, format!("exp({a})"), x.and_then(|x| x.exp()))
         }
@@ -277,7 +325,9 @@ fn formula_matches_exact_evaluation() {
         }
         longest = longest.max(text.chars().count());
         let want = want.and_then(|x| {
-            if x.tau < -eps() * (RBig::ONE + abs(&x.tau)) {
+            if let Some(why) = x.late {
+                Err(why)
+            } else if x.tau < -eps() * (RBig::ONE + abs(&x.tau)) {
                 Err(Why::NegativeDelay)
             } else if x.n.len().max(x.d.len()) > 61 {
                 Err(Why::DegreeTooHigh)

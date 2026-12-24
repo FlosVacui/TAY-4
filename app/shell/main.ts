@@ -12,7 +12,9 @@ if (hidden) {
   Object.assign(dialog, {
     showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }),
     showSaveDialog: () => Promise.resolve({ canceled: true, filePath: '' }),
-    showMessageBox: () => Promise.resolve({ response: 0, checkboxChecked: false }),
+    // Последняя кнопка — отказ: вопрос, который повторяют до ответа, иначе не кончился бы
+    showMessageBox: ({ buttons = [] }: Electron.MessageBoxOptions) =>
+      Promise.resolve({ response: Math.max(buttons.length - 1, 0), checkboxChecked: false }),
   });
 }
 

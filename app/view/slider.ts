@@ -1,7 +1,7 @@
 import type { Problem, SyncCore } from '../contract';
 import { problem } from '../contract';
 import type { SessionClient, SliderTarget } from '../session';
-import { systemOf } from '../session';
+import { blocksOf, systemOf } from '../session';
 import { numberField } from './fields';
 import type { ProblemModel, SliderModel } from './models';
 import type { Words } from './words';
@@ -59,17 +59,22 @@ export class Sliders {
   }
 
   /** Открыть: отрезок по умолчанию — от половины значения до полутора (М-K-131). */
-  #open(key: string, value: string): void {
+  #open(key: string, target: SliderTarget, value: string): void {
     const range = this.#core.ask({ kind: 'sliderRange', value });
     const { from, to } = range.ok ? range.reply : { from: '0', to: '1' };
-    this.#states.set(key, { open: true, from, to, position: 0, before: value, said: this.#broken(value) });
+    this.#states.set(key, { open: true, from, to, position: 0, before: value, said: this.#broken(target, value) });
     this.#changed();
   }
 
   /** Система и сейчас не собирается: сказать сразу, до движения (MSG-053). */
-  #broken(value: string): State['said'] {
+  #broken(target: SliderTarget, value: string): State['said'] {
     const { variant, params } = this.#session.snapshot;
-    const answer = this.#core.ask({ kind: 'trialBuild', system: systemOf(variant), pade: params.pade });
+    const answer = this.#core.ask({
+      kind: 'trialBuild',
+      system: systemOf(variant),
+      pade: params.pade,
+      blocks: blocksOf(variant, target),
+    });
     const refused = answer.ok ? answer.reply.problem : answer.problem;
     if (!refused) return null;
     const { reason = 'notAssembled', at, args } = refused;
@@ -124,7 +129,7 @@ export class Sliders {
       open: state?.open ?? false,
       toggle: () => {
         if (state?.open) this.#set(key, { open: false });
-        else this.#open(key, value);
+        else this.#open(key, target, value);
       },
       from: limit('from'),
       to: limit('to'),

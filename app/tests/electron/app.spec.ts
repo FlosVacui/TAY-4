@@ -481,18 +481,79 @@ test('выход с несохранённым вариантом спрашив
   await expect(part(page, 'window')).toBeAttached();
 });
 
-test('окно упало трижды: незаписанное предлагает сохранить главный процесс', async () => {
+/** Ответы на системные диалоги по очереди: кнопки вопросов и пути сохранения. */
+const system = (buttons: RegExp[], paths: (string | null)[] = []) =>
+  program.evaluate(
+    ({ dialog: d }, { labels, files }) => {
+      const asked: string[] = [];
+      Object.assign(globalThis, { asked });
+      Object.assign(d, {
+        showMessageBox: ({ message, buttons: own = [] }: Electron.MessageBoxOptions) => {
+          asked.push(message);
+          const label = labels.shift();
+          // Ответов больше нет: вопрос висит, как и на экране
+          if (label === undefined) return new Promise(() => undefined);
+          const response = own.findIndex((text) => new RegExp(label).test(text));
+          return Promise.resolve({ response, checkboxChecked: false });
+        },
+        showSaveDialog: () => {
+          asked.push('файл');
+          const file = files.shift() ?? null;
+          return Promise.resolve({ canceled: file === null, filePath: file ?? '' });
+        },
+      });
+    },
+    { labels: buttons.map((b) => b.source), files: paths },
+  );
+const asked = () => program.evaluate(() => (globalThis as unknown as { asked: string[] }).asked.length);
+const SAVE_AS = /^(Сохранить как|Save as)/;
+const DONT_SAVE = /^(Не сохранять|Don.t save)/;
+const CANCEL = /^(Отмена|Cancel)$/;
+const setFirst = async (window: Page, text: string) => {
+  await input(window, FIRST).fill(text);
+  await input(window, FIRST).press('Enter');
+  await expect(input(window, FIRST)).toHaveValue(text);
+};
+const crash = () =>
+  program.evaluate(({ webContents }) => void webContents.getAllWebContents()[0]?.forcefullyCrashRenderer());
+/** Окно, как его видит главный процесс: `n`-е по порядку открытия. */
+const tell = (what: 'unresponsive' | 'responsive' | 'close', n = 0) =>
+  program.evaluate(
+    ({ BrowserWindow }, { event, index }) => {
+      const window = BrowserWindow.getAllWindows().sort((x, y) => x.id - y.id)[index];
+      if (event === 'close') window?.close();
+      else window?.emit(event);
+    },
+    { event: what, index: n },
+  );
+/** Программа закончилась: дальше нужна новая. */
+const again = async () => {
+  program = await launch();
+  page = await program.firstWindow();
+  await expect(part(page, 'window')).toBeAttached();
+};
+const secondWindow = async (): Promise<Page> => {
+  const next = program.waitForEvent('window');
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'shell.window' }),
+  );
+  const other = await next;
+  await expect(part(other, 'window')).toBeAttached();
+  return other;
+};
+
+test('окно упало трижды: вопрос повторяется, пока вариант не сохранён', async () => {
+  await setFirst(page, '6');
+  const locked = join(profile, 'занят.json');
+  writeFileSync(locked, 'чужой файл');
+  chmodSync(locked, 0o444);
   const path = join(profile, 'спасён.json');
-  await pick('save', path);
-  await input(page, FIRST).fill('6');
-  await input(page, FIRST).press('Enter');
-  await expect(input(page, FIRST)).toHaveValue('6');
+  // Файл только для чтения → «Сохранить как» → диалог закрыли → вопрос снова
+  await system([SAVE_AS, SAVE_AS, SAVE_AS], [locked, null, path]);
   const gone = program.waitForEvent('close');
   for (let i = 0; i < 3; i += 1) {
     const next = i < 2 ? program.waitForEvent('window') : null;
-    await program.evaluate(({ webContents }) => {
-      webContents.getAllWebContents()[0]?.forcefullyCrashRenderer();
-    });
+    await crash();
     if (next) {
       page = await next;
       await expect(input(page, FIRST)).toHaveValue('6');
@@ -500,9 +561,135 @@ test('окно упало трижды: незаписанное предлаг�
   }
   await gone;
   expect(readFileSync(path, 'utf8')).toContain('"6"');
-  program = await launch();
-  page = await program.firstWindow();
-  await expect(part(page, 'window')).toBeAttached();
+  chmodSync(locked, 0o666);
+  expect(readFileSync(locked, 'utf8')).toBe('чужой файл');
+  await again();
+});
+
+test('вид сломался, а правка есть: программа не выходит, а спрашивает', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  await system([SAVE_AS], [path]);
+  const gone = program.waitForEvent('close');
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { fault(f: unknown): void } }).tay4.fault({ name: 'TypeError', fatal: true }),
+  );
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('окно зависло: вопрос задаёт система, «Отмена» оставляет окно', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  await system([CANCEL]);
+  await tell('unresponsive');
+  await tell('close');
+  await expect.poll(asked).toBe(1);
+  await tell('responsive');
+  await expect(input(page, FIRST)).toHaveValue('6');
+  // Вопрос уже в окне, и тут оно зависает: вопрос переходит к системе
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+  await system([SAVE_AS], [path]);
+  const gone = program.waitForEvent('close');
+  await tell('unresponsive');
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('окно упало с открытым вопросом: открывается заново, вариант цел', async () => {
+  await setFirst(page, '6');
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+  const next = program.waitForEvent('window');
+  await crash();
+  page = await next;
+  await expect(input(page, FIRST)).toHaveValue('6');
+  await expect(dialog()).toHaveCount(0);
+  // И закрывается обычным порядком
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+});
+
+test('окно закрывают, пока оно открывается после падения: вариант не пропадает', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  await system([SAVE_AS], [path]);
+  const gone = program.waitForEvent('close');
+  await program.evaluate(({ app: a, webContents }) => {
+    // Новое окно создано, страница ещё не поздоровалась
+    a.once('browser-window-created', (_, window) => setImmediate(() => window.close()));
+    webContents.getAllWebContents()[0]?.forcefullyCrashRenderer();
+  });
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('выход из двух окон: правка в уже отпущенном окне не теряется', async () => {
+  const path = example('uc-03a.json', 'a.json');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  const other = await secondWindow();
+  await setFirst(other, '6');
+  await program.evaluate(({ app: a }) => a.quit());
+  const question = other.getByRole('dialog');
+  await expect(question).toContainText(/Вариант не сохранён|not saved/);
+  // Первое окно уже спросили, но оно ещё правится
+  await letterA().fill('7.25');
+  await letterA().press('Enter');
+  const gone = program.waitForEvent('close');
+  await other.getByRole('button', { name: DONT_SAVE }).dispatchEvent('click');
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"A": "7.25"');
+  await again();
+});
+
+test('выход из двух окон без имени: спрошено о каждой правке, «Отмена» оставляет оба', async () => {
+  const other = await secondWindow();
+  await setFirst(page, '5');
+  await setFirst(other, '6');
+  const ask = (window: Page) => expect(window.getByRole('dialog')).toContainText(/Вариант не сохранён|not saved/);
+  const press = (window: Page, name: RegExp) => window.getByRole('button', { name }).dispatchEvent('click');
+  await program.evaluate(({ app: a }) => a.quit());
+  await ask(page);
+  await press(page, DONT_SAVE);
+  await ask(other);
+  // Отказались от 5, а теперь там 8: вопрос обязан прозвучать ещё раз
+  await setFirst(page, '8');
+  await press(other, DONT_SAVE);
+  await ask(page);
+  await press(page, CANCEL);
+  await expect(dialog()).toHaveCount(0);
+  await expect(input(page, FIRST)).toHaveValue('8');
+  await expect(input(other, FIRST)).toHaveValue('6');
+  // Прежние «Не сохранять» забыты вместе с отменённым выходом
+  await program.evaluate(({ app: a }) => a.quit());
+  await ask(page);
+  await press(page, CANCEL);
+  await expect(dialog()).toHaveCount(0);
+});
+
+test('на вопрос отвечает только своё окно и только своей кнопкой', async () => {
+  const other = await secondWindow();
+  await setFirst(page, '5');
+  await tell('close');
+  await expect(dialog()).toContainText(/Вариант не сохранён|not saved/);
+  const answer = (window: Page, id: number, button: string) =>
+    window.evaluate(
+      (command) =>
+        (globalThis as unknown as { tay4: { send(c: unknown): Promise<{ ok: boolean }> } }).tay4.send(command),
+      { t: 'shell.answer', id, button },
+    );
+  for (let id = 0; id < 4; id += 1) {
+    expect((await answer(other, id, 'dlg.dontSave')).ok).toBe(false);
+    expect((await answer(page, id, 'dlg.replace')).ok).toBe(false);
+  }
+  await expect(input(page, FIRST)).toHaveValue('5');
+  await expect(dialog()).toHaveCount(1);
+  expect(program.windows()).toHaveLength(2);
 });
 
 // ------------------------------------------------------------------- запуск

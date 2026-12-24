@@ -8,7 +8,7 @@ use super::{Task, done};
 use crate::Envelope;
 use crate::formula::{MathNode, Term};
 use crate::number::{Lang, Unit, Value, format_value};
-use crate::problem::{Problem, ReasonCode, Severity};
+use crate::problem::{Problem, Severity};
 use crate::reply::{FormulaId, NamedFormula, StudyResult};
 use crate::request::OpenAt;
 use crate::system::from_build;
@@ -137,12 +137,10 @@ pub(super) fn transfer_functions(
     let mut notes = Vec::new();
     let mut add = |id, node| formulas.push(NamedFormula { id, node });
     let links = [FormulaId::LinkW, FormulaId::LinkR, FormulaId::LinkH, FormulaId::LinkG];
-    let mut delayed = false;
     for (id, position) in links.into_iter().zip(Position::LINKS) {
         let view = link::view(&task.variant, position, &task.values);
         // Система собрана, значит, каждое звено есть
         if let Ok(Some(view)) = view {
-            delayed |= view.tf.delay() > 0.0;
             add(id, link_formula(&view.tf));
         }
     }
@@ -159,10 +157,7 @@ pub(super) fn transfer_functions(
         }
     }
     add(FormulaId::Characteristic, polynomial(&clean(model.characteristic())));
-    if delayed {
-        let order = model.pade().order() as usize;
-        notes.push(Problem::note(ReasonCode::PadeUsed).count("order", order));
-    }
+    notes.extend(task.pade_note());
     // Одно и то же о двух каналах говорится один раз
     notes.dedup();
     Ok(done(StudyResult { formulas, notes, subject: task.subject(), ..StudyResult::default() }))

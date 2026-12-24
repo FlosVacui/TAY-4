@@ -137,8 +137,12 @@ pub(crate) fn summary(fx: &Fixture) -> Envelope<StudyResult> {
     // Порядок характеристического многочлена, вместе с дробью Паде (М-B-032).
     // У систем оракула запаздывания нет, и он равен порядку процесса
     let window = if fx.has("scheme", "order") { "scheme" } else { "cls" };
+    let delayed: Vec<_> =
+        taus.iter().filter(|(q, _)| fx.one("cls", q) != 0.0).map(|(_, p)| *p).collect();
     let summary = Summary {
         order: fx.int(window, "order")[0] as u32,
+        // Образцы сняты с Паде 4
+        pade: (!delayed.is_empty()).then_some(4),
         state: if right > 0 { StabilityState::Unstable } else { StabilityState::Stable },
         right,
         nonlinear: fx.int("input", "NL")[0] == 1,
@@ -146,7 +150,7 @@ pub(crate) fn summary(fx: &Fixture) -> Envelope<StudyResult> {
             .iter()
             .flat_map(|e| &e.params)
             .any(|p| p.starts_with('-')),
-        delayed: taus.iter().filter(|(q, _)| fx.one("cls", q) != 0.0).map(|(_, p)| *p).collect(),
+        delayed,
         problems: Vec::new(),
     };
     let meta = StudyResult { summary: Some(summary), complete: true, ..StudyResult::default() };

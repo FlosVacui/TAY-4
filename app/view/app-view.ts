@@ -546,6 +546,10 @@ export class AppView {
     const stale =
       this.#summary.stale(this.#summaryKey) && !this.#summary.running && this.#snapshot.sliding === null;
     const name = this.t(`status.${state}`, { right: summary?.right ?? 0 });
+    const order =
+      summary?.pade === undefined
+        ? this.t('status.order', { order: summary?.order ?? 0 })
+        : this.t('status.orderPade', { order: summary.order, pade: summary.pade });
     const calc =
       core.t === 'starting' ? 'status.coreStarting' : core.t === 'lost' ? 'status.coreLost' : busy ? 'state.computing' : 'status.idle';
     // Отказ без места на схеме (порядок, петля R–G) виден только здесь
@@ -561,7 +565,7 @@ export class AppView {
       },
       stability: summary && {
         state,
-        text: [summary.order > 0 ? `${this.t('status.order', { order: summary.order })}: ${name}` : name]
+        text: [summary.order > 0 ? `${order}: ${name}` : name]
           .concat(stale ? this.t('status.stale') : [])
           .join(' · '),
         stale,

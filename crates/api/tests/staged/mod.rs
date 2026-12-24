@@ -317,6 +317,7 @@ fn special() -> Scenario {
             .arg("position", blocks("H")),
     ];
     let broken = Summary {
+        pade: None,
         order: 0,
         state: StabilityState::Unknown,
         right: 0,

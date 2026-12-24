@@ -130,7 +130,7 @@ pub struct StepGrid {
 pub struct NodeGrid {
     /// От.
     pub from: String,
-    /// До.
+    /// До; пусто — удвоенный модуль значения буквы, у нуля — 1 (FR-ANL-008).
     pub to: String,
     /// Узлов.
     pub nodes: u32,

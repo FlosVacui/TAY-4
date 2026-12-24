@@ -1,7 +1,7 @@
 // Файлы на диске: чтение с пределом, атомарная замена, копия `.bak`, уборка
 // (variant-v3, раздел 6). О вариантах модуль не знает: им же пишутся настройки,
 // рисунки и таблицы. Диск трогает только главный процесс.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 import { access, chmod, constants, open, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
@@ -47,6 +47,7 @@ const REASONS: Record<string, ReasonCode> = {
   ENOENT: 'file_not_found',
   ENOTDIR: 'file_not_found',
   EISDIR: 'file_not_regular',
+  ENAMETOOLONG: 'file_name_too_long',
   ENETDOWN: 'folder_unavailable',
   ENETUNREACH: 'folder_unavailable',
   EHOSTDOWN: 'folder_unavailable',
@@ -114,6 +115,51 @@ export async function readBytes(path: string, limit = MAX_FILE): Promise<Uint8Ar
   }
 }
 
+/** Прочитать файл до конца кусками. */
+async function drain(file: FileHandle, take: (part: Uint8Array) => Promise<void> | void): Promise<void> {
+  if (!(await file.stat()).isFile()) throw new DiskError('file_not_regular');
+  const part = Buffer.alloc(1024 * 1024);
+  for (;;) {
+    const { bytesRead } = await file.read(part, 0, part.length, null);
+    if (bytesRead === 0) return;
+    await take(part.subarray(0, bytesRead));
+  }
+}
+
+export const digestOf = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
+
+/** SHA-256 всего файла, какого бы размера он ни был. `null` — файла нет. */
+export async function digest(path: string): Promise<string | null> {
+  let file: FileHandle;
+  try {
+    file = await open(path, 'r');
+  } catch (error) {
+    if (missing(error)) return null;
+    throw error;
+  }
+  try {
+    const hash = createHash('sha256');
+    await drain(file, (part) => void hash.update(part));
+    return hash.digest('hex');
+  } finally {
+    await file.close();
+  }
+}
+
+/** Наибольшая длина имени: 255 единиц UTF-16 у Windows и macOS, 255 байт у Linux. */
+const longest = (name: string) => (process.platform === 'linux' ? Buffer.byteLength(name) : name.length);
+
+/** Имя длиннее, чем разрешает система. Windows отвечает на такое «файла нет». */
+function fits(path: string): void {
+  if (longest(basename(path)) > 255) throw new DiskError('file_name_too_long');
+}
+
+/** Начало имени временного файла: длинное имя с добавкой не поместилось бы. */
+const stem = (name: string): string =>
+  Buffer.byteLength(name) <= 200 ? name : digestOf(Buffer.from(name)).slice(0, 16);
+const temporaryFor = (path: string): string =>
+  join(dirname(path), `${stem(basename(path))}.${randomBytes(8).toString('hex')}.tmp`);
+
 /** Права прежнего файла; `null` — его нет. «Только для чтения» — отказ до любых действий. */
 export async function writable(path: string): Promise<number | null> {
   let mode: number;
@@ -129,12 +175,13 @@ export async function writable(path: string): Promise<number | null> {
 }
 
 /** Новый файл целиком на диске; при сбое его не остаётся. */
-async function create(path: string, data: Uint8Array, hooks: Hooks): Promise<void> {
+async function create(path: string, fill: (file: FileHandle) => Promise<void>): Promise<void> {
+  fits(path);
   // wx: чужой файл с таким именем не затирается
   const file = await open(path, 'wx');
   try {
     try {
-      await hooks.write(file, data);
+      await fill(file);
       await file.sync();
     } finally {
       await file.close();
@@ -173,8 +220,8 @@ export async function writeAtomic(
   { unchanged = () => Promise.resolve(true), hooks = HOOKS }: { unchanged?: () => Promise<boolean>; hooks?: Hooks } = {},
 ): Promise<boolean> {
   const mode = await writable(path);
-  const temporary = `${path}.${randomBytes(8).toString('hex')}.tmp`;
-  await create(temporary, data, hooks);
+  const temporary = temporaryFor(path);
+  await create(temporary, (file) => hooks.write(file, data));
   try {
     // «Только для чтения» не переносится никогда: такой файл Windows не удалит
     if (mode !== null) await chmod(temporary, (mode & 0o777) | 0o200);
@@ -193,7 +240,7 @@ export async function writeAtomic(
 /** Создать файл только как новый. `false` — имя уже занято. */
 export async function createNew(path: string, data: Uint8Array, hooks: Hooks = HOOKS): Promise<boolean> {
   try {
-    await create(path, data, hooks);
+    await create(path, (file) => hooks.write(file, data));
     return true;
   } catch (error) {
     if (codeOf(error) === 'EEXIST') return false;
@@ -201,20 +248,50 @@ export async function createNew(path: string, data: Uint8Array, hooks: Hooks = H
   }
 }
 
-/** Копия в первое свободное имя: `.bak`, `.bak2`, `.bak3`… Возвращает имя. */
-export async function backup(path: string, data: Uint8Array, hooks: Hooks = HOOKS): Promise<string> {
-  for (let n = 1; ; n += 1) {
-    const copy = `${path}.bak${n > 1 ? n : ''}`;
-    if (await createNew(copy, data, hooks)) return copy;
+/**
+ * Полная копия файла, какого бы размера он ни был, в первое свободное имя:
+ * `.bak`, `.bak2`, `.bak3`… Копируется сам файл, а не прочитанный кусок. Под
+ * своим именем копия появляется уже целой: сначала пишется временный файл.
+ */
+export async function backup(path: string, hooks: Hooks = HOOKS): Promise<{ path: string; digest: string }> {
+  const temporary = temporaryFor(path);
+  const hash = createHash('sha256');
+  const source = await open(path, 'r');
+  try {
+    await create(temporary, (file) =>
+      drain(source, async (part) => {
+        hash.update(part);
+        await hooks.write(file, part);
+      }),
+    );
+  } finally {
+    await source.close();
+  }
+  try {
+    for (let n = 1; ; n += 1) {
+      const copy = `${path}.bak${n > 1 ? n : ''}`;
+      // Имя занимает пустой файл: чужая копия не затирается
+      if (!(await createNew(copy, new Uint8Array()))) continue;
+      try {
+        await replace(temporary, copy, hooks);
+      } catch (error) {
+        await unlink(copy).catch(() => undefined);
+        throw error;
+      }
+      return { path: copy, digest: hash.digest('hex') };
+    }
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
   }
 }
 
 /**
  * Временные файлы варианта, брошенные при снятии процесса: только точное имя
- * `<файл>.<16 hex>.tmp`, обычный файл, старше суток. Сбой уборки не мешает.
+ * `<файл>.<16 hex>.tmp` (у длинного имени — `<16 hex от имени>.<16 hex>.tmp`), обычный файл, старше суток. Сбой уборки не мешает.
  */
 export async function removeStale(path: string, now = Date.now()): Promise<string[]> {
-  const [folder, name] = [dirname(path), basename(path)];
+  const [folder, name] = [dirname(path), stem(basename(path))];
   const own = (entry: string) =>
     entry.startsWith(`${name}.`) && /^[0-9a-f]{16}\.tmp$/.test(entry.slice(name.length + 1));
   const removed: string[] = [];

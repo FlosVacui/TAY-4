@@ -1,4 +1,4 @@
-import type { FieldRule, Problem, ReasonCode, StepGrid, SyncCore, SystemInput, VariantData } from '../contract';
+import type { FieldRule, Position, Problem, ReasonCode, StepGrid, SyncCore, SystemInput, VariantData } from '../contract';
 import { problem } from '../contract';
 import type { CommandReply, Load, SessionCommand } from './commands';
 import { History } from './history';
@@ -43,6 +43,15 @@ export function systemOf(variant: Variant): SystemInput {
       return { position, type, params: [...params], ...(formula !== undefined && { formula }) };
     }),
   };
+}
+
+/** N и воздействия, значения которых меняет ползунок: корней они не касаются, и
+ * негодное значение видит только сборка для процесса (М-K-137). */
+export function blocksOf(variant: Variant, target: SliderTarget): Position[] {
+  const blocks = POSITIONS.slice(4);
+  return target.by === 'param'
+    ? blocks.filter((position) => position === target.position)
+    : blocks.filter((position) => selected(variant, position).params.includes(target.letter));
 }
 
 /** Вариант для записи в файл: те же поля, только без запрета на правку. */
@@ -261,7 +270,8 @@ export class Session {
     if (next === variant) return;
     // Значение записывается, только если система с ним собирается (М-K-137).
     const { pade } = this.#snapshot.params;
-    const trial = this.#core.ask({ kind: 'trialBuild', system: systemOf(next), pade });
+    const blocks = blocksOf(next, target);
+    const trial = this.#core.ask({ kind: 'trialBuild', system: systemOf(next), pade, blocks });
     const refused = trial.ok ? trial.reply.problem : trial.problem;
     if (refused) {
       const text = (v: Variant) => valueOf(v, target);

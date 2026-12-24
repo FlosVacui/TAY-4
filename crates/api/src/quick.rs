@@ -18,7 +18,7 @@ use crate::diagram::{Quantity, Range, Scale, TickRule, Viewport, Zoom};
 use crate::field::{FieldRule, FieldValue, check_field};
 use crate::formula::{FormulaStyle, MathNode, write};
 use crate::number::{Lang, Unit, Value, format_value, localize};
-use crate::problem::{MsgCode, Problem, ReasonCode, from_core};
+use crate::problem::{MsgCode, Position, Problem, ReasonCode, from_core};
 use crate::request::{ElementInput, JobRequest, Lane, Letters, OpenAt, StepGrid, SystemInput};
 use crate::study;
 use crate::system;
@@ -222,6 +222,11 @@ pub enum SyncRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         open: Option<OpenAt>,
+        /// N и воздействия, значения которых меняет ползунок: их проверяет
+        /// сборка для процесса.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Position>>"))]
+        blocks: Vec<Position>,
     },
     /// Прочитать файл варианта: байты — первый файл обёртки.
     ParseVariant {
@@ -451,10 +456,11 @@ fn answer(request: &Envelope<SyncRequest>) -> Result<SyncReply, Problem> {
         }
         SyncRequest::FamilyValues { a } => SyncReply::FamilyValues { texts: family(a)? },
         SyncRequest::ReducedForm { element, letters } => reduced(element, letters)?,
-        SyncRequest::TrialBuild { system, pade, open } => {
+        SyncRequest::TrialBuild { system, pade, open, blocks } => {
             let pade = (*pade).try_into().map_err(from_core)?;
             let task = (system::variant(system)?, pade);
-            SyncReply::TrialBuild { problem: study::trial(&task, open.map(Into::into)) }
+            let blocks: Vec<_> = blocks.iter().copied().map(Into::into).collect();
+            SyncReply::TrialBuild { problem: study::trial(&task, open.map(Into::into), &blocks) }
         }
         SyncRequest::ParseVariant { name } => {
             let data = request.blobs.first().ok_or_else(bad_request)?;

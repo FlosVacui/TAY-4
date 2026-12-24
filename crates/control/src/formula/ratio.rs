@@ -29,11 +29,57 @@ struct Ratio {
     n: Poly<Dd>,
     d: Poly<Dd>,
     tau: Dd,
+    /// У нулевого числителя — сколько множителей p стояло бы в нём, не будь он
+    /// нулём: на них сокращается знаменатель.
+    zeros: usize,
+    /// У нулевого числителя — отказ, из-за которого знаменатель не посчитан.
+    /// Важен, только если нулём оказался итог: ноль в сумме исчезает без следа.
+    late: Option<FormulaError>,
+}
+
+/// Число младших нулевых коэффициентов — множителей p.
+fn low(p: &Poly<Dd>) -> usize {
+    p.coeffs().iter().rev().take_while(|c| c.is_zero()).count()
 }
 
 impl Ratio {
     fn new(n: Poly<Dd>, d: Poly<Dd>, tau: Dd) -> Self {
-        Self { n, d, tau }
+        Self { n, d, tau, zeros: 0, late: None }
+    }
+
+    /// Нулевой числитель: знаменатель, запаздывание и отказы — те же, что были
+    /// бы у ненулевого. М-B-015, шаг 3.
+    fn vanished(
+        d: Result<Poly<Dd>>,
+        tau: Result<Dd>,
+        zeros: usize,
+        late: Option<FormulaError>,
+        place: usize,
+    ) -> Self {
+        let build = || {
+            late.map_or(Ok(()), Err)?;
+            let (mut d, tau) = (d?.trim(), tau?);
+            if d.is_zero() {
+                return Err(FormulaError::at(FormulaReason::DivisionByZero, place));
+            }
+            let k = zeros.min(low(&d));
+            if k > 0 {
+                d = without_low(&d, k);
+            }
+            if d.degree() > MAX_INTERMEDIATE_DEGREE {
+                return Err(FormulaError::at(FormulaReason::IntermediateDegreeTooHigh, place));
+            }
+            if d.coeffs()[0] < Dd::ZERO {
+                d = d.neg();
+            }
+            Ok(Self { zeros: zeros - k, ..Self::new(Poly::zero(), d, tau) })
+        };
+        build().unwrap_or_else(|e| Self { late: Some(e), ..Self::constant(0.0) })
+    }
+
+    /// Множителей p в числителе.
+    fn order(&self) -> usize {
+        if self.n.is_zero() { self.zeros } else { low(&self.n) }
     }
 
     fn constant(x: f64) -> Self {
@@ -53,10 +99,8 @@ impl Ratio {
             return fail(FormulaReason::DivisionByZero);
         }
         if n.is_zero() {
-            // τ у нуля не важно
-            return Ok(Self::constant(0.0));
+            return Ok(Self::vanished(Ok(d), Ok(self.tau), self.zeros, self.late, place));
         }
-        let low = |p: &Poly<Dd>| p.coeffs().iter().rev().take_while(|c| c.is_zero()).count();
         let k = low(&n).min(low(&d));
         if k > 0 {
             n = without_low(&n, k);
@@ -73,6 +117,11 @@ impl Ratio {
     }
 
     fn mul(&self, b: &Self, place: usize) -> Result<Self> {
+        if self.n.is_zero() || b.n.is_zero() {
+            let (d, tau) = (product(&self.d, &b.d, place), delay(self.tau + b.tau, place));
+            let late = self.late.or(b.late);
+            return Ok(Self::vanished(d, tau, self.order() + b.order(), late, place));
+        }
         let n = product(&self.n, &b.n, place)?;
         let d = product(&self.d, &b.d, place)?;
         Self::new(n, d, delay(self.tau + b.tau, place)?).normalize(place)
@@ -82,12 +131,19 @@ impl Ratio {
         if b.n.is_zero() {
             return Err(FormulaError::at(FormulaReason::DivisionByZero, place));
         }
+        if self.n.is_zero() {
+            let (d, tau) = (product(&self.d, &b.n, place), delay(self.tau - b.tau, place));
+            return Ok(Self::vanished(d, tau, self.zeros + low(&b.d), self.late, place));
+        }
         let n = product(&self.n, &b.d, place)?;
         let d = product(&self.d, &b.n, place)?;
         Self::new(n, d, delay(self.tau - b.tau, place)?).normalize(place)
     }
 
     fn add(self, b: Self, place: usize) -> Result<Self> {
+        if self.n.is_zero() && b.n.is_zero() {
+            return Ok(self.add_vanished(&b, place));
+        }
         // 0 + B = B, A + 0 = A: запаздывание — у ненулевого слагаемого
         if self.n.is_zero() {
             return Ok(b);
@@ -99,6 +155,7 @@ impl Ratio {
         if (self.tau - b.tau).abs().to_f64() > TAU_EPS * scale {
             return Err(FormulaError::at(FormulaReason::DelayMismatch, place));
         }
+        let zeros = self.common_zeros(&b);
         let (n, d) = if self.d == b.d {
             (sum(&self.n, &b.n, place)?, self.d)
         } else {
@@ -106,7 +163,23 @@ impl Ratio {
             let right = product(&b.n, &self.d, place)?;
             (sum(&left, &right, place)?, product(&self.d, &b.d, place)?)
         };
-        Self::new(n, d, self.tau).normalize(place)
+        Self { zeros, ..Self::new(n, d, self.tau) }.normalize(place)
+    }
+
+    /// Множители p, общие у слагаемых числителя суммы.
+    fn common_zeros(&self, b: &Self) -> usize {
+        if self.d == b.d {
+            return self.order().min(b.order());
+        }
+        (self.order() + low(&b.d)).min(b.order() + low(&self.d))
+    }
+
+    /// Сумма двух нулей: знаменатель — общий, как у ненулевых слагаемых.
+    fn add_vanished(self, b: &Self, place: usize) -> Self {
+        let zeros = self.common_zeros(b);
+        let tau = if self.tau.is_zero() { b.tau } else { self.tau };
+        let d = if self.d == b.d { Ok(self.d) } else { product(&self.d, &b.d, place) };
+        Self::vanished(d, Ok(tau), zeros, self.late.or(b.late), place)
     }
 
     fn pow(&self, exponent: u32, place: usize) -> Result<Self> {
@@ -119,11 +192,11 @@ impl Ratio {
     /// exp(−a·p) → запаздывание a. М-B-015, «Аргумент exp».
     fn exp(&self, place: usize) -> Result<Self> {
         let fail = |reason| Err(FormulaError::at(reason, place));
-        if self.tau.abs().to_f64() > TAU_EPS {
-            return fail(FormulaReason::NestedExp);
-        }
         if self.n.is_zero() {
             return Ok(Self::constant(1.0));
+        }
+        if self.tau.abs().to_f64() > TAU_EPS {
+            return fail(FormulaReason::NestedExp);
         }
         let ([n0, last], [d0]) = (self.n.coeffs(), self.d.coeffs()) else {
             return fail(FormulaReason::BadExpArgument);
@@ -211,6 +284,9 @@ pub(super) fn eval(ops: &[Op], a: Scalar, b: Scalar) -> Result<FormulaValue> {
         stack.push(r);
     }
     let r = stack.pop().unwrap_or_else(|| Ratio::constant(0.0));
+    if let Some(refusal) = r.late {
+        return Err(refusal);
+    }
     let tau = r.tau.to_f64();
     if tau < -TAU_EPS * (1.0 + tau.abs()) {
         return Err(FormulaError::whole(FormulaReason::NegativeDelay));

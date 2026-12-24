@@ -3,12 +3,13 @@
 use tay4_control::slider::shortest_text;
 use tay4_control::{Letter, NumberText};
 use tay4_core::grid::{Grid, GridNumber, ROUTH_LAST};
+use tay4_core::poly::Bounded;
 use tay4_core::routh::{
     Agreement, AxisProximity, Degeneracy, NodeResult, RouthTable, cross_check, hurwitz, routh,
     routh_table_in_rows,
 };
 
-use super::{Task, degenerate_notes, done, root_groups, subject};
+use super::{Task, degenerate_notes, done, subject};
 use crate::Envelope;
 use crate::diagram::{Quantity, Subject};
 use crate::number::{Unit, Value};
@@ -190,7 +191,8 @@ fn table(
     let mut rows = Vec::new();
     // строк не больше 20
     let total = y.len() as u32;
-    let found = routh_table_in_rows(&ga, &gb, node, root_groups, task.cancel, |j, cells| {
+    let groups = |d: &Bounded, level| task.root_groups(d, level);
+    let found = routh_table_in_rows(&ga, &gb, node, groups, task.cancel, |j, cells| {
         let more = layout.rows(task, &x, y[j], cells);
         let part = ChunkRows { table: TableKind::Routh, from: sent, rows: more.clone() };
         sent += more.len() as u32;
@@ -202,7 +204,7 @@ fn table(
     let complete = !found.is_partial();
     let meta = StudyResult {
         tables: vec![Table { rows, ..frame }],
-        notes: notes(&found),
+        notes: notes(&found).into_iter().chain(task.pade_note()).collect(),
         complete,
         ..StudyResult::default()
     };
@@ -258,9 +260,10 @@ pub(super) fn hurwitz_table(task: &Task<'_>) -> Result<Envelope<StudyResult>, Pr
         rows: rows.collect(),
         preamble: task.subject(),
     };
-    let notes = match agreement {
-        Agreement::Same => Vec::new(),
-        Agreement::InputRounding => vec![Problem::note(ReasonCode::HurwitzRounding)],
+    let rounding = match agreement {
+        Agreement::Same => None,
+        Agreement::InputRounding => Some(Problem::note(ReasonCode::HurwitzRounding)),
     };
+    let notes = rounding.into_iter().chain(task.pade_note()).collect();
     Ok(done(StudyResult { tables: vec![table], notes, ..StudyResult::default() }))
 }

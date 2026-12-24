@@ -338,7 +338,7 @@
     "MSG-068": {
       "title": "The file was changed by another program",
       "text": "{name}: autosave is stopped.",
-      "todo": "Choose which version is right."
+      "todo": "Choose which version is right. “Reread” takes the file from the disk and keeps your edit in a copy next to it. “Replace” writes yours and keeps the other one in a .bak copy."
     },
     "MSG-069": {
       "title": "Window restored",
@@ -439,7 +439,7 @@
     "nodesZeroCharacteristic": "Degenerate loop, D ≡ 0 — nodes: {count}.",
     "nodesDegenerateLoop": "Degenerate loop, 1 + K = 0 — nodes: {count}.",
     "hurwitzRounding": "The system is on the stability boundary within rounding: the Routh result differs.",
-    "etaUnavailable": "The η curve is not available yet: only stability boundaries are shown.",
+    "etaUnavailable": "The η curve has gaps, nodes: {count}. The roots there are not separated accurately enough.",
     "partitionNodes": "Nodes: {count}, stable: {stable}.",
     "cellsUnresolved": "Cells where the boundary exists but is not drawn: {count}.",
     "too_large": "The file is larger than 4 MiB.",
@@ -500,7 +500,9 @@
     "file_busy": "The file is in use by another program.",
     "file_not_found": "The file or folder was not found.",
     "file_not_regular": "This is not a file.",
+    "file_name_too_long": "The file name is too long.",
     "folder_unavailable": "The disk or network folder is not available.",
-    "backup_failed": "The .bak copy of the previous file failed, so the file was not written: {code}."
+    "backup_failed": "The .bak copy of the previous file failed, so the file was not written: {code}.",
+    "own_edit_kept": "Your edit is saved next to the file: {name}."
   }
 }

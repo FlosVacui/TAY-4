@@ -79,6 +79,7 @@ export interface SessionParams {
   /** D-разбиение: диапазоны букв и число узлов — по одной букве и на сторону
    * сетки (FR-ANL-008, FR-ANL-009). */
   readonly partitionAFrom: string;
+  /** «До» пусто — 2·|значение| буквы, у нуля — 1: подставляет ядро. */
   readonly partitionATo: string;
   readonly partitionBFrom: string;
   readonly partitionBTo: string;
@@ -169,9 +170,9 @@ export const NUMBER_RULES = {
   timeTo: { ...POSITIVE, empty: true },
   settling: { ...REQUIRED, number: { kind: 'nonNegative' }, empty: true },
   partitionAFrom: REQUIRED,
-  partitionATo: REQUIRED,
+  partitionATo: { ...REQUIRED, empty: true },
   partitionBFrom: REQUIRED,
-  partitionBTo: REQUIRED,
+  partitionBTo: { ...REQUIRED, empty: true },
   partitionNodes1: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 400 } },
   partitionNodes2: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 60 } },
 } as const satisfies Partial<Record<keyof SessionParams, FieldRule>>;
@@ -242,9 +243,9 @@ export const DEFAULT_PARAMS: SessionParams = {
   band: 'five',
   partitionLetter: 'A',
   partitionAFrom: '0',
-  partitionATo: '10',
+  partitionATo: '',
   partitionBFrom: '0',
-  partitionBTo: '10',
+  partitionBTo: '',
   partitionNodes1: 200,
   partitionNodes2: 40,
   locked: false,
