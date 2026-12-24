@@ -6,6 +6,7 @@
 //! | Система: звенья, N, воздействия, порядок блоков | [`ProcessModel`] |
 //! | Корни, длительность, окно, сетка выдачи | [`window`]: [`poles()`], [`duration`], [`Grid`] |
 //! | Счёт, отмена, «Продолжить», I₁ и I₂ | [`Process`], [`Settings`] |
+//! | Окно целиком с кривой в допуске | [`settle`] |
 //! | Переходная и весовая, фазовый портрет | [`study`] |
 //! | Готовая кривая со скачками | [`Curve`] |
 //! | y и ẏ между узлами, моменты шагов | [`Dense`] |
@@ -29,7 +30,7 @@ pub mod window;
 pub use curve::Curve;
 pub use dense::Dense;
 pub use error::{Halt, ProcessError};
-pub use run::{Process, Quantity, Settings, StepCheck};
+pub use run::{Process, Quantity, Settings, Settled, StepCheck, settle};
 pub use twin::Sensitivity;
 pub use window::{Grid, Pole, duration, poles};
 

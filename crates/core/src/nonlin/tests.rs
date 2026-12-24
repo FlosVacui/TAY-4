@@ -222,6 +222,10 @@ fn m_f_008_sign_threshold() {
 
 #[test]
 fn m_f_008_polynomial() {
+    // Наклон не ограничен, только если есть член выше первой степени
+    let curved = |kind, p: &[f64]| law(kind, p).unwrap().is_curved();
+    assert!(!curved(7, &[2.0]) && curved(7, &[1.0, 2.0]) && curved(7, &[0.0, 0.0, 0.0, 0.0, 1.0]));
+    assert!(!curved(8, &[1.0, 2.0]) && !curved(1, &[]));
     let n = law(7, &[1.0, 2.0]).unwrap();
     assert_eq!(at(&n, -2.0), 6.0);
     let n = law(7, &[1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();

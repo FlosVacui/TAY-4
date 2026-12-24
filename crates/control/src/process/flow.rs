@@ -259,6 +259,11 @@ impl Flow {
         !(matches!(self.law.kind(), 1 | 7) || (self.law.kind() == 11 && !self.lash))
     }
 
+    /// Наклон N не ограничен: ошибка вправе расти сколь угодно быстро и без событий.
+    pub(crate) fn is_curved(&self) -> bool {
+        self.law.is_curved()
+    }
+
     /// Воздействие g: значения и закон.
     pub(crate) fn disturbance(&self) -> (&Timeline, &Drive) {
         (&self.line, &self.drives[1])

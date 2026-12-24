@@ -1,8 +1,10 @@
 //! Проверка чувствительности: та же схема с допусками вдесятеро строже.
 //!
-//! После частых переключений ошибка бывает много больше допуска: каждое сдвигает
-//! моменты следующих, и сдвиг растёт. По самой кривой этого не видно, поэтому такой
-//! расчёт повторяется, и кривые сравниваются (М-F-016).
+//! Интегратор держит в допуске ошибку одного шага. Дальше она растёт так, как велит
+//! сама схема, и по кривой этого не видно. Быстро растёт она в двух случаях: после
+//! частых переключений, когда каждое сдвигает моменты следующих, и у полинома, наклон
+//! которого при большом входе не ограничен. Такой расчёт повторяется, и кривые
+//! сравниваются (М-F-016).
 
 use tay4_core::ode::{Dopri5, Event, Kind, Options, Sink, Step, WithIntegrals};
 use tay4_core::{Error, Result};
@@ -20,6 +22,14 @@ const TIGHTER: f64 = 0.1;
 /// проверена.
 const MAX_SWITCHES: u32 = 150_000;
 const MAX_STEPS: u64 = 700_000;
+/// Двойнику полинома хватает 10^(1/5) ≈ 1,6 от шагов основного расчёта: порядок
+/// метода — пятый. Здесь — с запасом.
+const SHARE: u64 = 3;
+/// Запас при пересчёте с меньшим допуском: ошибка ему пропорциональна, но не ровно.
+const RESERVE: f64 = 5.0;
+/// Наименьший rtol, при котором ошибка ещё убывает вместе с допуском: дальше её
+/// держит округление f64.
+const FINEST: f64 = 1e-14;
 
 /// С какого момента кривая расходится с проверочной. М-F-016.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +40,23 @@ pub struct Sensitivity {
     /// Наибольшая разность y. `None` — неизвестна: переключений слишком много, и
     /// дальше `from` кривая не проверена.
     pub error: Option<f64>,
+}
+
+/// Допуск траектории E_тр при наибольшем |y| = `top`, κ = 100. ПД-1.
+fn allowed(top: f64) -> f64 {
+    let Options { rtol, atol, .. } = Options::default();
+    100.0 * (rtol * top + atol)
+}
+
+impl Sensitivity {
+    /// Настройки, с которыми кривая должна уложиться в допуск траектории: ошибка
+    /// пропорциональна допуску шага. `None` — разность неизвестна или чисел f64 на
+    /// это не хватит. М-F-016.
+    pub(crate) fn finer(&self, now: &Options, top: f64) -> Option<Options> {
+        let share = allowed(top) / (RESERVE * self.error?);
+        let options = Options { rtol: now.rtol * share, atol: now.atol * share, ..*now };
+        (options.rtol >= FINEST).then_some(options)
+    }
 }
 
 /// Интегратор основного режима — с интегралами или без них.
@@ -127,6 +154,8 @@ pub(crate) struct Check {
     /// Двойник или снимок, из которого он получится.
     solver: Solver,
     runs: bool,
+    /// Полином: проверка нужна и без переключений.
+    curved: bool,
     /// Что показал основной расчёт на этом окне и что — двойник.
     pub(crate) own: Samples,
     twin: Samples,
@@ -134,16 +163,17 @@ pub(crate) struct Check {
 }
 
 impl Check {
-    /// Проверка нужна только там, где у N есть пороги.
+    /// Проверка нужна там, где у N есть пороги или нет предела у наклона.
     pub(crate) fn new(solver: &Solver, to: f64) -> Option<Self> {
         let flow = flow(solver);
-        if !flow.has_thresholds() {
+        let curved = flow.is_curved();
+        if !flow.has_thresholds() && !curved {
             return None;
         }
         let from = each!(solver, s => s.time());
         let own = Samples::new(flow.output_weights(), from, to);
         let twin = own.clone();
-        Some(Self { solver: solver.clone(), runs: false, own, twin, found: None })
+        Some(Self { solver: solver.clone(), runs: false, curved, own, twin, found: None })
     }
 
     /// Следующее окно до `to`. Двойник, если он уже есть, продолжает сам себя:
@@ -169,11 +199,12 @@ impl Check {
 
     /// Нужен ли двойник после счёта основного расчёта.
     pub(crate) fn is_needed(&self) -> bool {
-        self.own.crossings >= MANY && self.found.is_none_or(|f| f.error.is_some())
+        (self.curved || self.own.crossings >= MANY) && self.found.is_none_or(|f| f.error.is_some())
     }
 
     /// Довести двойника до `end` — времени основного расчёта — и сравнить.
-    /// `top` — наибольшее |y| основного расчёта.
+    /// `top` — наибольшее |y| основного расчёта, `steps` — его шаги, `halted` —
+    /// основной расчёт остановился раньше конца окна.
     ///
     /// # Errors
     /// Только отмена: остальные отказы двойника — тоже ответ.
@@ -181,6 +212,8 @@ impl Check {
         &mut self,
         end: f64,
         top: f64,
+        steps: u64,
+        halted: bool,
         cancel: &impl tay4_core::cancel::Cancel,
     ) -> Result<()> {
         if self.own.switches > MAX_SWITCHES {
@@ -189,10 +222,11 @@ impl Check {
             self.found = Some(Sensitivity { from, error: None });
             return Ok(());
         }
-        if !self.runs {
-            self.runs = true;
-            each!(&mut self.solver, s => s.tighten(TIGHTER, MAX_SWITCHES, MAX_STEPS));
-        }
+        let limit =
+            if self.curved { MAX_STEPS.max(SHARE.saturating_mul(steps)) } else { MAX_STEPS };
+        let factor = if self.runs { 1.0 } else { TIGHTER };
+        self.runs = true;
+        each!(&mut self.solver, s => s.tighten(factor, MAX_SWITCHES, limit));
         let mut sink = &mut self.twin;
         let result = if each!(&self.solver, s => s.time()) < end {
             each!(&mut self.solver, s => s.run(&[end], cancel, &mut sink))
@@ -202,8 +236,7 @@ impl Check {
         if result == Err(Error::Cancelled) {
             return Err(Error::Cancelled);
         }
-        let Options { rtol, atol, .. } = Options::default();
-        let tolerance = 100.0 * (rtol * top + atol);
+        let tolerance = allowed(top);
         let mut worst = 0.0_f64;
         let mut from = None;
         for (i, (a, b)) in self.own.values.iter().zip(&self.twin.values).enumerate() {
@@ -215,6 +248,10 @@ impl Check {
         }
         let error = self.found.and_then(|f| f.error).unwrap_or(0.0).max(worst);
         let from = self.found.map(|f| f.from).or(from);
+        // Процесс уходит в бесконечность: двойник останавливается там же, и это не
+        // расхождение, если моменты сравнения он прошёл все
+        let same_end = halted && self.curved && self.twin.values.len() >= self.own.values.len();
+        let result = if same_end { Ok(()) } else { result };
         self.found = match result {
             Ok(()) => from.map(|from| Sensitivity { from, error: Some(error) }),
             Err(_) => {

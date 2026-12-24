@@ -6,7 +6,7 @@ use tay4_core::freq::{
     self, Channel as FreqChannel, Margins, Outcome, Peak, Phase, PointCode, Range,
 };
 use tay4_core::math::{exp10, log10};
-use tay4_core::ode::{Options, Trajectory};
+use tay4_core::ode::Options;
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::RBig;
 use tay4_core::quality::{
@@ -19,7 +19,7 @@ use tay4_core::{Bounded, Error};
 use crate::error::BuildError;
 use crate::process::window::DurationSource;
 use crate::process::{
-    self, Grid, Process, ProcessError, ProcessModel, Quantity, Settings, StepCheck,
+    self, Grid, Process, ProcessError, ProcessModel, Quantity, Settings, Settled, StepCheck, settle,
 };
 use crate::scheme::Position;
 use crate::signal::Side;
@@ -532,13 +532,8 @@ impl Session {
             options,
             ..Settings::default()
         };
-        let mut process = Process::new(model, &grid, &settings)?;
-        let mut out = Trajectory::new();
-        let stop = match process.run(&Ask(cancel), &mut out) {
-            Ok(()) => None,
-            Err(ProcessError::Cancelled) => return Err(ProcessError::Cancelled.into()),
-            Err(e) => Some(e),
-        };
+        let Settled { process, out, end } = settle(model, &grid, &settings, &Ask(cancel))?;
+        let stop = end.err();
         if let Some(s) = process.sensitivity() {
             notes.push(StepNote::Sensitive { from: s.from, error: s.error });
         }

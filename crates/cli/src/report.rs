@@ -83,7 +83,7 @@ pub(crate) fn step_note(note: &StepNote) -> String {
                 || "дальше кривая не проверена".to_owned(),
                 |e| format!("два расчёта расходятся на {}", show(e)),
             );
-            format!("частые переключения: после t = {} {by}", show(*from))
+            format!("кривая чувствительна к точности счёта: после t = {} {by}", show(*from))
         }
         StepNote::DefaultDuration => "корни не найдены, длительность взята 10 с".into(),
         StepNote::StepUnchecked => {
@@ -500,7 +500,7 @@ mod tests {
         let sensitive = |error| step_note(&StepNote::Sensitive { from: 1.5, error });
         assert_eq!(
             sensitive(Some(0.25)),
-            "частые переключения: после t = 1.5 два расчёта расходятся на 0.25"
+            "кривая чувствительна к точности счёта: после t = 1.5 два расчёта расходятся на 0.25"
         );
         assert!(sensitive(None).ends_with("дальше кривая не проверена"));
         let pulses = StepNote::ShortPulses(vec![Position::InF, Position::InZ]);

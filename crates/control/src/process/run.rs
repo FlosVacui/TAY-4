@@ -4,7 +4,7 @@ use tay4_core::cancel::Cancel;
 use tay4_core::nonlin::Memory;
 use tay4_core::ode::compat::{RightSums, Rk4, delay_steps, rk4_factor, rk4_is_unstable};
 use tay4_core::ode::{
-    Dopri5, Event, Options, Sink, Stats, Step, WithIntegrals, output_ring, resolution,
+    Dopri5, Event, Options, Sink, Stats, Step, Trajectory, WithIntegrals, output_ring, resolution,
 };
 use tay4_core::poly::RBig;
 use tay4_core::{Complex, ETA, Error};
@@ -78,8 +78,8 @@ pub struct Settings {
     /// проверки шага РК4. `None` — неизвестны: проверка не делается, и
     /// [`Process::step_check`] об этом говорит. М-F-011.
     pub poles: Option<Vec<Pole>>,
-    /// Проверять чувствительность кривой после частых переключений:
-    /// [`Process::sensitivity`]. Такой расчёт идёт дважды, второй раз — с
+    /// Проверять чувствительность кривой после частых переключений и у полинома
+    /// (N типа 7): [`Process::sensitivity`]. Такой расчёт идёт дважды, второй раз — с
     /// допусками вдесятеро строже. Поиску минимума проверка не нужна. М-F-016.
     pub verify: bool,
     /// Допуски интегратора и пределы шагов, памяти, переключений. Исходные —
@@ -102,6 +102,50 @@ impl Default for Settings {
             options: Options::default(),
         }
     }
+}
+
+/// Посчитанное окно.
+#[derive(Clone, Debug)]
+pub struct Settled {
+    /// Процесс: замечания, счётчики, продолжение.
+    pub process: Process,
+    /// Узлы и события.
+    pub out: Trajectory,
+    /// Чем кончился счёт; при отказе в `out` — готовая часть.
+    pub end: Result<()>,
+}
+
+/// Посчитать окно так, чтобы кривая была в допуске траектории.
+///
+/// Если проверка нашла расхождение, а чисел f64 хватает, окно считается заново с
+/// допуском меньше во столько раз, во сколько велика ошибка. [`Process::sensitivity`]
+/// после этого говорит о том, чего исправить нельзя. Вызывающему, который показывает
+/// точки по мере счёта, — [`Process::run`], а потом [`Process::finer`]. М-F-016.
+///
+/// # Errors
+/// Процесс не начался или прерван. Остальные отказы — в [`Settled::end`].
+pub fn settle(
+    model: &ProcessModel,
+    grid: &Grid,
+    settings: &Settings,
+    cancel: &impl Cancel,
+) -> Result<Settled> {
+    let go = |settings: &Settings| {
+        let mut process = Process::new(model, grid, settings)?;
+        let mut out = Trajectory::new();
+        let end = process.run(cancel, &mut out);
+        if end == Err(ProcessError::Cancelled) {
+            return Err(ProcessError::Cancelled);
+        }
+        Ok(Settled { process, out, end })
+    };
+    let first = go(settings)?;
+    let Some(options) = first.process.finer().filter(|_| first.end.is_ok()) else {
+        return Ok(first);
+    };
+    let second = go(&Settings { options, ..settings.clone() })?;
+    // Предел шагов у строгого расчёта мог кончиться раньше: тогда остаётся первый
+    Ok(if second.end.is_ok() { second } else { first })
 }
 
 /// Проверен ли шаг РК4. М-F-011.
@@ -277,7 +321,7 @@ impl Process {
             return end;
         }
         self.stage = Stage::Checking(end.clone());
-        self.check_twin(cancel)?;
+        self.check_twin(end.is_err(), cancel)?;
         self.stage = match &end {
             Ok(()) => Stage::Done,
             Err(e) => Stage::Failed(e.clone()),
@@ -382,14 +426,24 @@ impl Process {
         &self.short
     }
 
-    /// Кривая чувствительна к данным: частые переключения увели её от расчёта с
-    /// допусками вдесятеро строже дальше допуска траектории. Сдвиг входа на 10⁻¹²
-    /// способен изменить y во втором знаке. Это обязано попасть в замечания ответа.
-    /// `None` — расхождения нет, переключений мало, проверка не заказана или режим
-    /// 1.1. М-F-016.
+    /// Кривая чувствительна к данным: частые переключения или полином N увели её от
+    /// расчёта с допусками вдесятеро строже дальше допуска траектории. Сдвиг входа на
+    /// 10⁻¹² способен изменить y во втором знаке. Это обязано попасть в замечания
+    /// ответа. `None` — расхождения нет, проверять нечего, проверка не заказана или
+    /// режим 1.1. М-F-016.
     #[must_use]
     pub fn sensitivity(&self) -> Option<Sensitivity> {
         self.twin.as_ref().and_then(Check::found)
+    }
+
+    /// Настройки, с которыми чувствительная кривая уложится в допуск траектории:
+    /// их берёт [`settle`]. `None` — и так уложилась или чисел f64 на это не хватит.
+    /// М-F-016.
+    #[must_use]
+    pub fn finer(&self) -> Option<Options> {
+        let Engine::Main(solver) = &self.engine else { return None };
+        let (options, [_, top]) = each!(solver, s => (*s.options(), s.sizes()));
+        self.sensitivity()?.finer(&options, top)
     }
 
     /// Точность y, если её ограничивает округление: большие воздействия
@@ -483,12 +537,15 @@ impl Process {
         self.integrals().map(|_| ())
     }
 
-    /// Проверка чувствительности: только после частых переключений.
-    fn check_twin(&mut self, cancel: &impl Cancel) -> Result<()> {
+    /// Проверка чувствительности: после частых переключений и у полинома.
+    fn check_twin(&mut self, halted: bool, cancel: &impl Cancel) -> Result<()> {
         let Engine::Main(solver) = &self.engine else { return Ok(()) };
-        let (time, [_, top]) = each!(solver, s => (s.time(), s.sizes()));
+        let (time, [_, top], steps) =
+            each!(solver, s => (s.time(), s.sizes(), s.stats().accepted + s.stats().rejected));
         match self.twin.as_mut().filter(|t| t.is_needed()) {
-            Some(twin) => twin.run(time, top, cancel).map_err(|e| ProcessError::core(e, time)),
+            Some(twin) => {
+                twin.run(time, top, steps, halted, cancel).map_err(|e| ProcessError::core(e, time))
+            }
             None => Ok(()),
         }
     }

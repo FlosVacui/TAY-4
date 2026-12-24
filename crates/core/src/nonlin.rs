@@ -154,6 +154,13 @@ impl Nonlinearity {
         self.kind == 1
     }
 
+    /// Тип 7 с членом выше первой степени: наклон закона растёт вместе со входом и
+    /// ничем не ограничен.
+    #[must_use]
+    pub fn is_curved(&self) -> bool {
+        self.kind == 7 && self.p[1..5].iter().any(|p| *p != 0.0)
+    }
+
     /// Реле: типы 3–6 и тип 2 при b ≤ a + η. М-B-031, М-F-008.
     #[must_use]
     pub fn is_relay(&self) -> bool {
