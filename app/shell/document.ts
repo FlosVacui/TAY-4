@@ -83,6 +83,8 @@ export class Document {
   #format: FileFormat = 'v3';
   /** Последнее известное содержимое; `null` — файл ещё не создан. */
   #known: Uint8Array | null = null;
+  /** Это содержимое записало окно, а не только прочитало. */
+  #written = false;
   /** Имя выбрала программа: занятое меняется на следующее. */
   #numbered = false;
   /** Содержимое, у которого копия `.bak` уже есть. */
@@ -103,19 +105,20 @@ export class Document {
 
   /** Файл прочитан: он становится текущим. */
   opened({ path, format, data }: ReadFile): void {
-    this.#become(path, format, data);
+    this.#become(path, format, data, false);
   }
 
   /** «Новый вариант»: имя выбрано, файла ещё нет. `null` — «без имени». */
   assign(path: string | null): void {
-    this.#become(path, 'v3', null);
+    this.#become(path, 'v3', null, false);
     this.#numbered = path !== null;
   }
 
-  #become(path: string | null, format: FileFormat, known: Uint8Array | null): void {
+  #become(path: string | null, format: FileFormat, known: Uint8Array | null, written: boolean): void {
     this.#path = path;
     this.#format = format;
     this.#known = known;
+    this.#written = written;
     this.#numbered = false;
     this.#lossesSaid = false;
   }
@@ -161,6 +164,7 @@ export class Document {
         }
         this.#format = plan.format;
         this.#known = data;
+        this.#written = true;
         this.#lossesSaid ||= losses.length > 0;
         return { t: 'saved', path, moved: false, losses, notes: [] };
       } catch (error) {
@@ -194,14 +198,36 @@ export class Document {
           return { t: 'external' };
         }
         if (!keep) {
-          this.#become(to, plan.format, data);
+          this.#become(to, plan.format, data, true);
           this.#lossesSaid = true;
-        } else if (own) this.#known = data;
+        } else if (own) {
+          this.#known = data;
+          this.#written = true;
+        }
         return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes };
       } catch (error) {
         return { t: 'failed', problem: failure(path, error) };
       }
     });
+  }
+
+  /**
+   * Поверх версии, которую окно записало, легла чужая: своей больше нет нигде,
+   * кроме окна. Файл удалён или не читается — не она. Если окно файл только
+   * прочитало, терять ему нечего и спрашивать не о чем.
+   */
+  replaced(): Promise<boolean> {
+    return this.#next(async () => {
+      if (this.#path === null || !this.#written) return false;
+      const current = await readBytes(this.#path).catch(() => null);
+      return current !== null && !same(current, this.#known);
+    });
+  }
+
+  /** Один ли это вариант: сравнивается то, что хранит файл. */
+  alike(a: Variant, b: Variant): boolean {
+    const text = (variant: Variant) => this.#plan(variant, 'v3', 'x.json', 'exact', null).text;
+    return a === b || text(a) === text(b);
   }
 
   #plan(variant: Variant, format: FileFormat, path: string, rule: SaveRule, current: Uint8Array | null) {
@@ -224,14 +250,17 @@ export class Document {
     const large = current.length > MAX_FILE;
     const seen = large ? await digest(path) : digestOf(current);
     if ((copy || large) && current.length > 0 && !this.#copies.has(`${path}|${seen}`)) {
-      let made: string;
+      // Файл пропал, пока до него дошли: решать заново
+      if (seen === null) return false;
+      let made: string | null;
       try {
-        ({ digest: made } = await backup(path, this.#hooks));
+        made = await backup(path, seen, this.#hooks);
       } catch (error) {
         const { reason, args } = diskProblem(error);
         throw new Refused(problem('MSG-060', 'backup_failed', { args: { code: args.code ?? reason } }));
       }
-      this.#copies.add(`${path}|${made}`);
+      if (made === null) return false;
+      this.#copies.add(`${path}|${seen}`);
     }
     return writeAtomic(path, data, {
       unchanged: async () => (await digest(path)) === seen,
@@ -254,14 +283,14 @@ export class Document {
   }
 
   /**
-   * Своя правка — в новый файл рядом, а файл сеанса остаётся прежним: так
-   * «Перечитать» её не теряет. Возвращает имя.
+   * Своя версия — в новый файл `<имя> — <метка>.json`, а файл сеанса остаётся
+   * прежним: так «Перечитать» её не теряет. `like` — рядом с каким файлом.
    */
-  keepOwn(variant: Variant, label: string): Promise<{ path: string } | { problem: Problem }> {
+  keepOwn(variant: Variant, label: string, like = this.#path ?? ''): Promise<{ path: string } | { problem: Problem }> {
     return this.#next(async () => {
-      const path = this.#path ?? '';
+      const path = like;
       try {
-        const { text } = this.#plan(variant, 'v3', `${path}.json`, 'exact', null);
+        const { text } = this.#plan(variant, 'v3', 'x.json', 'exact', null);
         const stem = join(dirname(path), `${basename(path, extname(path))} — ${label}.json`);
         return { path: await this.#fresh(beside(stem), Buffer.from(text, 'utf8')) };
       } catch (error) {
@@ -285,7 +314,7 @@ export class Document {
     const data = Buffer.from(text, 'utf8');
     const path = await this.#fresh(names, data);
     const moved = !this.#numbered;
-    this.#become(path, 'v3', data);
+    this.#become(path, 'v3', data, true);
     return { t: 'saved', path, moved, losses, notes };
   }
 }

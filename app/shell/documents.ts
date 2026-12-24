@@ -31,6 +31,8 @@ export interface Screen {
   /** Показать окно, в котором файл уже открыт. */
   activate(id: number): void;
   words(): Dictionary;
+  /** Сбой самой программы: в журнал. */
+  caught(error: unknown): void;
   log(action: 'read' | 'write', code: string): void;
 }
 
@@ -45,6 +47,8 @@ interface Held {
 }
 
 const refusedNow: CommandReply = { ok: false, problem: problem('MSG-034', 'notReady', { severity: 'info' }) };
+/** Столько сбоев подряд терпит спасение, потом вариант пишется без вопросов. */
+const FAILURES = 3;
 /** Знаки, которых не бывает в имени файла Windows. */
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN = /[<>:"/\\|?*\u0000-\u001f]/g;
@@ -150,14 +154,38 @@ export class Documents {
 
   /**
    * Окна больше не будет. Отменить нечего, поэтому вопрос повторяется, пока
-   * вариант не сохранён или пользователь сам не выбрал «Не сохранять».
+   * вариант не сохранён или пользователь сам не выбрал «Не сохранять». Если
+   * спросить не удаётся — сбой за сбоем, — вариант пишется новым файлом в папку
+   * данных. Возвращает его путь; `null` — обошлось без этого.
    */
-  async rescue(id: number): Promise<void> {
+  async rescue(id: number): Promise<string | null> {
     const buttons: Key[] = ['dlg.saveAs', 'dlg.dontSave'];
-    for (;;) {
-      const left = await this.#part(id, buttons);
-      if (left !== null || !this.#host.get(id)) return;
+    for (let failures = 0; failures < FAILURES; ) {
+      try {
+        const left = await this.#part(id, buttons);
+        if (left !== null || !this.#host.get(id)) return null;
+        failures = 0;
+      } catch (error) {
+        this.#screen.caught(error);
+        failures += 1;
+      }
     }
+    return this.#salvage(id);
+  }
+
+  /** Последнее средство: новый файл в папке данных, а не вышло — рядом с прежним. */
+  async #salvage(id: number): Promise<string | null> {
+    const [session, held] = [this.#host.get(id), this.#held.get(id)];
+    if (!session || !held) return null;
+    const { variant, file } = session.snapshot;
+    const name = file.name ?? 'Вариант.json';
+    const places = [join(this.#folder, name), ...(file.path === undefined ? [] : [file.path])];
+    for (const like of places) {
+      const copy = await held.document.keepOwn(variant, this.#screen.words().t('file.rescued'), like);
+      this.#screen.log('write', 'path' in copy ? 'ok' : (copy.problem.reason ?? 'unknown'));
+      if ('path' in copy) return copy.path;
+    }
+    throw new Error('Вариант не спасён');
   }
 
   async #part(id: number, buttons?: readonly Key[]): Promise<Variant | null> {
@@ -168,20 +196,34 @@ export class Documents {
       // О чужой версии уже спрашивают: ответ может всё решить
       if (held.asking) await held.asking;
       const { variant, file } = session.snapshot;
-      if (!file.dirty) return variant;
+      if (!file.dirty) {
+        // Поверх версии из окна легла чужая: прежняя осталась только здесь
+        if (await held.document.replaced()) {
+          this.#settle(id, { t: 'external' }, variant);
+          await this.#external(id);
+        } else if (session.snapshot.variant === variant) return variant;
+        continue;
+      }
       // Правку сделали, пока шла запись: файл есть, помех нет — дописать
       if (file.path !== undefined && !file.problem && held.autosave.pending) continue;
       const reason = problem('MSG-062', undefined, { args: { name: this.#nameOf(id) } });
       const answer = await this.#screen.ask(id, reason, buttons);
-      if (answer === 'dlg.dontSave') return session.snapshot.variant;
+      // Именно тот, о котором спросили: пока окно думало, его могли поправить
+      if (answer === 'dlg.dontSave') return variant;
       if (answer !== 'dlg.saveAs') return null;
       await this.#saveAs(id, false);
     }
   }
 
-  /** Дождаться идущей записи. */
+  /** Дождаться идущей записи и всего, что сделано по ответу на MSG-068. */
   async idle(id: number): Promise<void> {
-    await this.#held.get(id)?.document.idle();
+    for (;;) {
+      const held = this.#held.get(id);
+      await held?.autosave.idle();
+      await held?.document.idle();
+      if (!held?.asking) return;
+      await held.asking;
+    }
   }
 
   // ---------------------------------------------------------------- запись
@@ -252,7 +294,8 @@ export class Documents {
     this.#screen.log('write', refused.reason ?? 'external');
     // До решения пользователя в чужой файл не пишем
     if (saved.t === 'external') held.autosave.stop();
-    session.setFile({ problem: refused });
+    // Чужая версия поверх своей: свою хранит теперь только окно
+    session.setFile({ problem: refused, ...(saved.t === 'external' && { dirty: true }) });
     return refused;
   }
 
@@ -281,7 +324,10 @@ export class Documents {
     }
   }
 
-  /** Взять файл с диска. Своя правка сначала пишется в файл рядом. */
+  /**
+   * Взять файл с диска. Если в окне не то, что в файле, — неважно, правка это или
+   * версия, записанная раньше, — вариант окна сначала пишется в файл рядом.
+   */
   async #reread(id: number): Promise<void> {
     const [session, held] = [this.#host.get(id), this.#held.get(id)];
     const path = held?.document.path;
@@ -290,8 +336,10 @@ export class Documents {
     if (!file) return;
     let kept: Variant | null = null;
     // Пока писалась копия, вариант могли поправить ещё раз
-    while (!this.settled(id, kept)) {
-      kept = session.snapshot.variant;
+    for (;;) {
+      const { variant } = session.snapshot;
+      if (variant === kept || held.document.alike(variant, file.variant)) break;
+      kept = variant;
       const copy = await held.document.keepOwn(kept, this.#screen.words().t('file.ownEdit'));
       if ('problem' in copy) {
         this.#screen.log('write', copy.problem.reason ?? 'unknown');

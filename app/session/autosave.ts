@@ -66,6 +66,11 @@ export class Autosave {
     this.#disarm();
   }
 
+  /** Дождаться идущей записи. */
+  async idle(): Promise<void> {
+    await this.#writing;
+  }
+
   /** Есть незаписанное. */
   get pending(): boolean {
     return this.#changed;

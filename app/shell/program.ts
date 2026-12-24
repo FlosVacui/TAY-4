@@ -175,14 +175,17 @@ let quitAfterRescue = false;
 /** Страницы нет: незаписанное сохраняется системными диалогами, потом `done`. */
 function rescue(id: number, done: () => void): void {
   rescuing += 1;
-  let attempts = 3;
-  const attempt = (): Promise<void> =>
-    documents.rescue(id).catch((error: unknown) => {
+  const { t } = words();
+  // Обычный системный диалог мог и сломаться: showErrorBox — самый простой
+  const say = (text: string) => dialog.showErrorBox('ТАУ-4: CONTROL', text);
+  const told = documents.rescue(id).then(
+    (path) => path !== null && say(t('app.rescued', { path })),
+    (error: unknown) => {
       caught(error);
-      // Сбой программы — не отказ пользователя: спросить ещё раз
-      return attempts-- > 0 && !documents.settled(id) ? attempt() : undefined;
-    });
-  void attempt().then(() => {
+      say(t('app.notRescued'));
+    },
+  );
+  void told.catch(caught).then(() => {
     rescuing -= 1;
     done();
     if (rescuing === 0 && (quitAfterRescue || windows.size === 0)) app.quit();
@@ -310,6 +313,7 @@ function createDocuments(core: WasmCore): Documents {
         window.focus();
       },
       words,
+      caught,
       log: (action, code) => journal.write({ e: 'file', action, code }),
     },
     variants,
@@ -358,18 +362,23 @@ async function quit(): Promise<void> {
   quitting = 'asked';
   const active = BrowserWindow.getFocusedWindow();
   /** С каким вариантом каждого сеанса пользователь согласился расстаться. */
-  const left = new Map<number, Variant>();
+  const left = new Map<number, Variant | null>();
   try {
     for (;;) {
       // Пока спрашивали одно окно, другое, уже отпущенное, могли поправить:
       // выход — только когда решено со всеми сразу
-      const open = [...windows.values()].filter(({ session: id }) => !documents.settled(id, left.get(id)));
+      const open = [...windows.values()].filter(
+        // Каждое окно спрашивается хоть раз: поверх записанного могла лечь чужая
+        // версия. С отпущенным всё решено, и ответить ему уже нечем
+        ({ session: id, closing }) =>
+          closing !== 'agreed' && (!left.has(id) || !documents.settled(id, left.get(id))),
+      );
       const next = open.find(({ window }) => window === active) ?? open[0];
       if (!next) break;
       const variant = await documents.leave(next.session);
-      if (variant) left.set(next.session, variant);
       // Сеанс мог закрыться сам, пока его спрашивали
-      else if (host.get(next.session)) return;
+      if (variant === null && host.get(next.session)) return;
+      left.set(next.session, variant);
     }
     quitting = 'agreed';
   } finally {
@@ -463,7 +472,7 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   window.on('close', (event) => {
     if (opened.closing === 'agreed' || quitting === 'agreed') return;
     // Страница ещё не открылась, и вариант цел: спрашивать не о чем
-    if (!opened.greeted && documents.settled(id)) return;
+    if (!opened.greeted && !opened.reopened && documents.settled(id)) return;
     event.preventDefault();
     closeWindow(opened).catch(caught);
   });

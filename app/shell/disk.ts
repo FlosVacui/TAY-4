@@ -251,23 +251,28 @@ export async function createNew(path: string, data: Uint8Array, hooks: Hooks = H
 /**
  * Полная копия файла, какого бы размера он ни был, в первое свободное имя:
  * `.bak`, `.bak2`, `.bak3`… Копируется сам файл, а не прочитанный кусок. Под
- * своим именем копия появляется уже целой: сначала пишется временный файл.
+ * своим именем копия появляется уже целой: сначала пишется временный файл, и он
+ * сверяется с файлом до и после копирования. `seen` — SHA-256 того, что
+ * копируют. `null` — файл тем временем изменился, копии нет.
  */
-export async function backup(path: string, hooks: Hooks = HOOKS): Promise<{ path: string; digest: string }> {
+export async function backup(path: string, seen: string, hooks: Hooks = HOOKS): Promise<string | null> {
   const temporary = temporaryFor(path);
-  const hash = createHash('sha256');
   const source = await open(path, 'r');
   try {
     await create(temporary, (file) =>
-      drain(source, async (part) => {
-        hash.update(part);
-        await hooks.write(file, part);
-      }),
+      drain(source, (part) => hooks.write(file, part)),
     );
   } finally {
     await source.close();
   }
   try {
+    // Смесь старого начала с новым хвостом копией не станет
+    if ((await digest(path)) !== seen) {
+      await unlink(temporary);
+      return null;
+    }
+    // Файл прежний, а копия другая — подвёл диск
+    if ((await digest(temporary)) !== seen) throw new DiskError('io_error');
     for (let n = 1; ; n += 1) {
       const copy = `${path}.bak${n > 1 ? n : ''}`;
       // Имя занимает пустой файл: чужая копия не затирается
@@ -278,7 +283,7 @@ export async function backup(path: string, hooks: Hooks = HOOKS): Promise<{ path
         await unlink(copy).catch(() => undefined);
         throw error;
       }
-      return { path: copy, digest: hash.digest('hex') };
+      return copy;
     }
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);

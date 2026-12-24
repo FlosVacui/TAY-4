@@ -11,7 +11,7 @@ import type { FileCommand, Session, Variant } from '../../session';
 import { AUTOSAVE, SessionHost, selected } from '../../session';
 import type { Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
-import { MAX_FILE, backup, diskProblem, readBytes, removeStale, writeAtomic } from '../../shell/disk';
+import { MAX_FILE, backup, digestOf, diskProblem, readBytes, removeStale, writeAtomic } from '../../shell/disk';
 import { Documents, formatOf } from '../../shell/documents';
 import { BAD_FILES, EXAMPLES } from './schemas';
 import { FakeClock } from './tools';
@@ -64,6 +64,7 @@ function program(hooks?: Hooks) {
   const opened: number[] = [];
   const activated: number[] = [];
   const log: string[] = [];
+  const faults: unknown[] = [];
   const documents = new Documents(
     host,
     core,
@@ -79,6 +80,7 @@ function program(hooks?: Hooks) {
       open: (id) => void opened.push(id),
       activate: (id) => void activated.push(id),
       words: () => new Dictionary('ru'),
+      caught: (error) => void faults.push(error),
       log: (action, code) => void log.push(`${action} ${code}`),
     },
     folder,
@@ -108,7 +110,7 @@ function program(hooks?: Hooks) {
   };
   const file = () => session.snapshot.file;
   const letter = () => session.snapshot.variant.letters.A;
-  return { host, documents, session, id, run, open, edit, live, file, letter, asked, during, answers, picks, notices, opened, activated, log };
+  return { host, documents, session, id, run, open, edit, live, file, letter, asked, during, answers, picks, notices, opened, activated, log, faults };
 }
 
 describe('открыть и сохранить', () => {
@@ -446,14 +448,96 @@ describe('файл изменила другая программа (MSG-068)', 
     expect(p.file()).toMatchObject({ name: 'a.json', dirty: false });
   });
 
-  it('«Перечитать» без своей правки копии не делает', async () => {
+  it('«Перечитать», когда своя версия уже записана, а чужая легла поверх: своя — рядом', async () => {
     writeFileSync(at('a.json'), example('uc-05.json'));
     const p = program();
     await p.open(at('a.json'));
-    writeFileSync(at('a.json'), example('uc-05.json').replace(/"A": "[^"]*"/, '"A": "99"'));
+    p.edit('3.777');
+    await p.live();
+    expect(p.file().dirty).toBe(false);
+    writeFileSync(at('a.json'), example('uc-01.json'));
     p.answers.push('dlg.reread');
     await p.run({ t: 'file.save' });
-    expect([names(), p.letter()]).toEqual([['a.json'], '99']);
+    expect(names()).toEqual(['a — моя правка.json', 'a.json']);
+    expect(text('a — моя правка.json')).toContain('"A": "3.777"');
+    expect(text('a.json')).toBe(example('uc-01.json'));
+  });
+
+  it('«Перечитать», когда в файле тот же вариант другими байтами: копия не нужна', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program();
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), JSON.stringify(JSON.parse(example('uc-05.json'))));
+    p.answers.push('dlg.reread');
+    await p.run({ t: 'file.save' });
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    expect([names(), p.file().dirty]).toEqual([['a.json'], false]);
+  });
+
+  it('правка, пока пишется копия при «Перечитать», — тоже в копии', async () => {
+    const hooks: Hooks = { write: okWrite, rename: okRename };
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program(hooks);
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), example('uc-01.json'));
+    hooks.write = async (file, data) => {
+      if (data.length > 0) {
+        hooks.write = okWrite;
+        p.edit('4');
+      }
+      await file.writeFile(data);
+    };
+    p.answers.push('dlg.reread');
+    p.edit('3');
+    await p.live();
+    expect(names()).toEqual(['a — моя правка (2).json', 'a — моя правка.json', 'a.json']);
+    expect(text('a — моя правка.json')).toContain('"A": "3"');
+    expect(text('a — моя правка (2).json')).toContain('"A": "4"');
+  });
+
+  it('закрытие, когда чужая версия легла поверх своей записанной: MSG-068, потом MSG-062', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program();
+    await p.open(at('a.json'));
+    p.edit('3');
+    await p.live();
+    writeFileSync(at('a.json'), example('uc-01.json'));
+    p.answers.push(null, 'dlg.cancel');
+    expect(await p.documents.leave(p.id)).toBeNull();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068', 'MSG-062']);
+    p.answers.push('dlg.saveAs');
+    p.picks.push(at('b.json'));
+    expect(await p.documents.leave(p.id)).not.toBeNull();
+    expect(text('b.json')).toContain('"A": "3"');
+    expect(text('a.json')).toBe(example('uc-01.json'));
+  });
+
+  it('«Новый вариант» взял следующее имя, поверх легла чужая версия: при закрытии спрошено', async () => {
+    const p = program();
+    await p.documents.run(p.id, { t: 'file.new' });
+    const first = p.session.snapshot.file.path ?? '';
+    // Имя заняли до первой записи: вариант уходит в следующий номер
+    writeFileSync(first, example('uc-01.json'));
+    p.edit('3');
+    await p.live();
+    const path = p.session.snapshot.file.path ?? '';
+    expect(path).not.toBe(first);
+    writeFileSync(path, example('uc-01.json'));
+    p.answers.push('dlg.reread');
+    expect(await p.documents.leave(p.id)).not.toBeNull();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    expect(names().some((name) => name.includes('моя правка'))).toBe(true);
+  });
+
+  it('закрытие окна, где файл только читали: вопросов нет, чужая версия не тронута', async () => {
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = program();
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), example('uc-01.json'));
+    expect(await p.documents.leave(p.id)).not.toBeNull();
+    expect(p.asked).toEqual([]);
+    expect(names()).toEqual(['a.json']);
+    expect(text('a.json')).toBe(example('uc-01.json'));
   });
 
   it('своя правка не сохранилась — файл не перечитывается, работа остаётся в окне', async () => {
@@ -662,6 +746,33 @@ describe('сохранить как и новый вариант', () => {
     await p.run({ t: 'file.saveAs' });
     expect(text('диплом.json').endsWith('ещё')).toBe(true);
     expect(p.file().dirty).toBe(true);
+  });
+
+  it('файл изменился, пока копировался: негодной копии не остаётся', async () => {
+    const old = as('control2');
+    writeFileSync(at('a.json'), old);
+    const hooks: Hooks = { write: okWrite, rename: okRename };
+    const p = program(hooks);
+    await p.open(at('a.json'));
+    hooks.write = async (file, data) => {
+      hooks.write = okWrite;
+      await file.writeFile(data);
+      writeFileSync(at('a.json'), example('uc-01.json'));
+    };
+    p.edit('3');
+    await p.live();
+    expect(names()).toEqual(['a.json']);
+    expect(text('a.json')).toBe(example('uc-01.json'));
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    // Диск записал не то, что читали: копии нет, записи тоже
+    hooks.write = async (file, data) => {
+      hooks.write = okWrite;
+      await file.writeFile(data.subarray(0, 100));
+    };
+    p.answers.push('dlg.replace');
+    await p.run({ t: 'file.save' });
+    expect(p.file().problem).toMatchObject({ reason: 'backup_failed' });
+    expect(names()).toEqual(['a.json']);
   });
 
   it('под своим именем копия появляется только целой', async () => {
@@ -886,6 +997,51 @@ describe('расставание с вариантом', () => {
     expect(names()).toEqual([]);
   });
 
+  it('без окна и сбой за сбоем: вариант — новым файлом в папке данных', async () => {
+    writeFileSync(at('Вариант — спасено.json'), 'чужой');
+    const p = program();
+    p.edit('3');
+    p.during.answer = Promise.reject(new Error('диалог сломан'));
+    p.during.answer.catch(() => undefined);
+    const path = (await p.documents.rescue(p.id)) as string;
+    expect(p.faults).toHaveLength(3);
+    expect(basename(path)).toBe('Вариант — спасено (2).json');
+    expect(readFileSync(path, 'utf8')).toContain('"A": "3"');
+    expect(text('Вариант — спасено.json')).toBe('чужой');
+  });
+
+  it('сбои не подряд спасения не прекращают', async () => {
+    const p = program();
+    p.edit('3');
+    const broken = () => {
+      const failed = Promise.reject(new Error('сбой'));
+      failed.catch(() => undefined);
+      return failed;
+    };
+    let n = 0;
+    Object.defineProperty(p.during, 'answer', { get: () => ((n += 1) % 3 === 0 ? undefined : broken()) });
+    p.answers.push(null, null, 'dlg.saveAs');
+    p.picks.push(at('мой.json'));
+    expect(await p.documents.rescue(p.id)).toBeNull();
+    expect(p.faults).toHaveLength(6);
+    expect(text('мой.json')).toContain('"A": "3"');
+  });
+
+  it('«Новый вариант», а прежний ещё правят: вопрос задаётся снова', async () => {
+    const p = program();
+    p.edit('3');
+    p.answers.push('dlg.dontSave', 'dlg.saveAs');
+    p.picks.push(at('мой.json'));
+    const making = p.run({ t: 'file.new' });
+    // Ответ уже дан, программа ищет свободное имя
+    while (p.answers.length > 1) await Promise.resolve();
+    p.edit('7');
+    await making;
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-062', 'MSG-062']);
+    expect(text('мой.json')).toContain('"A": "7"');
+    expect(p.file().name).toBe('Вариант 1.json');
+  });
+
   it('согласие расстаться относится к тому варианту, о котором спросили', async () => {
     const p = program();
     p.edit('3');
@@ -1005,7 +1161,7 @@ describe('диск', () => {
   it('копия не затирает прежних', async () => {
     for (const n of ['1', '2', '3']) {
       writeFileSync(at('a'), n);
-      await backup(at('a'));
+      await backup(at('a'), digestOf(Buffer.from(n)));
     }
     expect(names()).toEqual(['a', 'a.bak', 'a.bak2', 'a.bak3']);
     expect(text('a.bak3')).toBe('3');

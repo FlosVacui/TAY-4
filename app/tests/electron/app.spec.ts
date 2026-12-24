@@ -491,8 +491,13 @@ const system = (buttons: RegExp[], paths: (string | null)[] = []) =>
         showMessageBox: ({ message, buttons: own = [] }: Electron.MessageBoxOptions) => {
           asked.push(message);
           const label = labels.shift();
-          // Ответов больше нет: вопрос висит, как и на экране
-          if (label === undefined) return new Promise(() => undefined);
+          // Ответов больше нет: вопрос висит, как и на экране, пока не ответит проверка
+          if (label === undefined) {
+            return new Promise((done) => {
+              const answer = (response: number) => done({ response, checkboxChecked: false });
+              Object.assign(globalThis, { answer });
+            });
+          }
           const response = own.findIndex((text) => new RegExp(label).test(text));
           return Promise.resolve({ response, checkboxChecked: false });
         },
@@ -690,6 +695,92 @@ test('на вопрос отвечает только своё окно и то�
   await expect(input(page, FIRST)).toHaveValue('5');
   await expect(dialog()).toHaveCount(1);
   expect(program.windows()).toHaveLength(2);
+});
+
+/** Уронить единственную страницу три раза: окна больше не будет. */
+const crashThrice = async (value: string) => {
+  for (let i = 0; i < 3; i += 1) {
+    const next = i < 2 ? program.waitForEvent('window') : null;
+    await crash();
+    if (next) {
+      page = await next;
+      await expect(input(page, FIRST)).toHaveValue(value);
+    }
+  }
+};
+
+test('выход, пока вариант спасают без окна: программа ждёт ответа', async () => {
+  await setFirst(page, '6');
+  const path = join(profile, 'спасён.json');
+  // Вопрос висит: ответ даст проверка
+  await system([]);
+  await crashThrice('6');
+  await expect.poll(asked).toBe(1);
+  await program.evaluate(({ app: a }) => a.quit());
+  await new Promise((done) => void setTimeout(done, 500));
+  expect(child.exitCode).toBeNull();
+  expect(existsSync(path)).toBe(false);
+  await program.evaluate(({ dialog: d }, file) => {
+    Object.assign(d, { showSaveDialog: () => Promise.resolve({ canceled: false, filePath: file }) });
+  }, path);
+  const gone = program.waitForEvent('close');
+  await program.evaluate(() => (globalThis as unknown as { answer(n: number): void }).answer(0));
+  await gone;
+  expect(readFileSync(path, 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('спросить не удаётся: вариант — новым файлом в папке данных', async () => {
+  await setFirst(page, '6');
+  await program.evaluate(({ dialog: d }) => {
+    Object.assign(d, { showMessageBox: () => Promise.reject(new Error('диалог сломан')) });
+  });
+  const gone = program.waitForEvent('close');
+  await crashThrice('6');
+  await gone;
+  const folder = join(profile, 'documents');
+  const [file = ''] = readdirSync(folder);
+  expect(file).toMatch(/^Вариант — (спасено|rescued)\.json$/);
+  expect(readFileSync(join(folder, file), 'utf8')).toContain('"6"');
+  await again();
+});
+
+test('отпущенное окно правок не принимает', async () => {
+  // Окно держит проверка: иначе оно закроется раньше, чем пришлёт команду
+  await program.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.on('close', (event) => event.preventDefault());
+  });
+  const send = () =>
+    page.evaluate(() =>
+      (window as unknown as { tay4: { send(c: unknown): Promise<{ ok: boolean }> } }).tay4.send({
+        t: 'letters.set', letter: 'A', text: String(Math.random()).slice(0, 6),
+      }),
+    );
+  expect((await send()).ok).toBe(true);
+  await tell('close');
+  await page.getByRole('button', { name: DONT_SAVE }).dispatchEvent('click');
+  await expect.poll(async () => (await send()).ok).toBe(false);
+  await program.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows()[0]?.removeAllListeners('close'));
+});
+
+test('выход, когда поверх записанного легла чужая версия: спрошено, своя цела', async () => {
+  const path = example('uc-03a.json', 'a.json');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  await letterA().fill('7.25');
+  await letterA().press('Enter');
+  await expect.poll(() => readFileSync(path, 'utf8')).toContain('"A": "7.25"');
+  const foreign = readFileSync(path, 'utf8').replace('"7.25"', '"1.5"');
+  writeFileSync(path, foreign);
+  await program.evaluate(({ app: a }) => a.quit());
+  await expect(dialog()).toContainText(/изменён другой программой|changed by another/);
+  const gone = program.waitForEvent('close');
+  await page.getByRole('button', { name: /^(Перечитать|Reread)$/ }).dispatchEvent('click');
+  await gone;
+  expect(readFileSync(path, 'utf8')).toBe(foreign);
+  const kept = readdirSync(profile).find((name) => /^a — (моя правка|my edit)\.json$/.test(name)) ?? '';
+  expect(readFileSync(join(profile, kept), 'utf8')).toContain('"A": "7.25"');
+  await again();
 });
 
 // ------------------------------------------------------------------- запуск
