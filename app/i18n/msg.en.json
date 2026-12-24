@@ -490,6 +490,8 @@
     "criticalAtEdge": "The stability boundary is at the edge of the range, at {value}.",
     "criticalUnresolved": "A crossing is possible but not resolved: reduce the step.",
     "criticalUnresolvedAt": "For {name} from {from} to {to} a crossing is possible but not resolved: reduce the step.",
+    "searchThinned": "Events were searched at {count} of {total} nodes: the grid is reduced because the full search takes long. Nodes where a root could reach the axis are kept.",
+    "searchTooCostly": "Crossings are not determined: a root could reach the axis in {count} of {total} steps, and the search would take too long. Narrow the range or increase the step.",
     "undampedPair": "A pair of roots stays on the imaginary axis: there is no stability boundary.",
     "undampedAt": "For {name} from {from} to {to} a pair of roots stays on the imaginary axis: there is no stability boundary.",
     "gainMeaning": "K is a factor of the overall gain. K = 1 is the current system.",

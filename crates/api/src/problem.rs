@@ -354,6 +354,10 @@ reasons! {
     CriticalUnresolved = "criticalUnresolved",
     /// То же с границами участка.
     CriticalUnresolvedAt = "criticalUnresolvedAt",
+    /// События искались не по всем узлам: по скольким из скольких.
+    SearchThinned = "searchThinned",
+    /// Смен числа правых корней больше, чем поиск успевает разобрать.
+    SearchTooCostly = "searchTooCostly",
     /// Незатухающая пара не сходит с оси: границы устойчивости нет.
     UndampedPair = "undampedPair",
     /// То же с границами участка.

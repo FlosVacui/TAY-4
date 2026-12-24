@@ -224,9 +224,12 @@ describe('пересчёт', () => {
     const { tab, session, engine, view, live, read } = await open();
     const stale = () => read(view.indicators).sections[0]?.stale;
     expect(stale()).toBe(false);
-    engine.behaviour = { ...NORMAL, delay: 100 };
+    engine.behaviour = { ...NORMAL, delay: 140 };
     session.run({ t: 'letters.set', letter: 'A', text: '3' });
-    await live(50);
+    await live(80);
+    expect([tab().status, stale()]).toEqual(['computing', false]);
+    // Дольше 0,1 с — числа уже успевают прочесть
+    await live(40);
     expect([tab().status, stale()]).toEqual(['computing', true]);
     await live(100);
     expect([tab().status, stale()]).toEqual(['ready', false]);
@@ -236,6 +239,51 @@ describe('пересчёт', () => {
     expect([tab().status, stale()]).toEqual(['error', true]);
     // Числа те же, что были: без пометки их приняли бы за нынешние
     expect(read(view.indicators).sections[0]?.rows.length).toBeGreaterThan(0);
+  });
+
+  it('быстрый счёт пометкой не мелькает; правки подряд срок не продлевают', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const seen: (boolean | undefined)[] = [];
+    view.indicators.subscribe((m) => seen.push(m.sections[0]?.stale));
+    engine.behaviour = { ...NORMAL, delay: 60 };
+    for (let i = 1; i <= 12; i += 1) {
+      session.run({ t: 'letters.set', letter: 'A', text: String(i + 1) });
+      await live(80);
+    }
+    // Отпущенный ползунок досчитывает последнее значение — тоже без пометки
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    session.run({ t: 'slider.move', gesture: 1, text: '2' });
+    await live(20);
+    session.run({ t: 'slider.end', gesture: 1 });
+    await live(200);
+    expect(tab().status).toBe('ready');
+    expect(seen).not.toContain(true);
+    // Каждая правка отменяет прежний счёт: ответ на экране стареет, хотя счёт быстрый
+    for (let i = 1; i <= 6; i += 1) {
+      session.run({ t: 'letters.set', letter: 'A', text: String(20 + i) });
+      await live(30);
+    }
+    expect(read(view.indicators).sections[0]?.stale).toBe(true);
+    await live(100);
+    expect(read(view.indicators).sections[0]?.stale).toBe(false);
+  });
+
+  it('другая схема и медленный вид помечены сразу', async () => {
+    const { tab, session, engine, view, live, read } = await open();
+    const stale = () => read(view.indicators).sections[0]?.stale;
+    session.run({ t: 'edit.type', position: 'H', type: 3 });
+    await live(20);
+    expect([tab().status, stale()]).toEqual(['computing', true]);
+    await live(300);
+    engine.behaviour = { ...NORMAL, delay: 200 };
+    for (let i = 0; i < 2; i += 1) {
+      view.run('calc.recalc');
+      await live(300);
+    }
+    expect(stale()).toBe(false);
+    session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    await live(20);
+    expect([tab().status, stale()]).toEqual(['computing', true]);
   });
 
   it('показанный ответ уже позади следующего: отставание считается заново', async () => {

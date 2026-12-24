@@ -534,7 +534,7 @@
   "pin.type": "{position}: тип {type}",
   "pin.formula": "{position}: другая формула",
   "pin.order": "другой порядок R и N",
-  "pin.scheme": "прежняя схема",
+  "pin.scheme": "прежняя схема {n}",
   "pin.family": "Семейство по A",
   "set.ymin2": "φ от",
   "set.ymax2": "φ до",

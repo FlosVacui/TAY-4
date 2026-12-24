@@ -90,9 +90,9 @@ export class Words {
 
   quantity = (quantity: Quantity): Rich => this.rich(`q.${quantity}`);
 
-  /** Хранимый текст числа — со знаком языка: `0.5` → `0,5`. */
+  /** Хранимый текст числа — со знаком языка: `0.5` → `0,5`, `-1E-5` → `−1E−5`. */
   stored(text: string): string {
-    const local = text.replace('-', '\u2212');
+    const local = text.replaceAll('-', '\u2212');
     return this.lang === 'ru' ? local.replace('.', ',') : local;
   }
 
@@ -105,7 +105,7 @@ export class Words {
   problem = (problem: Problem): MessageText => {
     const args = Object.entries(problem.args ?? {}).map(([name, value]) => {
       const number = NUMBERS.has(name) && typeof value === 'string';
-      return [name, number ? this.stored(value).replace('e-', 'e\u2212') : value];
+      return [name, number ? this.stored(value) : value];
     });
     return this.dict.message({ ...problem, args: Object.fromEntries(args) });
   };

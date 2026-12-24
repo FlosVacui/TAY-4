@@ -105,6 +105,21 @@ describe('облако корней: растёт порциями', () => {
     return [...(c.model()?.curves[0]?.markers ?? [])];
   };
 
+  it('сменилась область — точки разложены заново', () => {
+    const whole = frame('none');
+    whole.columns = noise(0, 1200);
+    const c = plot();
+    const home = spots(c, whole);
+    const fresh = plot();
+    fresh.show(plotted(whole));
+    for (const one of [c, fresh]) one.wheel(200, 150, 1);
+    const near = spots(c, whole);
+    expect(near).toEqual(spots(fresh, whole));
+    expect(near).not.toEqual(home);
+    c.back();
+    expect(spots(c, whole)).toEqual(home);
+  });
+
   it('по кускам — то же, что целиком, а прежние точки не перебираются', () => {
     const grown = new PartialResult(frame('none'));
     const c = plot();

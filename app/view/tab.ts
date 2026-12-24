@@ -79,6 +79,12 @@ export function jobRequest(snapshot: Snapshot, study: JobRequest['study']): Enve
   });
 }
 
+/** Строение схемы: типы звеньев, формулы и порядок блоков, без чисел и букв. */
+function shape({ system }: JobRequest): string {
+  const { order, elements } = system;
+  return JSON.stringify([order, elements.map(({ position, type, formula }) => [position, type, formula ?? ''])]);
+}
+
 /** Закрепление, которому принадлежит закреплённая кривая с номером `index`. */
 function pinOf(pins: readonly Named[], index: number): Named | null {
   let rest = index;
@@ -137,9 +143,12 @@ export class Tab {
 
   /** На экране — ответ не на нынешний запрос: его числа недействительны (FR-QLT-007). */
   get outdated(): boolean {
-    const { answer, behind } = this.runner;
-    if (!answer || answer.key === this.#wanted()?.key) return false;
-    return this.#snapshot.sliding === null || behind;
+    const { answer, behind, brief, running } = this.runner;
+    const key = this.#wanted()?.key;
+    if (!answer || answer.key === key) return false;
+    if (this.#snapshot.sliding !== null) return behind;
+    // Быстрый счёт сменит числа раньше, чем пометку успеют прочесть
+    return !(brief && running?.key === key);
   }
 
   /** Чем кончился счёт по нынешнему запросу; `null` — считается или не нужен. */
@@ -186,7 +195,9 @@ export class Tab {
         this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
       if (wanted && (force || !manual)) {
         const sliding = snapshot.sliding !== null;
-        runner.want({ ...wanted, priority: priority ?? 'active', sliding, force });
+        const held = runner.answer && (JSON.parse(runner.answer.key) as JobRequest);
+        const other = held !== null && shape(held) !== shape(wanted.request.meta);
+        runner.want({ ...wanted, priority: priority ?? 'active', sliding, force, other });
       } else if (runner.running && (!wanted || runner.running.key !== wanted.key)) {
         // Модель изменилась, а новый счёт не нужен: прежний прерывается
         runner.stop();
@@ -310,7 +321,7 @@ export class Tab {
     return this.pins.map((pin) => {
       const now = jobRequest(this.#snapshot, this.#study() ?? pin.request.study).meta;
       const subject = pin.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
-      const rest = differences(words, pin.request, now).join(', ');
+      const rest = differences(words, pin.request, now, pin.n).join(', ');
       const text = [words.subject(subject), rest].filter(Boolean).join(', ');
       return { ...pin, rest, caption: parseRich(text || words.t('curve.variant', { n: pin.n })) };
     });

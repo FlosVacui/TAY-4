@@ -11,6 +11,7 @@ import type { EngineEvent, NativeModule } from '../../core-host';
 import { Dispatcher, nativeEngine } from '../../core-host';
 import { fromNative, toNative } from '../../core-host/native';
 import { SCENARIOS } from '../../dev/samples';
+import { DEFAULT_VARIANT, systemOf } from '../../session';
 import { BAD_FILES, EXAMPLES } from '../unit/schemas';
 import { SYNC_CASES } from '../unit/sync-cases';
 import { channel, job } from '../unit/tools';
@@ -100,6 +101,56 @@ describe.skipIf(!present)('два транспорта, один контрак�
       }
     }
     expect(connected).toBeGreaterThan(100);
+  }, 60_000);
+
+  it('дорогой годограф: на упрощённой сетке те же пересечения, что на полной (R-4.3c-16)', async () => {
+    const engine = nativeEngine(load(), () => undefined);
+    const poles = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, i) => `(p/${2000 + 900 * (from + i)}+1)`).join('*');
+    // Резонанс ω₀ = 100, τ = A: ось пересекают каждые 0,06, а крупный шаг — 0,08
+    const formulas: Record<string, string> = {
+      W: '2040*exp(-A*p)/(p^2+20*p+10000)',
+      R: `1/(${poles(0, 16)})`,
+      H: `1/(${poles(16, 32)})`,
+    };
+    const locus = async (from: number, to: number) => {
+      const request = job({ kind: 'rootLocus', a: { from: String(from), to: String(to), step: '0.01' } });
+      request.meta.calc.pade = 10;
+      const elements = DEFAULT_VARIANT.elements.map((e) => {
+        const formula = formulas[e.position];
+        return formula ? { ...e, type: 21, params: [], formula } : e;
+      });
+      request.meta.system = systemOf({ ...DEFAULT_VARIANT, letters: { A: '1' }, elements });
+      const event = await new Promise<EngineEvent>((done) => {
+        engine.start(request, (e) => e.t !== 'begin' && e.t !== 'chunk' && e.t !== 'progress' && done(e));
+      });
+      if (event.t !== 'done') throw new Error(JSON.stringify(event));
+      const { diagrams, notes, indicators } = event.result.meta;
+      const marks = (diagrams[0]?.marks ?? []).filter((m) => m.kind === 'critical' && m.value);
+      const critical = indicators[0]?.items.find((i) => i.id === 'criticalA')?.value?.n;
+      return {
+        events: marks.map((m) => [m.value?.value.n ?? NaN, m.y] as const),
+        thinned: notes.find((n) => n.reason === 'searchThinned')?.args,
+        critical,
+      };
+    };
+    const whole = await locus(0, 20);
+    expect(whole.thinned).toMatchObject({ total: 2001 });
+    expect(whole.thinned?.count).toBeLessThan(1000);
+    // Те же узлы кусками по 200 шагов: такая сетка ищется целиком
+    const full: (readonly [number, number])[] = [];
+    for (let from = 0; from < 20; from += 2) {
+      const part = await locus(from, from + 2);
+      expect(part.thinned).toBeUndefined();
+      full.push(...part.events);
+    }
+    expect(full.length).toBe(10);
+    expect(whole.events.length).toBe(full.length);
+    whole.events.forEach(([value, omega], i) => {
+      expect(value).toBeCloseTo(full[i]?.[0] ?? NaN, 9);
+      expect(omega).toBeCloseTo(full[i]?.[1] ?? NaN, 6);
+    });
+    expect(whole.critical).toBeCloseTo(full[0]?.[0] ?? NaN, 9);
   }, 60_000);
 
   it('файлы читаются одинаково: примеры и порченые', () => {

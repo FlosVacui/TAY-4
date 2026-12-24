@@ -372,7 +372,42 @@ describe('подпись закреплённой кривой называет 
       p.session.run({ t: 'edit.param', position: 'W', type: 5, index, text });
     }
     await p.live();
-    expect(legend(p)[2]).toContain('A = 1, прежняя схема');
+    expect(legend(p)[2]).toContain('A = 1, прежняя схема 1');
+    // Вторая, тоже далёкая схема — под своим номером: числа у них разные
+    p.view.run('curves.hold');
+    for (const [index, text] of [[1, '0.3'], [2, '0.9'], [3, '0.7']] as const) {
+      p.session.run({ t: 'edit.param', position: 'W', type: 5, index, text });
+    }
+    p.session.run({ t: 'edit.param', position: 'R', type: 1, index: 0, text: '2' });
+    await p.live();
+    const held = legend(p).filter((text) => text.includes('прежняя схема'));
+    expect(new Set(held.map((text) => /прежняя схема \d/.exec(text)?.[0]))).toEqual(
+      new Set(['прежняя схема 1', 'прежняя схема 2']),
+    );
+  });
+
+  it('формула звена и дробь Паде у корней названы', async () => {
+    const p = open(UC03, 'freq');
+    p.session.run({ t: 'edit.type', position: 'R', type: 21 });
+    p.session.run({ t: 'edit.formula', position: 'R', text: '1/(1.17*p+1)' });
+    await show(p, 'nyquist');
+    p.view.run('curves.hold');
+    p.session.run({ t: 'edit.formula', position: 'R', text: '1/(2*p+1)' });
+    await p.live();
+    expect(legend(p)[1]).toMatch(/A = 1, R: .*формула/);
+    // Корни запаздывание видят только дробью Паде: её порядок — отличие
+    const q = open(example('uc-04.json'), 'roots');
+    await show(q, 'rootLocus', { locusA: { from: '0', to: '1', step: '0.1' }, pade: 6 });
+    q.view.run('curves.hold');
+    q.session.run({ t: 'params.set', patch: { pade: 4 } });
+    await q.live();
+    expect(legend(q, 'roots').at(-1)).toContain('Паде 6');
+    // А частотным видам в основном режиме она не нужна
+    await show(q, 'nyquist');
+    q.view.run('curves.hold');
+    q.session.run({ t: 'params.set', patch: { pade: 2 } });
+    await q.live();
+    expect(legend(q)[1]).not.toContain('Паде');
   });
 
   it('годограф: диапазон A в подписи, своё A у каждой строки показателей', async () => {
@@ -405,6 +440,8 @@ describe('подпись закреплённой кривой называет 
     expect(p.view.tab.busy).toBe(true);
     await p.live();
     expect(p.view.tab.busy).toBe(false);
+    // Закрепление помнит свой запрос, а не нынешний
+    expect(p.view.tab.pins.map((pin) => pin.request.system.letters.A)).toEqual(['0.2', '0.4', '0.6']);
     // Каждая закреплённая кривая — от своего ξ: M сверена с формулой UC-02
     const m = (row: number) => panel(p, row).resonancePeak;
     expect([m(1), m(2), m(3)]).toEqual(['2,5516', '1,3639', '1,0417']);

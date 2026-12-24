@@ -9,7 +9,7 @@ use tay4_core::math::exp10;
 use tay4_core::poly::{Bounded, Poly};
 use tay4_core::quality::{
     Boundary, Critical, Crossing, Direction, Estimate, LocusNode, Missing, RootPoint, RootQuality,
-    critical, root_quality,
+    StepView, critical, root_quality, survey,
 };
 use tay4_core::roots::locus::{Branch, Finder, Locus, locus_in_portions};
 use tay4_core::roots::{Root, Roots, Side, Status, compat, find};
@@ -420,17 +420,21 @@ struct Events {
     critical: Critical,
     /// По возрастанию.
     nodes: Vec<f64>,
+    /// Узлов у годографа: поиск бывает и не по всем.
+    total: usize,
 }
 
 /// События или причина, по которой их нет. М-K-113, М-K-114.
 type Found = Result<Events, Problem>;
 
-/// С этого порядка шаг поиска событий стоит десятки миллисекунд: корни у границы
-/// точности, и он ищет их заново.
-const COSTLY_ORDER: usize = 31;
-/// Шагов поиска на таком порядке. Событие уточняется делением пополам, от шага
-/// его значение не зависит, а то, чего поиск не решил, он называет сам.
-const COSTLY_STEPS: usize = 250;
+/// Поиск событий дороже этого идёт не по всем узлам, мкс в одном потоке. Цена —
+/// оценка [`search_cost`], а не время: ответ от скорости машины не зависит.
+const SEARCH_BUDGET: u64 = 20_000_000;
+/// Предел на поиск у самих событий; дороже — «не определено». Столько стоят 500
+/// шагов порядка 60 или 100 000 порядка 20.
+const EVENTS_BUDGET: u64 = 10 * SEARCH_BUDGET;
+/// Шагов упрощённой сетки. Шаги, где корень мог дойти до оси, остаются сверх них.
+const COARSE_STEPS: usize = 250;
 
 /// Ответ годографа: готовый или прерванный. FR-ROO-008.
 fn answer(
@@ -478,6 +482,8 @@ fn answer(
         marks.extend(event_marks(&events.critical, quantity));
         notes.extend(event_notes(events, quantity));
     }
+    // Поиска не было: без этих слов график без отметок читался бы как «пересечений нет»
+    notes.extend(found.as_ref().err().filter(|p| !interrupted(p)).cloned());
     let mut diagram = complex_plane(along.kind, curves, limits(locus));
     diagram.marks = marks;
     diagram.guides = vec![Guide::Vertical { x: 0.0 }];
@@ -507,17 +513,40 @@ fn locus_nodes(locus: &Locus) -> Vec<LocusNode> {
     nodes
 }
 
-/// Узлы для дорогого поиска: не больше [`COSTLY_STEPS`] шагов, края на месте.
-fn thinned(nodes: Vec<LocusNode>) -> Vec<LocusNode> {
+fn order_of(node: &LocusNode) -> usize {
+    node.roots.iter().map(|r| r.multiplicity).sum()
+}
+
+/// Цена поиска событий на шагах, мкс в одном потоке. Решений на шаг даёт осмотр
+/// корней ([`survey`]), цену решения — порядок ([`node_cost`]).
+fn search_cost<'a>(steps: impl Iterator<Item = (&'a LocusNode, &'a StepView)>) -> u64 {
+    steps.map(|(node, view)| view.solves as u64 * node_cost(order_of(node)) as u64).sum()
+}
+
+/// Узлы для поиска событий. Если полный поиск дороже [`SEARCH_BUDGET`], остаются
+/// [`COARSE_STEPS`] равных шагов, края и каждый узел полной сетки, у которого
+/// корень мог дойти до оси. Без последних пропали бы пары «ушёл и вернулся»
+/// внутри крупного шага: по его концам их не видно. R-4.3c-16.
+///
+/// # Errors
+/// Число таких шагов, если и они не по карману.
+fn chosen(nodes: Vec<LocusNode>, views: &[StepView]) -> Result<Vec<LocusNode>, usize> {
     let last = nodes.len().saturating_sub(1);
-    let order = |n: &LocusNode| n.roots.iter().map(|r| r.multiplicity).sum::<usize>();
-    if last <= COSTLY_STEPS || nodes.iter().map(order).max() < Some(COSTLY_ORDER) {
-        return nodes;
+    let steps = || nodes.iter().zip(views);
+    if last <= COARSE_STEPS || search_cost(steps()) <= SEARCH_BUDGET {
+        return Ok(nodes);
     }
-    let kept = |k: usize| k * last / COSTLY_STEPS;
-    let mut wanted = (0..=COSTLY_STEPS).map(kept).peekable();
-    let all = nodes.into_iter().enumerate();
-    all.filter(|(i, _)| wanted.next_if(|k| k == i).is_some()).map(|(_, n)| n).collect()
+    if search_cost(steps().filter(|(_, v)| v.event)) > EVENTS_BUDGET {
+        return Err(views.iter().filter(|v| v.event).count());
+    }
+    let mut kept = vec![false; nodes.len()];
+    for k in 0..=COARSE_STEPS {
+        kept[k * last / COARSE_STEPS] = true;
+    }
+    for (k, _) in views.iter().enumerate().filter(|(_, v)| v.event) {
+        (kept[k], kept[k + 1]) = (true, true);
+    }
+    Ok(nodes.into_iter().zip(kept).filter(|(_, k)| *k).map(|(n, _)| n).collect())
 }
 
 /// События оси. `refine` ищет их по самой системе; совместимость 1.1 — линейно
@@ -532,15 +561,22 @@ fn events(
         return Err(Problem::note(ReasonCode::Interrupted));
     }
     let mut nodes = locus_nodes(locus);
+    let total = nodes.len();
     let found = match task.mode {
         CalcMode::Main => {
-            nodes = thinned(nodes);
+            let views =
+                survey(&nodes, task.cancel).map_err(|e| from_core(e).severity(Severity::Info))?;
+            nodes = chosen(nodes, &views).map_err(|count| {
+                Problem::note(ReasonCode::SearchTooCostly)
+                    .count("count", count)
+                    .count("total", total - 1)
+            })?;
             refine(&nodes)
         }
         CalcMode::Compat11 => tay4_core::quality::compat::critical(&nodes).map_err(Into::into),
     };
     let nodes = nodes.iter().map(|n| n.value).collect();
-    found.map(|critical| Events { critical, nodes }).map_err(|e| match e {
+    found.map(|critical| Events { critical, nodes, total }).map_err(|e| match e {
         QualityError::Build(e) => from_build(&e).severity(Severity::Info),
         QualityError::Core(e) => from_core(e).severity(Severity::Info),
     })
@@ -605,7 +641,7 @@ const EVENTS: usize = 6;
 /// События словами: значение, частота, направление и что дальше с системой.
 /// М-K-022, М-K-023, М-K-114.
 fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
-    let Events { critical, nodes } = events;
+    let Events { critical, nodes, total } = events;
     let name = if quantity == Quantity::LetterA { "A" } else { "K" };
     // Нулевой корень при нулевом значении — начало годографа любого интегратора
     let start = |e: &Crossing| e.value == 0.0 && e.omega == 0.0 && !e.is_critical();
@@ -655,6 +691,10 @@ fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
                 .text("from", plain(nodes[a]))
                 .text("to", plain(nodes[b]))
         }));
+    }
+    if nodes.len() < *total {
+        let note = Problem::note(ReasonCode::SearchThinned);
+        notes.push(note.count("count", nodes.len()).count("total", *total));
     }
     notes
 }
@@ -857,20 +897,36 @@ mod tests {
         );
     }
 
-    /// Дорогой поиск идёт по 250 шагам, края диапазона остаются.
+    fn far_nodes(n: usize, order: usize) -> Vec<LocusNode> {
+        let root = RootPoint { multiplicity: order, ..RootPoint::simple(-1.0, 0.0, 0.0) };
+        (0..n).map(|k| LocusNode { value: k as f64, roots: vec![root] }).collect()
+    }
+
+    /// Сетка упрощается по цене поиска, а не по порядку: края и шаги, где корень мог
+    /// дойти до оси, остаются.
     #[test]
-    fn costly_search_keeps_the_ends() {
-        let nodes = |n: usize, order: usize| -> Vec<LocusNode> {
-            let root = RootPoint { multiplicity: order, ..RootPoint::simple(-1.0, 0.0, 0.0) };
-            (0..n).map(|k| LocusNode { value: k as f64, roots: vec![root] }).collect()
+    fn costly_search_keeps_the_ends_and_the_events() {
+        let views = |solves: usize, events: &[usize]| -> Vec<StepView> {
+            (0..10_000).map(|k| StepView { event: events.contains(&k), solves }).collect()
         };
-        let kept = thinned(nodes(10_001, 60));
-        assert_eq!((kept.len(), kept[0].value, kept[250].value), (251, 0.0, 10_000.0));
-        assert!(kept.windows(2).all(|w| w[1].value - w[0].value == 40.0));
-        assert_eq!(thinned(nodes(300, 31)).last().unwrap().value, 299.0);
-        // Дешёвому порядку и короткой сетке прореживание ни к чему
-        assert_eq!(thinned(nodes(10_001, 30)).len(), 10_001);
-        assert_eq!(thinned(nodes(251, 60)).len(), 251);
-        assert!(thinned(Vec::new()).is_empty());
+        let values = |nodes: Vec<LocusNode>| nodes.iter().map(|n| n.value).collect::<Vec<_>>();
+        // порядок 60 — 43 200 мкс на решение: и одного на шаг много
+        let kept = values(chosen(far_nodes(10_001, 60), &views(1, &[])).unwrap());
+        assert_eq!((kept.len(), kept[0], kept[250]), (251, 0.0, 10_000.0));
+        assert!(kept.windows(2).all(|w| w[1] - w[0] == 40.0));
+        // События внутри крупного шага и на его границе
+        let kept = values(chosen(far_nodes(10_001, 60), &views(1, &[57, 58, 80])).unwrap());
+        assert_eq!(kept.len(), 251 + 4);
+        assert!([57.0, 58.0, 59.0, 80.0, 81.0].iter().all(|x| kept.contains(x)));
+        // Дешёвый поиск — по всем узлам, при любом порядке; скопления корней дороги
+        assert_eq!(chosen(far_nodes(10_001, 60), &views(0, &[])).unwrap().len(), 10_001);
+        assert_eq!(chosen(far_nodes(10_001, 30), &views(1, &[])).unwrap().len(), 10_001);
+        assert_eq!(chosen(far_nodes(10_001, 30), &views(20, &[])).unwrap().len(), 251);
+        // На короткой сетке упрощать нечего
+        assert_eq!(chosen(far_nodes(251, 60), &views(100, &[])[..250]).unwrap().len(), 251);
+        assert!(chosen(Vec::new(), &[]).unwrap().is_empty());
+        // Событий больше, чем по карману: не «пересечений нет», а отказ с их числом
+        let all: Vec<usize> = (0..10_000).step_by(2).collect();
+        assert_eq!(chosen(far_nodes(10_001, 60), &views(1, &all)).err(), Some(5000));
     }
 }

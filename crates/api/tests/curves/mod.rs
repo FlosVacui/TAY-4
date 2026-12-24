@@ -793,6 +793,10 @@ fn crossings_are_named_and_classified() {
     // Сетка по убыванию — те же события, «дальше» — при росте A
     let back = locus("-A/((p-2)*(p-1))", step("3", "1", "-0.5"));
     assert_eq!(named(&back, ReasonCode::AxisCrossed), event);
+    // Дальше система устойчива: 1/((p − 1)(p + 3)) при A = 3
+    let r = locus("A/((p-1)*(p+3))", step("0", "8", "1"));
+    let event = named(&r, ReasonCode::AxisCrossed);
+    assert_eq!(["value", "next"].map(|k| text(event, k)), ["3", "stable"]);
     // Пересечений нет
     let r = locus("A/((p+1)*(p+2))", step("0", "5", "1"));
     assert_eq!(absent(&r, I::CriticalA), ReasonCode::NoCriticalValue);
@@ -816,6 +820,30 @@ fn crossings_are_named_and_classified() {
 }
 
 /// М-K-022, М-K-023.
+/// Корень ушёл через бесконечность: Kкр не назван, участок назван, отметки в нуле
+/// нет. R-4.3c-17.
+#[test]
+fn a_root_through_infinity_is_not_a_crossing() {
+    let locus = |text: &str, grid: StepGrid| {
+        let mut own = formula(text);
+        own.letters.a = Some("1".into());
+        ask(own, Study::RootLocus { a: grid }).unwrap()
+    };
+    let r = locus("2/((A*p+1)*(0.73*p+1)*(0.37*p+1))", step("-1", "1", "0.25"));
+    assert_eq!(absent(&r, I::CriticalA), ReasonCode::CriticalUnresolved);
+    assert!(marks(&r.meta.diagrams[0], MarkKind::Critical).is_empty());
+    let place = named(&r, ReasonCode::CriticalUnresolvedAt);
+    let ends = ["from", "to"].map(|k| place.args[k].clone());
+    assert_eq!(ends, ["-0.25", "0"].map(|t| ArgValue::Text(t.into())));
+    // Два участка, между которыми есть решённый шаг, в один не сливаются: старший
+    // коэффициент — ноль при A = 1,5 и A = 3,5
+    let r = locus("1/((A-1.5)*(A-3.5)*p^2+3*p+1)", step("0", "5", "1"));
+    let places = r.meta.notes.iter().filter(|n| n.reason == Some(ReasonCode::CriticalUnresolvedAt));
+    let ends: Vec<_> = places.map(|n| ["from", "to"].map(|k| n.args[k].clone())).collect();
+    let want = [["1", "2"], ["3", "4"]].map(|p| p.map(|t| ArgValue::Text(t.into())));
+    assert_eq!(ends, want);
+}
+
 #[test]
 fn gain_locus_names_the_critical_gain() {
     let study = |open| Study::RootLocusK { open };
@@ -892,6 +920,16 @@ fn phase_field_shows_the_margin() {
     let d = &r.meta.diagrams[0];
     let mark = marks(d, MarkKind::PhaseCrossover)[0];
     assert!((d.home.x.from..=d.home.x.to).contains(&mark.x), "{:?} {}", d.home, mark.x);
+    // На ЛАЧХ уровень ω180 — по опоре ЛФЧХ, а не панели: у трёх интеграторов опоры
+    // расходятся на оборот
+    let own = formula("0.1*(3*p+1)^2*exp(-0.3*p)/(p^3*(0.01*p+1))");
+    let r = ask(own, BODE).unwrap();
+    named(&r, ReasonCode::PhaseClipped);
+    let d = &r.meta.diagrams[0];
+    let all = marks(d, MarkKind::PhaseCrossover);
+    let mark = all.iter().find(|m| m.axis == 1).unwrap();
+    let phase = d.home.y[1];
+    assert!((phase.from..=phase.to).contains(&mark.y), "{phase:?} {}", mark.y);
 }
 
 #[test]

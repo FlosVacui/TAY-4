@@ -21,6 +21,8 @@ export const SLOW_MS = 150;
 const SAMPLES = 3;
 /** Показанный ответ отстал от ползунка на столько — он уже устарел. */
 export const LAG_MS = 300;
+/** Счёт быстрее этого пометки не показывает: она успела бы только мелькнуть. */
+export const MARK_MS = 100;
 
 /** Отказы выключенного ядра, а не самой задачи. */
 const OFF: ReadonlySet<ReasonCode | undefined> = new Set<ReasonCode>(['coreDisabled', 'startTimeout']);
@@ -40,6 +42,8 @@ export interface Wish {
   sliding: boolean;
   /** F9: посчитать, даже если ответ свежий. */
   force?: boolean;
+  /** Показанный ответ — от другой схемы: он устарел сразу, без срока `MARK_MS`. */
+  other?: boolean;
 }
 
 /**
@@ -68,6 +72,11 @@ export class Runner {
    * отпускания или считает дольше `LAG_MS`.
    */
   behind = false;
+  /** Срок `MARK_MS` ещё идёт: показанный ответ прежний, но пометка подождёт. */
+  brief = false;
+  #mark: unknown = null;
+  /** Срок вышел или не полагался; снимает его только ответ. */
+  #marked = false;
 
   constructor(place: string, client: CoreClient, clock: Clock, changed: () => void) {
     this.place = place;
@@ -89,7 +98,13 @@ export class Runner {
   want(wish: Wish): void {
     this.#clock.clearTimeout(this.#timer);
     this.#timer = null;
-    if (!wish.sliding) this.#caughtUp();
+    if (wish.sliding) this.#unmark();
+    else {
+      const late = this.behind || this.#slow || wish.other === true;
+      this.#caughtUp();
+      // Последнее значение ползунка бывает уже в счёте: срок нужен и ему
+      if (this.running?.key === wish.key || !this.settled(wish.key)) this.#grace(late);
+    }
     if (!wish.force && this.settled(wish.key)) return;
     if (wish.sliding) {
       // Медленный вид ждёт отпускания, и это видно сразу (М-K-136, п. 5)
@@ -128,6 +143,28 @@ export class Runner {
     this.behind = false;
   }
 
+  /** Срок для пометки «устарело». Новая правка его не продлевает. */
+  #grace(late: boolean): void {
+    if (late) {
+      this.#unmark();
+      this.#marked = true;
+    }
+    if (this.#marked || this.brief) return;
+    this.brief = true;
+    this.#mark = this.#clock.setTimeout(() => {
+      this.#unmark();
+      this.#marked = true;
+      this.#changed();
+    }, MARK_MS);
+  }
+
+  #unmark(): void {
+    this.#clock.clearTimeout(this.#mark);
+    this.#mark = null;
+    this.brief = false;
+    this.#marked = false;
+  }
+
   /**
    * Esc: готовая часть останется на экране. Окно отвечает сразу, а ядро
    * заканчивает узел, который считает, и присылает последнюю часть само.
@@ -137,6 +174,7 @@ export class Runner {
     this.#client.stop(this.place);
     if (!this.running) return;
     this.#halted = this.running.key;
+    this.#unmark();
     this.running = null;
     this.progress = null;
     this.#changed();
@@ -160,6 +198,7 @@ export class Runner {
     this.#halted = null;
     this.#times = [];
     this.#caughtUp();
+    this.#unmark();
   }
 
   #start({ key, request, priority, sliding }: Wish): void {
@@ -187,6 +226,7 @@ export class Runner {
   #receive(key: string, mine: { key: string; id: number }, event: TaskEvent, sliding: boolean): void {
     const last = event.t === 'done' || event.t === 'cancelled' || event.t === 'failed';
     if (last && this.running === mine) {
+      this.#unmark();
       if (event.t === 'cancelled') this.#halted = key;
       this.running = null;
       this.progress = null;

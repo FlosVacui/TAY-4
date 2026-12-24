@@ -8,7 +8,7 @@ type Calc = JobRequest['calc'];
 /** Виды, которым нужен многочлен: запаздывание в них — дробь Паде и в основном режиме. */
 const BY_POLYNOMIAL: ReadonlySet<Study['kind']> = new Set(['rootLocus', 'rootTable', 'rootLocusK', 'poleZero']);
 
-/** Больше стольких отличий в звеньях — «прежняя схема» одним словом. */
+/** Больше стольких отличий в звеньях — «прежняя схема» с номером закрепления. */
 const NAMED = 3;
 
 const delayOf = (words: Words, { mode, pade }: Calc, kind: Study['kind']): string => {
@@ -17,7 +17,7 @@ const delayOf = (words: Words, { mode, pade }: Calc, kind: Study['kind']): strin
 };
 
 /** Чем схема кривой отличается от нынешней: `W: K = 2`. Буквы — не здесь. */
-function links(words: Words, held: JobRequest['system'], now: JobRequest['system']): string[] {
+function links(words: Words, held: JobRequest['system'], now: JobRequest['system'], n: number): string[] {
   const all = held.elements.flatMap((element) => {
     const { position, type, params, formula } = element;
     const other = now.elements.find((e) => e.position === position);
@@ -32,15 +32,15 @@ function links(words: Words, held: JobRequest['system'], now: JobRequest['system
     return (other.formula ?? '') === (formula ?? '') ? own : [...own, words.t('pin.formula', { position })];
   });
   if (held.order !== now.order) all.push(words.t('pin.order'));
-  return all.length > NAMED ? [words.t('pin.scheme')] : all;
+  return all.length > NAMED ? [words.t('pin.scheme', { n })] : all;
 }
 
 /**
  * Чем закреплённая кривая отличается от того, что считалось бы сейчас: звенья,
  * точка размыкания, запаздывание; у годографа — его диапазон A. Буквы названы
- * отдельно и всегда.
+ * отдельно и всегда. `n` — номер закрепления: две прежние схемы не путаются.
  */
-export function differences(words: Words, held: JobRequest, now: JobRequest): string[] {
+export function differences(words: Words, held: JobRequest, now: JobRequest, n: number): string[] {
   const [mine, wanted] = [held.study, now.study];
   const out: string[] = [];
   if (mine.kind === 'rootLocus') {
@@ -48,7 +48,7 @@ export function differences(words: Words, held: JobRequest, now: JobRequest): st
     const [a, b, h] = [from, to, step].map((text) => words.stored(text === '' ? '0' : text));
     out.push(words.t('pin.range', { from: a ?? '', to: b ?? '', step: h ?? '' }));
   }
-  out.push(...links(words, held.system, now.system));
+  out.push(...links(words, held.system, now.system, n));
   if ('open' in mine && 'open' in wanted && mine.open !== wanted.open) {
     out.push(words.t('pin.point', { point: mine.open }));
   }

@@ -369,3 +369,72 @@ fn m_k_123_marks() {
     let m = linear(&lag, PadeOrder::P4).unwrap();
     assert_eq!(frequency_mark(&m.response(), OPEN, Cutoff, -1.0), Err(Error::OutOfDomain));
 }
+
+/// Корень уходит через бесконечность: старший коэффициент обращается в ноль в узле,
+/// между узлами, при A = 0 и на краю. Это не Kкр, а «не определено» (М-K-114,
+/// R-4.3c-17). Сборка держит старший коэффициент положительным, и вместе с ним знак
+/// меняет весь многочлен.
+#[test]
+fn m_k_114_root_through_infinity_is_not_a_crossing() {
+    let grid = |from: f64, step: f64, n: i32| -> Vec<f64> {
+        (0..=n).map(|k| from + f64::from(k) * step).collect()
+    };
+    let search = |w: &str, values: &[f64]| {
+        let v = variant(&[(W, 21, &[w]), (R, 1, &["1"])]);
+        let nodes = nodes(&v, values);
+        critical_gain(&v, &LetterValues::default(), PadeOrder::P4, &nodes, &()).unwrap()
+    };
+    let inertia = "2/((A*p+1)*(0.73*p+1)*(0.37*p+1))";
+    let node = "1/((A-1)*p^2+3*p+1)";
+    for (w, values, step) in [
+        // D(0) = 3: корня в нуле нет ни при каком A
+        (inertia, grid(-1.0, 0.25, 8), (3, 4)),
+        (inertia, grid(-0.9, 0.25, 7), (3, 4)),
+        (inertia, grid(-1.0, 0.25, 4), (3, 4)),
+        (node, grid(0.0, 0.5, 6), (1, 2)),
+        (node, grid(0.0, 0.7, 4), (1, 2)),
+        (node, grid(0.0, 0.5, 2), (1, 2)),
+        // очень мелкий и очень крупный шаг
+        (node, grid(1.0 - 3e-9, 2e-9, 3), (1, 2)),
+        (node, vec![-1e6, 1e6], (0, 1)),
+    ] {
+        let q = search(w, &values);
+        assert_eq!((&q.events[..], &q.unresolved[..]), (&[][..], &[step][..]), "{w} {values:?}");
+        assert_eq!(q.first(), Err(Missing::Unresolved), "{w} {values:?}");
+    }
+    // Справа от особого значения корни уже слева: событий нет вовсе
+    let q = search(node, &grid(1.0, 0.5, 4));
+    assert_eq!((q.events.len(), q.first()), (0, Err(Missing::NoCrossing)));
+
+    // Настоящие пересечения рядом не теряются: пара уходит вправо при A = √10
+    for values in [grid(0.0, 1.0, 4), grid(0.3, 0.7, 5), vec![1.9, 4.0]] {
+        let q = search("1/((A^2-4)*p^3+3*p^2+4*p+1)", &values);
+        let [e] = q.events[..] else { panic!("{values:?}: {q:?}") };
+        assert!((e.value - 10.0_f64.sqrt()).abs() < 1e-14 && e.omega > 0.8, "{e:?}");
+        assert_eq!(q.unresolved.len(), 1, "{values:?}");
+    }
+    // Старший — ноль при A = 1, свободный — при A = 1 + δ: пересечение ω = 0 своё
+    for (w, at) in [
+        ("(A-1.5)/((A-1)*p^2+3*p+1-(A-1.5))", None),
+        ("0.5/((A-1)*p^2+3*p+(0.5-A))", Some(1.0)),
+        ("0.5/((A-1)*p^2+3*p+(0.501-A))", Some(1.001)),
+        ("0.5/((A-1)*p^2+3*p+(0.500001-A))", Some(1.000_001)),
+        ("0.5/((A-1)*p^2+3*p+(1.2-A))", Some(1.7)),
+    ] {
+        for values in [grid(0.0, 0.5, 6), grid(0.1, 0.7, 4)] {
+            let q = search(w, &values);
+            let zeros: Vec<f64> =
+                q.events.iter().filter(|e| e.omega == 0.0).map(|e| e.value).collect();
+            match at {
+                // оба коэффициента — ноль при одном A: событий два, не разделить
+                Some(1.0) => assert!(zeros.is_empty(), "{w} {values:?}: {q:?}"),
+                Some(at) => {
+                    let [found] = zeros[..] else { panic!("{w} {values:?}: {q:?}") };
+                    assert!((found - at).abs() < 1e-13, "{w} {values:?}: {found}");
+                }
+                None => assert!(zeros.is_empty(), "{w} {values:?}: {q:?}"),
+            }
+            assert!(!q.unresolved.is_empty(), "{w} {values:?}: {q:?}");
+        }
+    }
+}

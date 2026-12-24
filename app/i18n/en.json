@@ -534,7 +534,7 @@
   "pin.type": "{position}: type {type}",
   "pin.formula": "{position}: another formula",
   "pin.order": "another order of R and N",
-  "pin.scheme": "previous scheme",
+  "pin.scheme": "previous scheme {n}",
   "pin.family": "Sweep of A",
   "set.ymin2": "φ from",
   "set.ymax2": "φ to",
