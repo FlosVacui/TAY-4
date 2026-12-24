@@ -17,6 +17,10 @@ use tay4_core::ode::compat::Rk4;
 use tay4_core::ode::{Dopri5, Options, System, Trajectory, WithIntegrals};
 use tay4_core::pade::{PadeOrder, pade_fraction, phase_error};
 use tay4_core::poly::JwPoly;
+use tay4_core::quality::{
+    Band, Curve, Indicator, LocusNode, Model, ModelFn, RootPoint, Steady, compat, critical,
+    integrals_of_record, root_quality, step_quality,
+};
 use tay4_core::roots::locus::{Finder, locus};
 use tay4_core::roots::{self, Roots};
 use tay4_core::routh::{NodePoly, RootGroup, hurwitz, partition_2d, routh, routh_table};
@@ -345,6 +349,83 @@ fn stability(o: &mut Bytes) {
     p.segments.iter().flatten().flat_map(|p| [p.0, p.1]).for_each(|x| o.f(x));
 }
 
+/// Показатели процесса, корней и Kкр.
+fn quality(o: &mut Bytes) {
+    fn put(o: &mut Bytes, x: Indicator) {
+        match x {
+            Ok(x) => o.f(x),
+            Err(e) => o.text(&format!("{e:?}")),
+        }
+    }
+    let mut r = Rng(7);
+    for i in 0..400 {
+        // y = k·(1 − e^(−at)·(cos ωt + b·sin ωt))
+        let (k, a) = (r.uniform(-3.0, 3.0), r.uniform(0.1, 2.0));
+        let (w, b) = (r.uniform(0.0, 8.0), r.uniform(-1.0, 1.0));
+        let at = |t: f64| {
+            let (e, x, y) = (math::exp(-a * t), math::cos(w * t), math::sin(w * t));
+            Some((k * (1.0 - e * (x + b * y)), k * e * ((a - b * w) * x + (a * b + w) * y)))
+        };
+        let end = r.uniform(3.0, 25.0) / a;
+        let t: Vec<f64> = (0..=500).map(|n| end * f64::from(n) / 500.0).collect();
+        let y: Vec<f64> = t.iter().map(|&t| at(t).unwrap().0).collect();
+        let c = Curve::new(&t, &y).unwrap();
+        let band = if i % 2 == 0 { Band::FIVE } else { Band::TWO };
+        let steps = (1..40).map(|n| end * math::pow(0.8, f64::from(40 - n))).collect();
+        let model = ModelFn::new(at, steps);
+        for (steady, model) in [
+            (Steady::Tail, None),
+            (Steady::Exact(k), None),
+            (Steady::Exact(k), Some(&model as &dyn Model)),
+        ] {
+            let q = step_quality(&c, steady, band, model);
+            for x in [q.y_inf, q.y_max, q.overshoot, q.peak_time, q.rise_time, q.settling_time] {
+                put(o, x);
+            }
+            o.text(&format!("{:?} {:?}", q.oscillations, q.settled));
+        }
+        let e: Vec<f64> = y.iter().map(|y| k - y).collect();
+        let (p, q) = (integrals_of_record(&t, &e).unwrap(), compat::integrals(end / 500.0, &e));
+        [p.i1, p.i2, q.i1, q.i2].into_iter().for_each(|x| put(o, x));
+        let roots = [
+            RootPoint::simple(-a, w, 1e-3),
+            RootPoint::simple(-a, -w, 1e-3),
+            RootPoint { multiplicity: 2, ..RootPoint::simple(b, 0.0, 0.1) },
+        ];
+        let q = root_quality(&roots).unwrap();
+        for x in [q.eta, q.mu, q.psi] {
+            put(o, x.map(|x| x.value));
+            put(o, x.map(|x| x.error));
+        }
+    }
+    // (p² − 2sp + ω²)(p + c), s меняет знак дважды
+    for _ in 0..200 {
+        let (x1, x2) = (r.uniform(0.0, 5.0), r.uniform(5.0, 10.0));
+        let (k, w, c) = (r.uniform(-0.02, 0.02), r.uniform(1.0, 5.0), r.uniform(0.5, 3.0));
+        let s = |a: f64| k * (a - x1) * (a - x2);
+        let system = |a: f64| {
+            let s = s(a);
+            let p = vec![1.0, c - 2.0 * s, w * w - 2.0 * s * c, w * w * c];
+            Ok::<_, Error>(NodePoly::Poly((&Poly::new(p)?).into()))
+        };
+        let node = |i: i32| {
+            let value = f64::from(i);
+            let (re, im) = (s(value), (w * w - s(value) * s(value)).abs().sqrt());
+            let root = |re, im| RootPoint::simple(re, im, 1e-12);
+            LocusNode { value, roots: vec![root(re, im), root(re, -im), root(-c, 0.0)] }
+        };
+        let nodes: Vec<_> = (0..=10).map(node).collect();
+        for q in [critical(&nodes, system, &()).unwrap(), compat::critical(&nodes).unwrap()] {
+            for e in q.events {
+                o.f(e.value);
+                o.f(e.omega);
+                o.text(&format!("{:?} {:?} {:?}", e.direction, e.before, e.after));
+            }
+            o.text(&format!("{:?}", q.unresolved));
+        }
+    }
+}
+
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -361,6 +442,7 @@ fn main() {
         ("roots", polynomial_roots),
         ("routh", stability),
         ("ode", ode),
+        ("quality", quality),
     ];
     let mut all = String::new();
     for &(name, fill) in groups {

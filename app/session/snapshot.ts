@@ -4,6 +4,7 @@ import type {
   BlockOrder,
   CalcMode,
   DecimalSign,
+  ExtraField,
   FieldRule,
   Lang,
   Letter,
@@ -27,16 +28,25 @@ export interface ElementRecord {
   /** Параметры текстом, с точкой; недостающие пусты. */
   readonly params: readonly string[];
   readonly formula?: string;
+  /** Незнакомые поля файла: возвращаются в него дословно. */
+  readonly unknown?: readonly ExtraField[];
 }
 
 /** Вариант: то, что меняет систему и лежит в файле. */
 export interface Variant {
   readonly title: string;
-  readonly order: BlockOrder;
-  readonly randomSeed: number;
+  /** `null` — в файле порядка нет: действует R → N, см. `orderOf`. */
+  readonly order: BlockOrder | null;
+  /** `null` — не задано, считается нулём. */
+  readonly randomSeed: number | null;
   readonly letters: Readonly<Partial<Record<Letter, string>>>;
   readonly elements: readonly ElementRecord[];
+  /** Незнакомые поля корня файла. */
+  readonly unknown?: readonly ExtraField[];
 }
+
+/** Порядок блоков для расчёта и схемы. */
+export const orderOf = ({ order }: Variant): BlockOrder => order ?? 'R';
 
 /** Параметры сеанса: помнятся до выхода, в файл не пишутся. */
 export interface SessionParams {
@@ -66,6 +76,15 @@ export interface SessionParams {
   readonly timeTo: string;
   readonly band: Band;
   readonly partitionLetter: Letter;
+  /** D-разбиение: диапазоны букв и число узлов — по одной букве и на сторону
+   * сетки (FR-ANL-008, FR-ANL-009). */
+  readonly partitionAFrom: string;
+  /** «До» пусто — 2·|значение| буквы, у нуля — 1: подставляет ядро. */
+  readonly partitionATo: string;
+  readonly partitionBFrom: string;
+  readonly partitionBTo: string;
+  readonly partitionNodes1: number;
+  readonly partitionNodes2: number;
   /** Защита от правки. */
   readonly locked: boolean;
 }
@@ -150,6 +169,12 @@ export const NUMBER_RULES = {
   digits: { ...REQUIRED, number: { kind: 'integer', min: 1, max: 12 } },
   timeTo: { ...POSITIVE, empty: true },
   settling: { ...REQUIRED, number: { kind: 'nonNegative' }, empty: true },
+  partitionAFrom: REQUIRED,
+  partitionATo: { ...REQUIRED, empty: true },
+  partitionBFrom: REQUIRED,
+  partitionBTo: { ...REQUIRED, empty: true },
+  partitionNodes1: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 400 } },
+  partitionNodes2: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 60 } },
 } as const satisfies Partial<Record<keyof SessionParams, FieldRule>>;
 
 const RANGE: Record<keyof StepGrid, FieldRule> = { from: REQUIRED, to: REQUIRED, step: POSITIVE };
@@ -181,7 +206,7 @@ export function selected(variant: Variant, position: Position): ElementRecord {
 export const DEFAULT_VARIANT: Variant = {
   title: '',
   order: 'R',
-  randomSeed: 0,
+  randomSeed: null,
   letters: {},
   elements: POSITIONS.map((position) => ({
     position,
@@ -217,6 +242,12 @@ export const DEFAULT_PARAMS: SessionParams = {
   timeTo: '',
   band: 'five',
   partitionLetter: 'A',
+  partitionAFrom: '0',
+  partitionATo: '',
+  partitionBFrom: '0',
+  partitionBTo: '',
+  partitionNodes1: 200,
+  partitionNodes2: 40,
   locked: false,
 };
 

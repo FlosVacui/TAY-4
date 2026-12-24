@@ -68,7 +68,7 @@ const MENU: [Key, CommandId[][]][] = [
   [
     'menu.file',
     [
-      ['file.new', 'file.open', 'file.openWindow', 'file.save', 'file.saveAs'],
+      ['file.new', 'file.open', 'file.openWindow', 'file.save', 'file.saveAs', 'file.saveControl2'],
       ['output.picture', 'output.export', 'output.print', 'output.csv', 'output.table'],
       ['file.quit'],
     ],

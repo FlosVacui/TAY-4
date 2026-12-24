@@ -196,6 +196,10 @@ jobs:
           cargo run --locked --release --example ode_control > ode.json
           python crates/core/scripts/ode_check.py ode.json | tee -a "$GITHUB_STEP_SUMMARY"
           cargo run --locked --release --example ode_sweep | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Показатели качества — Delphi, точные дроби, оракул
+        run: |
+          cargo build --locked --release -p tay4-control --example quality_eval
+          python crates/control/scripts/quality_check.py target/release/examples/quality_eval | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Процесс — модель метода 1.1, выгрузка Delphi, мелкий РК4, аналитика
         run: |
           cargo build --locked --release -p tay4-control --example process_dump

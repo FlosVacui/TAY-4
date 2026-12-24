@@ -308,14 +308,22 @@ mod tests {
 
     fn cells(n: f64) -> Vec<Row> {
         let value = Value::significant(n, Unit::None, 5);
-        vec![Row { cells: vec![Cell::Value { value, code: None }], subject: Vec::new() }]
+        vec![Row {
+            cells: vec![Cell::Value { value, code: None, near: None }],
+            subject: Vec::new(),
+        }]
     }
 
     #[test]
     fn tables_hold_numbers_only() {
         let table = |n| Table {
             kind: TableKind::Roots,
-            columns: vec![ColumnSpec { quantity: Quantity::Re, unit: Unit::None, value: None }],
+            columns: vec![ColumnSpec {
+                quantity: Quantity::Re,
+                unit: Unit::None,
+                value: None,
+                subject: Vec::new(),
+            }],
             rows: cells(n),
             preamble: Vec::new(),
         };

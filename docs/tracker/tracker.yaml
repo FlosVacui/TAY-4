@@ -352,6 +352,7 @@ items:
     owner: "Sonnet medium"
     review: "Уровень 1"
     plan: {start: 2027-02-08, end: 2027-02-12}
+    fact: {8: "Выполнено"}
     comment: "Ворота 1.8 (12.12.2026): план 18.01–22.01 → 08.02–12.02; этап 1 закрыт 12.12 вместо 27.11 (+15 дней); 5.1 стартует 14.12 на общем ядре Rust, не дожидаясь Р-2."
   - id: "5.9"
     title: "Файлы и CLI: v3, .vrt, JSON К2, Control.tab, CSV, ключи CLI К2, Python-модуль"
@@ -875,6 +876,20 @@ history:
     rounds: 3
     tokens: 1906825
     link: "docs/reviews/RV-5.5-2.md"
+  - date: 2026-12-24
+    item: "4.3"
+    what: "Ядро подключено к программе (4.3б)"
+    who: "Субагенты Opus high, оркестратор Opus 5.6"
+    rounds: 3
+    tokens: 1630338
+    link: "docs/reviews/RV-4.3b-2.md"
+  - date: 2026-12-24
+    item: "5.8"
+    what: "Показатели качества и поиск Kкр приняты"
+    who: "Субагенты Opus high, оркестратор Opus 5.6"
+    rounds: 3
+    tokens: 1799672
+    link: "docs/reviews/RV-5.8-2.md"
 
 reviews:
   - id: "R-0.2-1"

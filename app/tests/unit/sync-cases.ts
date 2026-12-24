@@ -1,6 +1,7 @@
 // Запросы быстрых функций, на которых сверяются N-API и WASM.
 import type { NumberFormat, SyncRequest, Unit } from '../../contract';
-import { MINIMUM, job } from './tools';
+import { systemOf } from '../../session';
+import { MINIMUM, WORKING, job } from './tools';
 
 const NUMBERS = [
   0, -0, 1, -1, 0.1, 1 / 3, Math.PI, -2.675, 0.125, 2.5, 1.6713953, 24.2059283173, 1e-4, 9.99995e-5,
@@ -14,6 +15,7 @@ const FORMATS: NumberFormat[] = [
   { kind: 'shortest' },
 ];
 const DRAFTS = ['', '00.50', '-.5', '1,5', '1E+3', 'b', 'C', '12ABC', '1e', '1e400', ' 7 ', '１', '-0', '.'];
+const FORMULAS = ['A*(p+1)/(p^2+3*p+2)*exp(-0.5*p)', '1/(p', '1/A', 'p^2^3', '', 'p+1'];
 const RANGES: [number, number][] = [[0, 7], [-3, 2], [0.015, 0.065], [1e6, 1e6 + 10], [-1e-12, 1e-12], [5, 5], [2, 1]];
 
 const PLAIN: SyncRequest[] = [
@@ -71,6 +73,19 @@ const PLAIN: SyncRequest[] = [
   },
   { kind: 'lane', request: job(MINIMUM).meta },
   { kind: 'familyValues', a: { from: '0', to: '1', step: '0.1' } },
+  { kind: 'familyValues', a: { from: '0', to: '20', step: '1' } },
+  ...['0', '37', '100', '200'].map(
+    (p): SyncRequest => ({ kind: 'slider', from: '-0.7', to: '1.3e-2', at: { by: 'position', position: Number(p) } }),
+  ),
+  { kind: 'slider', from: '0', to: '20', at: { by: 'value', text: '0.35' } },
+  { kind: 'slider', from: '1', to: '1.0', at: { by: 'value', text: '1' } },
+  { kind: 'sliderRange', value: '-0.73' },
+  ...FORMULAS.flatMap((formula): SyncRequest[] => [
+    { kind: 'checkFormula', text: formula, letters: { A: '0' } },
+    { kind: 'reducedForm', element: { position: 'W', type: 21, params: [], formula }, letters: { A: '2' } },
+  ]),
+  { kind: 'trialBuild', system: systemOf(WORKING), pade: 4, open: 'h' },
+  { kind: 'trialBuild', system: systemOf({ ...WORKING, letters: { B: '-1' } }), pade: 4 },
 ];
 
 export const SYNC_CASES: { request: SyncRequest; columns: Float64Array[] }[] = [
