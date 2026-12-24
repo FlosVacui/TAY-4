@@ -47,3 +47,4 @@ app/dist.new/
 app/dist.old/
 app/dist.lock
 app/test-results/
+app/.vitest/

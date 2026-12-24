@@ -1,4 +1,4 @@
-import type { FieldRule, Problem, ReasonCode, StepGrid, SyncCore, SystemInput } from '../contract';
+import type { FieldRule, Problem, ReasonCode, StepGrid, SyncCore, SystemInput, VariantData } from '../contract';
 import { problem } from '../contract';
 import type { CommandReply, Load, SessionCommand } from './commands';
 import { History } from './history';
@@ -21,6 +21,7 @@ import {
   LETTERS,
   NUMBER_RULES,
   POSITIONS,
+  orderOf,
   paramRule,
   selected,
 } from './snapshot';
@@ -28,12 +29,14 @@ import {
 /** Предел формулы типа 21 (FR-SCH-015). */
 const FORMULA_LIMIT = 400;
 const PARAM_LIMIT = 20;
+/** Больше записей файл не держит (variant-v3, раздел 11). */
+const RECORD_LIMIT = 500;
 
 /** Система для запроса: девять выбранных звеньев. */
 export function systemOf(variant: Variant): SystemInput {
   return {
-    order: variant.order,
-    randomSeed: variant.randomSeed,
+    order: orderOf(variant),
+    randomSeed: variant.randomSeed ?? 0,
     letters: { ...variant.letters },
     elements: POSITIONS.map((position) => {
       const { type, params, formula } = selected(variant, position);
@@ -41,6 +44,9 @@ export function systemOf(variant: Variant): SystemInput {
     }),
   };
 }
+
+/** Вариант для записи в файл: те же поля, только без запрета на правку. */
+export const dataOf = (variant: Variant): VariantData => variant as unknown as VariantData;
 
 interface Gesture {
   /** Номер окна: по нему узнаются движения того же жеста. */
@@ -109,11 +115,15 @@ export class Session {
     this.#publish({ variant, file: { ...file, dirty: false }, opened, sliding: null, accepted: null });
   }
 
+  /** «Новый вариант»: вариант по умолчанию в том же окне (FR-SCH-008). */
+  reset(file: Load['file']): void {
+    this.load({ variant: DEFAULT_VARIANT, file });
+  }
+
   /** Записано, не записано, переименовано: сообщает владелец. */
-  setFile(patch: Partial<FileState>): void {
-    const file = { ...this.#snapshot.file, ...patch };
-    if (patch.problem === undefined && 'problem' in patch) delete (file as { problem?: Problem }).problem;
-    this.#publish({ file });
+  setFile(patch: Partial<Omit<FileState, 'problem'>> & { problem?: Problem | undefined }): void {
+    const { problem: reason, ...rest } = { ...this.#snapshot.file, ...patch };
+    this.#publish({ file: { ...rest, ...(reason && { problem: reason }) } });
   }
 
   /** Окна больше нет: ползунок отпускать некому. Сообщает владелец окна. */
@@ -155,6 +165,8 @@ export class Session {
         const now = selected(variant, position);
         if (now.type !== 21) throw typeChanged();
         const next = [...text].slice(0, FORMULA_LIMIT).join('');
+        if (next === (now.formula ?? '')) break;
+        this.#checkFormula(next, { position, type: 21 });
         this.#edit(replace(variant, { ...now, formula: next }), { t: 'formula', position });
         break;
       }
@@ -166,15 +178,18 @@ export class Session {
         break;
       }
       case 'edit.swap':
-        this.#edit({ ...variant, order: variant.order === 'R' ? 'N' : 'R' }, { t: 'order' });
+        this.#edit({ ...variant, order: orderOf(variant) === 'R' ? 'N' : 'R' }, { t: 'order' });
         break;
       case 'edit.title':
-        this.#edit({ ...variant, title: cleanTitle(command.text) }, { t: 'title' });
+        {
+          const title = cleanTitle(command.text);
+          if (title !== variant.title) this.#edit({ ...variant, title }, { t: 'title' });
+        }
         break;
       case 'edit.seed': {
         const { seed } = command;
         if (!Number.isInteger(seed) || seed < 0 || seed > 0xffff_ffff) throw badRequest();
-        this.#edit({ ...variant, randomSeed: seed }, { t: 'seed' });
+        if (seed !== variant.randomSeed) this.#edit({ ...variant, randomSeed: seed }, { t: 'seed' });
         break;
       }
       case 'letters.set': {
@@ -242,12 +257,26 @@ export class Session {
       const text = this.#field(draft, paramRule(position), { position, type, param: index });
       next = setParam(variant, target, text);
     }
+    // Та же строка — тот же вариант: ни сборки, ни записи (М-K-136, п. 1)
+    if (next === variant) return;
     // Значение записывается, только если система с ним собирается (М-K-137).
-    // Пробной сборки до 5.2 нет: ядро отвечает `notReady`, и проверка пропускается.
-    const trial = this.#core.ask({ kind: 'trialBuild', system: systemOf(next), numerator: false });
-    const refused = trial.ok ? trial.reply.problem : null;
-    if (refused) throw new Refusal(refused);
+    const { pade } = this.#snapshot.params;
+    const trial = this.#core.ask({ kind: 'trialBuild', system: systemOf(next), pade });
+    const refused = trial.ok ? trial.reply.problem : trial.problem;
+    if (refused) {
+      const text = (v: Variant) => valueOf(v, target);
+      const { reason = 'notAssembled', at, args } = refused;
+      const values = { ...args, value: text(next), old: text(variant) || '0' };
+      throw new Refusal(problem('MSG-057', reason, { ...(at && { at }), args: values }));
+    }
     this.#edit(next, { t: 'slider', target }, serial);
+  }
+
+  /** Формула, неверная только при текущих A и B, принимается (FR-SCH-017). */
+  #checkFormula(text: string, at: NonNullable<Problem['at']>): void {
+    const { letters } = this.#snapshot.variant;
+    const answer = this.#core.ask({ kind: 'checkFormula', text, letters: { ...letters } });
+    if (!answer.ok) throw new Refusal({ ...answer.problem, at: { ...answer.problem.at, ...at } });
   }
 
   /** Проверить поле тем же правилом, что в окне (М-V-003, М-V-004). */
@@ -325,14 +354,31 @@ function cleanTitle(text: string): string {
   return [...text.replace(/[\u0000-\u001f\u007f]/g, ' ')].slice(0, 200).join('').trim();
 }
 
+/**
+ * Номер записи пары «позиция, тип»: выбранная, а если её нет — первая. В старых
+ * файлах пара бывает записана несколько раз (FR-SCH-007).
+ */
+function indexOf(variant: Variant, { position, type }: Pick<ElementRecord, 'position' | 'type'>): number {
+  const same = (e: ElementRecord) => e.position === position && e.type === type;
+  const at = variant.elements.findIndex((e) => same(e) && e.selected);
+  return at >= 0 ? at : variant.elements.findIndex(same);
+}
+
 function replace(variant: Variant, record: ElementRecord): Variant {
-  const same = (e: ElementRecord) => e.position === record.position && e.type === record.type;
-  const at = variant.elements.findIndex(same);
+  const at = indexOf(variant, record);
   const elements = [...variant.elements];
-  if (at < 0) elements.push(record);
-  else elements[at] = record;
+  if (at >= 0) elements[at] = record;
+  else if (elements.length < RECORD_LIMIT) elements.push(record);
+  // Иначе такой вариант потом не записать
+  else throw new Refusal({ reason: 'too_many_records', args: { record: RECORD_LIMIT + 1 }, severity: 'error' });
   return { ...variant, elements };
 }
+
+/** Текст значения, которое двигает ползунок. */
+const valueOf = (variant: Variant, target: SliderTarget): string =>
+  target.by === 'letter'
+    ? (variant.letters[target.letter] ?? '')
+    : (selected(variant, target.position).params[target.index] ?? '');
 
 function setParam(
   variant: Variant,
@@ -351,7 +397,7 @@ function setParam(
 /** Параметры прежнего типа остаются в своей записи (FR-SCH-007). */
 function setType(variant: Variant, position: ElementRecord['position'], type: number): Variant {
   if (selected(variant, position).type === type) return variant;
-  const known = variant.elements.find((e) => e.position === position && e.type === type);
+  const known = variant.elements[indexOf(variant, { position, type })];
   const others = variant.elements.map((e) =>
     e.position === position && e.selected ? { ...e, selected: false } : e,
   );

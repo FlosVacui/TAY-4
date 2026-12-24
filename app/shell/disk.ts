@@ -1,0 +1,233 @@
+// Файлы на диске: чтение с пределом, атомарная замена, копия `.bak`, уборка
+// (variant-v3, раздел 6). О вариантах модуль не знает: им же пишутся настройки,
+// рисунки и таблицы. Диск трогает только главный процесс.
+import { randomBytes } from 'node:crypto';
+import type { FileHandle } from 'node:fs/promises';
+import { access, chmod, constants, open, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import type { Problem, ReasonCode } from '../contract';
+
+/** Предел файла варианта: читается на байт больше, чтобы отказать (variant-v3, раздел 11). */
+export const MAX_FILE = 4 * 1024 * 1024;
+/** Брошенный временный файл старше этого убирается, мс. */
+const STALE = 24 * 3600 * 1000;
+/** Антивирус и индексатор держат файл доли секунды: замена повторяется. */
+const RETRIES = [20, 50, 100, 200, 400];
+
+/** Операции, которые проверка подменяет: переполненный диск на машине не сделать. */
+export interface Hooks {
+  write(file: FileHandle, data: Uint8Array): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+}
+const HOOKS: Hooks = { write: (file, data) => file.writeFile(data), rename };
+
+const codeOf = (error: unknown): string =>
+  typeof (error as NodeJS.ErrnoException | null)?.code === 'string'
+    ? ((error as NodeJS.ErrnoException).code as string)
+    : 'UNKNOWN';
+
+/** Отказ со своей причиной: её не вывести из кода системы. */
+export class DiskError extends Error {
+  readonly reason: ReasonCode;
+  constructor(reason: ReasonCode) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+const REASONS: Record<string, ReasonCode> = {
+  EACCES: 'file_no_access',
+  EPERM: 'file_no_access',
+  EROFS: 'file_no_access',
+  ENOSPC: 'file_no_space',
+  EDQUOT: 'file_no_space',
+  EBUSY: 'file_busy',
+  ETXTBSY: 'file_busy',
+  ENOENT: 'file_not_found',
+  ENOTDIR: 'file_not_found',
+  EISDIR: 'file_not_regular',
+  ENETDOWN: 'folder_unavailable',
+  ENETUNREACH: 'folder_unavailable',
+  EHOSTDOWN: 'folder_unavailable',
+  EHOSTUNREACH: 'folder_unavailable',
+  ENODEV: 'folder_unavailable',
+  ENXIO: 'folder_unavailable',
+  ETIMEDOUT: 'folder_unavailable',
+};
+
+/** Причина без пути: текст системной ошибки — чужой язык и личные данные. */
+export function diskProblem(error: unknown): Pick<Problem, 'args'> & { reason: ReasonCode } {
+  if (error instanceof DiskError) return { reason: error.reason, args: {} };
+  const code = codeOf(error);
+  // Так Windows отвечает о сетевой папке, до которой не достучаться
+  const lost = code === 'UNKNOWN' && (error as NodeJS.ErrnoException).syscall !== undefined;
+  const reason = lost ? 'folder_unavailable' : REASONS[code];
+  return reason ? { reason, args: {} } : { reason: 'io_error', args: { code } };
+}
+
+const missing = (error: unknown): boolean => codeOf(error) === 'ENOENT';
+
+/** Настоящий путь: ссылка остаётся ссылкой, меняется её файл. Файла нет — сам путь. */
+export async function realPath(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (!missing(error)) {
+      // На виртуальных дисках имя не разрешается, а файл читается
+      await stat(path);
+      return path;
+    }
+    // Папка настоящая и у нового файла: одно имя — один сеанс
+    const folder = await realpath(dirname(path)).catch(() => dirname(path));
+    return join(folder, basename(path));
+  }
+}
+
+/**
+ * Байты файла, но не больше предела и ещё одного. `null` — файла нет, а папка
+ * есть: пропавшая папка или флешка — это отказ, а не «файл удалён».
+ */
+export async function readBytes(path: string, limit = MAX_FILE): Promise<Uint8Array | null> {
+  let file: FileHandle;
+  try {
+    file = await open(path, 'r');
+  } catch (error) {
+    if (!missing(error)) throw error;
+    await stat(dirname(path));
+    return null;
+  }
+  try {
+    // Канал или устройство читались бы без конца
+    if (!(await file.stat()).isFile()) throw new DiskError('file_not_regular');
+    const data = Buffer.alloc(limit + 1);
+    let length = 0;
+    while (length < data.length) {
+      const { bytesRead } = await file.read(data, length, data.length - length, null);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    // Копия: большой буфер не живёт вместе с маленьким файлом
+    return new Uint8Array(data.subarray(0, length));
+  } finally {
+    await file.close();
+  }
+}
+
+/** Права прежнего файла; `null` — его нет. «Только для чтения» — отказ до любых действий. */
+export async function writable(path: string): Promise<number | null> {
+  let mode: number;
+  try {
+    ({ mode } = await stat(path));
+  } catch (error) {
+    if (missing(error)) return null;
+    throw error;
+  }
+  if ((mode & 0o200) === 0) throw new DiskError('file_read_only');
+  await access(path, constants.W_OK);
+  return mode;
+}
+
+/** Новый файл целиком на диске; при сбое его не остаётся. */
+async function create(path: string, data: Uint8Array, hooks: Hooks): Promise<void> {
+  // wx: чужой файл с таким именем не затирается
+  const file = await open(path, 'wx');
+  try {
+    try {
+      await hooks.write(file, data);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    await unlink(path).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function replace(from: string, to: string, hooks: Hooks): Promise<void> {
+  for (const ms of RETRIES) {
+    try {
+      return await hooks.rename(from, to);
+    } catch (error) {
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(codeOf(error))) throw error;
+      await pause(ms);
+    }
+  }
+  try {
+    await hooks.rename(from, to);
+  } catch (error) {
+    // Права проверены раньше: на Windows это значит, что файл держит другая программа
+    throw ['EPERM', 'EACCES'].includes(codeOf(error)) ? new DiskError('file_busy') : error;
+  }
+}
+
+/**
+ * Заменить файл целиком: временный файл рядом, сброс на диск, замена. При любом
+ * сбое прежний файл цел, а временный удалён. `unchanged` спрашивают перед самой
+ * заменой: файл могла изменить другая программа, пока писался временный.
+ */
+export async function writeAtomic(
+  path: string,
+  data: Uint8Array,
+  { unchanged = () => Promise.resolve(true), hooks = HOOKS }: { unchanged?: () => Promise<boolean>; hooks?: Hooks } = {},
+): Promise<boolean> {
+  const mode = await writable(path);
+  const temporary = `${path}.${randomBytes(8).toString('hex')}.tmp`;
+  await create(temporary, data, hooks);
+  try {
+    // «Только для чтения» не переносится никогда: такой файл Windows не удалит
+    if (mode !== null) await chmod(temporary, (mode & 0o777) | 0o200);
+    if (!(await unchanged())) {
+      await unlink(temporary);
+      return false;
+    }
+    await replace(temporary, path, hooks);
+    return true;
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Создать файл только как новый. `false` — имя уже занято. */
+export async function createNew(path: string, data: Uint8Array, hooks: Hooks = HOOKS): Promise<boolean> {
+  try {
+    await create(path, data, hooks);
+    return true;
+  } catch (error) {
+    if (codeOf(error) === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+/** Копия в первое свободное имя: `.bak`, `.bak2`, `.bak3`… Возвращает имя. */
+export async function backup(path: string, data: Uint8Array, hooks: Hooks = HOOKS): Promise<string> {
+  for (let n = 1; ; n += 1) {
+    const copy = `${path}.bak${n > 1 ? n : ''}`;
+    if (await createNew(copy, data, hooks)) return copy;
+  }
+}
+
+/**
+ * Временные файлы варианта, брошенные при снятии процесса: только точное имя
+ * `<файл>.<16 hex>.tmp`, обычный файл, старше суток. Сбой уборки не мешает.
+ */
+export async function removeStale(path: string, now = Date.now()): Promise<string[]> {
+  const [folder, name] = [dirname(path), basename(path)];
+  const own = (entry: string) =>
+    entry.startsWith(`${name}.`) && /^[0-9a-f]{16}\.tmp$/.test(entry.slice(name.length + 1));
+  const removed: string[] = [];
+  try {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      if (!entry.isFile() || !own(entry.name)) continue;
+      const full = join(folder, entry.name);
+      if (now - (await stat(full)).mtimeMs <= STALE) continue;
+      await unlink(full);
+      removed.push(entry.name);
+    }
+  } catch {
+    // Папку не прочесть: временные файлы подождут следующего раза
+  }
+  return removed;
+}

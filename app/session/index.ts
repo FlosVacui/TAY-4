@@ -3,7 +3,7 @@ export { DirectClient, isOutside } from './client';
 export type { SessionClient, ShellNews } from './client';
 export type * from './commands';
 export { HISTORY_LIMIT, History } from './history';
-export { Session, systemOf } from './session';
+export { Session, dataOf, systemOf } from './session';
 export { SessionHost } from './session-host';
 export { parseCommand } from './parse';
 export * from './snapshot';

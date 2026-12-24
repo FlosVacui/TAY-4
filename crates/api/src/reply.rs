@@ -244,10 +244,31 @@ pub struct ColumnSpec {
     pub quantity: Quantity,
     /// Единица.
     pub unit: Unit,
-    /// Значение в заголовке: у Рауса столбцы — значения B.
+    /// Значение в заголовке: у Рауса по двум буквам столбцы — значения A, а
+    /// строки — значения B (FR-RTH-002).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub value: Option<Value>,
+    /// Та же буква точным текстом: «Принять» у клетки берёт её отсюда и из
+    /// строки.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Subject>>"))]
+    pub subject: Vec<Subject>,
+}
+
+/// Близость корней к мнимой оси (М-D-009): звёздочка клетки Рауса.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum NearAxis {
+    /// Есть корни точно на оси: звёздочка.
+    Exact,
+    /// Корень в полосе шума ввода: звёздочка.
+    Noise,
+    /// Все корни вне полосы.
+    Away,
+    /// Не определена: корней нет или их точности не хватило.
+    Unresolved,
 }
 
 /// Клетка без числа.
@@ -255,9 +276,9 @@ pub struct ColumnSpec {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum CellCode {
-    /// Правых корней нет, но есть корни на оси: « 0*» (FR-RTH-003).
+    /// Правых корней нет, но корни на оси или рядом: « 0*» (FR-RTH-003).
     Border,
-    /// Старшие коэффициенты вырождены: «В» (FR-RTH-004).
+    /// Петля вырождена, корней не посчитать: «В» (FR-RTH-004).
     Degenerate,
     /// Устойчива.
     Stable,
@@ -280,11 +301,19 @@ pub enum Cell {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         code: Option<CellCode>,
+        /// Клетка Рауса: близость корней к мнимой оси.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        near: Option<NearAxis>,
     },
     /// Знак вместо числа.
     Code {
         /// Какой.
         code: CellCode,
+        /// Почему: у «В» — причина вырождения.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        reason: Option<Problem>,
     },
     /// Значения нет, и вот почему.
     Empty {
@@ -340,6 +369,10 @@ pub struct StudyResult {
     pub notes: Vec<Problem>,
     /// Формулы.
     pub formulas: Vec<NamedFormula>,
+    /// При каких A и B посчитано. У кривых и таблиц — своё, рядом с ними.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Subject>>"))]
+    pub subject: Vec<Subject>,
     /// `false` — прервано, показана готовая часть.
     pub complete: bool,
     /// Путь процесса для «Продолжить».

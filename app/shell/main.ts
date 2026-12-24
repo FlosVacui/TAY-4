@@ -7,6 +7,13 @@ import { app, dialog } from 'electron';
 const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
 if (hidden) {
   dialog.showErrorBox = (title, content) => say(`${title}: ${content}`);
+  // Системные диалоги — тоже окна. Проверка подставляет свои ответы, а без неё
+  // диалог считается закрытым
+  Object.assign(dialog, {
+    showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }),
+    showSaveDialog: () => Promise.resolve({ canceled: true, filePath: '' }),
+    showMessageBox: () => Promise.resolve({ response: 0, checkboxChecked: false }),
+  });
 }
 
 /** Сразу в поток: обычная запись не успела бы до выхода. */

@@ -1,4 +1,5 @@
-import type { Key } from '../i18n';
+import type { Key, Rich } from '../i18n';
+import { richText } from '../i18n';
 import type { Settings } from '../session';
 import type { AppView, ViewDeps } from './app-view';
 import type { CommandId } from './command-ids';
@@ -12,7 +13,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
   const setting = (patch: Partial<Settings>) => () => view.send({ t: 'settings.set', patch });
   const hasPlot = () => view.tab.plot.source !== null;
   const formulas = () => view.tab.model.value.formulas;
-  const file = (t: 'file.new' | 'file.save' | 'file.saveAs') => () => view.send({ t });
+  const file = (t: 'file.new' | 'file.save' | 'file.saveAs' | 'file.saveControl2') => () => view.send({ t });
 
   const theme = (id: Settings['theme'], label: Key): CommandSpec => ({
     id: `theme.${id}`,
@@ -38,7 +39,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
   });
   /** Текст формул отдаёт владелец буфера обмена. */
   const copy = (style: 'text' | 'latex') => () => {
-    const lines = (formulas() ?? []).map((f) => f[style]);
+    const lines = (formulas() ?? []).map((f) => `${nameOf(f.name, style)} = ${f[style]}`);
     view.outputs.deliver({
       kind: 'table',
       format: 'clipboard',
@@ -61,6 +62,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     },
     { id: 'file.save', label: 'cmd.save', keys: ['Mod+KeyS'], run: file('file.save') },
     { id: 'file.saveAs', label: 'cmd.saveAs', keys: ['Mod+Shift+KeyS'], run: file('file.saveAs') },
+    { id: 'file.saveControl2', label: 'cmd.saveControl2', run: file('file.saveControl2') },
     {
       id: 'file.quit',
       label: 'cmd.quit',
@@ -264,6 +266,12 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     { id: 'help.about', label: 'cmd.about', run: () => view.open('about') },
   ];
 }
+
+/** Имя формулы: `Wраз(p)`, в LaTeX — `W_{\\text{раз}}(p)` (FR-SCH-027). */
+const nameOf = (name: Rich, style: 'text' | 'latex'): string =>
+  style === 'text'
+    ? richText(name)
+    : name.map(({ text, style: part }) => (part === 'sub' ? `_{\\text{${text}}}` : text.replace('Φ', '\\Phi '))).join('');
 
 const crossover = (view: AppView) =>
   view.tab.plot.source?.diagram.marks.find((m) => m.kind === 'gainCrossover' && m.axis === 0);

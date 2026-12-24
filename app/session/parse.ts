@@ -86,6 +86,7 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'file.open': { window: oneOf('same', 'new') },
   'file.save': {},
   'file.saveAs': {},
+  'file.saveControl2': {},
   'file.recent': { id: whole },
   'file.example': { id },
   'file.draft': { id, action: oneOf('open', 'remove') },
@@ -93,6 +94,8 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'shell.restartCore': {},
   'shell.saveLog': {},
   'shell.window': {},
+  'shell.answer': { id: whole, button: (v) => v === null || text(40)(v) },
+  'shell.copy': { text: text(1_000_000) },
 };
 
 /**

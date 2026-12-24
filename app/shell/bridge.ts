@@ -16,8 +16,10 @@ export const CHANNELS = {
   /** Главный → окно. */
   snapshot: 'tay4:snapshot',
   core: 'tay4:core',
-  /** Уведомление: сбой в главном процессе. */
+  /** Уведомление: сбой в главном процессе, замечания о файле. */
   notice: 'tay4:notice',
+  /** Вопрос о файле: ответ — командой `shell.answer`. */
+  ask: 'tay4:ask',
   /** Порт к ядру; им же помечено сообщение внутри окна. */
   port: 'tay4:port',
 } as const;
@@ -32,6 +34,22 @@ export interface CoreNews {
 export interface Fault {
   name: string;
   fatal: boolean;
+}
+
+/** Уведомление главного процесса. */
+export interface Notice {
+  problem: Problem;
+  kind: 'info' | 'ok' | 'warn' | 'error';
+  /** Команды окна, которые помогут. */
+  actions: 'file.saveAs'[];
+}
+
+/** Вопрос главного процесса. */
+export interface Question {
+  id: number;
+  problem: Problem;
+  /** Кнопки каталога: ответом может быть только одна из них. */
+  buttons: readonly string[];
 }
 
 export interface Hello {
@@ -51,6 +69,7 @@ export interface Bridge {
   send(command: AnyCommand): Promise<CommandReply>;
   onSnapshot(run: (snapshot: Snapshot) => void): void;
   onCore(run: (news: CoreNews) => void): void;
-  onNotice(run: (reason: Problem) => void): void;
+  onNotice(run: (notice: Notice) => void): void;
+  onAsk(run: (question: Question) => void): void;
   fault(fault: Fault): void;
 }

@@ -32,7 +32,7 @@ export const STATUSES = Object.keys(NAMES) as TabModel['status'][];
 
 const nudge = (stand: Stand) => {
   // Любая правка, от которой меняется запрос
-  stand.session.run({ t: 'edit.seed', seed: stand.session.snapshot.variant.randomSeed + 1 });
+  stand.session.run({ t: 'edit.seed', seed: (stand.session.snapshot.variant.randomSeed ?? 0) + 1 });
 };
 
 const reach: Record<TabModel['status'], NonNullable<StateSpec['prepare']>> = {
@@ -209,9 +209,92 @@ const specials: StateSpec[] = [
     },
   },
   {
+    id: 'special-routh-ab',
+    group: 'Особые случаи',
+    title: 'Раус по A и B: «0*», близость к оси не определена, «Принять» — у клетки',
+    options: { scenario: 'plane', tab: 'routh' },
+  },
+  ...(['dPartition2', 'dPartition1'] as const).map(
+    (view): StateSpec => ({
+      id: `special-${view}`,
+      group: 'Особые случаи',
+      title: view === 'dPartition2' ? 'D-разбиение по A и B' : 'D-разбиение по A: чисел η ещё нет',
+      options: { scenario: 'plane', tab: 'analysis' },
+      prepare: async (stand, pause) => {
+        stand.view.selectView('analysis', view);
+        stand.view.recalc();
+        await pause(200);
+      },
+    }),
+  ),
+  {
+    id: 'special-file-problem',
+    group: 'Особые случаи',
+    title: 'строка состояния: вариант не записан',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: ({ session }) =>
+      session.setFile({
+        dirty: true,
+        problem: problem('MSG-060', 'file_read_only', { args: { name: 'uc-05.json' } }),
+      }),
+  },
+  {
+    id: 'special-file-notices',
+    group: 'Особые случаи',
+    title: 'файл открыт с предупреждениями',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: ({ view }) => {
+      view.notify({ reason: 'truncated', args: { record: 9 }, severity: 'warning' }, 'warn');
+      view.notify({ reason: 'unknown_kept', args: { names: 'note, color (3)', more: 2 }, severity: 'info' }, 'info');
+      view.notify(problem('MSG-059', undefined, { args: { items: 'значения букв: A = 3' } }), 'warn', ['file.saveAs']);
+    },
+  },
+  {
+    id: 'special-file-bad',
+    group: 'Особые случаи',
+    title: 'файл не открыт: причина и место',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: ({ view }) =>
+      view.ask(
+        problem('MSG-027', 'record_param_not_number', {
+          args: { name: 'ЛР 4.json', record: 1, param: 3, russian: 'А' },
+          at: { line: 14, column: 9, path: '/elements/0/params/2' },
+        }),
+        {},
+      ),
+  },
+  {
+    id: 'special-slider-refused',
+    group: 'Особые случаи',
+    title: 'ползунок: значение вне отрезка',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      await pause(150);
+      let slider: { toggle(): void } | undefined;
+      view.values.subscribe((v) => (slider = v.letters[0]?.slider))();
+      slider?.toggle();
+      session.run({ t: 'letters.set', letter: 'A', text: '40' });
+      await pause(150);
+    },
+  },
+  {
+    id: 'special-formula-refused',
+    group: 'Особые случаи',
+    title: 'звено-формула: вид есть, в R не годится',
+    options: { scenario: 'uc-05', tab: 'system' },
+    prepare: async ({ view, session }, pause) => {
+      await pause(150);
+      session.run({ t: 'edit.type', position: 'R', type: 21 });
+      session.run({ t: 'edit.formula', position: 'R', text: 'A*exp(-0.5p)/(p+1)' });
+      let blocks: { select(position: 'R'): void } | undefined;
+      view.scheme.subscribe((s) => (blocks = s))();
+      blocks?.select('R');
+    },
+  },
+  {
     id: 'special-slider',
     group: 'Особые случаи',
-    title: 'ползунок: значение считает ядро после 5.2',
+    title: 'ползунок: отрезок и положение от ядра',
     options: { scenario: 'uc-05', tab: 'freq' },
     prepare: async ({ view }, pause) => {
       await pause(150);

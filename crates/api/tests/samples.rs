@@ -1,6 +1,7 @@
-//! Образцы `staged` для стенда: ответы в типах контракта, собранные из эталонов
-//! `fixtures/` и таблиц `docs/requirements/use-cases.md` (ADR-0004, «Образцы
-//! двух видов»). Когда расчёт подключится, их заменят образцы `recorded`.
+//! Образцы ответов для стенда (ADR-0004, «Образцы двух видов»). `recorded` —
+//! ответ ядра на подключённое исследование, перед записью сверенный с эталоном
+//! (модуль `recorded`). `staged` — собран из `fixtures/` и таблиц
+//! `docs/requirements/use-cases.md`, пока расчёт не подключён.
 //!
 //! Проверка — `cargo test -p tay4-api --test samples`: файлы свежие, каждый
 //! ответ проходит [`check`], гладкие кривые проходят через точки эталона,
@@ -21,6 +22,7 @@
 #![allow(clippy::approx_constant)]
 
 mod consistent;
+mod recorded;
 mod staged;
 
 use std::path::PathBuf;
@@ -60,7 +62,7 @@ fn text(scenario: &staged::Scenario) -> String {
             // Звенья, которые отличаются от варианта сценария: UC-02 меняет H
             let own = a.system.elements.iter().filter(|e| !scenario.system.elements.contains(e));
             let answer = json!({
-                "source": { "kind": "staged", "from": a.from },
+                "source": { "kind": a.kind, "from": a.from },
                 "letters": a.system.letters,
                 "elements": own.collect::<Vec<_>>(),
                 "study": a.study,
@@ -75,9 +77,12 @@ fn text(scenario: &staged::Scenario) -> String {
 }
 
 #[test]
-fn staged_samples_are_fresh_and_valid() {
+fn samples_are_fresh_and_valid() {
     let mut names = Vec::new();
-    for scenario in staged::all() {
+    let mut all = staged::all();
+    all.iter_mut().for_each(recorded::replace);
+    all.push(recorded::plane());
+    for scenario in all {
         for answer in &scenario.answers {
             if let Some(result) = &answer.result {
                 let place = format!("{} {:?}", scenario.id, answer.study);

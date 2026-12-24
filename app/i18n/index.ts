@@ -63,10 +63,14 @@ export class Dictionary {
   t = (key: Key, args: Args = {}): string => this.#format(LABELS[this.lang][key], args);
 
   /** Текст сообщения: заголовок, причина, совет. */
-  message(problem: Pick<Problem, 'msg' | 'reason' | 'args'>): MessageText {
+  message(problem: Pick<Problem, 'msg' | 'reason' | 'args' | 'at'>): MessageText {
     const book = MESSAGES[this.lang];
     const args = { ...problem.args };
-    const reason = problem.reason ? this.#format(book.reasons[problem.reason], args) : '';
+    const { line, column, path = '' } = problem.at ?? {};
+    // Место в файле варианта: по нему файл исправляют в редакторе
+    const place =
+      line === undefined || column === undefined ? '' : ` ${this.t(path === '' ? 'file.place' : 'file.placePath', { line, column, path })}`;
+    const reason = problem.reason ? this.#format(book.reasons[problem.reason], args) + place : '';
     if (!problem.msg) return { title: reason, text: '', todo: '' };
     const { title, text, todo } = book.messages[problem.msg];
     const missing = entry(problem.msg).args.filter((name) => !(name in args));

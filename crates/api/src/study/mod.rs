@@ -1,0 +1,169 @@
+//! Исследования, которые считает ядро. Здесь выбор вида и общее для видов;
+//! чего здесь нет, отвечает «ещё не подключено».
+
+mod functions;
+mod partition;
+mod routh;
+mod summary;
+
+pub(crate) use functions::link_formula;
+pub(crate) use routh::steps;
+pub(crate) use summary::trial;
+
+use tay4_control::{Letter, LetterValues, LinearModel, Scalar, Variant};
+use tay4_core::cancel::Cancel;
+use tay4_core::pade::PadeOrder;
+use tay4_core::poly::Bounded;
+use tay4_core::routh::{Degeneracy, NodePoly};
+
+use crate::Envelope;
+use crate::diagram::Subject;
+use crate::problem::{Problem, ReasonCode};
+use crate::reply::StudyResult;
+use crate::request::{JobRequest, Study};
+use crate::run::{Outcome, Sink};
+use crate::system::{self, NodeError};
+
+/// Система запроса и всё, что нужно каждому виду.
+struct Task<'a> {
+    variant: Variant,
+    values: LetterValues,
+    pade: PadeOrder,
+    /// Значащих цифр в таблицах.
+    digits: u32,
+    cancel: &'a dyn Cancel,
+}
+
+/// Посчитать подключённое исследование.
+pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel) -> Outcome {
+    let connected = matches!(
+        request.study,
+        Study::Summary {}
+            | Study::TransferFunctions { .. }
+            | Study::RouthGrid { .. }
+            | Study::Hurwitz {}
+            | Study::DPartition1 { .. }
+            | Study::DPartition2 { .. }
+    );
+    if !connected {
+        return Outcome::Failed(Problem::not_ready(), None);
+    }
+    if cancel.is_cancelled() {
+        return Outcome::Cancelled(None);
+    }
+    let task = match Task::new(request, cancel) {
+        Ok(task) => task,
+        Err(problem) => return Outcome::Failed(problem, None),
+    };
+    let answer = match &request.study {
+        Study::Summary {} => Ok(summary::summary(&task)),
+        Study::TransferFunctions { open } => functions::transfer_functions(&task, *open),
+        Study::Hurwitz {} => routh::hurwitz_table(&task),
+        Study::RouthGrid { a, b } => return routh::grid(&task, a.as_ref(), b.as_ref(), sink),
+        Study::DPartition1 { letter, range } => partition::one(&task, *letter, range, sink),
+        Study::DPartition2 { a, b } => partition::two(&task, a, b, sink),
+        _ => Err(Problem::not_ready()),
+    };
+    match answer {
+        Ok(result) => Outcome::Done(result),
+        // Без части: у этих видов она не показывается
+        Err(p) if p.reason == Some(ReasonCode::Interrupted) => Outcome::Cancelled(None),
+        Err(problem) => Outcome::Failed(problem, None),
+    }
+}
+
+impl<'a> Task<'a> {
+    fn new(request: &JobRequest, cancel: &'a dyn Cancel) -> Result<Self, Problem> {
+        let variant = system::variant(&request.system)?;
+        let values = system::values(&variant);
+        let pade = system::pade(&request.calc)?;
+        // Предел — разрядность f64; сеанс держит свои границы
+        let digits = request.calc.digits.clamp(1, 17);
+        Ok(Self { variant, values, pade, digits, cancel })
+    }
+
+    fn model(&self) -> Result<LinearModel, Problem> {
+        LinearModel::build(&self.variant, &self.values, self.pade)
+            .map_err(|e| system::from_build(&e))
+    }
+
+    /// A и B, которые есть в звеньях W, R, H, G. М-V-005, FR-RTH-001.
+    fn linear_letters(&self) -> [bool; 2] {
+        let used = self.variant.letter_use().ab_links;
+        [used & 1 != 0, used & 2 != 0]
+    }
+
+    /// При каких A, B посчитано: только те буквы, что есть в звеньях.
+    fn subject(&self) -> Vec<Subject> {
+        [Letter::A, Letter::B]
+            .into_iter()
+            .zip(self.linear_letters())
+            .filter(|(_, used)| *used)
+            .map(|(letter, _)| {
+                let text = self.variant.letters.get(letter).text();
+                subject(letter, if text.is_empty() { "0" } else { text })
+            })
+            .collect()
+    }
+
+    /// Многочлен узла сетки. Вырождение петли узел помечает, остальные отказы
+    /// сборки прекращают обход (О-17, FR-RTH-009).
+    fn node(&self, a: Option<f64>, b: Option<f64>) -> Result<NodePoly, NodeError> {
+        let scalar = |x: Option<f64>, own: Scalar| x.map_or(Ok(own), Scalar::try_from);
+        let values = LetterValues {
+            a: scalar(a, self.values.a)?,
+            b: scalar(b, self.values.b)?,
+            ..self.values
+        };
+        node_poly(LinearModel::build(&self.variant, &values, self.pade))
+    }
+}
+
+fn node_poly(model: tay4_control::error::Result<LinearModel>) -> Result<NodePoly, NodeError> {
+    use tay4_control::{BuildError, LoopReason};
+    match model {
+        Ok(m) => Ok(NodePoly::Poly(m.characteristic().clone())),
+        Err(BuildError::DirectLoop(LoopReason::ZeroCharacteristic)) => {
+            Ok(NodePoly::Degenerate(Degeneracy::ZeroPolynomial))
+        }
+        Err(BuildError::DirectLoop(LoopReason::DegenerateLoop)) => {
+            Ok(NodePoly::Degenerate(Degeneracy::Declared))
+        }
+        Err(e) => Err(NodeError::Build(e)),
+    }
+}
+
+/// Группы корней для звёздочки Рауса (М-D-009) и η (М-K-012): их даёт поиск
+/// корней 5.4. До него ответ — «не определено», а не догадка.
+fn root_groups(_: &Bounded, _: u32) -> Option<Vec<tay4_core::routh::RootGroup>> {
+    None
+}
+fn stability_degree(_: &Bounded) -> Option<f64> {
+    None
+}
+
+fn subject(letter: Letter, text: &str) -> Subject {
+    let letter = match letter {
+        Letter::A => crate::diagram::Letter::A,
+        Letter::B => crate::diagram::Letter::B,
+        Letter::C => crate::diagram::Letter::C,
+        Letter::D => crate::diagram::Letter::D,
+    };
+    Subject { letter, text: text.to_owned() }
+}
+
+/// Числа узлов, где система вырождена, — по замечанию на причину (М-D-010).
+fn degenerate_notes(zero: usize, declared: usize) -> Vec<Problem> {
+    let note = |reason, n| (n > 0).then(|| Problem::note(reason).count("count", n));
+    [
+        note(ReasonCode::NodesZeroCharacteristic, zero),
+        note(ReasonCode::NodesDegenerateLoop, declared),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn done(meta: StudyResult) -> Envelope<StudyResult> {
+    Envelope::new(StudyResult { complete: true, ..meta })
+}

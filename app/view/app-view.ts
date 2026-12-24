@@ -116,6 +116,8 @@ export class AppView {
     options: Store<OptionsModel>;
   };
   readonly #dialog = new Store<DialogModel | null>(null);
+  /** Вопросы, которые ждут, пока закроется открытый диалог. */
+  readonly #questions: (() => void)[] = [];
   readonly #notices = new Store<NoticeModel[]>([]);
   readonly #start: Store<StartModel | null>;
   #words: Words;
@@ -260,10 +262,17 @@ export class AppView {
     ]);
   }
 
-  /** Окно с вопросом. Кнопки — из каталога. */
-  ask(reason: Problem, answers: Partial<Record<Key, () => void>>): void {
+  /**
+   * Окно с вопросом. Кнопки — из каталога. Открыт другой диалог — вопрос ждёт:
+   * набранное в форме не пропадает. `closed` — закрыли без ответа (Esc).
+   */
+  ask(reason: Problem, answers: Partial<Record<Key, () => void>>, closed?: () => void): void {
+    if (this.#dialog.value) {
+      this.#questions.push(() => this.ask(reason, answers, closed));
+      return;
+    }
     const { buttons } = entry(reason.msg ?? 'MSG-067');
-    const close = () => this.#dialog.set(null);
+    const close = () => this.show(null);
     const keys = buttons.length > 0 ? buttons : (['dlg.ok'] as Key[]);
     this.#dialog.set({
       kind: 'message',
@@ -276,19 +285,22 @@ export class AppView {
           answers[key]?.();
         },
       })),
-      close,
+      close: () => {
+        close();
+        closed?.();
+      },
     });
   }
 
   open(dialog: 'calc' | 'family' | 'limits' | 'about' | 'keys'): void {
-    const close = () => this.#dialog.set(null);
+    const close = () => this.show(null);
     const { session, core } = this.#deps;
     const context = {
       words: this.#words,
       core,
       session,
       explain: (reason: Problem) => this.#explain(reason),
-      show: (model: DialogModel | null) => this.#dialog.set(model),
+      show: (model: DialogModel | null) => this.show(model),
     };
     if (dialog === 'about') this.#dialog.set({ kind: 'about', version: this.#deps.version, close });
     else if (dialog === 'keys') {
@@ -301,6 +313,7 @@ export class AppView {
   /** Диалог, который собрал владелец: стенд показывает так каждый вид. */
   show(dialog: DialogModel | null): void {
     this.#dialog.set(dialog);
+    if (dialog === null) this.#questions.shift()?.();
   }
 
   /** Готов ли владелец закрыть стартовый экран. */
@@ -371,6 +384,7 @@ export class AppView {
     // Другой вариант: закрепления и область от прежнего не нужны
     if (snapshot.opened !== before.opened) {
       for (const tab of this.#tabs.values()) tab.reset();
+      this.#sliders.reset();
       this.#summary.forget();
     }
     this.#sync();
@@ -458,11 +472,11 @@ export class AppView {
   }
 
   #context(): PanelContext {
-    const { session, core } = this.#deps;
+    const { core } = this.#deps;
     const explain = (reason: Problem) => this.#explain(reason);
     return {
       snapshot: this.#snapshot,
-      session,
+      session: { send: (command) => this.send(command) },
       core,
       words: this.#words,
       summary: this.#result?.summary ?? null,
@@ -534,14 +548,16 @@ export class AppView {
     const name = this.t(`status.${state}`, { right: summary?.right ?? 0 });
     const calc =
       core.t === 'starting' ? 'status.coreStarting' : core.t === 'lost' ? 'status.coreLost' : busy ? 'state.computing' : 'status.idle';
-    const reason = core.t === 'lost' ? core.problem : failed;
-    const why = file.problem && this.#words.problem(file.problem);
+    // Отказ без места на схеме (порядок, петля R–G) виден только здесь
+    const whole = summary?.problems.find((p) => !p.at?.position);
+    const reason = core.t === 'lost' ? core.problem : (failed ?? whole);
+    const why = file.problem && this.#fileProblem(file.problem);
     return {
       file: {
         name: file.name ?? this.t('status.unnamed'),
         ...(file.path !== undefined && { path: file.path }),
         dirty: file.dirty,
-        ...(why && { problem: [why.title, why.text].filter(Boolean).join('. ') }),
+        ...(why && { problem: why }),
       },
       stability: summary && {
         state,
@@ -556,6 +572,15 @@ export class AppView {
       busy,
       ...(reason && { problem: this.#explain(reason) }),
     };
+  }
+
+  /** Почему вариант не в файле — одной строкой: место в строке состояния мало. */
+  #fileProblem(reason: Problem): string {
+    const { title, text } = this.#words.problem(reason);
+    if (reason.msg !== 'MSG-060' || !reason.reason) return [title, text].filter(Boolean).join('. ');
+    const { args, severity } = reason;
+    const why = this.#words.problem({ reason: reason.reason, args, severity }).title;
+    return this.t('status.notSaved', { why });
   }
 
   #startModel(): StartModel | null {

@@ -114,6 +114,13 @@ fn item(id: IndicatorId, value: Value) -> Indicator {
     Indicator { id, value: Some(value), reason: None, at: None, source: None }
 }
 
+/// Установившееся значение по хвосту кривой.
+pub(crate) fn tail(y: f64) -> IndicatorGroup {
+    let source = Some(IndicatorSource::Tail);
+    let steady = Indicator { source, ..item(IndicatorId::SteadyState, five(y, Unit::None)) };
+    IndicatorGroup { subject: Vec::new(), items: vec![steady] }
+}
+
 fn missing(id: IndicatorId, reason: ReasonCode) -> Indicator {
     let reason = Some(Problem::field(reason).severity(tay4_api::problem::Severity::Info));
     Indicator { id, value: None, reason, at: None, source: None }
@@ -127,8 +134,11 @@ pub(crate) fn summary(fx: &Fixture) -> Envelope<StudyResult> {
     let re = fx.num("roots", "re");
     let right = re.iter().filter(|r| **r > 0.0).count() as u32;
     let taus = [("TauW", Position::W), ("TauH", Position::H), ("TauG", Position::G)];
+    // Порядок характеристического многочлена, вместе с дробью Паде (М-B-032).
+    // У систем оракула запаздывания нет, и он равен порядку процесса
+    let window = if fx.has("scheme", "order") { "scheme" } else { "cls" };
     let summary = Summary {
-        order: fx.int("cls", "order")[0] as u32,
+        order: fx.int(window, "order")[0] as u32,
         state: if right > 0 { StabilityState::Unstable } else { StabilityState::Stable },
         right,
         nonlinear: fx.int("input", "NL")[0] == 1,
@@ -216,11 +226,11 @@ pub(crate) fn formulas(s: &Linear) -> Envelope<StudyResult> {
 // ------------------------------------------------------------------ таблицы
 
 fn column(quantity: Quantity, unit: Unit) -> ColumnSpec {
-    ColumnSpec { quantity, unit, value: None }
+    ColumnSpec { quantity, unit, value: None, subject: Vec::new() }
 }
 
 fn cell(value: Value) -> Cell {
-    Cell::Value { value, code: None }
+    Cell::Value { value, code: None, near: None }
 }
 
 fn row(cells: Vec<Cell>) -> Row {
@@ -274,7 +284,7 @@ pub(crate) fn root_table(fx: &Fixture, who: char) -> Envelope<StudyResult> {
 
 pub(crate) fn hurwitz(fx: &Fixture) -> Envelope<StudyResult> {
     let columns =
-        vec![column(Quantity::Number, Unit::None), column(Quantity::Coefficient, Unit::None)];
+        vec![column(Quantity::Number, Unit::None), column(Quantity::Determinant, Unit::None)];
     let list = fx.num("routh", "hurwitz");
     let rows = list.iter().enumerate();
     let rows = rows.map(|(k, &d)| row(vec![whole(k + 1), cell(five(d, Unit::None))])).collect();
@@ -297,11 +307,12 @@ pub(crate) fn routh(fx: &Fixture) -> Envelope<StudyResult> {
     let rows = (0..a.len())
         .map(|i| {
             let right = Value::fixed(count[i] as f64, Unit::None, 0);
-            let state = match (count[i], zero[i]) {
-                (0, 0) => Cell::Value { value: right, code: Some(CellCode::Stable) },
-                (0, _) => Cell::Code { code: CellCode::Border },
-                _ => Cell::Value { value: right, code: Some(CellCode::Unstable) },
+            let code = match (count[i], zero[i]) {
+                (0, 0) => CellCode::Stable,
+                (0, _) => CellCode::Border,
+                _ => CellCode::Unstable,
             };
+            let state = Cell::Value { value: right, code: Some(code), near: None };
             Row {
                 cells: vec![cell(five(a[i], Unit::None)), state],
                 subject: vec![Subject { letter: Letter::A, text: letter_text(a[i]) }],
@@ -351,7 +362,7 @@ pub(crate) fn minimum(fx: &Fixture) -> Envelope<StudyResult> {
             // Критерии идут в том же порядке: I₁, I₂, tр
             let of = |v: f64, unit, criterion: usize| {
                 let code = (best.get(criterion) == Some(&a[k])).then_some(CellCode::Best);
-                Cell::Value { value: five(v, unit), code }
+                Cell::Value { value: five(v, unit), code, near: None }
             };
             Row {
                 cells: vec![

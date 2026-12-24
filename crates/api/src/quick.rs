@@ -1,12 +1,15 @@
 //! Быстрые функции: отвечают сразу, без задачи (ADR-0004, «Быстрые функции»).
 //!
-//! Подключены те, которым хватает готового ядра. Ползунок, семейство,
-//! приведённый вид и пробная сборка ждут модель 5.2 и отвечают отказом
-//! `notReady`. Места подписей (`placeLabels`) добавит `tay4-figure`, чтение и
-//! запись вариантов — 5.9: их типов здесь пока нет, чтобы не выдумывать модель.
+//! Места подписей (`placeLabels`) добавит `tay4-figure` (4.6): их типов здесь
+//! пока нет.
 
 use serde::{Deserialize, Serialize};
+use tay4_control::formula::Formula;
+use tay4_control::link::view_record;
+use tay4_control::slider;
+use tay4_control::{LetterValues, NumberText};
 use tay4_core::axis::{nice_ticks, tick_label};
+use tay4_core::grid::ROUTH_LAST;
 use tay4_core::math::exp10;
 
 use crate::Envelope;
@@ -16,7 +19,10 @@ use crate::field::{FieldRule, FieldValue, check_field};
 use crate::formula::{FormulaStyle, MathNode, write};
 use crate::number::{Lang, Unit, Value, format_value, localize};
 use crate::problem::{MsgCode, Problem, ReasonCode, from_core};
-use crate::request::{ElementInput, JobRequest, Lane, Letters, StepGrid, SystemInput};
+use crate::request::{ElementInput, JobRequest, Lane, Letters, OpenAt, StepGrid, SystemInput};
+use crate::study;
+use crate::system;
+use crate::variant::{self, FileFormat, SaveRule, VariantData};
 
 /// Деление оси.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -172,7 +178,15 @@ pub enum SyncRequest {
         /// Что допустимо.
         rule: FieldRule,
     },
-    /// Положение и значение ползунка (М-K-130…134). Ждёт 5.2.
+    /// Принять ли формулу типа 21 (FR-SCH-017): неверная только при текущих A и
+    /// B принимается.
+    CheckFormula {
+        /// Текст.
+        text: String,
+        /// Буквы.
+        letters: Letters,
+    },
+    /// Положение и значение ползунка (М-K-130, М-K-132, М-K-133).
     Slider {
         /// «От» текстом.
         from: String,
@@ -181,24 +195,50 @@ pub enum SyncRequest {
         /// Что известно.
         at: SliderAt,
     },
-    /// Значения A семейства (М-H-019). Ждёт 5.2.
+    /// Отрезок ползунка по умолчанию (М-K-131).
+    SliderRange {
+        /// Значение параметра текстом.
+        value: String,
+    },
+    /// Значения A семейства (М-H-019).
     FamilyValues {
         /// Диапазон.
         a: StepGrid,
     },
-    /// Приведённый вид формулы (FR-INP-026). Ждёт 5.2.
+    /// Приведённый вид звена (FR-INP-026).
     ReducedForm {
-        /// Звено типа 21.
+        /// Звено W, R, H или G.
         element: ElementInput,
         /// Буквы.
         letters: Letters,
     },
-    /// Собирается ли система (М-K-137). Ждёт 5.2.
+    /// Собирается ли система для корней и частотных расчётов (М-K-137).
     TrialBuild {
         /// Система.
         system: SystemInput,
-        /// Нужен ли ненулевой числитель разомкнутой системы.
-        numerator: bool,
+        /// Порядок Паде: от него зависит предел порядка системы.
+        pade: u32,
+        /// Точка размыкания, у которой нужен ненулевой числитель; нет — не важен.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        open: Option<OpenAt>,
+    },
+    /// Прочитать файл варианта: байты — первый файл обёртки.
+    ParseVariant {
+        /// Имя файла: важно только расширение.
+        name: String,
+    },
+    /// Байты файла варианта. Первый файл обёртки — нынешнее содержимое файла,
+    /// который заменяется; нет — файла ещё нет.
+    WriteVariant {
+        /// Вариант.
+        variant: Box<VariantData>,
+        /// Формат.
+        format: FileFormat,
+        /// Имя файла: важно только расширение.
+        name: String,
+        /// Правило выбора формата.
+        rule: SaveRule,
     },
     /// Формула строкой.
     FormulaText {
@@ -253,12 +293,23 @@ pub enum SyncReply {
         /// Что хранить и чему равно.
         value: FieldValue,
     },
+    /// Формула принята.
+    CheckFormula {},
     /// Ползунок.
     Slider {
         /// Положение.
         position: u32,
         /// Значение текстом для файла.
         text: String,
+        /// Значение вне отрезка: первое движение перенесёт его на край (MSG-055).
+        outside: bool,
+    },
+    /// Отрезок по умолчанию.
+    SliderRange {
+        /// «От».
+        from: String,
+        /// «До».
+        to: String,
     },
     /// Семейство.
     FamilyValues {
@@ -275,6 +326,11 @@ pub enum SyncReply {
         den: u32,
         /// Запаздывание.
         delay: Option<Value>,
+        /// Почему звено не годится своей позиции: показать его можно, а система с
+        /// ним не соберётся.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        refusal: Option<Problem>,
     },
     /// Собирается ли.
     TrialBuild {
@@ -291,6 +347,30 @@ pub enum SyncReply {
         /// Какая.
         lane: Lane,
     },
+    /// Прочитанный файл.
+    ParseVariant {
+        /// Вариант.
+        variant: Box<VariantData>,
+        /// Формат — по содержимому, а не по имени.
+        format: FileFormat,
+        /// Предупреждения: не больше двадцати, дальше — их число.
+        warnings: Vec<Problem>,
+    },
+    /// Что записать.
+    WriteVariant {
+        /// Содержимое файла, UTF-8.
+        text: String,
+        /// В каком формате.
+        format: FileFormat,
+        /// Писать не в тот же файл, а в новый `<имя>.json` рядом.
+        new_json: bool,
+        /// Прежний файл сначала скопировать в `.bak`.
+        backup: bool,
+        /// Чего формат не хранит.
+        losses: Vec<Problem>,
+        /// Чего не прочтёт CONTROL 1.1.
+        notes: Vec<Problem>,
+    },
     /// Отказ.
     Refused {
         /// Причина.
@@ -299,7 +379,7 @@ pub enum SyncReply {
 }
 
 /// Раус до этого числа клеток — быстрая задача.
-const FAST_CELLS: f64 = 100.0;
+const FAST_CELLS: usize = 100;
 
 /// Ответить на быстрый запрос.
 #[must_use]
@@ -358,27 +438,102 @@ fn answer(request: &Envelope<SyncRequest>) -> Result<SyncReply, Problem> {
             SyncReply::FormulaText { text }
         }
         SyncRequest::Lane { request } => SyncReply::Lane { lane: lane(request) },
-        SyncRequest::Slider { .. }
-        | SyncRequest::FamilyValues { .. }
-        | SyncRequest::ReducedForm { .. }
-        | SyncRequest::TrialBuild { .. } => return Err(Problem::not_ready()),
+        SyncRequest::CheckFormula { text, letters } => {
+            let v: LetterValues = (&system::letters(letters)?).into();
+            let checked = Formula::parse(text).and_then(|f| f.check(v.a, v.b));
+            checked.map_err(|e| system::formula_field(&e))?;
+            SyncReply::CheckFormula {}
+        }
+        SyncRequest::Slider { from, to, at } => slide(from, to, at)?,
+        SyncRequest::SliderRange { value } => {
+            let [from, to] = slider::default_range(&number(value)?.number());
+            SyncReply::SliderRange { from, to }
+        }
+        SyncRequest::FamilyValues { a } => SyncReply::FamilyValues { texts: family(a)? },
+        SyncRequest::ReducedForm { element, letters } => reduced(element, letters)?,
+        SyncRequest::TrialBuild { system, pade, open } => {
+            let pade = (*pade).try_into().map_err(from_core)?;
+            let task = (system::variant(system)?, pade);
+            SyncReply::TrialBuild { problem: study::trial(&task, open.map(Into::into)) }
+        }
+        SyncRequest::ParseVariant { name } => {
+            let data = request.blobs.first().ok_or_else(bad_request)?;
+            let variant::Parsed { variant, format, warnings } = variant::parse(data, name)?;
+            SyncReply::ParseVariant { variant: Box::new(variant), format, warnings }
+        }
+        SyncRequest::WriteVariant { variant, format, name, rule } => {
+            let existing = request.blobs.first().map(Vec::as_slice);
+            let done = variant::write(variant, *format, name, *rule, existing)?;
+            let variant::Written { text, format, new_json, backup, losses, notes } = done;
+            SyncReply::WriteVariant { text, format, new_json, backup, losses, notes }
+        }
+    })
+}
+
+/// Число, которое уже прошло проверку поля.
+fn number(text: &str) -> Result<NumberText, Problem> {
+    NumberText::parse(text).map_err(|_| bad_request())
+}
+
+fn slide(from: &str, to: &str, at: &SliderAt) -> Result<SyncReply, Problem> {
+    let range = slider::Range::new(&number(from)?, &number(to)?).map_err(from_core)?;
+    let range = range.ok_or_else(|| Problem::new(MsgCode::M040))?;
+    Ok(match at {
+        SliderAt::Position { position } => {
+            let position = (*position).min(slider::STEPS);
+            let text = range.text(position).map_err(from_core)?;
+            SyncReply::Slider { position, text, outside: false }
+        }
+        SliderAt::Value { text } => {
+            let value = number(text)?.number();
+            let position = range.position(&value);
+            SyncReply::Slider { position, text: text.clone(), outside: !range.contains(&value) }
+        }
+    })
+}
+
+/// Кривых в семействе, не больше (FR-GRF-029).
+const FAMILY: usize = 12;
+
+fn family(a: &StepGrid) -> Result<Vec<String>, Problem> {
+    let wrong = || Problem::new(MsgCode::M031);
+    // Одного лишнего узла достаточно, чтобы увидеть превышение
+    let grid = study::steps(a, FAMILY).map_err(|_| wrong())?;
+    if grid.last() >= FAMILY {
+        return Err(Problem::new(MsgCode::M032).count("limit", FAMILY));
+    }
+    let nodes = grid.nodes().map_err(|_| wrong())?;
+    Ok(nodes.into_iter().map(slider::shortest_text).collect())
+}
+
+fn reduced(element: &ElementInput, letters: &Letters) -> Result<SyncReply, Problem> {
+    let values = (&system::letters(letters)?).into();
+    let view = view_record(&system::record(element)?, &values);
+    let view = view.map_err(|e| system::from_build(&e))?.ok_or_else(bad_request)?;
+    let tf = &view.tf;
+    let delay = (tf.delay() > 0.0).then(|| Value::significant(tf.delay(), Unit::S, 6));
+    Ok(SyncReply::ReducedForm {
+        node: study::link_formula(tf),
+        // степени не больше 240
+        num: tf.num().degree() as u32,
+        den: tf.den().degree() as u32,
+        delay,
+        refusal: view.refusal.as_ref().map(system::from_build),
     })
 }
 
 fn bad_request() -> Problem {
-    Problem::new(MsgCode::M067).because(ReasonCode::BadRequest)
+    Problem::bad_request()
 }
 
 fn not_finite() -> Problem {
     Problem::new(MsgCode::M067).because(ReasonCode::NotANumber)
 }
 
-/// Число клеток сетки оценивается в f64: порог 100 — о скорости, а не о числах.
-fn nodes(g: &StepGrid) -> f64 {
-    let read = |s: &str| s.parse::<f64>().unwrap_or(0.0);
-    let (from, to, step) = (read(&g.from), read(&g.to), read(&g.step));
-    let n = (to - from) / step;
-    if n.is_finite() && n > 0.0 { n.round_ties_even() + 1.0 } else { 1.0 }
+/// Узлов в диапазоне буквы: столько же посчитает Раус. Негодный диапазон
+/// отклонит сам расчёт.
+fn nodes(g: Option<&StepGrid>) -> usize {
+    g.and_then(|g| study::steps(g, ROUTH_LAST).ok()).map_or(1, |grid| grid.last() + 1)
 }
 
 /// Очередь задачи (ADR-0003, раздел 3, п. 8).
@@ -387,7 +542,7 @@ pub fn lane(request: &JobRequest) -> Lane {
     use crate::request::Study;
     match &request.study {
         Study::Minimum { .. } | Study::DPartition2 { .. } | Study::DPartition1 { .. } => Lane::Long,
-        Study::RouthGrid { a, b } if nodes(a) * b.as_ref().map_or(1.0, nodes) > FAST_CELLS => {
+        Study::RouthGrid { a, b } if nodes(a.as_ref()) * nodes(b.as_ref()) > FAST_CELLS => {
             Lane::Long
         }
         _ => Lane::Fast,
@@ -618,10 +773,15 @@ mod tests {
     fn lanes() {
         let routh = |n: &str| {
             let b = Some(grid("0", "9", "1"));
-            lane(&job(Study::RouthGrid { a: grid("0", n, "1"), b }))
+            lane(&job(Study::RouthGrid { a: Some(grid("0", n, "1")), b }))
         };
         assert_eq!(routh("9"), Lane::Fast);
         assert_eq!(routh("10"), Lane::Long);
+        // Точное правило сетки: 0,95/0,1 = 9,5 → 10 узлов сверх первого
+        let a = Some(grid("0", "0.95", "0.1"));
+        let b = Some(grid("0", "9", "1"));
+        assert_eq!(lane(&job(Study::RouthGrid { a, b })), Lane::Long);
+        assert_eq!(lane(&job(Study::RouthGrid { a: None, b: None })), Lane::Fast);
         assert_eq!(lane(&job(Study::Summary {})), Lane::Fast);
         let minimum = Study::Minimum { a: grid("0", "1", "1"), b: None, settling: String::new() };
         assert_eq!(lane(&job(minimum)), Lane::Long);

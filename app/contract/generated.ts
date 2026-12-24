@@ -79,11 +79,19 @@ value: Value,
 /**
  * Пометка к числу.
  */
-code?: CellCode, } | { "t": "code", 
+code?: CellCode, 
+/**
+ * Клетка Рауса: близость корней к мнимой оси.
+ */
+near?: NearAxis, } | { "t": "code", 
 /**
  * Какой.
  */
-code: CellCode, } | { "t": "empty", 
+code: CellCode, 
+/**
+ * Почему: у «В» — причина вырождения.
+ */
+reason?: Problem, } | { "t": "empty", 
 /**
  * Причина.
  */
@@ -178,9 +186,15 @@ quantity: Quantity,
  */
 unit: Unit, 
 /**
- * Значение в заголовке: у Рауса столбцы — значения B.
+ * Значение в заголовке: у Рауса по двум буквам столбцы — значения A, а
+ * строки — значения B (FR-RTH-002).
  */
-value?: Value, };
+value?: Value, 
+/**
+ * Та же буква точным текстом: «Принять» у клетки берёт её отсюда и из
+ * строки.
+ */
+subject?: Array<Subject>, };
 
 /**
  * Величина под курсором.
@@ -336,6 +350,35 @@ export type DiagramKind = "rootLocus" | "nyquist" | "bode" | "magnitude" | "proc
 export type Direction = "x" | "y";
 
 /**
+ * Запись звена: одна на пару «позиция, тип».
+ */
+export type ElementData = { 
+/**
+ * Позиция.
+ */
+position: Position, 
+/**
+ * Номер типа.
+ */
+type: number, 
+/**
+ * Работает в расчёте.
+ */
+selected: boolean, 
+/**
+ * Параметры текстом до последнего непустого.
+ */
+params: Array<string>, 
+/**
+ * Формула типа 21.
+ */
+formula?: string, 
+/**
+ * Незнакомые поля.
+ */
+unknown?: Array<ExtraField>, };
+
+/**
  * Выбранное звено позиции.
  */
 export type ElementInput = { 
@@ -372,6 +415,19 @@ columns: Float64Array[],
  * Готовые файлы: SVG, PDF, PNG, CSV, таблицы, варианты.
  */
 blobs: Uint8Array[], };
+
+/**
+ * Незнакомое поле файла: программа его не толкует, но возвращает дословно.
+ */
+export type ExtraField = { 
+/**
+ * Имя.
+ */
+name: string, 
+/**
+ * Текст значения JSON, как в файле.
+ */
+raw: string, };
 
 /**
  * Что допустимо в поле.
@@ -461,6 +517,11 @@ lang: Lang,
  * Подписи: ядро слов не знает.
  */
 labels: Array<FigureLabel>, };
+
+/**
+ * Формат файла варианта.
+ */
+export type FileFormat = "v3" | "control2" | "vrt";
 
 /**
  * Кривая для вписывания: столбцы обёртки и ось.
@@ -783,6 +844,11 @@ id: FormulaId,
 node: MathNode, };
 
 /**
+ * Близость корней к мнимой оси (М-D-009): звёздочка клетки Рауса.
+ */
+export type NearAxis = "exact" | "noise" | "away" | "unresolved";
+
+/**
  * Диапазон с числом узлов.
  */
 export type NodeGrid = { 
@@ -866,7 +932,19 @@ field?: string,
 /**
  * Номер знака в тексте, с единицы.
  */
-char?: number, };
+char?: number, 
+/**
+ * Строка файла варианта, с единицы.
+ */
+line?: number, 
+/**
+ * Знак в этой строке, с единицы.
+ */
+column?: number, 
+/**
+ * Поле файла: указатель RFC 6901, `/elements/0/params/1`.
+ */
+path?: string, };
 
 /**
  * Куда поставить курсор по щелчку на показателе.
@@ -888,7 +966,7 @@ y: number, };
 /**
  * Почему участок особый.
  */
-export type PointCode = "overflow" | "pole" | "zeroModulus" | "notAssembled" | "noConvergence" | "phaseUnreliable" | "modulusUnreliable";
+export type PointCode = "overflow" | "pole" | "zeroModulus" | "notAssembled" | "noConvergence" | "phaseUnreliable" | "modulusUnreliable" | "noRoots" | "unavailable" | "gap";
 
 /**
  * Особый участок кривой, номера точек включительно.
@@ -972,7 +1050,7 @@ nodes: number, };
 /**
  * Величина. Обозначение и название — в словаре.
  */
-export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "rightRoots" | "coefficient" | "integral1" | "integral2" | "settlingTime";
+export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "rightRoots" | "coefficient" | "determinant" | "stabilityDegree" | "integral1" | "integral2" | "settlingTime";
 
 /**
  * Отрезок оси.
@@ -990,7 +1068,7 @@ to: number, };
 /**
  * Уточнение к сообщению: почему отказ или почему значения нет.
  */
-export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged";
+export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "folder_unavailable" | "backup_failed";
 
 /**
  * Что новая задача делает с прежней того же ключа (ADR-0003, раздел 3).
@@ -1014,6 +1092,11 @@ cells: Array<Cell>,
  * При каких A, B: «Принять» берёт значения отсюда.
  */
 subject?: Array<Subject>, };
+
+/**
+ * Как выбирается формат записи.
+ */
+export type SaveRule = "keep" | "exact";
 
 /**
  * Масштаб оси.
@@ -1049,6 +1132,17 @@ text: string, };
 export type StabilityState = "stable" | "border" | "unstable" | "unknown";
 
 /**
+ * Установившееся значение закреплённой кривой (R-5.8-6). Модели у неё нет:
+ * точный предел приходит вместе с точками, иначе показатели берут хвост и
+ * помечаются `source: tail`.
+ */
+export type SteadyRef = { "kind": "exact", 
+/**
+ * y∞.
+ */
+value: number, } | { "kind": "tail" };
+
+/**
  * Диапазон с шагом.
  */
 export type StepGrid = { 
@@ -1082,9 +1176,9 @@ a: StepGrid, } | { "kind": "rootTable",
  */
 of: RootsOf, } | { "kind": "routhGrid", 
 /**
- * Диапазон A.
+ * Диапазон A; нет — A не задана. Без букв таблица — одна клетка.
  */
-a: StepGrid, 
+a?: StepGrid, 
 /**
  * Диапазон B; нет — B не задана.
  */
@@ -1180,7 +1274,11 @@ diagram: DiagramKind,
 /**
  * Полоса.
  */
-band: Band, } | { "kind": "figure" } & FigureRequest | { "kind": "curvesCsv", 
+band: Band, 
+/**
+ * Опора: y∞, с которым кривая посчитана.
+ */
+steady: SteadyRef, } | { "kind": "figure" } & FigureRequest | { "kind": "curvesCsv", 
 /**
  * Диаграммы: текущая и закреплённые.
  */
@@ -1226,6 +1324,10 @@ notes: Array<Problem>,
  * Формулы.
  */
 formulas: Array<NamedFormula>, 
+/**
+ * При каких A и B посчитано. У кривых и таблиц — своё, рядом с ними.
+ */
+subject?: Array<Subject>, 
 /**
  * `false` — прервано, показана готовая часть.
  */
@@ -1312,7 +1414,7 @@ view: Viewport, } | { "kind": "checkField",
 /**
  * Что хранить и чему равно.
  */
-value: FieldValue, } | { "kind": "slider", 
+value: FieldValue, } | { "kind": "checkFormula", } | { "kind": "slider", 
 /**
  * Положение.
  */
@@ -1320,7 +1422,19 @@ position: number,
 /**
  * Значение текстом для файла.
  */
-text: string, } | { "kind": "familyValues", 
+text: string, 
+/**
+ * Значение вне отрезка: первое движение перенесёт его на край (MSG-055).
+ */
+outside: boolean, } | { "kind": "sliderRange", 
+/**
+ * «От».
+ */
+from: string, 
+/**
+ * «До».
+ */
+to: string, } | { "kind": "familyValues", 
 /**
  * Значения A точным текстом.
  */
@@ -1340,7 +1454,12 @@ den: number,
 /**
  * Запаздывание.
  */
-delay: Value | null, } | { "kind": "trialBuild", 
+delay: Value | null, 
+/**
+ * Почему звено не годится своей позиции: показать его можно, а система с
+ * ним не соберётся.
+ */
+refusal?: Problem, } | { "kind": "trialBuild", 
 /**
  * Причина отказа.
  */
@@ -1352,7 +1471,43 @@ text: string, } | { "kind": "lane",
 /**
  * Какая.
  */
-lane: Lane, } | { "kind": "refused", 
+lane: Lane, } | { "kind": "parseVariant", 
+/**
+ * Вариант.
+ */
+variant: VariantData, 
+/**
+ * Формат — по содержимому, а не по имени.
+ */
+format: FileFormat, 
+/**
+ * Предупреждения: не больше двадцати, дальше — их число.
+ */
+warnings: Array<Problem>, } | { "kind": "writeVariant", 
+/**
+ * Содержимое файла, UTF-8.
+ */
+text: string, 
+/**
+ * В каком формате.
+ */
+format: FileFormat, 
+/**
+ * Писать не в тот же файл, а в новый `<имя>.json` рядом.
+ */
+newJson: boolean, 
+/**
+ * Прежний файл сначала скопировать в `.bak`.
+ */
+backup: boolean, 
+/**
+ * Чего формат не хранит.
+ */
+losses: Array<Problem>, 
+/**
+ * Чего не прочтёт CONTROL 1.1.
+ */
+notes: Array<Problem>, } | { "kind": "refused", 
 /**
  * Причина.
  */
@@ -1449,7 +1604,15 @@ draft: string,
 /**
  * Что допустимо.
  */
-rule: FieldRule, } | { "kind": "slider", 
+rule: FieldRule, } | { "kind": "checkFormula", 
+/**
+ * Текст.
+ */
+text: string, 
+/**
+ * Буквы.
+ */
+letters: Letters, } | { "kind": "slider", 
 /**
  * «От» текстом.
  */
@@ -1461,13 +1624,17 @@ to: string,
 /**
  * Что известно.
  */
-at: SliderAt, } | { "kind": "familyValues", 
+at: SliderAt, } | { "kind": "sliderRange", 
+/**
+ * Значение параметра текстом.
+ */
+value: string, } | { "kind": "familyValues", 
 /**
  * Диапазон.
  */
 a: StepGrid, } | { "kind": "reducedForm", 
 /**
- * Звено типа 21.
+ * Звено W, R, H или G.
  */
 element: ElementInput, 
 /**
@@ -1479,9 +1646,33 @@ letters: Letters, } | { "kind": "trialBuild",
  */
 system: SystemInput, 
 /**
- * Нужен ли ненулевой числитель разомкнутой системы.
+ * Порядок Паде: от него зависит предел порядка системы.
  */
-numerator: boolean, } | { "kind": "formulaText", 
+pade: number, 
+/**
+ * Точка размыкания, у которой нужен ненулевой числитель; нет — не важен.
+ */
+open?: OpenAt, } | { "kind": "parseVariant", 
+/**
+ * Имя файла: важно только расширение.
+ */
+name: string, } | { "kind": "writeVariant", 
+/**
+ * Вариант.
+ */
+variant: VariantData, 
+/**
+ * Формат.
+ */
+format: FileFormat, 
+/**
+ * Имя файла: важно только расширение.
+ */
+name: string, 
+/**
+ * Правило выбора формата.
+ */
+rule: SaveRule, } | { "kind": "formulaText", 
 /**
  * Дерево.
  */
@@ -1620,6 +1811,35 @@ unit: Unit,
  * Запись.
  */
 format: NumberFormat, };
+
+/**
+ * Вариант целиком: то, что лежит в файле.
+ */
+export type VariantData = { 
+/**
+ * Название; пусто — не задано.
+ */
+title: string, 
+/**
+ * Порядок R и N; `null` — в файле его нет, действует настройка программы.
+ */
+order: BlockOrder | null, 
+/**
+ * Зерно; `null` — не задано, считается нулём.
+ */
+randomSeed: number | null, 
+/**
+ * Значения букв.
+ */
+letters: Letters, 
+/**
+ * Записи в порядке файла.
+ */
+elements: Array<ElementData>, 
+/**
+ * Незнакомые поля корня.
+ */
+unknown?: Array<ExtraField>, };
 
 /**
  * Версия контракта и программы.

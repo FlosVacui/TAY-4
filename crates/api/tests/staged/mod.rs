@@ -1,8 +1,8 @@
 //! Сценарии UC-01…UC-09 и особые случаи.
 
-mod build;
-mod fixture;
-mod system;
+pub(crate) mod build;
+pub(crate) mod fixture;
+pub(crate) mod system;
 
 use serde_json::{Value as Json, json};
 use tay4_api::diagram::*;
@@ -19,6 +19,8 @@ use system::Linear;
 
 /// Ответ на одно исследование.
 pub(crate) struct Answer {
+    /// `staged` — собран из эталона, `recorded` — ответ ядра.
+    pub(crate) kind: &'static str,
     /// Откуда числа.
     pub(crate) from: String,
     /// Для какой системы: буквы и звенья.
@@ -27,6 +29,9 @@ pub(crate) struct Answer {
     pub(crate) result: Option<Envelope<StudyResult>>,
     pub(crate) problem: Option<Problem>,
 }
+
+/// Пометка образца, собранного из эталона.
+const STAGED: &str = "staged";
 
 /// Вариант и ответы на его исследования.
 pub(crate) struct Scenario {
@@ -62,6 +67,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
     let mut add = |study, windows: &str, result: Envelope<StudyResult>| {
         let from = format!("{}: {windows}", fx.from);
         out.push(Answer {
+            kind: STAGED,
             from,
             system: fx.system.clone(),
             study,
@@ -89,7 +95,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
     add(Study::Hurwitz {}, "routh.hurwitz", build::hurwitz(fx));
     if fx.has("god", "na") {
         add(Study::RootLocus { a: grid('A') }, "god", build::locus(fx));
-        add(Study::RouthGrid { a: grid('A'), b: None }, "rthgrid", build::routh(fx));
+        add(Study::RouthGrid { a: Some(grid('A')), b: None }, "rthgrid", build::routh(fx));
     }
     if fx.has("min", "count") {
         let study = Study::Minimum { a: grid('A'), b: None, settling: String::new() };
@@ -149,6 +155,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         ] {
             // В CONTROL 2 — то же сообщение: messages этого же файла.
             out.push(Answer {
+                kind: STAGED,
                 from: format!("{}: messages", fx.from),
                 system: fx.system.clone(),
                 study,
@@ -265,6 +272,7 @@ pub(crate) fn all() -> Vec<Scenario> {
         (Study::DescribingFunction {}, build::describing()),
     ] {
         uc08.answers.push(Answer {
+            kind: STAGED,
             from: "docs/requirements/use-cases.md, UC-08: классическая формула N(a), δ = 0".into(),
             system: fx.system.clone(),
             study,
@@ -282,6 +290,7 @@ fn special() -> Scenario {
     let base = Fixture::load("UC05_7");
     let from = "простая функция: проверка вида, а не расчёта";
     let answer = |study, result| Answer {
+        kind: STAGED,
         from: from.into(),
         system: base.system.clone(),
         study,
@@ -289,6 +298,7 @@ fn special() -> Scenario {
         problem: None,
     };
     let refuse = |study, problem| Answer {
+        kind: STAGED,
         from: "каталог сообщений: проверка вида".into(),
         system: base.system.clone(),
         study,
@@ -302,7 +312,7 @@ fn special() -> Scenario {
             .at(Place { kind: Some(5), param: Some(2), ..place(Position::W) })
             .arg("blocks", blocks("W")),
         Problem::new(MsgCode::M012)
-            .because(ReasonCode::UnexpectedChar)
+            .because(ReasonCode::FormulaMissingOperator)
             .at(Place { kind: Some(21), char: Some(7), ..place(Position::H) })
             .arg("position", blocks("H")),
     ];
@@ -346,10 +356,13 @@ fn special() -> Scenario {
                 Problem::new(MsgCode::M008).at(place(Position::R)),
             ),
             refuse(
-                Study::RouthGrid { a: step("0", "1", "1"), b: None },
+                Study::RouthGrid { a: Some(step("0", "1", "1")), b: None },
                 Problem::new(MsgCode::M009).arg("limit", ArgValue::Number(60.0)),
             ),
-            refuse(Study::Hurwitz {}, Problem::new(MsgCode::M011)),
+            refuse(
+                Study::Hurwitz {},
+                Problem::new(MsgCode::M011).because(ReasonCode::LoopDegenerate),
+            ),
             refuse(
                 Study::Magnitude { log: false },
                 Problem::new(MsgCode::M042).because(ReasonCode::Overflow),
@@ -417,7 +430,10 @@ fn jumps() -> Envelope<StudyResult> {
     let second = Curve { jumps, ..line("second", CurveRole::Second, time, c.add(f)) };
     let mut d = diagram(DiagramKind::Process, vec![main, second], &c);
     d.home = Viewport { x: Range { from: 0.0, to: 10.0 }, y: vec![Range { from: -1.5, to: 1.5 }] };
-    envelope(d, c)
+    // Предела у меандра нет: опора — хвост, и это видно у показателя
+    let mut out = envelope(d, c);
+    out.meta.indicators = vec![build::tail(last.1)];
+    out
 }
 
 /// Девять кривых: все стили токенов сразу.

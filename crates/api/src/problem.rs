@@ -187,6 +187,196 @@ reasons! {
     Locked = "locked",
     /// Правка относится к прежнему типу звена.
     TypeChanged = "typeChanged",
+    /// Формула пуста.
+    FormulaEmpty = "formulaEmpty",
+    /// Формула длиннее 400 знаков.
+    FormulaTooLong = "formulaTooLong",
+    /// Недопустимый знак в формуле.
+    FormulaBadCharacter = "formulaBadCharacter",
+    /// Лишняя закрывающая скобка.
+    FormulaExtraParenthesis = "formulaExtraParenthesis",
+    /// Скобка не закрыта.
+    FormulaUnclosedParenthesis = "formulaUnclosedParenthesis",
+    /// Нет знака действия перед числом.
+    FormulaMissingOperator = "formulaMissingOperator",
+    /// Нет выражения.
+    FormulaMissingExpression = "formulaMissingExpression",
+    /// Имя не p, A, B или exp.
+    FormulaUnknownName = "formulaUnknownName",
+    /// Неверная запись числа.
+    FormulaBadNumber = "formulaBadNumber",
+    /// Показатель степени — не целое от нуля.
+    FormulaBadExponent = "formulaBadExponent",
+    /// Показатель степени больше 1000.
+    FormulaExponentTooLarge = "formulaExponentTooLarge",
+    /// Степень степени без скобок.
+    FormulaPowerOfPower = "formulaPowerOfPower",
+    /// После exp нет скобки.
+    FormulaExpWithoutParenthesis = "formulaExpWithoutParenthesis",
+    /// Скобки вложены глубже 64.
+    FormulaTooDeep = "formulaTooDeep",
+    /// Деление на нуль в формуле.
+    FormulaDivisionByZero = "formulaDivisionByZero",
+    /// Число в формуле слишком велико.
+    FormulaNumberTooLarge = "formulaNumberTooLarge",
+    /// Произведение чисел формулы ниже диапазона точного счёта.
+    FormulaNumberTooSmall = "formulaNumberTooSmall",
+    /// Степень формулы больше предела порядка.
+    FormulaDegreeTooHigh = "formulaDegreeTooHigh",
+    /// Промежуточная степень больше 240.
+    FormulaIntermediateDegree = "formulaIntermediateDegree",
+    /// Степень больше предела вместе с дробью Паде.
+    FormulaPadeDegree = "formulaPadeDegree",
+    /// Аргумент exp не приводится к −a·p.
+    FormulaBadExpArgument = "formulaBadExpArgument",
+    /// exp внутри exp.
+    FormulaNestedExp = "formulaNestedExp",
+    /// Итоговое запаздывание отрицательно.
+    FormulaNegativeDelay = "formulaNegativeDelay",
+    /// У слагаемых разные запаздывания.
+    FormulaDelayMismatch = "formulaDelayMismatch",
+    /// D ≡ 0 (М-B-034).
+    LoopZeroCharacteristic = "loopZeroCharacteristic",
+    /// 1 + K = 0, но D не нулевой.
+    LoopDegenerate = "loopDegenerate",
+    /// 1 + K = 0 в сборке для процесса.
+    LoopDegenerateLinks = "loopDegenerateLinks",
+    /// Мгновенная петля через N.
+    LoopNonlinear = "loopNonlinear",
+    /// Близость корней к мнимой оси не определена: нет корней или их точности.
+    AxisUnresolved = "axisUnresolved",
+    /// Узлов, где D ≡ 0.
+    NodesZeroCharacteristic = "nodesZeroCharacteristic",
+    /// Узлов, где 1 + K = 0, а D не нулевой.
+    NodesDegenerateLoop = "nodesDegenerateLoop",
+    /// Раус и Гурвиц расходятся в пределах округления: система на границе.
+    HurwitzRounding = "hurwitzRounding",
+    /// Числа η ещё нет: его даёт поиск корней.
+    EtaUnavailable = "etaUnavailable",
+    /// Сколько узлов сетки и сколько из них устойчивых.
+    PartitionNodes = "partitionNodes",
+    /// Клетки, где граница есть, но не построена.
+    CellsUnresolved = "cellsUnresolved",
+    /// Файл больше 4 МиБ.
+    TooLarge = "too_large",
+    /// Не JSON.
+    NotJson = "not_json",
+    /// Вложенность больше 32.
+    TooDeep = "too_deep",
+    /// Повтор ключа.
+    DuplicateKey = "duplicate_key",
+    /// Файл не варианта.
+    NotVariant = "not_variant",
+    /// Версия не целая.
+    VersionNotInteger = "version_not_integer",
+    /// Версия новее программы.
+    VersionNewer = "version_newer",
+    /// v3 с номером меньше 3.
+    VersionUnsupported = "version_unsupported",
+    /// Негодное название.
+    BadTitle = "bad_title",
+    /// Негодный порядок.
+    BadOrder = "bad_order",
+    /// Негодное зерно.
+    BadRandomSeed = "bad_random_seed",
+    /// letters не объект.
+    BadLetters = "bad_letters",
+    /// Имя буквы не из ABCD.
+    UnknownLetter = "unknown_letter",
+    /// Значение буквы не число.
+    BadLetterValue = "bad_letter_value",
+    /// Нет записей.
+    NoRecords = "no_records",
+    /// Больше 500 записей.
+    TooManyRecords = "too_many_records",
+    /// Запись не объект.
+    RecordNotObject = "record_not_object",
+    /// Строка короче 4 знаков.
+    RecordShort = "record_short",
+    /// Имя позиции — не один знак.
+    RecordBadName = "record_bad_name",
+    /// Нет такой позиции.
+    RecordBadLetter = "record_bad_letter",
+    /// Тип не число.
+    RecordTypeNotNumber = "record_type_not_number",
+    /// Тип не целое.
+    RecordTypeNotInteger = "record_type_not_integer",
+    /// Нет такого типа у позиции.
+    RecordTypeRange = "record_type_range",
+    /// Sel не звёздочка и не пробел.
+    RecordBadSel = "record_bad_sel",
+    /// selected не логическое.
+    RecordBadSelected = "record_bad_selected",
+    /// params не массив строк.
+    RecordParamsNotStrings = "record_params_not_strings",
+    /// Больше 20 параметров.
+    RecordTooManyParams = "record_too_many_params",
+    /// Параметр длиннее 16 знаков.
+    RecordParamLong = "record_param_long",
+    /// Параметр не число.
+    RecordParamNotNumber = "record_param_not_number",
+    /// Формула не строка.
+    RecordFormulaNotString = "record_formula_not_string",
+    /// Формула длиннее 400 знаков.
+    RecordFormulaLong = "record_formula_long",
+    /// Формула не у типа 21.
+    RecordFormulaExtra = "record_formula_extra",
+    /// У позиции нет выбранной записи.
+    NotSelected = "not_selected",
+    /// У позиции выбрано несколько записей.
+    ManySelected = "many_selected",
+    /// Неизвестные поля больше 256 КиБ.
+    UnknownTooLarge = "unknown_too_large",
+    /// В старом файле выбрано несколько записей позиции.
+    SeveralSelected = "several_selected",
+    /// Пара «позиция, тип» записана несколько раз.
+    RepeatedType = "repeated_type",
+    /// Знаки .vrt после позиции 164.
+    TailIgnored = "tail_ignored",
+    /// Строки .vrt с текстом только после позиции 255.
+    LinesIgnored = "lines_ignored",
+    /// Последняя строка .vrt обрывается.
+    Truncated = "truncated",
+    /// Снята метка UTF-8.
+    Utf8Bom = "utf8_bom",
+    /// Поля JSON CONTROL 2 не читаются.
+    FieldsIgnored = "fields_ignored",
+    /// Неизвестные поля v3 сохранены.
+    UnknownKept = "unknown_kept",
+    /// Предупреждений больше, чем показано.
+    MoreWarnings = "more_warnings",
+    /// Не хранится название.
+    LossTitle = "loss_title",
+    /// Не хранится порядок блоков.
+    LossOrder = "loss_order",
+    /// Не хранятся значения букв.
+    LossLetters = "loss_letters",
+    /// Не хранится зерно.
+    LossSeed = "loss_seed",
+    /// Не хранятся неизвестные поля.
+    LossUnknown = "loss_unknown",
+    /// Типа нет в CONTROL 1.1.
+    NoteNewType = "note_new_type",
+    /// Записей больше, чем читает CONTROL 1.1.
+    NoteManyRecords = "note_many_records",
+    /// Прочая ошибка системы; code — её имя.
+    IoError = "io_error",
+    /// Файл только для чтения.
+    FileReadOnly = "file_read_only",
+    /// Нет доступа к файлу или папке.
+    FileNoAccess = "file_no_access",
+    /// Нет места на диске.
+    FileNoSpace = "file_no_space",
+    /// Файл занят другой программой.
+    FileBusy = "file_busy",
+    /// Файла или папки нет.
+    FileNotFound = "file_not_found",
+    /// Это не файл: папка или устройство.
+    FileNotRegular = "file_not_regular",
+    /// Диск или сетевая папка недоступны.
+    FolderUnavailable = "folder_unavailable",
+    /// Копия прежнего файла не удалась: запись не шла.
+    BackupFailed = "backup_failed",
 }
 
 /// Подстановка в текст сообщения.
@@ -233,6 +423,15 @@ pub struct Place {
     /// Номер знака в тексте, с единицы.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub char: Option<u32>,
+    /// Строка файла варианта, с единицы.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// Знак в этой строке, с единицы.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    /// Поле файла: указатель RFC 6901, `/elements/0/params/1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// Сообщение без слов: код, причина, место и подстановки.
@@ -252,7 +451,7 @@ pub struct Problem {
     /// Где это.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub at: Option<Place>,
+    pub at: Option<Box<Place>>,
     /// Подстановки.
     #[cfg_attr(feature = "ts", ts(type = "Record<string, ArgValue>"))]
     pub args: BTreeMap<String, ArgValue>,
@@ -287,7 +486,7 @@ impl Problem {
     /// То же с местом.
     #[must_use]
     pub fn at(mut self, place: Place) -> Self {
-        self.at = Some(place);
+        self.at = Some(Box::new(place));
         self
     }
 
@@ -309,6 +508,31 @@ impl Problem {
     #[must_use]
     pub fn internal() -> Self {
         Self::new(MsgCode::M067)
+    }
+
+    /// Запрос не разобран: ошибка программы, а не пользователя.
+    #[must_use]
+    pub fn bad_request() -> Self {
+        Self::new(MsgCode::M067).because(ReasonCode::BadRequest)
+    }
+
+    /// То же с подстановкой-числом.
+    #[must_use]
+    pub fn count(self, name: &str, value: usize) -> Self {
+        // счётчики программы далеки от 2⁵³
+        self.arg(name, ArgValue::Number(value as f64))
+    }
+
+    /// То же с подстановкой-текстом.
+    #[must_use]
+    pub fn text(self, name: &str, value: impl Into<String>) -> Self {
+        self.arg(name, ArgValue::Text(value.into()))
+    }
+
+    /// Замечание к ответу: причина без записи каталога.
+    #[must_use]
+    pub fn note(reason: ReasonCode) -> Self {
+        Self::field(reason).severity(Severity::Info)
     }
 
     /// Расчёт ещё не подключён.
@@ -334,7 +558,9 @@ pub fn from_core(error: tay4_core::Error) -> Problem {
             Problem::new(MsgCode::M034).because(ReasonCode::Interrupted).severity(Severity::Info)
         }
         // D ≡ 0: в CONTROL это своё сообщение, а не «ошибка расчёта» (М-D-003)
-        None if error == E::ZeroPolynomial => Problem::new(MsgCode::M011),
+        None if error == E::ZeroPolynomial => {
+            Problem::new(MsgCode::M011).because(ReasonCode::LoopZeroCharacteristic)
+        }
         None if error == E::DelayTooLong => Problem::new(MsgCode::M014),
         None => Problem::internal(),
     }

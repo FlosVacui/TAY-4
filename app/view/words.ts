@@ -36,6 +36,9 @@ const CURVES: Record<string, Key> = {
   complementary: 'curve.complementary',
   trajectory: 'curve.trajectory',
   describing: 'curve.describing',
+  boundary: 'curve.boundary',
+  stableNodes: 'curve.stableNodes',
+  eta: 'curve.eta',
 };
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */

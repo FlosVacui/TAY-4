@@ -105,13 +105,13 @@ const BAND = choice('band', 'set.band', 'set.band.hint', [
   { value: 'two', label: 'set.band2' },
 ]);
 
-/** Буквы, которые есть в выбранных звеньях. */
-export function usedLetters(variant: Variant): (typeof LETTERS)[number][] {
+/** Буквы, которые есть в выбранных звеньях; `where` — в каких позициях искать. */
+export function usedLetters(variant: Variant, where = POSITIONS): (typeof LETTERS)[number][] {
   return LETTERS.filter((letter) =>
-    POSITIONS.some((position) => {
+    where.some((position) => {
       const { type, params, formula = '' } = selected(variant, position);
-      const inFormula = type === 21 && new RegExp(`(?<![A-Za-z])${letter}(?![A-Za-z])`).test(formula);
-      return inFormula || params.includes(letter);
+      // В имени exp и в p прописных нет: любая A в формуле — это буква (М-V-005)
+      return (type === 21 && formula.includes(letter)) || params.includes(letter);
     }),
   );
 }
@@ -122,6 +122,12 @@ const noLetters = (variant: Variant): Problem | null =>
 
 const sweep = (grid: StepGrid, letter: 'A' | 'B', variant: Variant): StepGrid | undefined =>
   usedLetters(variant).includes(letter) ? grid : undefined;
+
+/** W, R, H, G: только их буквы меняют корни (FR-RTH-001). */
+const LINKS = POSITIONS.slice(0, 4);
+const linear = (variant: Variant) => usedLetters(variant, LINKS);
+/** D-разбиение без букв в линейной части (FR-ANL-009). */
+const noAxes = (): Problem => problem('MSG-036', undefined, { severity: 'info' });
 
 /** Узлов в диапазоне — грубо: решает только, запускать ли счёт самому. */
 const roughly = ({ from, to, step }: StepGrid): number => {
@@ -149,7 +155,35 @@ const analysis = (
   settings,
 });
 
-const partition = { from: '0', to: '10', nodes: 20 };
+type PartitionName =
+  | 'partitionAFrom'
+  | 'partitionATo'
+  | 'partitionBFrom'
+  | 'partitionBTo'
+  | 'partitionNodes1'
+  | 'partitionNodes2';
+const partitionField = (id: PartitionName, label: Key, name: string, hint: Key): SettingSpec => ({
+  id,
+  label,
+  args: { name },
+  hint,
+  kind: 'number',
+  rule: NUMBER_RULES[id],
+  read: (params) => String(params[id]),
+  write: (text, params) => ({ [id]: typeof params[id] === 'number' ? Number(text) : text }),
+});
+const RANGE_A = [
+  partitionField('partitionAFrom', 'set.from', 'A', 'set.range.hint'),
+  partitionField('partitionATo', 'set.to', 'A', 'set.range.hint'),
+];
+const RANGE_B = [
+  partitionField('partitionBFrom', 'set.from', 'B', 'set.range.hint'),
+  partitionField('partitionBTo', 'set.to', 'B', 'set.range.hint'),
+];
+const rangeOf = (p: SessionParams, letter: string, nodes: number) =>
+  letter === 'B'
+    ? { from: p.partitionBFrom, to: p.partitionBTo, nodes }
+    : { from: p.partitionAFrom, to: p.partitionATo, nodes };
 const minimum = (id: 'minimum' | 'minimumTable', show: 'plot' | 'table'): ViewSpec => ({
   id,
   label: `view.${id}`,
@@ -233,11 +267,14 @@ export const TABS: readonly TabSpec[] = [
         show: 'table',
         // Больше 100 клеток считается по запросу
         demand: (p) => roughly(p.routhA) * roughly(p.routhB) > 100,
+        // Без букв в звеньях таблица — одна клетка (FR-RTH-001)
         study: (p, variant) => {
-          const refused = noLetters(variant);
-          if (refused) return refused;
-          const b = sweep(p.routhB, 'B', variant);
-          return { kind: 'routhGrid', a: p.routhA, ...(b && { b }) };
+          const used = linear(variant);
+          return {
+            kind: 'routhGrid',
+            ...(used.includes('A') && { a: p.routhA }),
+            ...(used.includes('B') && { b: p.routhB }),
+          };
         },
         settings: [...gridFields('routhA', 'A'), ...gridFields('routhB', 'B')],
       },
@@ -364,28 +401,37 @@ export const TABS: readonly TabSpec[] = [
       analysis('harmonic', fixed({ kind: 'harmonic' })),
       analysis('phasePortrait', fixed({ kind: 'phasePortrait' })),
       {
-        ...analysis('dPartition2', (_, variant) => {
-          const used = usedLetters(variant);
-          return used.includes('A') && used.includes('B')
-            ? { kind: 'dPartition2', a: partition, b: partition }
-            : problem('MSG-036', undefined, { severity: 'info' });
-        }),
+        ...analysis(
+          'dPartition2',
+          (p, variant) => {
+            const used = linear(variant);
+            const nodes = p.partitionNodes2;
+            return used.includes('A') && used.includes('B')
+              ? { kind: 'dPartition2', a: rangeOf(p, 'A', nodes), b: rangeOf(p, 'B', nodes) }
+              : noAxes();
+          },
+          [...RANGE_A, ...RANGE_B, partitionField('partitionNodes2', 'set.nodes', '', 'set.nodes.hint')],
+        ),
         demand: () => true,
       },
       {
         ...analysis(
           'dPartition1',
-          (p, variant) =>
-            noLetters(variant) ?? {
-              kind: 'dPartition1',
-              letter: p.partitionLetter,
-              range: { ...partition, nodes: 200 },
-            },
+          (p, variant) => {
+            const used = linear(variant);
+            // Выбранной буквы в звеньях нет, а другая есть — берётся она
+            const letter = used.includes(p.partitionLetter) ? p.partitionLetter : used[0];
+            if (letter !== 'A' && letter !== 'B') return noAxes();
+            return { kind: 'dPartition1', letter, range: rangeOf(p, letter, p.partitionNodes1) };
+          },
           [
             choice('partitionLetter', 'set.letter', 'set.letter.hint', [
               { value: 'A', label: 'letter.A' },
               { value: 'B', label: 'letter.B' },
             ]),
+            ...RANGE_A,
+            ...RANGE_B,
+            partitionField('partitionNodes1', 'set.nodes', '', 'set.nodes.hint'),
           ],
         ),
         demand: () => true,

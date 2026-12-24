@@ -1,0 +1,231 @@
+//! Ответы ядра вместо собранных из эталона: каждый сверяется с ним и только
+//! потом попадает в образцы.
+
+use serde_json::json;
+use tay4_api::diagram::Letter;
+use tay4_api::formula::{MathNode, Term};
+use tay4_api::reply::{Cell, CellCode, Chunk, FormulaId, NearAxis, StudyResult};
+use tay4_api::request::*;
+use tay4_api::{Envelope, Outcome, Sink};
+
+use crate::staged::fixture::Fixture;
+use crate::staged::system::Linear;
+use crate::staged::{Answer, Scenario};
+
+struct Silent;
+impl Sink for Silent {
+    fn begin(&mut self, _: Envelope<StudyResult>) {}
+    fn progress(&mut self, _: u32, _: u32) {}
+    fn chunk(&mut self, _: Envelope<Chunk>) {}
+}
+
+/// Параметры счёта сеанса по умолчанию.
+fn request(system: &SystemInput, study: &Study) -> Envelope<JobRequest> {
+    let calc = CalcParams {
+        mode: CalcMode::Main,
+        pade: 4,
+        step: "0.01".into(),
+        digits: 5,
+        history_mb: 192,
+    };
+    Envelope::new(JobRequest { system: system.clone(), calc, study: study.clone() })
+}
+
+fn answer(system: &SystemInput, study: Study) -> Answer {
+    let outcome = tay4_api::run(&request(system, &study), &mut Silent, &());
+    let Outcome::Done(result) = outcome else { panic!("{study:?}: {outcome:?}") };
+    Answer {
+        kind: "recorded",
+        from: "ядро; числа — М-K-062, тест studies".into(),
+        system: system.clone(),
+        study,
+        result: Some(result),
+        problem: None,
+    }
+}
+
+/// Две буквы сразу: Раус A × B и D-разбиение. В UC такой системы нет, взята
+/// контрольная из М-K-062: W = A/((p + 1)(Bp + 1)), R = 1/p.
+pub(crate) fn plane() -> Scenario {
+    let mut system = Fixture::load("UC03B").system;
+    let set = |e: &mut ElementInput, kind, params: &[&str], formula: Option<&str>| {
+        e.kind = kind;
+        e.params = params.iter().map(|p| (*p).to_owned()).collect();
+        e.formula = formula.map(str::to_owned);
+    };
+    set(&mut system.elements[0], 5, &["A", "0", "1", "B"], None);
+    set(&mut system.elements[1], 6, &["1", "0"], None);
+    system.letters = Letters { a: Some("1.75".into()), b: Some("1".into()), ..Letters::default() };
+    let step = |from: &str, to: &str, step: &str| StepGrid {
+        from: from.into(),
+        to: to.into(),
+        step: step.into(),
+    };
+    let nodes = |from: &str, to: &str, nodes| NodeGrid { from: from.into(), to: to.into(), nodes };
+    let (a, b) = (step("1", "3", "0.5"), step("0.5", "1.5", "0.5"));
+    let studies = [
+        Study::Summary {},
+        Study::TransferFunctions { open: OpenAt::H },
+        Study::Hurwitz {},
+        Study::RouthGrid { a: Some(a.clone()), b: Some(b.clone()) },
+        Study::DPartition1 { letter: Letter::A, range: nodes("0", "3", 200) },
+        Study::DPartition2 { a: nodes("0", "3", 40), b: nodes("0.5", "2", 40) },
+    ];
+    Scenario {
+        id: "plane",
+        title: "Две буквы: Раус A × B и D-разбиение".into(),
+        params: json!({
+            "routhA": a, "routhB": b,
+            "partitionAFrom": "0", "partitionATo": "3",
+            "partitionBFrom": "0.5", "partitionBTo": "2",
+        }),
+        answers: studies.map(|study| answer(&system, study)).into(),
+        system,
+    }
+}
+
+/// Заменить ответы подключённых исследований. Особые случаи остаются: это
+/// проверка вида, системы за ними нет.
+pub(crate) fn replace(scenario: &mut Scenario) {
+    if scenario.id == "special" {
+        return;
+    }
+    for answer in &mut scenario.answers {
+        let connected = matches!(
+            answer.study,
+            Study::Summary {}
+                | Study::TransferFunctions { .. }
+                | Study::Hurwitz {}
+                | Study::RouthGrid { .. }
+        );
+        if !connected {
+            continue;
+        }
+        let name = format!("{} {:?} {:?}", scenario.id, answer.system.letters.a, answer.study);
+        let outcome = tay4_api::run(&request(&answer.system, &answer.study), &mut Silent, &());
+        let Outcome::Done(got) = outcome else { panic!("{name}: {outcome:?}") };
+        let wanted = answer.result.take().unwrap();
+        compare(answer, &got, &wanted, &name);
+        answer.result = Some(got);
+        answer.kind = "recorded";
+        answer.from = format!("ядро; сверено с {}", answer.from);
+    }
+}
+
+fn compare(
+    answer: &Answer,
+    got: &Envelope<StudyResult>,
+    wanted: &Envelope<StudyResult>,
+    name: &str,
+) {
+    match &answer.study {
+        Study::Summary {} => assert_eq!(got.meta.summary, wanted.meta.summary, "{name}"),
+        Study::TransferFunctions { .. } => formulas(answer, &got.meta, name),
+        Study::Hurwitz {} => {
+            let (got, wanted) = (values(got, 1), values(wanted, 1));
+            assert_eq!(got.len(), wanted.len(), "{name}: число определителей");
+            for (k, (g, w)) in got.iter().zip(&wanted).enumerate() {
+                assert!((g - w).abs() <= 1e-12 * w.abs(), "{name}: Δ{}: {g} и {w}", k + 1);
+            }
+        }
+        Study::RouthGrid { .. } => {
+            let (a, b) = (&got.meta.tables[0], &wanted.meta.tables[0]);
+            assert_eq!(a.rows.len(), b.rows.len(), "{name}: строк");
+            for (x, y) in a.rows.iter().zip(&b.rows) {
+                assert_eq!(x.subject, y.subject, "{name}");
+                assert_eq!((&x.cells[0], count(&x.cells[1])), (&y.cells[0], count(&y.cells[1])));
+                near(&x.cells[1], name);
+            }
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn count(cell: &Cell) -> (f64, Option<CellCode>) {
+    match cell {
+        Cell::Value { value, code, .. } => (value.n, *code),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Корней 5.4 ещё нет: близость к оси известна только у точных корней.
+fn near(cell: &Cell, name: &str) {
+    let Cell::Value { code, near, .. } = cell else { panic!("{name}: {cell:?}") };
+    let exact = *near == Some(NearAxis::Exact);
+    assert!(exact || *near == Some(NearAxis::Unresolved), "{name}: {near:?}");
+    assert!(exact || *code != Some(CellCode::Border), "{name}: звезда без основания");
+}
+
+fn values(r: &Envelope<StudyResult>, column: usize) -> Vec<f64> {
+    let rows = &r.meta.tables[0].rows;
+    rows.iter().map(|row| count(&row.cells[column]).0).collect()
+}
+
+/// Коэффициенты формулы по убыванию степеней: у `1.5·10⁻⁷·p²` — 1,5·10⁻⁷.
+fn coefficients(node: &MathNode) -> Vec<(u32, f64)> {
+    fn factor(node: &MathNode) -> (u32, f64) {
+        match node {
+            MathNode::Num { text } => (0, text.parse().unwrap()),
+            MathNode::Sym { text } if text == "p" => (1, 1.0),
+            MathNode::Pow { base, exp } => {
+                let (power, n) = factor(base);
+                let (_, exp) = factor(exp);
+                (power * exp as u32, if power == 0 { n.powi(exp as i32) } else { 1.0 })
+            }
+            MathNode::Mul { items } => {
+                items.iter().map(factor).fold((0, 1.0), |a, b| (a.0 + b.0, a.1 * b.1))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let term = |t: &Term| {
+        let (power, n) = factor(&t.node);
+        (power, if t.minus { -n } else { n })
+    };
+    match node {
+        MathNode::Sum { items } => items.iter().map(term).collect(),
+        one => vec![factor(one)],
+    }
+}
+
+/// Многочлены Wраз, Φ и D — те же, что у эталона вместе с дробью Паде.
+fn formulas(answer: &Answer, got: &StudyResult, name: &str) {
+    let id = answer.from.split(['/', '.', ':', ' ']).rev().find(|s| s.starts_with("UC")).unwrap();
+    let s = Linear::read(&Fixture::load(id));
+    let node = |id| &got.formulas.iter().find(|f| f.id == id).unwrap().node;
+    let same = |node: &MathNode, wanted: &[f64], what: &str| {
+        let top = wanted.len() as u32 - 1;
+        let list = (0..=top).rev().zip(wanted).filter(|(_, c)| **c != 0.0);
+        let list: Vec<(u32, f64)> = list.map(|(k, c)| (k, *c)).collect();
+        let got = coefficients(node);
+        assert_eq!(got.len(), list.len(), "{name}: {what}");
+        for (g, w) in got.iter().zip(&list) {
+            // Шесть значащих цифр
+            assert!(
+                g.0 == w.0 && (g.1 - w.1).abs() <= 5.1e-6 * w.1.abs(),
+                "{name}: {what} {g:?} {w:?}"
+            );
+        }
+    };
+    let fraction = |id, [top, below]: &[Vec<f64>; 2], what: &str| match node(id) {
+        MathNode::Frac { num, den } => {
+            same(num, top, what);
+            same(den, below, what);
+        }
+        one => {
+            // Числитель — тождественный нуль: сказано замечанием
+            assert_eq!(
+                (one, top.len()),
+                (&MathNode::Num { text: "0".into() }, 0),
+                "{name}: {what}"
+            );
+            assert!(got.notes.iter().any(|p| p.msg == Some(tay4_api::problem::MsgCode::M013)));
+        }
+    };
+    fraction(FormulaId::Open, &s.open, "Wраз");
+    fraction(FormulaId::Closed, &s.closed, "Φ");
+    same(node(FormulaId::Characteristic), &s.closed[1], "D");
+    let pade = got.notes.iter().any(|p| p.reason == Some(tay4_api::problem::ReasonCode::PadeUsed));
+    let delayed = Fixture::load(id).one("cls", "TauW") != 0.0;
+    assert_eq!(pade, delayed, "{name}: замечание о Паде");
+}
