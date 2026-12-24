@@ -1,6 +1,7 @@
 // Запросы быстрых функций, на которых сверяются N-API и WASM.
 import type { NumberFormat, SyncRequest, Unit } from '../../contract';
 import { systemOf } from '../../session';
+import { LABEL_CASES } from './labels-cases';
 import { MINIMUM, WORKING, job } from './tools';
 
 const NUMBERS = [
@@ -90,6 +91,7 @@ const PLAIN: SyncRequest[] = [
 
 export const SYNC_CASES: { request: SyncRequest; columns: Float64Array[] }[] = [
   ...PLAIN.map((request) => ({ request, columns: [] })),
+  ...LABEL_CASES,
   {
     request: {
       kind: 'fit',

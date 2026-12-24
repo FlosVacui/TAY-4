@@ -5,6 +5,7 @@ import type {
   Envelope,
   Guide,
   Mark,
+  MarkKind,
   PointCode,
   Quantity,
   Range,
@@ -18,6 +19,8 @@ import { streamOf } from '../contract';
 import type { Rich } from '../i18n';
 import type { AxisMap } from './geometry';
 import { axisMap, equalize } from './geometry';
+import type { FieldLabel } from './labels';
+import { placeLabels } from './labels';
 import type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from './model';
 import type { Points } from './trace';
 import { markersAlong, nearest, trace } from './trace';
@@ -48,6 +51,8 @@ export interface PlotOptions {
   marginArc: boolean;
   /** Отметки показателей. */
   indicatorMarks: boolean;
+  /** Параметр тянут ползунком: подписи — только обязательные (`labels.md`). */
+  moving?: boolean;
 }
 
 interface Shown {
@@ -112,6 +117,12 @@ const BOX = 4;
 const STYLES = 9;
 /** Подписей об участках без значения — не больше этого: остальное в замечаниях. */
 const HOLES = 4;
+/**
+ * Радиусы отметок вместе с обводкой: токены `plot.marker-r`, `marker-r-small` и
+ * `crit-r`. Корень рисуется в 0,6 радиуса.
+ */
+const RADIUS = { mark: 4.75, root: 3.15, small: 3.4, critical: 4.5 };
+const radiusOf = (kind: MarkKind) => (kind === 'root' ? RADIUS.root : RADIUS.mark);
 const EMPTY = new Float64Array();
 const INDICATOR_MARKS = new Set([
   'gainCrossover',
@@ -122,6 +133,35 @@ const INDICATOR_MARKS = new Set([
   'settling',
   'critical',
 ]);
+
+/**
+ * Приоритет подписи отметки (`labels.md`, «Что показывать»). У прочих — 3:
+ * сетка частот и остальные характеристики кривой.
+ */
+const PRIORITY: Partial<Record<MarkKind, 1 | 2>> = {
+  critical: 1,
+  gainCrossover: 2,
+  phaseCrossover: 2,
+  peak: 2,
+  settling: 2,
+  stableCycle: 2,
+  unstableCycle: 2,
+};
+/** Экстремумы: над максимумом свободно. */
+const EXTREMA = new Set<MarkKind>(['peak', 'resonance']);
+
+/** Отметка в точках поля. */
+interface FieldMark {
+  mark: Mark;
+  /** Постоянное имя: номер расчёта и отметки в нём. */
+  id: string;
+  /** Номер кривой в легенде. */
+  series: number;
+  point: number;
+  x: number;
+  y: number;
+  style: CurveStyle;
+}
 
 /** Параметр вдоль кривой: ω, A, время; без него — растущая абсцисса. */
 const alongOf = ({ param, points, curve }: Shown): Float64Array | null =>
@@ -164,6 +204,8 @@ export class PlotController implements PlotInput {
   #history: Viewport[] = [];
   #cursors: Cursor[] = [];
   #drag: { x: number; y: number; view: Viewport } | null = null;
+  /** Поле сейчас двигают мышью. */
+  #panning = false;
   #cache: PlotModel | null = null;
   /** Разложенные облака: растущему столбцу досчитываются только новые точки. */
   readonly #clouds = new WeakMap<object, Cloud>();
@@ -182,7 +224,11 @@ export class PlotController implements PlotInput {
 
   setOptions(options: PlotOptions): void {
     const now = this.#options;
-    if (options.marginArc === now.marginArc && options.indicatorMarks === now.indicatorMarks) return;
+    const same =
+      options.marginArc === now.marginArc &&
+      options.indicatorMarks === now.indicatorMarks &&
+      (options.moving ?? false) === (now.moving ?? false);
+    if (same) return;
     this.#options = options;
     this.#cache = null;
   }
@@ -242,6 +288,7 @@ export class PlotController implements PlotInput {
     this.#history = [];
     this.#cursors = [];
     this.#drag = null;
+    this.#panning = false;
   }
 
   // ---------------------------------------------------------------- жесты
@@ -277,6 +324,7 @@ export class PlotController implements PlotInput {
     if (!from) return;
     if (phase === 'cancel') {
       this.#drag = null;
+      this.#panning = false;
       if (mode === 'pan') this.#restore(from.view);
       return;
     }
@@ -284,7 +332,8 @@ export class PlotController implements PlotInput {
     if (!maps) return;
     if (phase === 'end') this.#drag = null;
     if (mode === 'pan') {
-      this.#apply(
+      this.#panning = phase === 'move';
+      const moved = this.#apply(
         {
           kind: 'pan',
           fromX: maps.x.from(from.x),
@@ -295,6 +344,8 @@ export class PlotController implements PlotInput {
         from.view,
         phase === 'end',
       );
+      // Отпустили: подписи расставляются полностью, даже если область прежняя
+      if (!moved && phase === 'end') this.#update();
       return;
     }
     if (phase !== 'end') return;
@@ -519,16 +570,43 @@ export class PlotController implements PlotInput {
           : this.#spots(s.points, maps.x, my);
       return { style: s.style, caption: s.caption, held: s.held, lines, markers };
     });
-    const marks = this.#marks(source, shown, maps);
+    const marks = this.#marks(shown, maps);
+    const xTicks = this.#ticks(view, maps.x, -1);
+    const yTicks = maps.y.map((m, i) => this.#ticks(view, m, i));
+    const guides = diagram.guides.flatMap((g) => this.#guide(g, maps) ?? []);
+    const holes = this.#holes(shown, maps);
+    const placed = placeLabels(
+      this.#core,
+      {
+        width,
+        height,
+        fontSize: this.#metrics.fontSize,
+        curves: curves.map((c) => c.lines),
+        guides,
+        markers: [
+          ...curves.map((c) => ({ radius: RADIUS.small, at: c.markers })),
+          ...[RADIUS.mark, RADIUS.root].map((radius) => ({
+            radius,
+            at: marks.flatMap(({ mark, x, y }) => (radiusOf(mark.kind) === radius ? [x, y] : [])),
+          })),
+          ...guides.filter((g) => g.kind === 'criticalPoint').map((g) => ({ radius: RADIUS.critical, at: g.line })),
+        ],
+        xTicks,
+        yTicks: yTicks[0] ?? [],
+        moving: this.#panning || (this.#options.moving ?? false),
+      },
+      [...this.#labels(marks), ...holes.labels],
+    );
     const model: PlotModel = {
       frame: { width, height },
-      xTicks: this.#ticks(view, maps.x, -1),
-      yTicks: maps.y.map((m, i) => this.#ticks(view, m, i)),
+      xTicks,
+      yTicks,
       axisNames: [diagram.x, ...diagram.y].map((a) => this.#texts.axis(a.quantity, a.unit)),
       curves,
-      labels: [...this.#labels(marks), ...this.#holes(shown, maps)],
+      labels: placed.labels,
+      missed: [...placed.missed, ...holes.rest],
       marks: marks.map(({ mark, x, y, style }) => ({ kind: mark.kind, x, y, style })),
-      guides: diagram.guides.flatMap((g) => this.#guide(g, maps) ?? []),
+      guides: [...guides, ...placed.leaders],
       cursors: this.#cursorTexts(shown, maps),
       drawnPoints: curves.reduce(
         (n, c) => n + (c.lines.length > 0 ? c.lines.reduce((m, l) => m + l.length / 2, 0) : c.markers.length / 2),
@@ -602,44 +680,57 @@ export class PlotController implements PlotInput {
     return answer.reply.ticks.map(({ at, label }) => ({ at: map.to(at), label }));
   }
 
-  #marks({ diagram }: Plotted, shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }) {
+  /** Отметки текущей кривой, у закреплённых — только заказанная сетка частот. */
+  #marks(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): FieldMark[] {
     const { width, height } = this.#size;
-    return diagram.marks
-      .filter((mark) => this.#options.indicatorMarks || !INDICATOR_MARKS.has(mark.kind))
-      .flatMap((mark) => {
+    const diagrams = [...new Set(shown.map((s) => s.diagram))];
+    return diagrams.flatMap((diagram, n) =>
+      diagram.marks.flatMap((mark, point) => {
+        if (!this.#options.indicatorMarks && INDICATOR_MARKS.has(mark.kind)) return [];
+        if (n > 0 && mark.kind !== 'frequency') return [];
         const my = maps.y[mark.axis];
         if (!my) return [];
         const [x, y] = [maps.x.to(mark.x), my.to(mark.y)];
-        if (x < 0 || x > width || y < 0 || y > height) return [];
-        const owner = shown.find((s) => !s.held && s.curve.id === mark.curve);
-        return [{ mark, x, y, style: owner?.style ?? { role: 'main' as const, index: 0 } }];
-      });
+        if (!(x >= 0 && x <= width && y >= 0 && y <= height)) return [];
+        const owner = shown.findIndex((s) => s.diagram === diagram && s.curve.id === mark.curve);
+        const style = shown[owner]?.style ?? { role: 'main' as const, index: 0 };
+        return [{ mark, id: `mark-${n}-${point}`, series: Math.max(0, owner), point, x, y, style }];
+      }),
+    );
   }
 
-  /**
-   * Подписи отметок: справа сверху, у края — с другой стороны. Временно: места с
-   * учётом кривых и выноски посчитает `placeLabels` (ADR-0004).
-   */
-  #labels(marks: { mark: Mark; x: number; y: number }[]): PlotModel['labels'] {
-    const named = marks.filter(({ mark }) => mark.value);
+  /** Подписи отметок. Место каждой найдёт ядро. */
+  #labels(marks: FieldMark[]): FieldLabel[] {
+    const named = marks.flatMap((m) => (m.mark.value ? [{ ...m, value: m.mark.value }] : []));
     if (named.length === 0) return [];
     const answer = this.#core.ask({
       kind: 'formatNumber',
-      values: named.flatMap(({ mark }) => mark.value?.value ?? []),
+      values: named.map(({ value }) => value.value),
       lang: this.#texts.lang,
     });
     if (!answer.ok) return [];
-    const { fontSize } = this.#metrics;
-    const { width } = this.#size;
-    return named.flatMap(({ mark, x, y }, i) => {
+    // То же число ещё раз — повтор: сначала место у остальных
+    const known = new Set<string>();
+    return named.flatMap(({ mark, value, id, series, point, x, y }, i): FieldLabel[] => {
       const text = answer.reply.texts[i];
-      if (text === undefined || !mark.value) return [];
-      const right = x + 8 * fontSize < width;
+      if (text === undefined) return [];
+      const event = `${mark.kind} ${value.value.n}`;
+      const priority = known.has(event) ? 4 : (PRIORITY[mark.kind] ?? 3);
+      known.add(event);
+      const free = mark.kind === 'peak' && mark.y < 0 ? 'below' : 'above';
       return [
         {
-          x: x + (right ? 0.7 : -7) * fontSize,
-          y: y - 0.7 * fontSize < fontSize ? y + 1.4 * fontSize : y - 0.7 * fontSize,
-          text: this.#texts.mark(mark.value.quantity, text),
+          id,
+          priority,
+          series,
+          point,
+          // Частота сетки подписана один раз на все кривые, срез — и на ЛФЧХ тоже
+          ...(mark.kind === 'frequency' && { event }),
+          x,
+          y,
+          radius: radiusOf(mark.kind),
+          ...(EXTREMA.has(mark.kind) && { free }),
+          text: this.#texts.mark(value.quantity, text),
         },
       ];
     });
@@ -648,17 +739,17 @@ export class PlotController implements PlotInput {
   /**
    * Участки без значения подписаны у края линии: разрыв виден, и рядом сказано,
    * почему. Подпись — у последней точки перед участком, а если её нет в поле — у
-   * первой после него.
+   * первой после него. Сверх `HOLES` — в списке невошедших.
    */
-  #holes(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): PlotModel['labels'] {
-    const { fontSize } = this.#metrics;
+  #holes(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }) {
     const { width, height } = this.#size;
-    const labels: PlotModel['labels'] = [];
-    for (const s of shown) {
-      if (s.held) continue;
+    const labels: FieldLabel[] = [];
+    const rest: NonNullable<PlotModel['missed']> = [];
+    shown.forEach((s, series) => {
+      if (s.held) return;
       for (const run of s.curve.runs) {
         const word = run.empty ? this.#texts.point(run.code) : '';
-        if (!word || labels.length >= HOLES) continue;
+        if (!word) continue;
         const edges = [run.from - 1, run.to + 1].map((i) => [
           maps.x.to(s.points.x[i] ?? NaN),
           maps.y[s.curve.axis]?.to(s.points.y[i] ?? NaN) ?? NaN,
@@ -666,15 +757,16 @@ export class PlotController implements PlotInput {
         const inside = ([x = NaN, y = NaN]: number[]) => x >= 0 && x <= width && y >= 0 && y <= height;
         const [x, y] = edges.find(inside) ?? [];
         if (x === undefined || y === undefined) continue;
-        const right = x + 0.7 * word.length * fontSize < width;
-        labels.push({
-          x: x + (right ? 0.7 : -0.7 * word.length) * fontSize,
-          y: y < 2 * fontSize ? y + 1.4 * fontSize : y - 0.7 * fontSize,
-          text: [{ text: word, style: 'normal' }],
-        });
+        const text: Rich = [{ text: word, style: 'normal' }];
+        if (labels.length >= HOLES) {
+          rest.push({ text, reason: 'noRoom', required: true });
+          continue;
+        }
+        const id = `hole-${series}-${run.from}`;
+        labels.push({ id, priority: 1, series, point: run.from, x, y, radius: 0, text });
       }
-    }
-    return labels;
+    });
+    return { labels, rest };
   }
 
   #guide(guide: Guide, maps: { x: AxisMap; y: AxisMap[] }) {

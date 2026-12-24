@@ -5,14 +5,16 @@
 //! их через `ts-rs` в `app/contract/generated.ts` (тест `contract`, признак
 //! сборки `ts`).
 //!
-//! Правил расчёта здесь нет: они в `tay4-core` и `tay4-control`. Как запрос
-//! становится моделью — `system`, какие исследования подключены — `study`.
+//! Правил расчёта здесь нет: они в `tay4-core` и `tay4-control`, а правила
+//! рисунка — в `tay4-figure`. Как запрос становится моделью — `system`, какие
+//! исследования подключены — `study`.
 
 pub mod area;
 pub mod check;
 pub mod diagram;
 pub mod field;
 pub mod formula;
+pub mod labels;
 pub mod number;
 #[cfg(feature = "ts")]
 pub mod port;

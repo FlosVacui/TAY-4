@@ -924,6 +924,7 @@ dependencies = [
  "serde_json",
  "tay4-control",
  "tay4-core",
+ "tay4-figure",
  "ts-rs",
 ]
 
@@ -963,6 +964,14 @@ dependencies = [
  "rayon",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "tay4-figure"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "tay4-core",
 ]
 
 [[package]]

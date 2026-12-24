@@ -431,6 +431,40 @@ name: string,
 raw: string, };
 
 /**
+ * Точка поля.
+ */
+export type FieldPoint = { 
+/**
+ * Вправо от левого края.
+ */
+x: number, 
+/**
+ * Вниз от верхнего.
+ */
+y: number, };
+
+/**
+ * Прямоугольник поля.
+ */
+export type FieldRect = { 
+/**
+ * Левый край.
+ */
+x: number, 
+/**
+ * Верхний край.
+ */
+y: number, 
+/**
+ * Ширина.
+ */
+width: number, 
+/**
+ * Высота.
+ */
+height: number, };
+
+/**
  * Что допустимо в поле.
  */
 export type FieldRule = { 
@@ -691,6 +725,333 @@ node: JumpNode, };
  * Какая из двух точек скачка — узел сетки выдачи.
  */
 export type JumpNode = "left" | "right" | "none";
+
+/**
+ * Строка полосы пояснений: номер и текст подписи. Отсчёт — от того же угла поля.
+ */
+export type LabelEntry = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Номер.
+ */
+number: number, 
+/**
+ * Начало номера на линии шрифта.
+ */
+numberAt: FieldPoint, 
+/**
+ * Начало текста.
+ */
+at: FieldPoint, };
+
+/**
+ * Кегль и вид индексов — те же, какими подпись рисуют. Шрифт один: Noto Sans.
+ */
+export type LabelFont = { 
+/**
+ * Кегль.
+ */
+size: number, 
+/**
+ * Кегль индекса.
+ */
+script: number, 
+/**
+ * На сколько нижний индекс ниже строки.
+ */
+sub: number, 
+/**
+ * На сколько верхний — выше.
+ */
+sup: number, };
+
+/**
+ * Отступы, логические точки.
+ */
+export type LabelGaps = { 
+/**
+ * От подписи до края поля.
+ */
+edge: number, 
+/**
+ * Между подписями.
+ */
+text: number, 
+/**
+ * До чужой линии и чужого маркера.
+ */
+data: number, 
+/**
+ * До края своей отметки.
+ */
+own: number, 
+/**
+ * Подложка по горизонтали: столько же от текста до выноски.
+ */
+padX: number, 
+/**
+ * Подложка по вертикали.
+ */
+padY: number, 
+/**
+ * От выноски до своей отметки.
+ */
+leader: number, 
+/**
+ * Горизонтальное плечо выноски.
+ */
+shoulder: number, 
+/**
+ * Предпочтительная длина выноски вместе с плечом.
+ */
+reach: number, };
+
+/**
+ * Прорежённая ломаная.
+ */
+export type LabelLine = { 
+/**
+ * Столбец обёртки: x₀, y₀, x₁, y₁…; пара NaN — разрыв.
+ */
+col: number, 
+/**
+ * Чья.
+ */
+kind: LabelLineKind, };
+
+/**
+ * Чья линия.
+ */
+export type LabelLineKind = "data" | "guide";
+
+/**
+ * Нарисованные отметки одного размера.
+ */
+export type LabelMarkers = { 
+/**
+ * Столбец обёртки: x₀, y₀, x₁, y₁…
+ */
+col: number, 
+/**
+ * Радиус вместе с обводкой.
+ */
+radius: number, };
+
+/**
+ * Подпись, которая не вошла.
+ */
+export type LabelMissed = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Почему.
+ */
+reason: LabelReason, 
+/**
+ * Без неё рисунок неполон: приоритет 1 или 2.
+ */
+required: boolean, };
+
+/**
+ * Часть подписи с одним начертанием.
+ */
+export type LabelPart = { 
+/**
+ * Готовый текст.
+ */
+text: string, 
+/**
+ * Начертание.
+ */
+style: LabelStyle, };
+
+/**
+ * Место подписи.
+ */
+export type LabelPlace = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Начало строки на линии шрифта.
+ */
+at: FieldPoint, 
+/**
+ * Подложка.
+ */
+rect: FieldRect, 
+/**
+ * Выноска: от отметки к подписи, две или три точки. Пусто — не нужна.
+ */
+leader: Array<FieldPoint>, 
+/**
+ * Вместо текста стоит этот номер, текст — в полосе пояснений.
+ */
+number?: number, };
+
+/**
+ * Расстановка: каждая подпись запроса — в `placed` или в `missed`.
+ */
+export type LabelPlacement = { 
+/**
+ * Вошли, в порядке очереди.
+ */
+placed: Array<LabelPlace>, 
+/**
+ * Не вошли.
+ */
+missed: Array<LabelMissed>, 
+/**
+ * Полоса пояснений, если включена.
+ */
+strip?: LabelStripPlace, };
+
+/**
+ * Почему подпись не вошла.
+ */
+export type LabelReason = "outside" | "moving" | "tooLong" | "noRoom" | "stripFull" | "repeated";
+
+/**
+ * Что расставить.
+ */
+export type LabelRequest = { 
+/**
+ * Ширина поля.
+ */
+width: number, 
+/**
+ * Высота поля.
+ */
+height: number, 
+/**
+ * Кегль.
+ */
+font: LabelFont, 
+/**
+ * Отступы.
+ */
+gaps: LabelGaps, 
+/**
+ * Прорежённые ломаные.
+ */
+lines: Array<LabelLine>, 
+/**
+ * Все нарисованные отметки, со своими у подписей.
+ */
+markers: Array<LabelMarkers>, 
+/**
+ * Вертикали сетки.
+ */
+gridX: Array<number>, 
+/**
+ * Горизонтали сетки.
+ */
+gridY: Array<number>, 
+/**
+ * Занятые места: шкалы, предупреждения, область пользователя.
+ */
+busy: Array<FieldRect>, 
+/**
+ * Подписи.
+ */
+labels: Array<LabelSpec>, 
+/**
+ * Идёт жест: только приоритеты 1 и 2 и только вплотную.
+ */
+moving: boolean, 
+/**
+ * Полоса пояснений.
+ */
+strip: LabelStrip, };
+
+/**
+ * Свободная сторона экстремума.
+ */
+export type LabelSide = "above" | "below";
+
+/**
+ * Подпись, которой нужно место.
+ */
+export type LabelSpec = { 
+/**
+ * Имя для ответа; у каждой подписи своё.
+ */
+id: string, 
+/**
+ * 1 — критическое место, 2 — выбор пользователя, 3 — сравнение, 4 — прочее.
+ * Подписи 1 и 2 обязательны.
+ */
+priority: number, 
+/**
+ * Относится к активному курсору.
+ */
+active?: boolean, 
+/**
+ * Принадлежит выбранной серии.
+ */
+selected?: boolean, 
+/**
+ * Номер серии в легенде.
+ */
+series: number, 
+/**
+ * Номер точки вдоль серии.
+ */
+point: number, 
+/**
+ * Общее имя подписей об одном и том же: частота сетки у каждой серии. Из
+ * них на поле встаёт одна.
+ */
+event?: string, 
+/**
+ * Что подписано.
+ */
+at: FieldPoint, 
+/**
+ * Радиус своей отметки; отметки нет — 0.
+ */
+radius: number, 
+/**
+ * С какой стороны свободно; нет — не экстремум.
+ */
+free?: LabelSide, 
+/**
+ * Готовый текст.
+ */
+text: Array<LabelPart>, };
+
+/**
+ * Полоса нумерованных пояснений под полем.
+ */
+export type LabelStrip = { "kind": "off", } | { "kind": "auto", } | { "kind": "fixed", 
+/**
+ * Высота.
+ */
+height: number, };
+
+/**
+ * Полоса пояснений: лежит под полем, вплотную.
+ */
+export type LabelStripPlace = { 
+/**
+ * Высота.
+ */
+height: number, 
+/**
+ * Записи по номерам.
+ */
+entries: Array<LabelEntry>, };
+
+/**
+ * Начертание части подписи.
+ */
+export type LabelStyle = "normal" | "sub" | "sup" | "italic";
 
 /**
  * Очередь задачи (ADR-0003, раздел 3, п. 8).
@@ -1432,7 +1793,11 @@ recalc: boolean, } | { "kind": "fit",
 /**
  * Область.
  */
-view: Viewport, } | { "kind": "checkField", 
+view: Viewport, } | { "kind": "placeLabels", 
+/**
+ * Кто где и кто не вошёл.
+ */
+placement: LabelPlacement, } | { "kind": "checkField", 
 /**
  * Что хранить и чему равно.
  */
@@ -1618,7 +1983,11 @@ unitCircle: boolean,
 /**
  * Ширина поля к высоте при равном масштабе.
  */
-ratio?: number, } | { "kind": "checkField", 
+ratio?: number, } | { "kind": "placeLabels", 
+/**
+ * Поле, подписи и отступы.
+ */
+request: LabelRequest, } | { "kind": "checkField", 
 /**
  * Что набрано.
  */

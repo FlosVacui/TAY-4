@@ -208,8 +208,11 @@ describe('UC-04', () => {
     expect(margins).toEqual(['34,7°', '17,9°', '1,1°', '\u221215,7°', '\u221232,5°']);
     const m = p.model('freq');
     expect(m.plot?.curves).toHaveLength(5);
-    expect(m.plot?.guides.map((g) => g.kind)).toEqual(['criticalPoint', 'unitCircle', 'marginArc']);
-    expect(m.plot?.marks.filter((k) => k.kind === 'frequency')).toHaveLength(6);
+    const guides = m.plot?.guides.map((g) => g.kind).filter((kind) => kind !== 'leader');
+    expect(guides).toEqual(['criticalPoint', 'unitCircle', 'marginArc']);
+    // Сетка частот — на каждой кривой, подпись частоты — одна на всех
+    expect(m.plot?.marks.filter((k) => k.kind === 'frequency')).toHaveLength(30);
+    expect(labels(m).filter((text) => text === 'ω = 0,8357')).toHaveLength(1);
     // Запаздывание точное: о дроби Паде говорить нечего
     expect(m.notes.join()).not.toContain('Паде');
     p.session.run({ t: 'params.set', patch: { mode: 'compat11', pade: 2 } });
