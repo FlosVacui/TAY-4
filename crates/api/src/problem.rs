@@ -335,6 +335,7 @@ pub fn from_core(error: tay4_core::Error) -> Problem {
         }
         // D ≡ 0: в CONTROL это своё сообщение, а не «ошибка расчёта» (М-D-003)
         None if error == E::ZeroPolynomial => Problem::new(MsgCode::M011),
+        None if error == E::ZeroChannel => Problem::new(MsgCode::M013),
         None if error == E::DelayTooLong => Problem::new(MsgCode::M014),
         None => Problem::internal(),
     }
@@ -414,6 +415,7 @@ mod tests {
             E::ZeroPolynomial,
             E::RootCountInvariant,
             E::RootDegree,
+            E::ZeroChannel,
             E::StepAccuracy,
             E::StepBudget,
             E::HistoryMemory,
@@ -439,6 +441,7 @@ mod tests {
         assert_eq!(from_core(E::ZeroPolynomial).msg, Some(MsgCode::M011));
         assert_eq!(from_core(E::DecimalSyntax).reason, Some(ReasonCode::NotANumber));
         assert_eq!(from_core(E::DelayTooLong).msg, Some(MsgCode::M014));
+        assert_eq!(from_core(E::ZeroChannel).msg, Some(MsgCode::M013));
         for (error, reason) in [
             (E::StepAccuracy, ReasonCode::StepAccuracy),
             (E::StepBudget, ReasonCode::StepLimit),

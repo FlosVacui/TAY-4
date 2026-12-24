@@ -39,6 +39,9 @@ pub enum Error {
     DegreeTooHigh,
     /// Счёт прекращён по просьбе вызывающего ([`crate::cancel::Cancel`]).
     Cancelled,
+    /// Числитель выбранного канала тождественно нулевой (М-E-001; в CONTROL —
+    /// MSG-013).
+    ZeroChannel,
     /// Текст — не десятичное число по грамматике М-V-001 (узлы сетки, М-D-001).
     DecimalSyntax,
     /// Все коэффициенты многочлена неотличимы от нуля: D ≡ 0 (М-D-003; в
@@ -86,6 +89,7 @@ impl Error {
             Self::AxisTooNarrow => "CORE-012",
             Self::DegreeTooHigh => "CORE-013",
             Self::Cancelled => "CORE-014",
+            Self::ZeroChannel => "CORE-050",
             Self::DecimalSyntax => "CORE-030",
             Self::ZeroPolynomial => "CORE-031",
             Self::RootCountInvariant => "CORE-032",
@@ -139,6 +143,8 @@ mod tests {
             assert_eq!(e.to_string(), e.code());
         }
         assert_eq!(Error::RootDegree.code(), "CORE-040");
+        // частотные характеристики: CORE-050…059
+        assert_eq!(Error::ZeroChannel.to_string(), "CORE-050");
     }
 
     #[test]

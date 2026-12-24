@@ -24,6 +24,7 @@ pub mod calc;
 pub mod error;
 pub mod files;
 pub mod formula;
+mod freq;
 pub mod linear;
 pub mod link;
 pub mod process;
