@@ -1,11 +1,11 @@
 # Этап А · Две концепции рабочего окна ТАУ-4
 
-**На выбор владельцу продукта.** Откройте [галерею](index.html) локально в браузере или выберите пару PNG ниже. Переключатели над снимками меняют только просмотр. Рабочие окна статичны.
+**Владелец выбрал А2 «Сравнение».** Откройте [галерею](index.html) локально в браузере или выберите пару PNG ниже. Переключатели над снимками меняют только просмотр. Рабочие окна статичны.
 
 | А1 · Параметры | А2 · Сравнение |
 |---|---|
 | ![А1, пять кривых](images/input-nyquist-1280-ru-light.png) | ![А2, пять кривых](images/plot-nyquist-1280-ru-light.png) |
-| ![А1, переходный процесс](images/input-step-1280-ru-dark.png) | ![А2, переходный процесс](images/plot-step-1280-ru-dark.png) |
+| ![А1, переходный процесс](images/input-step-1280-ru-light.png) | ![А2, переходный процесс](images/plot-step-1280-ru-light.png) |
 
 **Рекомендую А2 для следующего этапа.** При 1280×640 исследованию достаётся 836 точек по ширине вместо 620. У Найквиста на светлом русском кадре внутренняя рамка сетки занимает 740×375 против 524×313. Одновременно видны схема, изменяемое A, обе величины запаса и пять строк сравнения с выводом об устойчивости. Цвет, штрих и знак совпадают в строке и на графике. Внизу находятся подробные значения выбранной серии.
 
@@ -49,64 +49,23 @@ node docs/design/mockups/3.5-a/render.cjs
 node docs/design/mockups/3.5-a/render.cjs --check
 ```
 
-Первая команда перезаписывает 144 макета. Вторая повторяет построение в памяти при плотностях 100, 150 и 200 % без записи PNG. Проверяются размеры окна и панелей, переполнение, минимальная высота диаграммы и ширина исследования, кегль, контраст текста HTML, размеры изображённых команд и пересечения текстов SVG диаграммы. Проверка не доказывает читаемость всех выносок поверх произвольных данных. Ручная приёмка показанных кадров остаётся обязательной.
+Первая команда записывает 144 макета. В git остаются только 14 ключевых кадров. Для просмотра всех после сборки откройте `index.html?full`. Вторая повторяет построение в памяти при плотностях 100, 150 и 200 % без записи PNG. Проверяются размеры окна и панелей, переполнение, минимальная высота диаграммы и ширина исследования, кегль, контраст текста HTML, размеры изображённых команд и пересечения текстов SVG диаграммы. Проверка не доказывает читаемость всех выносок поверх произвольных данных. Ручная приёмка показанных кадров остаётся обязательной.
 
-Шесть файлов `base-*.png` — снимки исходного стенда на 8c74845. Для повторения после `npm run build:dev` в папке `app` запустить `npm run preview:dev` и в безоконном Chromium снять `/states.html?bare&id=special-held&lang=ru&theme=light` после `data-ready=true` и загрузки шрифтов, повторить для dark и hc при обоих размерах. Это ориентир до редизайна. На стенде выбрано A = 0,702, в обоих макетах A = 0,1755.
+В [архиве этапа А](https://github.com/FlosVacui/TAY-4/tree/da4b01a/docs/design/mockups/3.5-a/images) сохранены все 144 макета. Шесть файлов `base-*.png` там же — снимки исходного стенда на 8c74845. Для повторения после `npm run build:dev` в папке `app` запустить `npm run preview:dev` и в безоконном Chromium снять `/states.html?bare&id=special-held&lang=ru&theme=light` после `data-ready=true` и загрузки шрифтов, повторить для dark и hc при обоих размерах. Это ориентир до редизайна. На стенде выбрано A = 0,702, в обоих макетах A = 0,1755.
 
-## Все пары снимков
+## Ключевые кадры
 
-В каждой ячейке первая ссылка открывает А1, вторая — А2. Все изображения в исходном размере.
-
-### Найквист
-
-| Размер и язык | Светлая | Тёмная | Высокий контраст |
-|---|---|---|---|
-| 1280×640 RU | [А1](images/input-nyquist-1280-ru-light.png) · [А2](images/plot-nyquist-1280-ru-light.png) | [А1](images/input-nyquist-1280-ru-dark.png) · [А2](images/plot-nyquist-1280-ru-dark.png) | [А1](images/input-nyquist-1280-ru-hc.png) · [А2](images/plot-nyquist-1280-ru-hc.png) |
-| 1280×640 EN | [А1](images/input-nyquist-1280-en-light.png) · [А2](images/plot-nyquist-1280-en-light.png) | [А1](images/input-nyquist-1280-en-dark.png) · [А2](images/plot-nyquist-1280-en-dark.png) | [А1](images/input-nyquist-1280-en-hc.png) · [А2](images/plot-nyquist-1280-en-hc.png) |
-| 1920×1080 RU | [А1](images/input-nyquist-1920-ru-light.png) · [А2](images/plot-nyquist-1920-ru-light.png) | [А1](images/input-nyquist-1920-ru-dark.png) · [А2](images/plot-nyquist-1920-ru-dark.png) | [А1](images/input-nyquist-1920-ru-hc.png) · [А2](images/plot-nyquist-1920-ru-hc.png) |
-| 1920×1080 EN | [А1](images/input-nyquist-1920-en-light.png) · [А2](images/plot-nyquist-1920-en-light.png) | [А1](images/input-nyquist-1920-en-dark.png) · [А2](images/plot-nyquist-1920-en-dark.png) | [А1](images/input-nyquist-1920-en-hc.png) · [А2](images/plot-nyquist-1920-en-hc.png) |
-
-### Переходный процесс
-
-| Размер и язык | Светлая | Тёмная | Высокий контраст |
-|---|---|---|---|
-| 1280×640 RU | [А1](images/input-step-1280-ru-light.png) · [А2](images/plot-step-1280-ru-light.png) | [А1](images/input-step-1280-ru-dark.png) · [А2](images/plot-step-1280-ru-dark.png) | [А1](images/input-step-1280-ru-hc.png) · [А2](images/plot-step-1280-ru-hc.png) |
-| 1280×640 EN | [А1](images/input-step-1280-en-light.png) · [А2](images/plot-step-1280-en-light.png) | [А1](images/input-step-1280-en-dark.png) · [А2](images/plot-step-1280-en-dark.png) | [А1](images/input-step-1280-en-hc.png) · [А2](images/plot-step-1280-en-hc.png) |
-| 1920×1080 RU | [А1](images/input-step-1920-ru-light.png) · [А2](images/plot-step-1920-ru-light.png) | [А1](images/input-step-1920-ru-dark.png) · [А2](images/plot-step-1920-ru-dark.png) | [А1](images/input-step-1920-ru-hc.png) · [А2](images/plot-step-1920-ru-hc.png) |
-| 1920×1080 EN | [А1](images/input-step-1920-en-light.png) · [А2](images/plot-step-1920-en-light.png) | [А1](images/input-step-1920-en-dark.png) · [А2](images/plot-step-1920-en-dark.png) | [А1](images/input-step-1920-en-hc.png) · [А2](images/plot-step-1920-en-hc.png) |
-
-### Анализ
-
-| Размер и язык | Светлая | Тёмная | Высокий контраст |
-|---|---|---|---|
-| 1280×640 RU | [А1](images/input-analysis-1280-ru-light.png) · [А2](images/plot-analysis-1280-ru-light.png) | [А1](images/input-analysis-1280-ru-dark.png) · [А2](images/plot-analysis-1280-ru-dark.png) | [А1](images/input-analysis-1280-ru-hc.png) · [А2](images/plot-analysis-1280-ru-hc.png) |
-| 1280×640 EN | [А1](images/input-analysis-1280-en-light.png) · [А2](images/plot-analysis-1280-en-light.png) | [А1](images/input-analysis-1280-en-dark.png) · [А2](images/plot-analysis-1280-en-dark.png) | [А1](images/input-analysis-1280-en-hc.png) · [А2](images/plot-analysis-1280-en-hc.png) |
-| 1920×1080 RU | [А1](images/input-analysis-1920-ru-light.png) · [А2](images/plot-analysis-1920-ru-light.png) | [А1](images/input-analysis-1920-ru-dark.png) · [А2](images/plot-analysis-1920-ru-dark.png) | [А1](images/input-analysis-1920-ru-hc.png) · [А2](images/plot-analysis-1920-ru-hc.png) |
-| 1920×1080 EN | [А1](images/input-analysis-1920-en-light.png) · [А2](images/plot-analysis-1920-en-light.png) | [А1](images/input-analysis-1920-en-dark.png) · [А2](images/plot-analysis-1920-en-dark.png) | [А1](images/input-analysis-1920-en-hc.png) · [А2](images/plot-analysis-1920-en-hc.png) |
-
-### Длинные подписи
-
-| Размер и язык | Светлая | Тёмная | Высокий контраст |
-|---|---|---|---|
-| 1280×640 RU | [А1](images/input-long-1280-ru-light.png) · [А2](images/plot-long-1280-ru-light.png) | [А1](images/input-long-1280-ru-dark.png) · [А2](images/plot-long-1280-ru-dark.png) | [А1](images/input-long-1280-ru-hc.png) · [А2](images/plot-long-1280-ru-hc.png) |
-| 1280×640 EN | [А1](images/input-long-1280-en-light.png) · [А2](images/plot-long-1280-en-light.png) | [А1](images/input-long-1280-en-dark.png) · [А2](images/plot-long-1280-en-dark.png) | [А1](images/input-long-1280-en-hc.png) · [А2](images/plot-long-1280-en-hc.png) |
-| 1920×1080 RU | [А1](images/input-long-1920-ru-light.png) · [А2](images/plot-long-1920-ru-light.png) | [А1](images/input-long-1920-ru-dark.png) · [А2](images/plot-long-1920-ru-dark.png) | [А1](images/input-long-1920-ru-hc.png) · [А2](images/plot-long-1920-ru-hc.png) |
-| 1920×1080 EN | [А1](images/input-long-1920-en-light.png) · [А2](images/plot-long-1920-en-light.png) | [А1](images/input-long-1920-en-dark.png) · [А2](images/plot-long-1920-en-dark.png) | [А1](images/input-long-1920-en-hc.png) · [А2](images/plot-long-1920-en-hc.png) |
-
-### Ошибка ввода
-
-| Размер и язык | Светлая | Тёмная | Высокий контраст |
-|---|---|---|---|
-| 1280×640 RU | [А1](images/input-error-1280-ru-light.png) · [А2](images/plot-error-1280-ru-light.png) | [А1](images/input-error-1280-ru-dark.png) · [А2](images/plot-error-1280-ru-dark.png) | [А1](images/input-error-1280-ru-hc.png) · [А2](images/plot-error-1280-ru-hc.png) |
-| 1280×640 EN | [А1](images/input-error-1280-en-light.png) · [А2](images/plot-error-1280-en-light.png) | [А1](images/input-error-1280-en-dark.png) · [А2](images/plot-error-1280-en-dark.png) | [А1](images/input-error-1280-en-hc.png) · [А2](images/plot-error-1280-en-hc.png) |
-| 1920×1080 RU | [А1](images/input-error-1920-ru-light.png) · [А2](images/plot-error-1920-ru-light.png) | [А1](images/input-error-1920-ru-dark.png) · [А2](images/plot-error-1920-ru-dark.png) | [А1](images/input-error-1920-ru-hc.png) · [А2](images/plot-error-1920-ru-hc.png) |
-| 1920×1080 EN | [А1](images/input-error-1920-en-light.png) · [А2](images/plot-error-1920-en-light.png) | [А1](images/input-error-1920-en-dark.png) · [А2](images/plot-error-1920-en-dark.png) | [А1](images/input-error-1920-en-hc.png) · [А2](images/plot-error-1920-en-hc.png) |
-
-### Устаревший результат
-
-| Размер и язык | Светлая | Тёмная | Высокий контраст |
-|---|---|---|---|
-| 1280×640 RU | [А1](images/input-stale-1280-ru-light.png) · [А2](images/plot-stale-1280-ru-light.png) | [А1](images/input-stale-1280-ru-dark.png) · [А2](images/plot-stale-1280-ru-dark.png) | [А1](images/input-stale-1280-ru-hc.png) · [А2](images/plot-stale-1280-ru-hc.png) |
-| 1280×640 EN | [А1](images/input-stale-1280-en-light.png) · [А2](images/plot-stale-1280-en-light.png) | [А1](images/input-stale-1280-en-dark.png) · [А2](images/plot-stale-1280-en-dark.png) | [А1](images/input-stale-1280-en-hc.png) · [А2](images/plot-stale-1280-en-hc.png) |
-| 1920×1080 RU | [А1](images/input-stale-1920-ru-light.png) · [А2](images/plot-stale-1920-ru-light.png) | [А1](images/input-stale-1920-ru-dark.png) · [А2](images/plot-stale-1920-ru-dark.png) | [А1](images/input-stale-1920-ru-hc.png) · [А2](images/plot-stale-1920-ru-hc.png) |
-| 1920×1080 EN | [А1](images/input-stale-1920-en-light.png) · [А2](images/plot-stale-1920-en-light.png) | [А1](images/input-stale-1920-en-dark.png) · [А2](images/plot-stale-1920-en-dark.png) | [А1](images/input-stale-1920-en-hc.png) · [А2](images/plot-stale-1920-en-hc.png) |
+- [plot-nyquist-1280-ru-light](images/plot-nyquist-1280-ru-light.png)
+- [plot-step-1280-ru-light](images/plot-step-1280-ru-light.png)
+- [plot-analysis-1280-ru-light](images/plot-analysis-1280-ru-light.png)
+- [plot-long-1280-ru-light](images/plot-long-1280-ru-light.png)
+- [plot-error-1280-ru-light](images/plot-error-1280-ru-light.png)
+- [plot-stale-1280-ru-light](images/plot-stale-1280-ru-light.png)
+- [plot-nyquist-1280-ru-dark](images/plot-nyquist-1280-ru-dark.png)
+- [plot-nyquist-1280-ru-hc](images/plot-nyquist-1280-ru-hc.png)
+- [plot-step-1280-en-dark](images/plot-step-1280-en-dark.png)
+- [plot-nyquist-1920-ru-light](images/plot-nyquist-1920-ru-light.png)
+- [plot-step-1920-en-dark](images/plot-step-1920-en-dark.png)
+- [input-nyquist-1280-ru-light](images/input-nyquist-1280-ru-light.png)
+- [input-step-1280-ru-light](images/input-step-1280-ru-light.png)
+- [input-analysis-1280-ru-light](images/input-analysis-1280-ru-light.png)

@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ТАУ-4 · Две концепции рабочего окна</title>
 <style>
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:#e9eef4;color:#14263b;font:15px/1.45 "Segoe UI",system-ui,sans-serif}
 header{background:#112339;color:white;display:flex;align-items:center;padding:18px 2vw;gap:18px}
 header b{font-size:20px;letter-spacing:.03em}
@@ -59,26 +59,43 @@ footer{color:#455872;margin:16px 0;font-size:14px}
 <p>Больше места графику. Образцы линий находятся прямо в таблице сравнения. Поле A доступно постоянно, остальные параметры звена открываются по запросу.</p>
 </figure>
 </section>
-<details><summary>Исходный стенд на 8c74845 · пять кривых, русский язык</summary>
-<p>Для ориентира показан исходный стенд. На нём выбран другой вариант семейства. Сравнивайте численные данные между А1 и А2.</p>
-<img alt="Исходный экран без изменений этапа А"></details>
 <footer>Для просмотра крупным планом выберите одну концепцию. Для проверки в исходном размере сохраните PNG. Кнопки внутри снимков неактивны.</footer>
 </main>
 <script>
-const files = null
+const kept = new Set(["plot-nyquist-1280-ru-light", "plot-step-1280-ru-light", "plot-analysis-1280-ru-light", "plot-long-1280-ru-light", "plot-error-1280-ru-light", "plot-stale-1280-ru-light", "plot-nyquist-1280-ru-dark", "plot-nyquist-1280-ru-hc", "plot-step-1280-en-dark", "plot-nyquist-1920-ru-light", "plot-step-1920-en-dark", "input-nyquist-1280-ru-light", "input-step-1280-ru-light", "input-analysis-1280-ru-light"])
+const full=new URLSearchParams(location.search).has("full")
 const byId=id=>document.getElementById(id)
 function update(){
   const [scene,width,theme,lang,display]=['scene','width','theme','lang','display'].map(id=>byId(id).value)
-  const src=name=>files?files[name]:'images/'+name
+  const src=name=>'images/'+name
   byId('cards').className=display==='both'?'':'solo'
   for(const id of ['input','plot']){
     const fig=byId(id),name=[id,scene,width,lang,theme].join('-')+'.png'
-    fig.hidden=display!=='both'&&id!==display
+    fig.hidden=(display!=='both'&&id!==display)||(!full&&!kept.has(name.slice(0,-4)))
+    if(fig.hidden)continue
     fig.querySelector('img').src=src(name)
     fig.querySelector('a').href=src(name)
     fig.querySelector('a').download=name
   }
-  document.querySelector('details img').src=src('base-'+width+'-ru-'+theme+'.png')
+  byId('cards').className=document.querySelectorAll('figure:not([hidden])').length===2?'':'solo'
+}
+if(!full){
+  const form=document.querySelector('form')
+  for(const label of form.querySelectorAll('label'))label.hidden=true
+  const picker=document.createElement('select')
+  for(const file of kept){
+    const [,scene,width,lang,theme]=file.split('-')
+    const key=[scene,width,lang,theme].join('-')
+    if(Array.from(picker.options).some(o=>o.value===key))continue
+    const name=id=>byId(id).querySelector('option[value="'+({scene,width,lang,theme})[id]+'"]').text
+    picker.add(new Option(['scene','width','lang','theme'].map(name).join(' · '),key))
+  }
+  picker.setAttribute('aria-label','Выбор кадра')
+  picker.onchange=()=>{
+    picker.value.split('-').forEach((v,i)=>byId(['scene','width','lang','theme'][i]).value=v)
+  }
+  form.append(picker)
+  document.querySelector('footer').textContent='14 ключевых кадров. Обе концепции показаны для трёх основных видов в светлой теме при 1280 × 640. Остальные кадры показывают выбранную А2.'
 }
 document.querySelector('form').addEventListener('change',update)
 update()
