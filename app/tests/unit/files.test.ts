@@ -3,7 +3,7 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileFormat, Problem } from '../../contract';
 import type { Key } from '../../i18n';
 import { Dictionary } from '../../i18n';
@@ -16,6 +16,9 @@ import { Documents, formatOf } from '../../shell/documents';
 import { BAD_FILES, EXAMPLES } from './schemas';
 import { FakeClock } from './tools';
 import { loadWasm } from './wasm';
+
+// Здесь настоящий диск: на занятой машине десятки файлов пишутся дольше обычных 5 с
+vi.setConfig({ testTimeout: 30_000 });
 
 const core = loadWasm();
 let folder: string;

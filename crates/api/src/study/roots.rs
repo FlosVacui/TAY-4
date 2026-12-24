@@ -5,11 +5,11 @@ use tay4_control::quality::{QualityError, critical_gain};
 use tay4_control::slider::shortest_text;
 use tay4_control::{Channel, CharacteristicFamily, Letter, LetterValues, Scalar};
 use tay4_core::grid::LOCUS_LAST;
-use tay4_core::math::exp10;
+use tay4_core::math::{exp10, log10};
 use tay4_core::poly::{Bounded, Poly};
 use tay4_core::quality::{
-    Boundary, Critical, Crossing, Direction, Estimate, LocusNode, Missing, RootPoint, RootQuality,
-    StepView, critical, root_quality, survey,
+    Boundary, Critical, Crossing, Direction, Escape, Estimate, LocusNode, Missing, RootPoint,
+    RootQuality, StepView, critical, root_quality, survey,
 };
 use tay4_core::roots::locus::{Branch, Finder, Locus, locus_in_portions};
 use tay4_core::roots::{Root, Roots, Side, Status, compat, find};
@@ -65,9 +65,8 @@ pub(super) fn absent(id: IndicatorId, reason: Problem) -> Indicator {
     Indicator { id, value: None, reason: Some(reason), at: None, source: None }
 }
 
-/// Почему показателя нет — словами контракта. Показатели процесса подключит
-/// 4.3в, часть Б: их причины здесь уже названы.
-fn why(missing: Missing) -> ReasonCode {
+/// Почему показателя нет — словами контракта.
+pub(super) fn why(missing: Missing) -> ReasonCode {
     use Missing as M;
     match missing {
         M::NoRoots => ReasonCode::NoRootsAtAll,
@@ -81,16 +80,15 @@ fn why(missing: Missing) -> ReasonCode {
         M::Unstable => ReasonCode::Unstable,
         M::NoOvershoot => ReasonCode::NoOvershoot,
         M::LateExit | M::Drift | M::Departing => ReasonCode::NotSettled,
-        M::TooFewPoints
-        | M::TimeNotIncreasing
-        | M::NearZero
-        | M::Interrupted
-        | M::LevelNotReached
-        | M::MaximumAtEdge
-        | M::Nonlinear
-        | M::NoInputLimit
-        | M::ZeroReference
-        | M::NotOnCurve => ReasonCode::NotDefined,
+        M::NearZero => ReasonCode::NearZeroSteady,
+        M::Interrupted => ReasonCode::Interrupted,
+        M::LevelNotReached => ReasonCode::LevelNotReached,
+        M::MaximumAtEdge => ReasonCode::MaximumAtEdge,
+        M::NoInputLimit => ReasonCode::NoInputLimit,
+        M::ZeroReference => ReasonCode::ZeroReference,
+        M::TooFewPoints | M::TimeNotIncreasing | M::Nonlinear | M::NotOnCurve => {
+            ReasonCode::NotDefined
+        }
     }
 }
 
@@ -422,6 +420,8 @@ struct Events {
     nodes: Vec<f64>,
     /// Узлов у годографа: поиск бывает и не по всем.
     total: usize,
+    /// Шаг по запаздыванию велик: часть пересечений могла остаться незамеченной.
+    coarse: Option<Problem>,
 }
 
 /// События или причина, по которой их нет. М-K-113, М-K-114.
@@ -568,6 +568,7 @@ fn events(
                 survey(&nodes, task.cancel).map_err(|e| from_core(e).severity(Severity::Info))?;
             nodes = chosen(nodes, &views).map_err(|count| {
                 Problem::note(ReasonCode::SearchTooCostly)
+                    .text("name", if along.kind == DiagramKind::RootLocusK { "K" } else { "A" })
                     .count("count", count)
                     .count("total", total - 1)
             })?;
@@ -576,10 +577,65 @@ fn events(
         CalcMode::Compat11 => tay4_core::quality::compat::critical(&nodes).map_err(Into::into),
     };
     let nodes = nodes.iter().map(|n| n.value).collect();
-    found.map(|critical| Events { critical, nodes, total }).map_err(|e| match e {
+    found.map(|critical| Events { critical, nodes, total, coarse: None }).map_err(|e| match e {
         QualityError::Build(e) => from_build(&e).severity(Severity::Info),
         QualityError::Core(e) => from_core(e).severity(Severity::Info),
     })
+}
+
+/// Запаздывания главной и местной петли при значении A.
+fn loop_delays(task: &Task<'_>, a: f64) -> Option<[f64; 2]> {
+    let a = Scalar::try_from(a).ok()?;
+    let model = task.build(&LetterValues { a, ..task.values }).ok()?;
+    let [w, _, h, g] = model.links();
+    Some([w.delay() + h.delay(), g.delay()])
+}
+
+/// Не слишком ли редок шаг A для запаздывания. Пересечения по τ на одной частоте
+/// повторяются через 2π/ω, и шаг, на который приходится больше половины оборота,
+/// часть их пропускает. ω — наибольшая частота найденных событий, а если их нет —
+/// наибольшая Im слабо затухающего корня (ζ ≤ 0,2). М-K-114, R-4.3c-23.
+fn too_coarse(task: &Task<'_>, locus: &Locus, critical: &Critical) -> Option<Problem> {
+    let values = locus.values();
+    let last = values.len().checked_sub(1).filter(|&n| n > 0)?;
+    let at = |k: usize| loop_delays(task, values[k]);
+    let apart = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs().max((a[1] - b[1]).abs());
+    let (first, middle, end) = (at(0)?, at(last / 2)?, at(last)?);
+    let whole = apart(first, end);
+    // Обычно τ — сама буква или линейна по ней: хватает трёх узлов
+    let share = (last / 2) as f64 / last as f64;
+    let line = [0, 1].map(|i| first[i] + (end[i] - first[i]) * share);
+    let shift = if apart(line, middle) <= 1e-9 * whole.max(apart(first, middle)) {
+        whole / last as f64
+    } else {
+        let all: Option<Vec<_>> = (0..=last).map(at).collect();
+        all?.windows(2).map(|w| apart(w[0], w[1])).fold(0.0, f64::max)
+    };
+    if shift == 0.0 {
+        return None;
+    }
+    let found = critical.events.iter().map(|e| e.omega).fold(0.0, f64::max);
+    let light = || {
+        let roots = locus.roots().iter().flat_map(|r| r.as_slice());
+        roots.filter(|r| r.z.re.abs() <= 0.2 * r.z.abs()).map(|r| r.z.im.abs()).fold(0.0, f64::max)
+    };
+    let omega = if found > 0.0 { found } else { light() };
+    let turn = omega * shift;
+    let step = (values[last] - values[0]).abs() / last as f64;
+    // Совет — с запасом: округление вниз до двух цифр
+    let wanted = core::f64::consts::PI / turn * step;
+    (turn > core::f64::consts::PI).then(|| {
+        Problem::note(ReasonCode::StepTooCoarse)
+            .severity(Severity::Warning)
+            .text("turn", super::plot::number_text(turn, 2))
+            .text("step", super::plot::number_text(below(wanted), 2))
+    })
+}
+
+/// Наибольшее число с двумя значащими цифрами не больше `x` > 0.
+fn below(x: f64) -> f64 {
+    let unit = exp10((log10(x)).floor() - 1.0);
+    (x / unit).floor() * unit
 }
 
 /// Показатели Kкр и ω. FR-QLT-006.
@@ -587,6 +643,7 @@ fn critical_items(found: &Found, letter: bool) -> Vec<Indicator> {
     use IndicatorId as I;
     let gain = if letter { I::CriticalA } else { I::CriticalGain };
     let ids = [gain, I::CriticalFrequency];
+    let coarse = found.as_ref().ok().and_then(|e| e.coarse.clone());
     let reason = match found.as_ref().map(|e| (&e.critical, e.critical.first())) {
         Err(problem) => problem.clone(),
         Ok((_, Ok(e))) => {
@@ -596,11 +653,19 @@ fn critical_items(found: &Found, letter: bool) -> Vec<Indicator> {
             return ids
                 .into_iter()
                 .zip(values)
-                .map(|(id, v)| Indicator { at, ..item(id, v) })
+                // Найденное первым могло им не быть: об этом — у самого числа
+                .map(|(id, v)| Indicator { at, reason: coarse.clone(), ..item(id, v) })
                 .collect();
         }
         Ok((c, Err(m))) => {
             let note = Problem::note(why(m));
+            // «Не пересекают» — не вся правда, если корень ушёл через бесконечность
+            // или шаг велик
+            if let (Missing::NoCrossing, Some(better)) =
+                (m, coarse.or_else(|| Some(escape_note(c.escapes.first()?, letter))))
+            {
+                return ids.map(|id| absent(id, better.clone())).into();
+            }
             match c.edge() {
                 Some(e) if m == Missing::BoundaryAtEdge => note.text("value", plain(e.value)),
                 _ => note,
@@ -641,7 +706,7 @@ const EVENTS: usize = 6;
 /// События словами: значение, частота, направление и что дальше с системой.
 /// М-K-022, М-K-023, М-K-114.
 fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
-    let Events { critical, nodes, total } = events;
+    let Events { critical, nodes, total, coarse } = events;
     let name = if quantity == Quantity::LetterA { "A" } else { "K" };
     // Нулевой корень при нулевом значении — начало годографа любого интегратора
     let start = |e: &Crossing| e.value == 0.0 && e.omega == 0.0 && !e.is_critical();
@@ -656,23 +721,20 @@ fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
                 Direction::OnAxis => ReasonCode::AxisHeld,
             };
             let side = if e.direction == Direction::Left { "left" } else { "right" };
-            let next = match e.boundary() {
-                Some(Boundary::Destabilizes) => "unstable",
-                Some(Boundary::Stabilizes) => "stable",
-                None => "same",
-            };
             Problem::note(reason)
                 .text("name", name)
                 .text("value", plain(e.value))
                 .text("omega", plain(e.omega))
                 .text("direction", side)
-                .text("next", next)
+                .text("next", next(e.boundary()))
                 .count("right", e.after.right)
         })
         .collect();
     if named.len() > EVENTS {
         notes.push(Problem::note(ReasonCode::MoreEvents).count("count", named.len() - EVENTS));
     }
+    let escapes = critical.escapes.iter().take(3);
+    notes.extend(escapes.map(|e| escape_note(e, quantity == Quantity::LetterA)));
     // Соседние нерешённые шаги — один участок
     for (steps, reason) in [
         (&critical.unresolved, ReasonCode::CriticalUnresolvedAt),
@@ -694,9 +756,31 @@ fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
     }
     if nodes.len() < *total {
         let note = Problem::note(ReasonCode::SearchThinned);
-        notes.push(note.count("count", nodes.len()).count("total", *total));
+        notes.push(note.text("name", name).count("count", nodes.len()).count("total", *total));
     }
+    notes.extend(coarse.clone());
     notes
+}
+
+/// Что дальше с системой.
+fn next(boundary: Option<Boundary>) -> &'static str {
+    match boundary {
+        Some(Boundary::Destabilizes) => "unstable",
+        Some(Boundary::Stabilizes) => "stable",
+        None => "same",
+    }
+}
+
+/// Корень ушёл через бесконечность: на оси его нет, но устойчивость смениться могла.
+/// R-4.3c-22.
+fn escape_note(e: &Escape, letter: bool) -> Problem {
+    // Место найдено делением пополам: у нуля от него остаётся 10⁻³³
+    let value = if e.value.abs() < 1e-15 { 0.0 } else { e.value };
+    Problem::note(ReasonCode::RootEscapes)
+        .text("name", if letter { "A" } else { "K" })
+        .text("value", plain(value))
+        .text("next", next(e.boundary()))
+        .count("right", e.after.right)
 }
 
 /// Цена узла годографа порядка `n` в одном потоке, мкс: корни и поиск событий.
@@ -769,9 +853,12 @@ pub(super) fn by_letter(task: &Task<'_>, a: &StepGrid, sink: &mut dyn Sink) -> O
         // Отказ в узле: годографа нет (FR-ROO-007)
         Err(problem) => return Outcome::Failed(problem, None),
     };
-    let found = events(task, &along, &locus, |nodes| {
+    let mut found = events(task, &along, &locus, |nodes| {
         critical_gain(&task.variant, &task.values, task.pade, nodes, task.cancel)
     });
+    if let (true, Ok(events)) = (has_a, &mut found) {
+        events.coarse = too_coarse(task, &locus, &events.critical);
+    }
     let critical = if has_a { critical_items(&found, true) } else { Vec::new() };
     answer(task, along, &locus, &found, |locus, meta| {
         meta.indicators = letter_groups(locus, has_a, &critical, &meta.subject);

@@ -126,12 +126,19 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
     let how = "scheme, freqqa; точки между узлами — по многочленам scheme";
     add(Study::Magnitude { log: false }, how, build::magnitude(fx, &s));
     add(Study::ClosedBode {}, how, build::bode(fx, &s, false));
-    let process =
-        |second| Study::Process { from: None, to: None, second, band: Band::Five, resume: None };
+    // Окно сценария; у UC-04 оно не задано, и его подбирает ядро
+    let own = !fx.id.starts_with("UC04");
+    let process = |second| Study::Process {
+        from: own.then(|| "0".to_owned()),
+        to: own.then(|| build::letter_text(to)),
+        second,
+        band: Band::Five,
+        resume: None,
+    };
     if nonlinear {
         let how = "оракул relay_process, точки через 0,1 с";
         add(process(None), how, build::process_relay(fx, false));
-        add(process(Some(Signal::U)), how, build::process_relay(fx, true));
+        add(process(Some(Signal::X)), how, build::process_relay(fx, true));
     } else if s.delay != 0.0 {
         let how = "cls, stepq; точки между узлами — РК4 по многочленам scheme";
         add(process(None), how, build::process_delayed(fx, &s));

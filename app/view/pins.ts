@@ -1,4 +1,4 @@
-import type { JobRequest, Study } from '../contract';
+import type { JobRequest, Range, Study } from '../contract';
 import { typeInfo } from './elements';
 import type { Words } from './words';
 import { plainName } from './words';
@@ -13,7 +13,9 @@ const NAMED = 3;
 
 const delayOf = (words: Words, { mode, pade }: Calc, kind: Study['kind']): string => {
   if (mode === 'compat11') return words.t('pin.compat', { pade });
-  return BY_POLYNOMIAL.has(kind) ? words.t('pin.pade', { pade }) : words.t('pin.exact');
+  if (BY_POLYNOMIAL.has(kind)) return words.t('pin.pade', { pade });
+  // Режим, а не запаздывание: его в схеме может и не быть (R-4.3c-35)
+  return kind === 'process' ? words.t('pin.main') : words.t('pin.exact');
 };
 
 /** Чем схема кривой отличается от нынешней: `W: K = 2`. Буквы — не здесь. */
@@ -35,12 +37,17 @@ function links(words: Words, held: JobRequest['system'], now: JobRequest['system
   return all.length > NAMED ? [words.t('pin.scheme', { n })] : all;
 }
 
+/** Окно процесса запроса: границы и «Продолжить». */
+const windowOf = (study: Study): string =>
+  study.kind === 'process' ? JSON.stringify([study.from, study.to, study.resume?.shifts, study.resume?.nodes]) : '';
+
 /**
  * Чем закреплённая кривая отличается от того, что считалось бы сейчас: звенья,
  * точка размыкания, запаздывание; у годографа — его диапазон A. Буквы названы
  * отдельно и всегда. `n` — номер закрепления: две прежние схемы не путаются.
+ * `span` — окно, на котором закреплённый процесс посчитан: I₁ и I₂ зависят от него.
  */
-export function differences(words: Words, held: JobRequest, now: JobRequest, n: number): string[] {
+export function differences(words: Words, held: JobRequest, now: JobRequest, n: number, span?: Range): string[] {
   const [mine, wanted] = [held.study, now.study];
   const out: string[] = [];
   if (mine.kind === 'rootLocus') {
@@ -54,5 +61,9 @@ export function differences(words: Words, held: JobRequest, now: JobRequest, n: 
   }
   const delay = delayOf(words, held.calc, mine.kind);
   if (delay !== delayOf(words, now.calc, mine.kind)) out.push(delay);
+  if (span && windowOf(mine) !== windowOf(wanted)) {
+    const [from, to] = words.numbers([span.from, span.to].map((x) => ({ n: x, unit: 's', format: { kind: 'shortest' } })));
+    out.push(words.t('pin.window', { from: from ?? '', to: to ?? '' }));
+  }
   return out;
 }

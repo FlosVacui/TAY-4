@@ -63,8 +63,16 @@ export class CoreClient {
    * Новый порт: при запуске и после перезапуска ядра. Прежний порт работал —
    * его задачи новое ядро не знает: они получают отказ, номера — заново. Ещё не
    * отправленные ждут нового порта.
+   *
+   * Пока расчёты выключены, порт не принимается: он от ядра, которого уже нет, — шёл
+   * дольше новости о падении. Настоящему перезапуску предшествует `expect`. Чужая
+   * версия — другое дело: ядро живо, и новый порт может быть своим.
    */
   connect(port: PortLike<ToCore, FromCore>): void {
+    if (this.#refusal && this.#refusal.reason !== 'contractMismatch') {
+      port.close();
+      return;
+    }
     if (this.#open) this.lose(problem('MSG-063', 'coreStopped'));
     this.#port?.close();
     this.#port = port;

@@ -71,6 +71,8 @@ export interface TabModel {
   table?: TableModel;
   formulas?: FormulaModel[];
   input: PlotInput;
+  /** Кнопки у готового ответа: «Продолжить» процесс. */
+  actions: CommandId[];
   /** Долгий расчёт: сам не запускается. */
   onDemand: boolean;
   /** Раздел показателей закреплён «на виду». */
@@ -231,6 +233,8 @@ export interface IndicatorsModel {
         text: string | null;
         reason?: string;
         source?: IndicatorSource;
+        /** Опора словами: «точный предел», «по хвосту кривой». */
+        sourceText?: string;
         goTo?: () => void;
       }[];
     }[];

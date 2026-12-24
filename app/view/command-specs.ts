@@ -118,7 +118,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.undo',
       keys: ['Mod+KeyZ'],
       tail: () => (view.snapshot.undo ? view.words.history(view.snapshot.undo) : ''),
-      enabled: () => view.snapshot.undo !== null,
+      enabled: () => view.snapshot.undo !== null && !params().locked,
       run: () => view.send({ t: 'history.undo' }),
     },
     {
@@ -126,7 +126,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.redo',
       keys: mac ? ['Mod+Shift+KeyZ'] : ['Mod+KeyY', 'Mod+Shift+KeyZ'],
       tail: () => (view.snapshot.redo ? view.words.history(view.snapshot.redo) : ''),
-      enabled: () => view.snapshot.redo !== null,
+      enabled: () => view.snapshot.redo !== null && !params().locked,
       run: () => view.send({ t: 'history.redo' }),
     },
     { id: 'edit.copyText', label: 'cmd.copyText', enabled: () => !!formulas(), run: copy('text') },
@@ -198,7 +198,8 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     {
       id: 'focus.next',
       label: 'cmd.focusNext',
-      keys: ctrl('F6'),
+      // Ctrl+F6 на macOS занято системой: там первым показывается Cmd+F6
+      keys: mac ? ['Mod+F6', 'Ctrl+F6'] : ['Mod+F6'],
       offered: () => view.focusing,
       run: (area) => {
         const at = AREAS.indexOf(area) + 1;
@@ -216,8 +217,9 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     {
       id: 'study.family',
       label: 'cmd.family',
-      // Годограф сам перебирает A, а долгое считается только по одному (FR-GRF-029)
-      enabled: () => hasPlot() && view.tab.view.id !== 'rootLocus' && !view.tab.view.demand,
+      // Годограф сам перебирает A, а долгое считается только по одному (FR-GRF-029).
+      // Последнее значение семейства становится буквой A: защита его не примет
+      enabled: () => !params().locked && hasPlot() && view.tab.view.id !== 'rootLocus' && !view.tab.view.demand,
       run: () => view.open('family'),
     },
     {
@@ -227,6 +229,13 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       run: () => view.open('limits'),
     },
     { id: 'calc.recalc', label: 'cmd.recalc', keys: ['F9', 'Mod+KeyR'], run: () => view.recalc() },
+    {
+      id: 'calc.continue',
+      label: 'cmd.continue',
+      keys: ['Shift+F9'],
+      enabled: () => view.tab.resumable !== null,
+      run: () => view.tab.resume(),
+    },
     {
       id: 'calc.stop',
       label: 'cmd.stop',
