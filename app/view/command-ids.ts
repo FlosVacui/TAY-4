@@ -40,6 +40,7 @@ export type CommandId =
   | 'study.family'
   | 'study.limits'
   | 'calc.recalc'
+  | 'calc.continue'
   | 'calc.stop'
   | 'calc.stopAll'
   | 'calc.restart'

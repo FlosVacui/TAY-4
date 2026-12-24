@@ -1,8 +1,17 @@
-import type { Envelope, IndicatorGroup, IndicatorId, StudyResult } from '../contract';
+import type { Envelope, IndicatorGroup, IndicatorId, IndicatorSource, StudyResult } from '../contract';
+import type { Key } from '../i18n';
 import { parseRich, richText } from '../i18n';
 import type { IndicatorsModel } from './models';
 import type { Tab } from './tab';
 import type { Words } from './words';
+
+/** Откуда число: у точного предела и у хвоста кривой доверие разное (FR-QLT-001). */
+const SOURCES: Record<IndicatorSource, Key> = {
+  exactLimit: 'ind.sourceExact',
+  tail: 'ind.sourceTail',
+  states: 'ind.sourceStates',
+  archive: 'ind.sourceArchive',
+};
 
 type Section = IndicatorsModel['sections'][number];
 
@@ -47,7 +56,7 @@ function section(tab: Tab, held: boolean, words: Words): Section {
         return {
           text: text !== null && value ? `${text}${words.unit(value.unit)}` : null,
           ...(why && { reason: [why.title, why.text].filter(Boolean).join('. ') }),
-          ...(source && { source }),
+          ...(source && { source, sourceText: words.t(SOURCES[source]) }),
           ...(at && current && { goTo: () => tab.plot.point(at.x, at.y) }),
         };
       }),
@@ -58,12 +67,12 @@ function section(tab: Tab, held: boolean, words: Words): Section {
     title: words.t(tab.spec.label),
     held,
     // И пока новый запрос считается или отклонён: прежние числа недействительны
-    stale: tab.outdated,
+    stale: tab.outdated || tab.banding,
     // Посчитано, но показателей у этого вида нет — не то же, что «не посчитано»
     empty: rows.length > 0 ? '' : words.t(answer ? 'ind.none' : 'ind.notYet'),
     columns: ids.map((id) => ({
       id,
-      label: words.rich(`ind.${id}`),
+      label: id === 'settlingTime' ? [...words.rich(`ind.${id}`), ...parseRich(` (${tab.band})`)] : words.rich(`ind.${id}`),
       info: words.t(`ind.${id}.info`),
     })),
     rows,

@@ -295,7 +295,7 @@ pub(crate) fn hurwitz(fx: &Fixture) -> Envelope<StudyResult> {
     only_table(Table { kind: TableKind::Hurwitz, columns, rows, preamble: subject(fx) }, Vec::new())
 }
 
-fn letter_text(n: f64) -> String {
+pub(crate) fn letter_text(n: f64) -> String {
     // Узлы сетки CONTROL 2 накоплены в Extended; здесь — запись узла
     let value = Value::significant(n, Unit::None, 10);
     tay4_api::number::format_value(&value, tay4_api::number::Lang::En)
@@ -881,7 +881,8 @@ pub(crate) fn process_delayed(fx: &Fixture, s: &Linear) -> Envelope<StudyResult>
     finish_process(fx, d, c, items, letter_text(end))
 }
 
-/// UC-07: реле, автоколебания. `second` — добавить выход реле u.
+/// UC-07: реле, автоколебания. `second` — добавить выход реле: реле стоит первым,
+/// и это точка x.
 pub(crate) fn process_relay(fx: &Fixture, second: bool) -> Envelope<StudyResult> {
     use IndicatorId as I;
     let end = fx.one("cls", "T");
@@ -901,7 +902,7 @@ pub(crate) fn process_relay(fx: &Fixture, second: bool) -> Envelope<StudyResult>
             u.extend([LEVEL * state as f64; 2]);
         }
         let (t, u) = (c.add(t), c.add(u));
-        curves.push(Curve { jumps, ..line("second", CurveRole::Second, t, u) });
+        curves.push(Curve { jumps, ..line("x", CurveRole::Second, t, u) });
     }
     let mut d = diagram(DiagramKind::Process, curves, &c);
     let (at, top) = (fx.one("stepq", "tpeak"), fx.one("stepq", "ymax"));

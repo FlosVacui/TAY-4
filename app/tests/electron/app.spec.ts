@@ -610,6 +610,156 @@ test('UC-04: запасы по запаздыванию, закреплённы�
   expect(errors).toEqual([]);
 });
 
+/** Окно процесса, с. */
+const setWindow = async (to: string) => {
+  await type('timeTo', to);
+  await expect(input(page, 'timeTo')).toHaveValue(to);
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+};
+/** Команда из меню: окна у неё нет, а клавиша есть. */
+const continued = () => page.keyboard.press('Shift+F9');
+/** Число клетки: `4,451` — 4.451. */
+const numberOf = async (id: string) =>
+  Number(((await quality(id).textContent()) ?? '').replace(',', '.').replace('\u2212', '-').replace(/[^\d.eE-].*$/s, ''));
+
+test('UC-05: σ, tр, ε, M, η и μ при семи K; полоса ±2 % и обратно', async () => {
+  await openExample('uc-05.json');
+  // K = 0,1…0,4 Kкр без округления: последняя цифра таблицы сценария зависит от него
+  const table = [
+    ['1.0184895', '0.50458', '49.5', '10.1', '4.1156', '1.04', '0.78707', '1.4405'],
+    ['1.5277343', '0.60439', '39.6', '17.4', '3.788', '1.1631', '0.6959', '1.916'],
+    ['2.0369790', '0.67073', '32.9', '24.2', '4.9975', '1.3248', '0.62073', '2.401'],
+    ['2.5462238', '0.71801', '28.2', '30.5', '4.8709', '1.5164', '0.5559', '2.918'],
+    ['3.0554685', '0.75342', '24.7', '36.3', '6.0353', '1.7386', '0.4984', '3.484'],
+    ['3.5647133', '0.78093', '21.9', '41.6', '5.9511', '1.996', '0.4465', '4.118'],
+    ['4.0739580', '0.80292', '19.7', '46.5', '7.1383', '2.296', '0.3989', '4.840'],
+  ] as const;
+  for (const [k, steady, error, sigma, settling, m, eta, mu] of table) {
+    await page.keyboard.press('Control+Digit5');
+    if (k === table[0][0]) await setWindow('40');
+    await setA(k);
+    await expect(quality('overshoot')).toContainText(shown(`^${sigma}\u00a0%`));
+    await expect(quality('steadyState')).toContainText(shown(steady));
+    await expect(quality('steadyError')).toContainText(shown(`^${error}\u00a0%`));
+    await expect(quality('settlingTime')).toContainText(shown(settling));
+    await expect(quality('settlingTime')).toHaveAttribute('title', /точный предел|exact limit/);
+    await page.keyboard.press('Control+Digit4');
+    await view(MAGNITUDE);
+    await expect(quality('resonancePeak')).toContainText(shown(m));
+    await page.keyboard.press('Control+Digit2');
+    await view(/Таблица корней|Root table/i);
+    await expect(quality('stabilityDegree')).toContainText(shown(eta));
+    await expect(quality('oscillationIndex')).toContainText(shown(mu));
+  }
+  // Выбранный K = 2,0370: h_max = 0,83308 при 2,4114 с. Хватает и окна 10 с
+  await page.keyboard.press('Control+Digit5');
+  await setA('2.0370');
+  await setWindow('10');
+  await expect(quality('maximum')).toContainText(shown('0.83309|0.83308'));
+  await expect(quality('peakTime')).toContainText(shown('2.4114'));
+  await expect(quality('settlingTime')).toContainText(shown('4.9975'));
+  const five = await quality('settlingTime').textContent();
+  await send({ t: 'params.set', patch: { band: 'two' } });
+  await expect(quality('settlingTime')).not.toHaveText(five ?? '');
+  await expect(quality('overshoot')).toContainText(shown('24.2'));
+  await send({ t: 'params.set', patch: { band: 'five' } });
+  await expect(quality('settlingTime')).toHaveText(five ?? '');
+  expect(errors).toEqual([]);
+});
+
+test('UC-06: астатическая система рядом со статической', async () => {
+  await openExample('uc-06.json');
+  await setA('0.92058');
+  await view(MAGNITUDE);
+  await expect(quality('resonancePeak')).toContainText(shown('1.3248'));
+  await expect(quality('resonanceFrequency')).toContainText(shown('0.82947'));
+  await page.keyboard.press('Control+Digit2');
+  await view(/Таблица корней|Root table/i);
+  await expect(quality('stabilityDegree')).toContainText(shown('0.40771'));
+  await expect(quality('oscillationIndex')).toContainText(shown('2.3011'));
+  await view(/Корневой годограф$|^Root locus$/i);
+  await expect(quality('criticalA')).toContainText(shown('4.0726'));
+  await page.keyboard.press('Control+Digit5');
+  await setWindow('40');
+  await expect(quality('steadyState')).toHaveText('1');
+  await expect(quality('steadyError')).toContainText(shown('^0\u00a0%'));
+  await expect(quality('overshoot')).toContainText(shown('^24.1\u00a0%'));
+  await expect(quality('maximum')).toContainText(shown('1.2414'));
+  await expect(quality('peakTime')).toContainText(shown('3.6877|3.6876'));
+  await expect(quality('settlingTime')).toContainText(shown('7.7038'));
+  // Закрепить и сменить R на 1/(1,17p + 1): два процесса на одном рисунке
+  await page.keyboard.press('Control+Shift+KeyP');
+  await send({ t: 'edit.type', position: 'R', type: 10 });
+  await send({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.17' });
+  await setA('2.0370');
+  await expect(quality('overshoot')).toContainText(shown('^24.2\u00a0%'));
+  await expect(quality('steadyError')).toContainText(shown('^32.9\u00a0%'));
+  await expect(quality('settlingTime')).toContainText(shown('4.9975'));
+  // Числа закреплённой — прежние, и предел у неё точный
+  await expect(quality('overshoot', 1)).toContainText(shown('^24.1\u00a0%'));
+  await expect(quality('steadyState', 1)).toHaveText('1');
+  await expect(quality('settlingTime', 1)).toHaveAttribute('title', /точный предел|exact limit/);
+  expect(errors).toEqual([]);
+});
+
+test('UC-07: автоколебания реле при шести τ; Esc, «Продолжить» и «Повторить»', async () => {
+  await openExample('uc-07.json');
+  await page.keyboard.press('Control+Digit5');
+  await setWindow('50');
+  // Амплитуда — по последнему периоду, частота — по нему же: 0,7 % и 0,2 % от цикла
+  for (const [tau, amplitude, omega] of [
+    ['1', 4.014, 1.1905],
+    ['1.6', 4.468, 0.99908],
+    ['2.15', 4.451, 0.9055],
+    ['3', 4.151, 0.82061],
+    ['4', 3.677, 0.76182],
+  ] as const) {
+    await setA(tau);
+    await expect(quality('cycleAmplitude')).not.toHaveText('');
+    expect(Math.abs((await numberOf('cycleAmplitude')) / amplitude - 1), tau).toBeLessThan(0.008);
+    expect(Math.abs((await numberOf('cycleFrequency')) / omega - 1), tau).toBeLessThan(0.006);
+    await expect(quality('settlingTime')).toContainText(/не установился|not settled/i);
+  }
+  // Ниже области существования колебания затухают
+  await setA('0.35');
+  await expect(quality('cycleAmplitude')).toContainText(/колебаний в окне нет|no steady oscillations/i);
+  await setA('2.15');
+  const [a, w] = [await numberOf('cycleAmplitude'), await numberOf('cycleFrequency')];
+  // Мелкий шаг — миллион узлов: счёт идёт секунды, и его видно
+  await send({ t: 'params.set', patch: { step: '0.00002' } });
+  await expect(tab()).toHaveAttribute('data-status', 'computing');
+  await expect(tab()).toContainText(/%|из|of/);
+  await area(page, 'plot').focus();
+  await page.waitForTimeout(150);
+  await page.keyboard.press('Escape');
+  await expect(tab()).toHaveAttribute('data-status', 'partial');
+  await expect(quality('cycleAmplitude')).toHaveCount(0);
+  await expect(quality('overshoot')).toContainText(/прерван|interrupted/i);
+  await continued();
+  await expect(tab()).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  const same = async (limit = 0.002) => {
+    expect(Math.abs((await numberOf('cycleAmplitude')) / a - 1)).toBeLessThan(limit);
+    expect(Math.abs((await numberOf('cycleFrequency')) / w - 1)).toBeLessThan(limit);
+  };
+  await same();
+  await page.keyboard.press('F9');
+  await expect(tab()).toHaveAttribute('data-status', 'computing');
+  await expect(tab()).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  await same();
+  // Окно досчитано — «Продолжить» сдвигает его, «Повторить» возвращает к нулю
+  await send({ t: 'params.set', patch: { step: '0.01' } });
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await continued();
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  // Второе окно ближе к установившемуся циклу
+  await same(0.008);
+  await area(page, 'plot').focus();
+  await page.keyboard.press('ArrowRight');
+  // Курсор — на точке второго окна, 50…100 с
+  await expect(part(page, 'cursor')).toContainText(/t = ([5-9]\d|100)([.,]\d+)?\s/);
+  expect(errors).toEqual([]);
+});
+
 test('годограф порядка 60 на 10 001 узле: окно отвечает, Esc действует сразу', async () => {
   /** На занятой машине CI сроки растягиваются. */
   const slack = process.env.CI ? 5 : 1;

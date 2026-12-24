@@ -535,6 +535,26 @@ describe('защита от правки (R-ui1-13)', () => {
     expect(tab().settings.length).toBeGreaterThan(0);
     expect(tab().settings.every((f) => !f.readonly && !f.disabled)).toBe(true);
   });
+
+  it('команды, которые правят вариант, недоступны и сами ничего не делают (R-4.3c-28)', async () => {
+    const { view, session, read, tab, live } = await open();
+    session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    session.run({ t: 'letters.set', letter: 'A', text: '9' });
+    session.run({ t: 'history.undo' });
+    await live();
+    const ids = ['edit.undo', 'edit.redo', 'study.family'] as const;
+    const enabled = () => ids.map((id) => read(view.commands)[id].enabled);
+    expect(enabled()).toEqual([true, true, true]);
+    view.run('scheme.lock');
+    expect(enabled()).toEqual([false, false, false]);
+    for (const id of ids) view.run(id);
+    await live();
+    expect(session.snapshot.variant.letters.A).toBe('3');
+    expect(read(view.dialog)).toBeNull();
+    expect(tab().legend.filter((l) => l.held)).toEqual([]);
+    view.run('scheme.lock');
+    expect(enabled()).toEqual([true, true, true]);
+  });
 });
 
 describe('фокус по областям (3.2, раздел 6)', () => {
@@ -610,6 +630,51 @@ describe('фокус по областям (3.2, раздел 6)', () => {
     expect(wishes).toEqual([]);
   });
 
+  it('через «Систему»: следующая клавиша возвращает фокус с кнопки вкладки в тело (R-4.3c-27)', async () => {
+    const { view, live, read } = await open();
+    const wishes: FocusWish[] = [];
+    view.onFocus((wish) => wishes.push(wish));
+    press(view, 'Digit1', 'plot', { mod: true });
+    await live(300);
+    // У «Системы» диаграммы нет: фокус — на кнопке вкладки
+    expect(wishes[0]).toEqual({ areas: ['plot', 'table', 'tabs'], lost: true });
+    wishes.length = 0;
+    press(view, 'ControlLeft', 'tabs', { mod: true });
+    press(view, 'Digit2', 'tabs', { mod: true });
+    // Не потерян, а застрял: уводить надо и с кнопки
+    expect(wishes[0]).toEqual({ areas: ['plot', 'table', 'tabs'], lost: false });
+    // Ещё раз и дальше — то же
+    press(view, 'Digit1', 'plot', { mod: true });
+    press(view, 'Digit1', 'tabs', { mod: true });
+    wishes.length = 0;
+    press(view, 'Digit4', 'tabs', { mod: true });
+    expect(wishes[0]?.areas[0]).toBe('plot');
+    await live(300);
+    // Tab до кнопок вкладок человек дошёл сам: фокус остаётся на них
+    press(view, 'Tab', 'plot');
+    wishes.length = 0;
+    press(view, 'Digit2', 'tabs', { mod: true });
+    expect(wishes[0]).toEqual({ areas: ['tabs', 'plot', 'table'], lost: true });
+    // И мышью — тоже
+    press(view, 'Digit1', 'plot', { mod: true });
+    read(view.tabs).items.find((t) => t.id === 'system')?.select();
+    wishes.length = 0;
+    press(view, 'Digit2', 'tabs', { mod: true });
+    expect(wishes[0]?.areas[0]).toBe('tabs');
+  });
+
+  it('содержимое пришло с ответом: фокус уводят и с кнопки вкладки, куда он попал сам', async () => {
+    const { view, live } = await open();
+    const wishes: FocusWish[] = [];
+    view.onFocus((wish) => wishes.push(wish));
+    press(view, 'Digit3', 'plot', { mod: true });
+    expect(view.tab.model.value.table).toBeUndefined();
+    expect(wishes.splice(0)).toEqual([{ areas: ['plot', 'table', 'tabs'], lost: true }]);
+    await live(300);
+    expect(view.tab.model.value.table).toBeDefined();
+    expect(wishes).toEqual([{ areas: ['plot', 'table', 'tabs'], lost: true, from: 'tabs' }]);
+  });
+
   it('macOS: Ctrl+1 — область, Cmd+1 — вкладка, Ctrl+Tab — следующая вкладка', async () => {
     const { session, client, clock } = await open();
     const view = new AppView({
@@ -627,6 +692,12 @@ describe('фокус по областям (3.2, раздел 6)', () => {
       view.tabs.subscribe((m) => (id = m.active))();
       return id;
     };
+    // Ctrl+F6 там занято системой: в списке F2 — Cmd+F6, работают оба (R-4.3c-29)
+    let key = '';
+    view.commands.subscribe((all) => (key = all['focus.next'].key))();
+    expect(key).toBe('Cmd+F6');
+    for (const own of [{ mod: true }, { ctrl: true }]) press(view, 'F6', 'other', own);
+    expect(wishes.splice(0)).toHaveLength(2);
     press(view, 'Digit1', 'other', { ctrl: true });
     expect([wishes.length, active()]).toEqual([1, 'freq']);
     press(view, 'Digit1', 'other', { mod: true });

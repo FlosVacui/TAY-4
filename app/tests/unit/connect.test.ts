@@ -95,7 +95,8 @@ describe('UC-03 на настоящем ядре', () => {
   });
 
   it('что не подключено — так и говорит', async () => {
-    const p = open(UC03, 'process');
+    const p = open(UC03, 'analysis');
+    p.view.selectView('analysis', 'stepByRoots');
     await p.live();
     expect(p.model()).toMatchObject({ status: 'error', problem: { problem: { reason: 'notReady' } } });
   });

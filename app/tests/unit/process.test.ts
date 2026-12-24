@@ -1,0 +1,187 @@
+import { describe, expect, it } from 'vitest';
+import type { IndicatorId } from '../../contract';
+import { createStand } from '../../dev/stand';
+import { STATES } from '../../dev/states';
+import type { Variant } from '../../session';
+import { DEFAULT_VARIANT } from '../../session';
+import { richText } from '../../view';
+import { UC03, core, open as start, read } from './real';
+import { FakeClock } from './tools';
+
+/** UC-07: реле с зоной, N → R → W, τ — буква A. */
+const UC07: Variant = {
+  ...DEFAULT_VARIANT,
+  order: 'N',
+  letters: { A: '2.15' },
+  elements: DEFAULT_VARIANT.elements.map((e) => {
+    const own: Record<string, [number, string[]]> = {
+      W: [5, ['15', '0', '2.2', '1.5']],
+      R: [3, ['1', 'A']],
+      N: [2, ['2.1', '1.8', '1.8', '0']],
+      f: [4, ['10', '9']],
+    };
+    const [type, params] = own[e.position] ?? [];
+    return type && params ? { ...e, type, params } : e;
+  }),
+};
+
+type Opened = ReturnType<typeof start>;
+
+function open(variant: Variant): Opened {
+  const p = start(variant, 'process');
+  p.model().input.resize(560, 440);
+  return p;
+}
+
+/** Клетка показателя `id` в строке `row`: 0 — текущая кривая. */
+function cell({ view }: Opened, id: IndicatorId, row = 0) {
+  const [section] = read(view.indicators).sections;
+  const at = section?.columns.findIndex((c) => c.id === id) ?? -1;
+  return section?.rows[row]?.cells[at];
+}
+
+const last = (p: Opened): number => p.view.tab.runner.answer?.data.columns[0]?.at(-1) ?? NaN;
+const first = (p: Opened): number => p.view.tab.runner.answer?.data.columns[0]?.[0] ?? NaN;
+
+describe('процесс на настоящем ядре', () => {
+  it('UC-05: числа панели, их опора и подпись полосы', async () => {
+    const p = open({ ...UC03, letters: { A: '2.0370' } });
+    p.session.run({ t: 'params.set', patch: { timeTo: '40' } });
+    await p.live();
+    expect(p.model().status).toBe('ready');
+    expect(cell(p, 'overshoot')).toMatchObject({ text: '24,2\u00a0%', source: 'exactLimit', sourceText: 'точный предел' });
+    expect(cell(p, 'settlingTime')?.text).toBe('4,9975\u00a0с');
+    expect(cell(p, 'integral1')?.sourceText).toBe('посчитан вместе с кривой');
+    const [section] = read(p.view.indicators).sections;
+    const label = section?.columns.find((c) => c.id === 'settlingTime')?.label ?? [];
+    expect(richText(label)).toBe('tр (±5 %)');
+    // Щелчок по числу ставит курсор на его точку
+    cell(p, 'settlingTime')?.goTo?.();
+    expect(p.model().plot?.cursors[0]?.text).toMatch(/^t = 5\sс/);
+    // Пустая клетка — с причиной
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.01' });
+    await p.live();
+    expect(cell(p, 'peakTime')).toMatchObject({ text: null, reason: expect.stringMatching(/\S/) as string });
+  });
+
+  it('«Продолжить» сдвигает окно, «Повторить» начинает заново (UC-07)', async () => {
+    const p = open(UC07);
+    p.session.run({ t: 'params.set', patch: { timeTo: '50' } });
+    await p.live();
+    const before = [cell(p, 'cycleAmplitude')?.text, cell(p, 'cycleFrequency')?.text];
+    expect(before[0]).toMatch(/^4,4/);
+    expect([first(p), last(p)]).toEqual([0, 50]);
+    const next = () => read(p.view.commands)['calc.continue'];
+    expect([next().enabled, p.model().actions]).toEqual([true, ['calc.continue']]);
+    next().run();
+    await p.live();
+    expect([p.model().status, first(p), last(p)]).toEqual(['ready', 50, 100]);
+    expect(p.model().plot?.xTicks.map((t) => t.label)).toEqual(expect.arrayContaining(['60', '80', '100']));
+    next().run();
+    await p.live();
+    expect([first(p), last(p)]).toEqual([100, 150]);
+    p.view.recalc();
+    await p.live();
+    expect([first(p), last(p)]).toEqual([0, 50]);
+    expect([cell(p, 'cycleAmplitude')?.text, cell(p, 'cycleFrequency')?.text]).toEqual(before);
+  });
+
+  it('другая буква или параметры — процесс с начала, полоса окна не трогает', async () => {
+    const p = open(UC07);
+    await p.live();
+    const go = async () => {
+      p.view.run('calc.continue');
+      await p.live();
+    };
+    await go();
+    expect(first(p)).toBe(10);
+    p.session.run({ t: 'params.set', patch: { band: 'two' } });
+    await p.live();
+    expect(first(p)).toBe(10);
+    p.session.run({ t: 'letters.set', letter: 'A', text: '1' });
+    await p.live();
+    expect(first(p)).toBe(0);
+    // Возврат к прежней букве — не возврат в прежнее окно
+    p.session.run({ t: 'letters.set', letter: 'A', text: '2.15' });
+    await p.live();
+    expect(first(p)).toBe(0);
+    await go();
+    p.session.run({ t: 'params.set', patch: { step: '0.02' } });
+    await p.live();
+    expect(first(p)).toBe(0);
+  });
+
+  it('полоса ±2 % — и у закреплённых: tр по ней, σ и предел прежние (FR-QLT-002)', async () => {
+    const p = open({ ...UC03, letters: { A: '4.0740' } });
+    p.session.run({ t: 'params.set', patch: { timeTo: '40' } });
+    await p.live();
+    p.view.run('curves.hold');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '2.0370' });
+    await p.live();
+    const row = (at: number) => (['settlingTime', 'overshoot', 'steadyState'] as const).map((id) => cell(p, id, at)?.text);
+    const [mine, held] = [row(0), row(1)];
+    expect(held).toEqual(['7,1383\u00a0с', '46,5\u00a0%', '0,80292']);
+    p.session.run({ t: 'params.set', patch: { band: 'two' } });
+    // Пока ядро считает, числа по прежней полосе помечены
+    expect(read(p.view.indicators).sections[0]?.stale).toBe(true);
+    await p.live();
+    expect(read(p.view.indicators).sections[0]?.stale).toBe(false);
+    for (const [at, was] of [mine, held].entries()) {
+      const now = row(at);
+      expect(now[0]).not.toBe(was[0]);
+      expect(now.slice(1)).toEqual(was.slice(1));
+      expect(cell(p, 'settlingTime', at)?.source).toBe('exactLimit');
+    }
+  });
+
+  it('скользящий режим: причина, готовая часть и совет — режим 1.1', async () => {
+    const elements = DEFAULT_VARIANT.elements.map((e) => {
+      const own: Record<string, [number, string[]]> = { W: [3, ['1', '1']], R: [1, ['1']], N: [10, ['1']], f: [1, ['0.7']] };
+      const [type, params] = own[e.position] ?? [];
+      return type && params ? { ...e, type, params } : e;
+    });
+    const p = open({ ...DEFAULT_VARIANT, elements });
+    await p.live();
+    const { status, problem, plot, actions } = p.model();
+    expect([status, problem?.problem.reason, actions]).toEqual(['error', 'slidingMode', []]);
+    expect(plot?.curves).toHaveLength(1);
+    expect(cell(p, 'overshoot')?.text).toBeNull();
+    expect(problem?.actions).toContain('calc.compat');
+    p.view.run('calc.compat');
+    await p.live();
+    expect(p.model().status).toBe('ready');
+  });
+});
+
+describe('процесс в витрине', () => {
+  it('прервано — «Продолжить» досчитывает; UC-07 — следующее окно', async () => {
+    const clock = new FakeClock();
+    const pass = async (ms: number) => {
+      for (let left = ms; left > 0; left -= 10) {
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        clock.tick(10);
+      }
+    };
+    const show = async (id: string) => {
+      const spec = STATES.find((s) => s.id === id);
+      if (!spec) throw new Error(id);
+      const stand = createStand(core, clock, spec.options);
+      await spec.prepare?.(stand, pass);
+      await pass(300);
+      return stand;
+    };
+    const stopped = await show('process-partial');
+    const model = () => read(stopped.view.model('process'));
+    expect([model().status, model().actions]).toEqual(['partial', ['calc.continue']]);
+    stopped.engine.behaviour = { ...stopped.engine.behaviour, parts: 0 };
+    stopped.view.run('calc.continue');
+    await pass(300);
+    expect(model().status).toBe('ready');
+    const next = await show('special-continued');
+    expect(next.view.tab.runner.answer?.data.columns[0]?.[0]).toBe(50);
+    const sliding = await show('special-sliding');
+    expect(read(sliding.view.model('process'))).toMatchObject({ status: 'error', problem: { problem: { reason: 'slidingMode' } } });
+    const doubtful = await show('special-sensitive');
+    expect(read(doubtful.view.model('process')).notes.join(' ')).toContain('чувствительна');
+  });
+});

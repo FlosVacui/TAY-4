@@ -180,6 +180,16 @@ pub enum IndicatorId {
     GainMarginBound,
     /// Нижняя оценка запаса по фазе по Ms.
     PhaseMarginBound,
+    /// Переходная функция в конце окна.
+    StepEnd,
+    /// Площадь под весовой функцией.
+    WeightArea,
+    /// Наибольшее |w|.
+    WeightPeak,
+    /// Когда |w| наибольший.
+    WeightPeakTime,
+    /// Масштаб начальных состояний портрета u.
+    PortraitScale,
 }
 
 /// Откуда взято значение: опора y∞, источник интегралов.

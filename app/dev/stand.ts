@@ -66,6 +66,7 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
         session.setFile({ dirty: false });
         break;
       case 'shell.restartCore':
+        client.expect();
         connect();
         view.setCore({ t: 'ready' });
         break;
