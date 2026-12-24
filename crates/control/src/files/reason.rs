@@ -87,6 +87,8 @@ pub enum Reason {
     UnknownLetter {
         /// Имя.
         name: String,
+        /// Русская буква в имени: на вид её не отличить от латинской.
+        russian: Option<char>,
     },
     /// Значение буквы не число до 16 знаков.
     BadLetterValue {
@@ -129,6 +131,8 @@ pub enum RecordReason {
     BadLetter {
         /// Буква.
         letter: String,
+        /// Она же, если это русская буква: на вид «Н» и «H» не различить.
+        russian: Option<char>,
     },
     /// Поле типа в `.vrt` — не число.
     TypeNotNumber,
@@ -158,6 +162,8 @@ pub enum RecordReason {
     ParamNotNumber {
         /// Номер параметра, с единицы.
         param: usize,
+        /// Русская буква в значении: на вид её не отличить от A, B, C.
+        russian: Option<char>,
     },
     /// Формула не строка.
     FormulaNotString,
@@ -234,8 +240,30 @@ impl RecordReason {
 pub struct FieldName {
     /// Номер записи с единицы; `None` — поле корня.
     pub record: Option<usize>,
-    /// Имя; длинное обрезано, управляющие знаки заменены.
+    /// Имя; обрезано до 32 знаков, управляющие знаки заменены.
     pub name: String,
+}
+
+/// Имена полей для сообщения: первые 20 и общее число. Полей в файле могут быть
+/// сотни тысяч, а показать надо одну строку.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldList {
+    /// Первые поля в порядке файла.
+    pub names: Vec<FieldName>,
+    /// Сколько полей всего.
+    pub total: usize,
+}
+
+impl FieldList {
+    /// Сколько имён хранится.
+    pub const MAX_NAMES: usize = 20;
+
+    pub(super) fn push(&mut self, record: Option<usize>, name: &str) {
+        self.total += 1;
+        if self.names.len() < Self::MAX_NAMES {
+            self.names.push(FieldName { record, name: quote(name) });
+        }
+    }
 }
 
 /// Предупреждение чтения: открытию не мешает. `variant-v3.md`, раздел 7.
@@ -264,15 +292,56 @@ pub enum Warning {
         /// Номер записи, с единицы.
         record: usize,
     },
-    /// Поле JSON CONTROL 2 не читается: CONTROL 2 такого не писал.
-    FieldIgnored(FieldName),
+    /// Строки `.vrt`, где текст есть только после позиции 255: они пропущены
+    /// целиком.
+    LinesIgnored {
+        /// Номер первой такой строки файла, с единицы.
+        first: usize,
+        /// Сколько их.
+        total: usize,
+    },
+    /// Последняя строка `.vrt` короче 164 знаков и без конца строки: файл,
+    /// возможно, оборван, а последнее число — обрезано.
+    Truncated {
+        /// Номер записи, с единицы.
+        record: usize,
+    },
+    /// Файл `.vrt` начинался с метки UTF-8: так его сохраняет Блокнот. Метка
+    /// снята, данные те же.
+    Utf8Bom,
+    /// Поля JSON CONTROL 2 не читаются: CONTROL 2 таких не писал.
+    FieldsIgnored(FieldList),
     /// Неизвестные поля v3 сохранены и вернутся в файл без изменений.
-    UnknownKept(Vec<FieldName>),
+    UnknownKept(FieldList),
 }
 
-/// Кусок файла для сообщения: не длиннее `limit` знаков, управляющие знаки
-/// заменены. `variant-v3.md`, раздел 7.
-pub(super) fn clip(text: &str, limit: usize) -> String {
+impl Warning {
+    /// В файле есть или было то, чего нет в прочитанном варианте: запись поверх
+    /// него без копии это потеряет. `variant-v3.md`, раздел 6.
+    #[must_use]
+    pub const fn is_partial(&self) -> bool {
+        match self {
+            Self::TailIgnored { .. }
+            | Self::LinesIgnored { .. }
+            | Self::Truncated { .. }
+            | Self::FieldsIgnored(_) => true,
+            Self::SeveralSelected { .. }
+            | Self::RepeatedType { .. }
+            | Self::Utf8Bom
+            | Self::UnknownKept(_) => false,
+        }
+    }
+}
+
+/// Первая русская буква текста. Ею часто набирают латинскую: А, В, С, Н.
+pub(super) fn russian(text: &str) -> Option<char> {
+    text.chars().find(|c| matches!(c, 'А'..='я' | 'Ё' | 'ё'))
+}
+
+/// Кусок файла для сообщения: не длиннее 32 знаков, управляющие знаки заменены.
+/// `variant-v3.md`, раздел 7.
+pub(super) fn quote(text: &str) -> String {
+    let limit = 32;
     let mut out: String = text
         .chars()
         .take(limit)
@@ -282,9 +351,4 @@ pub(super) fn clip(text: &str, limit: usize) -> String {
         out.push('…');
     }
     out
-}
-
-/// [`clip`] с пределом причин и предупреждений — 32 знака.
-pub(super) fn quote(text: &str) -> String {
-    clip(text, 32)
 }

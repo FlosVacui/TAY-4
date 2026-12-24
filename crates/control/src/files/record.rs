@@ -2,7 +2,7 @@
 //! раздел 7. Порядок вызова задаёт чтение своего формата.
 
 use super::json::{Fields, Node};
-use super::reason::{FileError, Reason, RecordReason, Warning, clip, quote};
+use super::reason::{FileError, Reason, RecordReason, Warning, quote, russian};
 use crate::formula::MAX_FORMULA_LEN;
 use crate::scheme::Position;
 use crate::value::{Value, ValueError};
@@ -33,9 +33,8 @@ impl Draft {
 pub(super) fn position(name: &str) -> core::result::Result<Position, RecordReason> {
     let mut chars = name.chars();
     match (chars.next(), chars.next()) {
-        (Some(c), None) => {
-            Position::from_letter(c).ok_or_else(|| RecordReason::BadLetter { letter: quote(name) })
-        }
+        (Some(c), None) => Position::from_letter(c)
+            .ok_or_else(|| RecordReason::BadLetter { letter: quote(name), russian: russian(name) }),
         _ => Err(RecordReason::BadName { name: quote(name) }),
     }
 }
@@ -125,7 +124,9 @@ pub(super) fn param(
     // Длина проверяется до пробелов: их в файле CONTROL 2 быть не должно
     let refuse = |e| match e {
         ValueError::TooLong => RecordReason::ParamLong { param: number },
-        ValueError::NotNumber => RecordReason::ParamNotNumber { param: number },
+        ValueError::NotNumber => {
+            RecordReason::ParamNotNumber { param: number, russian: russian(text) }
+        }
     };
     match Value::parse(text) {
         Err(ValueError::NotNumber) if old => Value::parse(text.trim_matches(is_blank)),
@@ -180,9 +181,4 @@ pub(super) fn build(
             .map(|(position, kind, count)| Warning::RepeatedType { position, kind, count }),
     );
     Ok(variant)
-}
-
-/// Имя поля для предупреждения.
-pub(super) fn shown_name(name: &str) -> String {
-    clip(name, 200)
 }

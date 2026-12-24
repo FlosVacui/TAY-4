@@ -45,6 +45,7 @@ fn answer(data: &[u8], name: &str) -> Json {
             let place = e.place.as_ref().map(|p| json!([p.line, p.column, p.path]));
             return json!({
                 "code": e.reason.code(), "reason": ru::reason(&e.reason), "place": place,
+                "backup": files::needs_backup(data, name, Format::V3),
             });
         }
     };
@@ -62,6 +63,7 @@ fn answer(data: &[u8], name: &str) -> Json {
         .map(|target| files::needs_backup(data, name, target));
     json!({
         "source": format,
+        "partial": got.is_partial(),
         "warnings": got.warnings.iter().map(ru::warning).collect::<Vec<_>>(),
         "v3": text(files::to_v3(v).unwrap()),
         "c2": export(files::to_control2(v), v),

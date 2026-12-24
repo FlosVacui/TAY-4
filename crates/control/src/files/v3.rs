@@ -2,8 +2,8 @@
 //! первая сработавшая даёт причину.
 
 use super::json::{Fields, Member, Node};
-use super::reason::{FieldName, FileError, Reason, RecordReason, Warning, quote};
-use super::record::{Draft, Item, build, shown_name};
+use super::reason::{FieldList, FileError, Reason, RecordReason, Warning, quote, russian};
+use super::record::{Draft, Item, build};
 use super::write::unknown_size;
 use super::{Format, Loaded, MAX_UNKNOWN_SIZE, RECORD_KEYS, ROOT_KEYS, VERSION_V3};
 use crate::scheme::{BlockOrder, FORMULA_TYPE};
@@ -15,9 +15,10 @@ type Result<T> = core::result::Result<T, FileError>;
 /// Счёт неизвестных полей: имена для предупреждения и общий объём.
 #[derive(Default)]
 struct Unknown {
-    names: Vec<FieldName>,
+    names: FieldList,
     size: usize,
-    /// Поле, на котором объём превысил предел.
+    /// Поле, на котором объём превысил предел. Файл уже отвергнут, осталось
+    /// найти причины важнее; поля дальше не копируются.
     excess: Option<FileError>,
 }
 
@@ -26,15 +27,18 @@ impl Unknown {
     fn take(&mut self, fields: &Fields<'_>, record: Option<usize>) -> Vec<UnknownField> {
         let known: &[&str] = if record.is_some() { &RECORD_KEYS } else { &ROOT_KEYS };
         let mut keep = |m: &Member<'_>| {
-            let field = UnknownField { name: m.key.to_string(), raw: m.value.raw().to_owned() };
-            self.names.push(FieldName { record, name: shown_name(&m.key) });
-            self.size += unknown_size(&field, record.is_some());
-            if self.size > MAX_UNKNOWN_SIZE && self.excess.is_none() {
-                self.excess = Some(m.value.fail(Reason::UnknownTooLarge));
+            if self.excess.is_some() {
+                return None;
             }
-            field
+            self.names.push(record, &m.key);
+            self.size += unknown_size(&m.key, m.value.raw(), record.is_some());
+            if self.size > MAX_UNKNOWN_SIZE {
+                self.excess = Some(m.value.fail(Reason::UnknownTooLarge));
+                return None;
+            }
+            Some(UnknownField { name: m.key.to_string(), raw: m.value.raw().to_owned() })
         };
-        fields.unknown(known).map(&mut keep).collect()
+        fields.unknown(known).map_while(&mut keep).collect()
     }
 }
 
@@ -43,7 +47,8 @@ fn letters(node: Node<'_>) -> Result<Letters> {
     let mut letters = Letters::default();
     for Member { key, value } in fields.iter() {
         let letter = Letter::from_text(key)
-            .ok_or_else(|| value.fail(Reason::UnknownLetter { name: quote(key) }))?;
+            .ok_or_else(|| Reason::UnknownLetter { name: quote(key), russian: russian(key) })
+            .map_err(|r| value.fail(r))?;
         let number = value.string().and_then(|t| NumberText::parse(&t).ok());
         letters.set(letter, number.ok_or_else(|| value.fail(Reason::BadLetterValue { letter }))?);
     }
@@ -120,7 +125,7 @@ pub(super) fn read(fields: &Fields<'_>) -> Result<Loaded> {
     if let Some(excess) = unknown.excess {
         return Err(excess);
     }
-    if !unknown.names.is_empty() {
+    if unknown.names.total > 0 {
         warnings.push(Warning::UnknownKept(unknown.names));
     }
     variant.set_title(head.title()).map_err(|_| fail("title", Reason::BadTitle))?;
@@ -129,4 +134,28 @@ pub(super) fn read(fields: &Fields<'_>) -> Result<Loaded> {
     variant.letters = head.letters;
     variant.unknown = root_unknown;
     Ok(Loaded { variant, format: Format::V3, warnings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::json::parse;
+    use super::*;
+
+    /// После превышения объёма поля не копируются: во враждебном файле их сотни
+    /// тысяч, а ответ уже известен. RV-5.9a-1, R-5.9a-3.
+    #[test]
+    fn unknown_fields_are_not_copied_after_the_limit() {
+        let big = "y".repeat(MAX_UNKNOWN_SIZE);
+        let text = format!("{{\"a\": 1, \"b\": \"{big}\", \"c\": 2, \"d\": 3}}");
+        let fields = parse(text.as_bytes()).unwrap().object().unwrap();
+        let mut unknown = Unknown::default();
+        let kept = unknown.take(&fields, None);
+        assert_eq!(kept.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["a"]);
+        let (total, size) = (unknown.names.total, unknown.size);
+        assert_eq!(total, 2);
+        assert!(unknown.take(&fields, Some(1)).is_empty());
+        assert_eq!((unknown.names.total, unknown.size), (total, size));
+        let place = unknown.excess.unwrap().place.unwrap();
+        assert_eq!((place.column, place.path.as_str()), (15, "/b"));
+    }
 }

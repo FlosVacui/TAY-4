@@ -95,7 +95,7 @@ fn bad_files_have_the_code_and_reason_of_the_table() {
     let cases: Json =
         serde_json::from_str(&fs::read_to_string(schemas("invalid-cases.json")).unwrap()).unwrap();
     let cases = cases.as_array().unwrap();
-    assert_eq!(cases.len(), 109);
+    assert_eq!(cases.len(), 118);
     for case in cases {
         let field = |k: &str| case[k].as_str().unwrap();
         let data = match case["latin1"].as_str() {
@@ -432,13 +432,16 @@ fn m_v_009_vrt_details() {
     assert_eq!((texts(0), got.variant.records()[1].kind()), (vec!["-1", "2", "1e-3"], 1));
     assert_eq!(got.warnings, [Warning::TailIgnored { record: 3 }]);
     assert!(vrt(&got.variant).starts_with("*W 3-1      2       1e-3    "));
-    // Байт 0x98 — знак U+0098, перевод не отказывает; остальное — таблица cp1251.
-    for (byte, c) in
-        [(0x98, '\u{98}'), (0x80, 'Ђ'), (0xBF, 'ї'), (0xC0, 'А'), (0xFF, 'я'), (0xA8, 'Ё')]
-    {
-        let e = read(&[b'*', byte, b' ', b'1'], "x.vrt").unwrap_err();
-        assert_eq!(ru::reason(&e.reason), format!("запись 1: буква '{c}' не из WRHGNfgvz"));
-    }
+    // Байт 0x98 — знак U+0098, остальное — таблица cp1251: перевод не отказывает.
+    let high: String = (0x80..=0xFF)
+        .map(|byte| match read(&[b'*', byte, b' ', b'1'], "x.vrt").unwrap_err().reason {
+            Reason::Record { reason: RecordReason::BadLetter { letter, .. }, .. } => letter,
+            other => panic!("{byte:#x}: {other:?}"),
+        })
+        .collect();
+    let table = "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\u{98}™љ›њќћџ\u{A0}ЎўЈ¤Ґ¦§Ё©Є«¬\u{AD}®Ї°±Ііґµ¶·ё№є»јЅѕї\
+                 АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя";
+    assert_eq!(high, table);
     let one = read(&[0x98], "x.vrt").unwrap_err();
     assert_eq!(ru::reason(&one.reason), "запись 1: короче 4 знаков");
     // 501-я запись: предел проверяется раньше длины строки.
@@ -447,9 +450,11 @@ fn m_v_009_vrt_details() {
     assert_eq!(read(full.as_bytes(), "x.vrt").unwrap().variant.records().len(), 500);
     let e = read((full + "x").as_bytes(), "x.vrt").unwrap_err();
     assert_eq!(ru::reason(&e.reason), "запись 501: больше 500 записей");
-    // Строка читается до 255 знаков: непустая только дальше — пустая.
-    let far = format!("{}\r\n{}x\r\n", good.trim_end(), " ".repeat(255));
-    assert_eq!(read(far.as_bytes(), "x.vrt").unwrap().warnings, []);
+    // Строка читается до 255 знаков: непустая только дальше пропускается, но
+    // не молча.
+    let far = format!("{}\r\n\n{}x\r\n", good.trim_end(), " ".repeat(255));
+    let ignored = Warning::LinesIgnored { first: 11, total: 1 };
+    assert_eq!(read(far.as_bytes(), "x.vrt").unwrap().warnings, [ignored]);
     let near = format!("{}\r\n{}x\r\n", good.trim_end(), " ".repeat(254));
     assert_eq!(read(near.as_bytes(), "x.vrt").unwrap_err().reason.code(), "record_bad_letter");
 }
@@ -494,8 +499,7 @@ fn control2_fields() {
     let extra = swap(&c2, "\"name\": \"W\"", "\"name\": \"W\", \"formula\": 5");
     let got = json(&with_root_field(&extra, "\"author\": 1")).unwrap();
     assert_eq!(got.variant, base());
-    let want = ["поле «author» не читается", "запись 1: поле «formula» не читается"];
-    assert_eq!(warnings(&got), want);
+    assert_eq!(warnings(&got), ["поля не читаются: author, запись 1: formula"]);
     // Номер версии 0 и меньше CONTROL 2 принимает.
     assert!(json(&swap(&c2, "\"version\": 1", "\"version\": -1")).is_ok());
 }
@@ -547,6 +551,9 @@ fn losses_and_notes() {
     );
     let (got, notes) = show(&to_control2(&v));
     assert_eq!((&got[..], notes.len()), (&losses.map(String::from)[..], 0));
+    v = base();
+    v.random_seed = Some(1);
+    assert_eq!(to_vrt(&v).unwrap().losses, [Loss::RandomSeed(1)]);
     // Зерно 0 — то же, что нет зерна.
     let mut zero = base();
     zero.random_seed = Some(0);
@@ -595,7 +602,112 @@ fn backup_is_needed_for_another_format_or_unreadable_file() {
     assert!(need(&v3, "x.vrt", Format::Vrt));
     assert!(need(&newer, "x.json", Format::V3));
     assert!(need("испорчен", "x.json", Format::V3));
-    assert!(need("", "x.json", Format::V3));
+    // в пустом файле терять нечего
+    assert!(!need("", "x.json", Format::V3));
+    assert!(!need("", "x.vrt", Format::Vrt));
+    assert!(need("\n", "x.vrt", Format::Vrt));
+}
+
+/// Файл, предупреждения о нём и нужна ли копия, если писать тот же формат.
+#[test]
+fn whatever_was_not_read_is_reported_and_backed_up() {
+    let old = vrt(&base());
+    let blank = " ".repeat(255);
+    let cases = [
+        (old.clone(), vec![], false),
+        // так кончались файлы DOS; пробелы — не данные
+        (format!("{old}\u{1a}"), vec![], false),
+        (format!("{old}\u{1}\u{1f} \t\r\n{blank}{blank}"), vec![], false),
+        (old.trim_end_matches("\r\n").to_owned(), vec![], false),
+        (
+            old.replacen("\r\n", "  my note\r\n", 1),
+            vec!["запись 1: знаки после позиции 164 не читаются"],
+            true,
+        ),
+        // хвост виден и дальше позиции 255
+        (
+            old.replacen("\r\n", &format!("{}note\r\n", " ".repeat(91)), 1),
+            vec!["запись 1: знаки после позиции 164 не читаются"],
+            true,
+        ),
+        (
+            format!("{old}{blank}my note\n{blank}x\n"),
+            vec!["строка 10: знаки после позиции 255 не читаются; таких строк 2"],
+            true,
+        ),
+        (
+            old[..old.len() - 3].to_owned(),
+            vec![
+                "запись 9: последняя строка обрывается; файл, возможно, оборван, проверьте \
+                 параметры",
+            ],
+            true,
+        ),
+        // метку UTF-8 ставит Блокнот: данные те же
+        (format!("\u{FEFF}{old}"), vec!["снята метка UTF-8 в начале файла"], false),
+    ];
+    for (data, want, copied) in cases {
+        let got = read(data.as_bytes(), "x.vrt").unwrap();
+        assert_eq!(
+            (&got.variant, warnings(&got)),
+            (&base(), want.iter().map(ToString::to_string).collect::<Vec<_>>()),
+            "{data:?}"
+        );
+        assert_eq!(got.is_partial(), copied, "{data:?}");
+        assert_eq!(needs_backup(data.as_bytes(), "x.vrt", Format::Vrt), copied, "{data:?}");
+    }
+    let c2 = control2(&base()).replacen('{', "{\"note\": \"x\",", 1);
+    let got = json(&c2).unwrap();
+    assert_eq!((warnings(&got), got.is_partial()), (vec!["поля не читаются: note".into()], true));
+    assert!(needs_backup(c2.as_bytes(), "x.json", Format::Control2));
+    // Незнакомые поля v3 вернутся в файл: копия не нужна.
+    let v3 = with_root_field(&text(&base()), "\"note\": 1");
+    assert!(!needs_backup(v3.as_bytes(), "x.json", Format::V3));
+}
+
+#[test]
+fn cut_vrt_never_gives_another_system_silently() {
+    // W — последняя строка, как в файлах 1.1
+    let mut v = base();
+    ["2.25", "12.5", "0.125"].iter().enumerate().for_each(|(i, t)| {
+        v.set_param(Position::W, 3, i, value(t)).unwrap();
+    });
+    let mut records = v.records().to_vec();
+    records.rotate_left(1);
+    let v = Variant::new(records).unwrap();
+    let data = to_vrt(&v).unwrap().data;
+    let mut other = 0;
+    for size in 0..data.len() {
+        if let Ok(got) = read(&data[..size], "x.vrt") {
+            assert!(got.variant == v || got.is_partial(), "{size}");
+            other += usize::from(got.variant != v);
+        }
+    }
+    assert!(other > 10, "{other}");
+}
+
+#[test]
+fn long_lists_of_fields_are_cut() {
+    let names: Vec<String> = (1..=20).map(|i| format!("поле {i}")).collect();
+    let fields = |extra: usize| -> String {
+        let more = (0..extra).map(|i| format!("x{i}"));
+        names.iter().cloned().chain(more).map(|n| format!("\"{n}\": 1,")).collect()
+    };
+    let twenty = names.join(", ");
+    for (extra, more) in [(0, ""), (2, " и ещё 2")] {
+        let c2 = control2(&base()).replacen('{', &format!("{{{}", fields(extra)), 1);
+        assert_eq!(warnings(&json(&c2).unwrap()), [format!("поля не читаются: {twenty}{more}")]);
+        let v3 = text(&base()).replacen('{', &format!("{{{}", fields(extra)), 1);
+        let got = json(&v3).unwrap();
+        assert_eq!(got.variant.unknown.len(), 20 + extra);
+        let kept = "неизвестные поля сохранены без изменений";
+        assert_eq!(warnings(&got), [format!("{kept}: {twenty}{more}")]);
+        let loss = &to_control2(&got.variant).losses[0];
+        assert_eq!(ru::loss(loss, &got.variant), format!("неизвестные поля: {twenty}{more}"));
+    }
+    let long = with_root_field(&text(&base()), &format!("\"{}\": 1", "я".repeat(33)));
+    let want = format!("неизвестные поля сохранены без изменений: {}…", "я".repeat(32));
+    assert_eq!(warnings(&json(&long).unwrap()), [want]);
 }
 
 #[test]

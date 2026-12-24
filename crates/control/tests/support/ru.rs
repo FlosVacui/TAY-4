@@ -3,15 +3,23 @@
 //! не знает (ADR-0002, правило 3), словарь программы — 6.8.
 
 use tay4_control::Variant;
-use tay4_control::files::{FieldName, Loss, Misfit, Note, Reason, RecordReason, Warning};
+use tay4_control::files::{
+    FieldList, FieldName, Loss, Misfit, Note, Reason, RecordReason, Warning,
+};
 
-/// Обрезка до `limit` знаков, как `quote` эталона.
-fn clip(text: &str, limit: usize) -> String {
-    let mut out: String = text.chars().take(limit).collect();
-    if text.chars().count() > limit {
-        out.push('…');
-    }
-    out
+/// Имена полей через запятую и сколько осталось.
+fn list(fields: &FieldList, name: impl Fn(&FieldName) -> String) -> String {
+    let names: Vec<_> = fields.names.iter().map(name).collect();
+    let more = match fields.total - names.len() {
+        0 => String::new(),
+        n => format!(" и ещё {n}"),
+    };
+    names.join(", ") + &more
+}
+
+/// Подсказка о русской букве.
+fn hint(russian: Option<char>) -> String {
+    russian.map_or_else(String::new, |c| format!("; похоже на русскую «{c}», нужна латинская"))
 }
 
 pub(crate) fn reason(r: &Reason) -> String {
@@ -28,7 +36,9 @@ pub(crate) fn reason(r: &Reason) -> String {
         Reason::BadOrder => "order не \"R\" и не \"N\"".into(),
         Reason::BadRandomSeed => "randomSeed не целое 0..4294967295".into(),
         Reason::BadLetters => "letters не объект".into(),
-        Reason::UnknownLetter { name } => format!("буква '{name}' не из ABCD"),
+        Reason::UnknownLetter { name, russian } => {
+            format!("буква '{name}' не из ABCD{}", hint(*russian))
+        }
         Reason::BadLetterValue { letter } => {
             format!("значение {} не число до 16 знаков", letter.text())
         }
@@ -47,7 +57,9 @@ fn record(r: &RecordReason) -> String {
         RecordReason::NotObject => "не объект".into(),
         RecordReason::Short => "короче 4 знаков".into(),
         RecordReason::BadName { name } => format!("имя '{name}'"),
-        RecordReason::BadLetter { letter } => format!("буква '{letter}' не из WRHGNfgvz"),
+        RecordReason::BadLetter { letter, russian } => {
+            format!("буква '{letter}' не из WRHGNfgvz{}", hint(*russian))
+        }
         RecordReason::TypeNotNumber => "тип не число".into(),
         RecordReason::TypeNotInteger => "тип не целое".into(),
         RecordReason::TypeRange { kind, position } => {
@@ -58,7 +70,9 @@ fn record(r: &RecordReason) -> String {
         RecordReason::ParamsNotStrings => "params не массив строк".into(),
         RecordReason::TooManyParams => "больше 20 параметров".into(),
         RecordReason::ParamLong { param } => format!("параметр {param} длиннее 16 знаков"),
-        RecordReason::ParamNotNumber { param } => format!("параметр {param} не число"),
+        RecordReason::ParamNotNumber { param, russian } => {
+            format!("параметр {param} не число{}", hint(*russian))
+        }
         RecordReason::FormulaNotString => "формула не строка".into(),
         RecordReason::FormulaLong => "формула длиннее 400 знаков".into(),
         RecordReason::FormulaExtra { kind } => format!("формула у типа {kind}"),
@@ -82,15 +96,17 @@ pub(crate) fn warning(w: &Warning) -> String {
         Warning::TailIgnored { record } => {
             format!("запись {record}: знаки после позиции 164 не читаются")
         }
-        Warning::FieldIgnored(FieldName { record: None, name }) => {
-            format!("поле «{name}» не читается")
+        Warning::LinesIgnored { first, total } => {
+            format!("строка {first}: знаки после позиции 255 не читаются; таких строк {total}")
         }
-        Warning::FieldIgnored(FieldName { record: Some(n), name }) => {
-            format!("запись {n}: поле «{name}» не читается")
-        }
+        Warning::Truncated { record } => format!(
+            "запись {record}: последняя строка обрывается; файл, возможно, оборван, проверьте \
+             параметры"
+        ),
+        Warning::Utf8Bom => "снята метка UTF-8 в начале файла".into(),
+        Warning::FieldsIgnored(fields) => format!("поля не читаются: {}", list(fields, named)),
         Warning::UnknownKept(fields) => {
-            let names: Vec<_> = fields.iter().map(named).collect();
-            format!("неизвестные поля сохранены без изменений: {}", clip(&names.join(", "), 200))
+            format!("неизвестные поля сохранены без изменений: {}", list(fields, named))
         }
         other => format!("НЕТ ТЕКСТА: {other:?}"),
     }
@@ -114,8 +130,7 @@ pub(crate) fn loss(l: &Loss, v: &Variant) -> String {
                 }
                 None => f.name.clone(),
             };
-            let names: Vec<_> = fields.iter().map(named).collect();
-            format!("неизвестные поля: {}", clip(&names.join(", "), 200))
+            format!("неизвестные поля: {}", list(fields, named))
         }
         other => format!("НЕТ ТЕКСТА: {other:?}"),
     }

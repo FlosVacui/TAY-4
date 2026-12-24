@@ -6,7 +6,7 @@
 Проверяется и место отказа: путь JSON обязан вести туда, куда указывают строка
 и позиция.
 
-Наборы: 54 примера, 109 порченых файлов, 354 варианта `fixtures`, случайные варианты в трёх форматах,
+Наборы: 54 примера, 118 порченых файлов, 354 варианта `fixtures`, случайные варианты в трёх форматах,
 случайные порчи байт, знаков и узлов JSON, враждебный ввод; `--local ПАПКА…` —
 настоящие `.vrt` и JSON с этой машины (в репозитории их нет).
 
@@ -14,8 +14,7 @@
     python crates/control/scripts/files_check.py target/release/examples/variant_files
         [--random N] [--seed S] [--local ПАПКА…]
 
-Код 0 — расхождений нет, кроме известных (`KNOWN`): они перечислены в
-docs/reports/5.9a-files.md.
+Код 0 — расхождений нет.
 """
 import argparse
 import copy
@@ -109,13 +108,16 @@ def to_old(rng, name, data):
         end = rng.choice([b"\r\n", b"\n", b"\r", b"\r\n\r\n", b"\n \t\n"])
         lines = data.split(b"\r\n")[:-1]
         if rng.random() < 0.3:
-            lines[rng.randrange(len(lines))] += rng.choice([b" ", b"   \x98", b" tail", b" " * 200 + b"x"])
+            lines[rng.randrange(len(lines))] += rng.choice([b" ", b"   \x98", b" tail", b" " * 200 + b"x", b"\x1a"])
         if rng.random() < 0.3:
             i = rng.randrange(len(lines))
             lines[i] = b"*" + lines[i][1:]
         if rng.random() < 0.3:
             lines = [s.rstrip() if len(s.rstrip()) > 3 else s for s in lines]
-        return end.join(lines)
+        if rng.random() < 0.2:
+            lines.insert(rng.randrange(len(lines) + 1), b" " * rng.choice([1, 254, 255, 300]) + rng.choice([b"", b"\x1a", b"note"]))
+        out = v3.codecs.BOM_UTF8 * (rng.random() < 0.2) + end.join(lines) + rng.choice([b"", end, end + b"\x1a"])
+        return out[:-rng.randrange(1, 200)] if rng.random() < 0.2 else out                       # обрыв последней строки
     if rng.random() < 0.3:
         return v3.codecs.BOM_UTF8 + data.replace(b"[]", b"[\n      ]").replace(b"\n", b"\r\n")
     return data
@@ -268,7 +270,7 @@ def reference(name, data):
     try:
         got = v3.read_bytes(data, name)
     except v3.VariantError as err:
-        return {"code": err.code, "reason": err.reason}
+        return {"code": err.code, "reason": err.reason, "backup": bool(data)}
 
     def export(e):
         return {"data": e.data.decode(), "losses": e.losses, "notes": e.notes}
@@ -278,13 +280,13 @@ def reference(name, data):
         vrt, fits = {"reasons": err.reasons}, False
     beside = not fits if got.source == "vrt" else name.lower().endswith(".vrt")
     return {"source": got.source, "warnings": got.warnings, "v3": v3.dumps_v3(got.doc).decode(), "c2": export(v3.to_c2(got.doc)),
-            "vrt": vrt, "bits": bits(got.doc), "backup": [got.source != t for t in ("v3", "c2", "vrt")], "beside": beside}
+            "vrt": vrt, "bits": bits(got.doc), "partial": got.partial,
+            "backup": [bool(data) and (got.source != t or got.partial) for t in ("v3", "c2", "vrt")], "beside": beside}
 
 
 def offset_of(data, line, column):
     """Байт по строке и позиции; None — такого места нет."""
-    if data[:3] == v3.codecs.BOM_UTF8 and data.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"{":
-        data = data[3:]
+    data = data.removeprefix(v3.codecs.BOM_UTF8)
     lines = re.split(b"(\r\n|\r|\n)", data)
     if 2 * (line - 1) >= len(lines):
         return None
@@ -326,17 +328,9 @@ def place_error(name, data, got):
     return None if at == start else f"путь {path} ведёт на знак {start}, место — {at}"
 
 
-def hidden_surrogate(name, data, want, got):
-    """Эталон теряет одиночный суррогат, если его значение заменил повтор ключа. Документ: «не JSON»."""
-    return want.get("code") == "duplicate_key" and got.get("code") == "not_json" and re.search(rb"\\u[dD][89a-fA-F]", data)
-
-
-KNOWN = {"суррогат под повтором ключа": hidden_surrogate}
-
-
 def compare(binary, files, title):
-    """Сверка набора. Возвращает (число файлов, коды, расхождения, известные)."""
-    codes, wrong, known = Counter(), [], Counter()
+    """Сверка набора. Возвращает (коды, расхождения)."""
+    codes, wrong = Counter(), []
     for start in range(0, len(files), 2000):
         part = files[start:start + 2000]
         packed = b"".join(struct.pack("<II", len(n.encode()), len(d)) + n.encode() + d for n, d in part)
@@ -348,17 +342,13 @@ def compare(binary, files, title):
             why = place_error(name, data, got) if "code" in got else None
             got.pop("place", None)
             if got != want:
-                rule = next((k for k, f in KNOWN.items() if f(name, data, want, got)), None)
-                if rule:
-                    known[rule] += 1
-                    continue
                 keys = [k for k in {**want, **got} if want.get(k) != got.get(k)]
                 why = "; ".join(f"{k}: эталон {str(want.get(k))[:200]!r}, ядро {str(got.get(k))[:200]!r}" for k in keys)
             if why:
                 wrong.append((name, data, why))
     accepted = sum(codes[k] for k in ("v3", "c2", "vrt"))
     print(f"{title}: файлов {len(files)}, прочитано {accepted}, кодов отказа {len(codes) - sum(k in codes for k in ('v3', 'c2', 'vrt'))}, "
-          f"расхождений {len(wrong)}" + "".join(f"; {k}: {n}" for k, n in known.items()))
+          f"расхождений {len(wrong)}")
     for name, data, why in wrong[:5]:
         print(f"  {name} {data[:300]!r}\n    {why}")
     return codes, wrong

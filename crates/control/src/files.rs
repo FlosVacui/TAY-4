@@ -15,7 +15,7 @@ mod record;
 mod v3;
 mod write;
 
-pub use reason::{FieldName, FileError, Place, Reason, RecordReason, Warning};
+pub use reason::{FieldList, FieldName, FileError, Place, Reason, RecordReason, Warning};
 pub use write::{Export, Loss, Misfit, Note, UnknownFieldError, to_control2, to_v3, to_vrt};
 
 use crate::variant::Variant;
@@ -61,6 +61,15 @@ pub struct Loaded {
     pub warnings: Vec<Warning>,
 }
 
+impl Loaded {
+    /// Прочитано не всё, что есть или было в файле. Запись поверх него потеряет
+    /// остальное, поэтому сначала нужна копия. `variant-v3.md`, раздел 6.
+    #[must_use]
+    pub fn is_partial(&self) -> bool {
+        self.warnings.iter().any(Warning::is_partial)
+    }
+}
+
 fn has_extension(name: &str, extension: &[u8]) -> bool {
     let name = name.as_bytes();
     let start = name.len().saturating_sub(extension.len());
@@ -81,7 +90,7 @@ pub fn read(data: &[u8], name: &str) -> Result<Loaded, FileError> {
     let body = json::without_bom(data);
     let first = body.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
     if !has_extension(name, b".json") && first != Some(&b'{') {
-        return old::read_vrt(data);
+        return old::read_vrt(body, body.len() < data.len());
     }
     let root = json::parse(body)?;
     let fields = root.object().ok_or_else(|| root.fail(Reason::NotJson))?;
@@ -93,13 +102,15 @@ pub fn read(data: &[u8], name: &str) -> Result<Loaded, FileError> {
 }
 
 /// Нужна ли копия `.bak`, прежде чем записать формат `target` поверх файла с
-/// содержимым `existing`: да, если там другой формат или файл не читается.
-/// `variant-v3.md`, раздел 6.
+/// содержимым `existing`: да, если там другой формат, файл не читается или
+/// прочитано не всё ([`Loaded::is_partial`]). `variant-v3.md`, раздел 6.
 ///
-/// Файл более новой программы не читается, поэтому и он будет скопирован.
+/// Файл более новой программы не читается, поэтому и он будет скопирован. В
+/// пустом файле терять нечего: копия не нужна.
 #[must_use]
 pub fn needs_backup(existing: &[u8], name: &str, target: Format) -> bool {
-    read(existing, name).map_or(true, |loaded| loaded.format != target)
+    !existing.is_empty()
+        && read(existing, name).map_or(true, |l| l.format != target || l.is_partial())
 }
 
 /// Куда пишут автозапись и «Сохранить». `variant-v3.md`, раздел 6; FR-FIL-005.

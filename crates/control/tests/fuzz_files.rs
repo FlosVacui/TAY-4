@@ -99,7 +99,7 @@ fn check(data: &[u8]) -> usize {
             Ok(got) => {
                 accepted += 1;
                 round_trips(&got.variant);
-                assert!(!needs_backup(data, name, got.format));
+                assert_eq!(needs_backup(data, name, got.format), got.is_partial());
                 let target = autosave_target(got.format, name, &got.variant);
                 if target == SaveTarget::Same(Format::Vrt) {
                     assert!(to_vrt(&got.variant).is_ok());
@@ -112,7 +112,7 @@ fn check(data: &[u8]) -> usize {
                 }
             }
             Err(e) => {
-                assert!(needs_backup(data, name, Format::V3));
+                assert_eq!(needs_backup(data, name, Format::V3), !data.is_empty());
                 if e.reason == Reason::NotJson {
                     let text = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
                     let json = serde_json::from_slice::<serde_json::Value>(text);
@@ -380,7 +380,7 @@ fn hostile_files() {
     assert_eq!(code(&format!("{good}, {keys}\"0\": 1}}")), "duplicate_key");
     let c2 = String::from_utf8(to_control2(&Variant::default()).data).unwrap();
     let c2 = c2.trim_end().strip_suffix('}').unwrap();
-    assert_eq!(code(&format!("{c2}, {keys}\"\": 1}}")), "200001 предупреждений");
+    assert_eq!(code(&format!("{c2}, {keys}\"\": 1}}")), "1 предупреждений");
     let limit = "я".repeat(MAX_UNKNOWN_SIZE / 2);
     assert_eq!(code(&format!("{good}, \"x\": \"{limit}\"}}")), "unknown_too_large");
 }

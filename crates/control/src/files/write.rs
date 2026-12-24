@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 
 use super::json::check_value;
 use super::old::VRT_FIELD;
-use super::reason::{FieldName, Reason};
-use super::record::shown_name;
+use super::reason::{FieldList, FieldName, Reason, quote};
 use super::{
     FORMAT_CONTROL2, FORMAT_V3, MAX_DEPTH, MAX_UNKNOWN_SIZE, RECORD_KEYS, ROOT_KEYS,
     VERSION_CONTROL2, VERSION_V3,
@@ -46,7 +45,7 @@ pub enum Loss {
     /// Зерно, не равное нулю.
     RandomSeed(u32),
     /// Неизвестные поля; номер записи — в варианте, с единицы.
-    Unknown(Vec<FieldName>),
+    Unknown(FieldList),
 }
 
 /// Чего не прочтёт CONTROL 1.1. `variant-v3.md`, раздел 10.2.
@@ -196,11 +195,11 @@ fn put_unknown(object: &mut ObjectWriter<'_>, fields: &[UnknownField]) {
 }
 
 /// Сколько байт поле добавляет к файлу v3: запятая, отступ, имя, «: », значение.
-pub(super) fn unknown_size(field: &UnknownField, in_record: bool) -> usize {
-    let mut name = String::new();
-    put_string(&mut name, &field.name);
+pub(super) fn unknown_size(name: &str, raw: &str, in_record: bool) -> usize {
+    let mut key = String::new();
+    put_string(&mut key, name);
     let indent = if in_record { RECORD } else { ROOT };
-    1 + indent.len() + name.len() + 2 + field.raw.len()
+    1 + indent.len() + key.len() + 2 + raw.len()
 }
 
 /// Незнакомые поля варианта прочтутся обратно теми же?
@@ -213,8 +212,8 @@ fn check_unknown(variant: &Variant) -> Result<(), UnknownFieldError> {
             if record.is_some() { (&RECORD_KEYS, 3) } else { (&ROOT_KEYS, 1) };
         let mut seen: BTreeSet<&str> = known.iter().copied().collect();
         for f in fields {
-            size += unknown_size(f, record.is_some());
-            let name = shown_name(&f.name);
+            size += unknown_size(&f.name, &f.raw, record.is_some());
+            let name = quote(&f.name);
             let checked = if !seen.insert(&f.name) {
                 Err(Reason::DuplicateKey { key: name.clone() })
             } else if size > MAX_UNKNOWN_SIZE {
@@ -294,16 +293,14 @@ fn losses(variant: &Variant) -> Vec<Loss> {
     let root = variant.unknown.iter().map(|f| (None, f));
     let records = variant.records().iter().enumerate();
     let inner = records.flat_map(|(i, r)| r.unknown.iter().map(move |f| (Some(i + 1), f)));
-    let unknown: Vec<_> = root
-        .chain(inner)
-        .map(|(record, f)| FieldName { record, name: shown_name(&f.name) })
-        .collect();
+    let mut unknown = FieldList::default();
+    root.chain(inner).for_each(|(record, f)| unknown.push(record, &f.name));
     [
         (!variant.title().is_empty()).then_some(Loss::Title),
         variant.order().map(Loss::Order),
         (!letters.is_empty()).then_some(Loss::Letters(letters)),
         variant.random_seed.filter(|&s| s != 0).map(Loss::RandomSeed),
-        (!unknown.is_empty()).then_some(Loss::Unknown(unknown)),
+        (unknown.total > 0).then_some(Loss::Unknown(unknown)),
     ]
     .into_iter()
     .flatten()

@@ -3,7 +3,7 @@
 //! (название, порядок, буквы, зерно), нет и в варианте.
 
 use super::json::Fields;
-use super::reason::{FieldName, FileError, Place, Reason, RecordReason, Warning, quote};
+use super::reason::{FieldList, FileError, Place, Reason, RecordReason, Warning, quote};
 use super::record::{self, Draft, Item, is_blank, keep_last_selected};
 use super::{Format, Loaded, VERSION_CONTROL2};
 use crate::scheme::FORMULA_TYPE;
@@ -39,20 +39,30 @@ fn cp1251(byte: u8) -> char {
     }
 }
 
-/// Строки с номерами с единицы. CRLF, LF и CR равноправны.
-fn lines(data: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
-    let mut rest = Some(data);
+/// Строка файла.
+struct Line<'a> {
+    /// Номер с единицы.
+    number: usize,
+    text: &'a [u8],
+    /// Есть ли в файле её конец; нет его может не быть только у последней.
+    is_ended: bool,
+}
+
+/// Строки файла. CRLF, LF и CR равноправны.
+fn lines(data: &[u8]) -> impl Iterator<Item = Line<'_>> {
+    let (mut rest, mut number) = (Some(data), 0);
     let next = move || {
         let text = rest?;
+        number += 1;
         let Some(end) = text.iter().position(|b| matches!(b, b'\r' | b'\n')) else {
             rest = None;
-            return Some(text);
+            return Some(Line { number, text, is_ended: false });
         };
         let skip = if text[end..].starts_with(b"\r\n") { 2 } else { 1 };
         rest = Some(&text[end + skip..]);
-        Some(&text[..end])
+        Some(Line { number, text: &text[..end], is_ended: true })
     };
-    core::iter::from_fn(next).enumerate().map(|(i, line)| (i + 1, line))
+    core::iter::from_fn(next)
 }
 
 fn is_blank_line(line: &[u8]) -> bool {
@@ -95,12 +105,21 @@ fn vrt_record(number: usize, line: &[u8]) -> core::result::Result<Draft, (Record
     })
 }
 
-/// Чтение `.vrt`. М-V-009.
-pub(super) fn read_vrt(data: &[u8]) -> Result<Loaded> {
+/// Чтение `.vrt`: `data` — без метки UTF-8, `had_bom` — была ли она. Всё, чего
+/// программа не прочла, названо в предупреждениях. М-V-009.
+pub(super) fn read_vrt(data: &[u8], had_bom: bool) -> Result<Loaded> {
     let (mut drafts, mut warnings) = (Vec::new(), Vec::new());
-    for (line_number, full) in lines(data) {
+    if had_bom {
+        warnings.push(Warning::Utf8Bom);
+    }
+    let (mut ignored, mut truncated) = (None, None);
+    for Line { number: line_number, text: full, is_ended } in lines(data) {
         let line = &full[..full.len().min(VRT_MAX_LINE)];
         if is_blank_line(line) {
+            if !is_blank_line(full) {
+                let (_, total) = ignored.get_or_insert((line_number, 0));
+                *total += 1;
+            }
             continue;
         }
         let number = drafts.len() + 1;
@@ -112,10 +131,15 @@ pub(super) fn read_vrt(data: &[u8]) -> Result<Loaded> {
         if full.get(VRT_LINE..).is_some_and(|tail| !is_blank_line(tail)) {
             warnings.push(Warning::TailIgnored { record: number });
         }
+        if !is_ended && full.len() < VRT_LINE {
+            truncated = Some(Warning::Truncated { record: number });
+        }
     }
     if drafts.is_empty() {
         return Err(FileError { reason: Reason::NoRecords, place: None });
     }
+    warnings.extend(ignored.map(|(first, total)| Warning::LinesIgnored { first, total }));
+    warnings.extend(truncated);
     keep_last_selected(&mut drafts, &mut warnings);
     let variant =
         record::build(drafts, &mut warnings).map_err(|reason| FileError { reason, place: None })?;
@@ -135,11 +159,11 @@ pub(super) fn read_control2(fields: &Fields<'_>) -> Result<Loaded> {
     }
     let no_records = || fail("elements", Reason::NoRecords);
     let elements = fields.get("elements").ok_or_else(no_records)?;
-    let ignored = |fields: &Fields<'_>, known: &[&str], record| -> Vec<Warning> {
-        let name = |key: &str| FieldName { record, name: quote(key) };
-        fields.unknown(known).map(|m| Warning::FieldIgnored(name(&m.key))).collect()
+    let mut ignored = FieldList::default();
+    let mut ignore = |fields: &Fields<'_>, known: &[&str], record| {
+        fields.unknown(known).for_each(|m| ignored.push(record, &m.key));
     };
-    let mut warnings = ignored(fields, &["format", "version", "elements"], None);
+    ignore(fields, &["format", "version", "elements"], None);
     let mut drafts = Vec::new();
     for (i, node) in elements.array().ok_or_else(no_records)?.enumerate() {
         let item = Item::open(i + 1, node)?;
@@ -157,11 +181,15 @@ pub(super) fn read_control2(fields: &Fields<'_>) -> Result<Loaded> {
         let formula = if has_formula { item.formula()? } else { String::new() };
         let known = ["sel", "name", "type", "params", "formula"];
         let known = if has_formula { &known[..] } else { &known[..4] };
-        warnings.extend(ignored(&item.fields, known, Some(item.number)));
+        ignore(&item.fields, known, Some(item.number));
         drafts.push(Draft { position, kind, selected, params, formula, unknown: Vec::new() });
     }
     if drafts.is_empty() {
         return Err(no_records());
+    }
+    let mut warnings = Vec::new();
+    if ignored.total > 0 {
+        warnings.push(Warning::FieldsIgnored(ignored));
     }
     keep_last_selected(&mut drafts, &mut warnings);
     let variant = record::build(drafts, &mut warnings).map_err(|r| elements.fail(r))?;
