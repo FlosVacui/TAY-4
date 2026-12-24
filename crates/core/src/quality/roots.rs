@@ -4,6 +4,7 @@ use super::{Indicator, Missing, finite};
 use crate::complex::Complex;
 use crate::error::{Error, Result};
 use crate::math::expm1;
+use crate::roots::Group;
 use crate::routh::{RootCount, Stability};
 
 /// Корень или группа неразличимых корней с оценкой погрешности. М-C-017…019.
@@ -31,6 +32,12 @@ pub enum RootSide {
     Axis,
     /// re > r.
     Right,
+}
+
+impl From<&Group> for RootPoint {
+    fn from(g: &Group) -> Self {
+        Self { z: g.center, radius: g.radius, multiplicity: g.multiplicity, doubtful: g.doubtful }
+    }
 }
 
 impl RootPoint {

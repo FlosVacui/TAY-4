@@ -13,6 +13,7 @@
 //!    [`Variant::preview`] — копия с пробным значением. Пробная сборка — те же
 //!    [`LinearModel::build`] и [`ProcessModel::build`]: ответ «принять ли
 //!    значение» не расходится с настоящим счётом.
+//! 6. [`files`] — чтение и запись вариантов: байты v3, `.vrt` и JSON CONTROL 2.
 //!
 //! Формулы — `docs/math/b_scheme.md`, `f_process.md`, `k_input_vrt.md`. Каждая
 //! публичная функция ссылается на свой блок М-x. Сборка — чистая функция входов
@@ -21,6 +22,7 @@
 
 pub mod calc;
 pub mod error;
+pub mod files;
 pub mod formula;
 pub mod linear;
 pub mod link;
@@ -38,8 +40,9 @@ mod testing;
 
 pub use calc::{CalcParams, Mode};
 pub use error::{BadElement, BuildError, LoopReason, RangeReason};
+pub use files::{FileError, Format, Loaded};
 pub use formula::{Formula, FormulaError, FormulaReason};
-pub use linear::{Channel, ChannelFraction, LinearModel, Opening};
+pub use linear::{Channel, ChannelFraction, CharacteristicFamily, LinearModel, Opening};
 pub use link::LinkView;
 pub use process::ProcessModel;
 pub use random::{DelphiRandom, TooManySteps};

@@ -80,6 +80,30 @@
   "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": 1, \"x\": \"\\ud800\"}"
  },
  {
+  "name": "json: \u0441\u0443\u0440\u0440\u043e\u0433\u0430\u0442 \u0441\u043f\u0440\u044f\u0442\u0430\u043d \u043f\u043e\u0432\u0442\u043e\u0440\u043e\u043c \u043a\u043b\u044e\u0447\u0430",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": \"\\ud800\", \"x\": 1}"
+ },
+ {
+  "name": "json: \u0441\u0443\u0440\u0440\u043e\u0433\u0430\u0442 \u0432 \u043c\u0430\u0441\u0441\u0438\u0432\u0435 \u043f\u043e\u0434 \u043f\u043e\u0432\u0442\u043e\u0440\u043e\u043c",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": {\"a\": [\"\\udc00\"], \"a\": 1}}"
+ },
+ {
+  "name": "json: \u0447\u0443\u0436\u0430\u044f \u0441\u043a\u043e\u0431\u043a\u0430 \u0432 \u043f\u0443\u0441\u0442\u043e\u043c \u043c\u0430\u0441\u0441\u0438\u0432\u0435",
+  "file": "x.json",
+  "code": "not_json",
+  "reason": "\u043d\u0435 JSON",
+  "schema": null,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"x\": [}}"
+ },
+ {
   "name": "json: \u043d\u0435 UTF-8",
   "file": "x.json",
   "code": "not_json",
@@ -280,6 +304,14 @@
   "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"letters\": {\"E\": \"1\"}}"
  },
  {
+  "name": "v3: \u0440\u0443\u0441\u0441\u043a\u0430\u044f \u0431\u0443\u043a\u0432\u0430 \u0410",
+  "file": "x.json",
+  "code": "unknown_letter",
+  "reason": "\u0431\u0443\u043a\u0432\u0430 '\u0410' \u043d\u0435 \u0438\u0437 ABCD; \u043f\u043e\u0445\u043e\u0436\u0435 \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u0443\u044e \u00ab\u0410\u00bb, \u043d\u0443\u0436\u043d\u0430 \u043b\u0430\u0442\u0438\u043d\u0441\u043a\u0430\u044f",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}], \"letters\": {\"\u0410\": \"1\"}}"
+ },
+ {
   "name": "v3: \u0431\u0443\u043a\u0432\u0430 \u0432\u043c\u0435\u0441\u0442\u043e \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f",
   "file": "x.json",
   "code": "bad_letter_value",
@@ -350,6 +382,14 @@
   "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0431\u0443\u043a\u0432\u0430 'w' \u043d\u0435 \u0438\u0437 WRHGNfgvz",
   "schema": true,
   "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"w\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
+  "name": "v3: position \u2014 \u0440\u0443\u0441\u0441\u043a\u0430\u044f \u041d",
+  "file": "x.json",
+  "code": "record_bad_letter",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0431\u0443\u043a\u0432\u0430 '\u041d' \u043d\u0435 \u0438\u0437 WRHGNfgvz; \u043f\u043e\u0445\u043e\u0436\u0435 \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u0443\u044e \u00ab\u041d\u00bb, \u043d\u0443\u0436\u043d\u0430 \u043b\u0430\u0442\u0438\u043d\u0441\u043a\u0430\u044f",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"\u041d\", \"type\": 3, \"selected\": true, \"params\": [\"2\", \"1.5\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
  },
  {
   "name": "v3: type \u2014 \u0441\u0442\u0440\u043e\u043a\u0430",
@@ -576,6 +616,14 @@
   "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"-A\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
  },
  {
+  "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 \u2014 \u0440\u0443\u0441\u0441\u043a\u0430\u044f \u0412",
+  "file": "x.json",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e; \u043f\u043e\u0445\u043e\u0436\u0435 \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u0443\u044e \u00ab\u0412\u00bb, \u043d\u0443\u0436\u043d\u0430 \u043b\u0430\u0442\u0438\u043d\u0441\u043a\u0430\u044f",
+  "schema": true,
+  "text": "{\"format\": \"TAU-4 CONTROL variant\", \"version\": 3, \"elements\": [{\"position\": \"W\", \"type\": 3, \"selected\": true, \"params\": [\"\u0412\"]}, {\"position\": \"R\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"H\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"G\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"N\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"f\", \"type\": 1, \"selected\": true, \"params\": [\"1\"]}, {\"position\": \"g\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"v\", \"type\": 1, \"selected\": true, \"params\": []}, {\"position\": \"z\", \"type\": 1, \"selected\": true, \"params\": []}]}"
+ },
+ {
   "name": "v3: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1e400",
   "file": "x.json",
   "code": "record_param_not_number",
@@ -798,6 +846,30 @@
   "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 2: \u0431\u0443\u043a\u0432\u0430 'Q' \u043d\u0435 \u0438\u0437 WRHGNfgvz",
   "schema": null,
   "latin1": "*W 32       1.5                                                                                                                                                     \r\n*Q 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u0440\u0443\u0441\u0441\u043a\u0430\u044f \u0431\u0443\u043a\u0432\u0430 \u041d",
+  "file": "x.vrt",
+  "code": "record_bad_letter",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 3: \u0431\u0443\u043a\u0432\u0430 '\u041d' \u043d\u0435 \u0438\u0437 WRHGNfgvz; \u043f\u043e\u0445\u043e\u0436\u0435 \u043d\u0430 \u0440\u0443\u0441\u0441\u043a\u0443\u044e \u00ab\u041d\u00bb, \u043d\u0443\u0436\u043d\u0430 \u043b\u0430\u0442\u0438\u043d\u0441\u043a\u0430\u044f",
+  "schema": null,
+  "latin1": "*W 32       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*\u00cd 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u0442\u0430\u0431\u0443\u043b\u044f\u0446\u0438\u044f \u0432 \u0442\u0438\u043f\u0435",
+  "file": "x.vrt",
+  "code": "record_type_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u0442\u0438\u043f \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": null,
+  "latin1": "*W\t12       1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
+ },
+ {
+  "name": "vrt: \u043d\u0435\u0440\u0430\u0437\u0440\u044b\u0432\u043d\u044b\u0439 \u043f\u0440\u043e\u0431\u0435\u043b \u0443 \u0437\u043d\u0430\u0447\u0435\u043d\u0438\u044f",
+  "file": "x.vrt",
+  "code": "record_param_not_number",
+  "reason": "\u0437\u0430\u043f\u0438\u0441\u044c 1: \u043f\u0430\u0440\u0430\u043c\u0435\u0442\u0440 1 \u043d\u0435 \u0447\u0438\u0441\u043b\u043e",
+  "schema": null,
+  "latin1": "*W 3\u00a01.5    1.5                                                                                                                                                     \r\n*R 1                                                                                                                                                                \r\n*H 11                                                                                                                                                               \r\n*G 1                                                                                                                                                                \r\n*N 1                                                                                                                                                                \r\n*f 11                                                                                                                                                               \r\n*g 1                                                                                                                                                                \r\n*v 1                                                                                                                                                                \r\n*z 1                                                                                                                                                                \r\n"
  },
  {
   "name": "vrt: \u0442\u0438\u043f \u00ab1 \u00bb",

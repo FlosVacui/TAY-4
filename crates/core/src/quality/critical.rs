@@ -14,6 +14,7 @@ use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::math::{exp10, log10};
 use crate::poly::Bounded;
+use crate::roots::Roots;
 use crate::routh::{NodePoly, RootCount, Routh, Stability, map_ordered, routh};
 
 /// Корни характеристического многочлена при одном значении параметра.
@@ -23,6 +24,15 @@ pub struct LocusNode {
     pub value: f64,
     /// Корни; группа — одна запись ([`RootPoint`]).
     pub roots: Vec<RootPoint>,
+}
+
+impl LocusNode {
+    /// Узел по найденным корням: одна запись на группу, иначе кратность
+    /// умножится. М-K-022.
+    #[must_use]
+    pub fn new(value: f64, roots: &Roots) -> Self {
+        Self { value, roots: roots.groups().iter().map(RootPoint::from).collect() }
+    }
 }
 
 /// Куда корни уходят через мнимую ось при росте параметра. М-K-113.

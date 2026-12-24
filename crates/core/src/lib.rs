@@ -22,6 +22,7 @@ pub mod ode;
 pub mod pade;
 pub mod poly;
 pub mod quality;
+pub mod roots;
 pub mod routh;
 pub mod spline;
 pub mod tf;
