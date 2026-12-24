@@ -371,8 +371,8 @@ fn m_k_123_marks() {
 }
 
 /// Корень уходит через бесконечность: старший коэффициент обращается в ноль в узле,
-/// между узлами, при A = 0 и на краю. Это не Kкр, а «не определено» (М-K-114,
-/// R-4.3c-17). Сборка держит старший коэффициент положительным, и вместе с ним знак
+/// между узлами, при A = 0 и на краю. Это не Kкр, а отдельное событие (М-K-114,
+/// R-4.3c-17, R-4.3c-22). Сборка держит старший коэффициент положительным, и вместе с ним знак
 /// меняет весь многочлен.
 #[test]
 fn m_k_114_root_through_infinity_is_not_a_crossing() {
@@ -386,32 +386,43 @@ fn m_k_114_root_through_infinity_is_not_a_crossing() {
     };
     let inertia = "2/((A*p+1)*(0.73*p+1)*(0.37*p+1))";
     let node = "1/((A-1)*p^2+3*p+1)";
-    for (w, values, step) in [
+    for (w, values, step, at) in [
         // D(0) = 3: корня в нуле нет ни при каком A
-        (inertia, grid(-1.0, 0.25, 8), (3, 4)),
-        (inertia, grid(-0.9, 0.25, 7), (3, 4)),
-        (inertia, grid(-1.0, 0.25, 4), (3, 4)),
-        (node, grid(0.0, 0.5, 6), (1, 2)),
-        (node, grid(0.0, 0.7, 4), (1, 2)),
-        (node, grid(0.0, 0.5, 2), (1, 2)),
-        // очень мелкий и очень крупный шаг
-        (node, grid(1.0 - 3e-9, 2e-9, 3), (1, 2)),
-        (node, vec![-1e6, 1e6], (0, 1)),
+        (inertia, grid(-1.0, 0.25, 8), (3, 4), 0.0),
+        (inertia, grid(-0.9, 0.25, 7), (3, 4), 0.0),
+        (inertia, grid(-1.0, 0.25, 4), (3, 4), 0.0),
+        (node, grid(0.0, 0.5, 6), (1, 2), 1.0),
+        (node, grid(0.0, 0.7, 4), (1, 2), 1.0),
+        (node, grid(0.0, 0.5, 2), (1, 2), 1.0),
+        // очень крупный шаг
+        (node, vec![-1e6, 1e6], (0, 1), 1.0),
     ] {
         let q = search(w, &values);
-        assert_eq!((&q.events[..], &q.unresolved[..]), (&[][..], &[step][..]), "{w} {values:?}");
-        assert_eq!(q.first(), Err(Missing::Unresolved), "{w} {values:?}");
+        assert_eq!((q.events.len(), q.unresolved.len()), (0, 0), "{w} {values:?}");
+        let [e] = q.escapes[..] else { panic!("{w} {values:?}: {q:?}") };
+        assert!((e.value - at).abs() < 1e-13 && e.nodes == step, "{e:?}");
+        // Слева от особого значения корень справа, правее — все слева
+        assert_eq!((e.before.right, e.after.right), (1, 0));
+        assert_eq!(e.boundary(), Some(Boundary::Stabilizes));
+        assert_eq!(q.first(), Err(Missing::NoCrossing), "{w} {values:?}");
     }
+    // Шаг в 2·10⁻⁹: ноль коэффициента шире тысячной доли шага, и разобрать нечего. Но
+    // и пересечением это не названо
+    let q = search(node, &grid(1.0 - 3e-9, 2e-9, 3));
+    assert_eq!((&q.events[..], &q.unresolved[..]), (&[][..], &[(1, 2)][..]));
     // Справа от особого значения корни уже слева: событий нет вовсе
     let q = search(node, &grid(1.0, 0.5, 4));
     assert_eq!((q.events.len(), q.first()), (0, Err(Missing::NoCrossing)));
+    assert!(q.escapes.is_empty(), "{q:?}");
 
     // Настоящие пересечения рядом не теряются: пара уходит вправо при A = √10
     for values in [grid(0.0, 1.0, 4), grid(0.3, 0.7, 5), vec![1.9, 4.0]] {
         let q = search("1/((A^2-4)*p^3+3*p^2+4*p+1)", &values);
         let [e] = q.events[..] else { panic!("{values:?}: {q:?}") };
         assert!((e.value - 10.0_f64.sqrt()).abs() < 1e-14 && e.omega > 0.8, "{e:?}");
-        assert_eq!(q.unresolved.len(), 1, "{values:?}");
+        // Kкр назван, хотя раньше него корень ушёл через бесконечность
+        assert_eq!(q.first(), Ok(e), "{values:?}");
+        assert_eq!((q.unresolved.len(), q.escapes.len()), (0, 1), "{values:?}");
     }
     // Старший — ноль при A = 1, свободный — при A = 1 + δ: пересечение ω = 0 своё
     for (w, at) in [
@@ -434,7 +445,10 @@ fn m_k_114_root_through_infinity_is_not_a_crossing() {
                 }
                 None => assert!(zeros.is_empty(), "{w} {values:?}: {q:?}"),
             }
-            assert!(!q.unresolved.is_empty(), "{w} {values:?}: {q:?}");
+            // Вместе — шаг не решён, порознь — уход корня назван сам
+            let together = at == Some(1.0);
+            let found = (!q.unresolved.is_empty(), !q.escapes.is_empty());
+            assert_eq!(found, (together, !together), "{w} {values:?}: {q:?}");
         }
     }
 }

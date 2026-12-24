@@ -114,6 +114,72 @@ pub(crate) fn cluster() -> Scenario {
     }
 }
 
+/// Скользящий режим: квантователь в быстрой петле. Счёт останавливается, готовая
+/// часть видна (М-F-016, IMP-004).
+pub(crate) fn sliding() -> Scenario {
+    let mut system = plane().system;
+    let kinds: [(usize, u32, &[&str]); 4] =
+        [(0, 3, &["1", "1"]), (1, 1, &["1"]), (4, 10, &["1"]), (5, 1, &["0.7"])];
+    put(&mut system, &kinds);
+    let study = window("10", None);
+    let outcome = tay4_api::run(&request(&system, &study), &mut Silent, &());
+    let Outcome::Failed(problem, Some(part)) = outcome else { panic!("{outcome:?}") };
+    let stopped = Answer {
+        kind: "recorded",
+        from: "ядро; числа — тест studies".into(),
+        system: system.clone(),
+        study,
+        result: Some(part),
+        problem: Some(problem),
+    };
+    Scenario {
+        id: "sliding",
+        title: "Скользящий режим: остановка, часть готова".into(),
+        params: json!({ "timeTo": "10" }),
+        answers: vec![answer(&system, Study::Summary {}), stopped],
+        system,
+    }
+}
+
+/// Частые переключения: кривая есть, но с предупреждением о точности (М-F-016).
+pub(crate) fn sensitive() -> Scenario {
+    let mut system = plane().system;
+    system.elements[0].kind = 21;
+    system.elements[0].params = Vec::new();
+    system.elements[0].formula = Some("0.83264/((0.08517*p+1)*(0.02304*p+1))".into());
+    let kinds: [(usize, u32, &[&str]); 5] = [
+        (1, 1, &["0.60015"]),
+        (3, 20, &["0.28342", "0.1"]),
+        (4, 6, &["0.78266", "0.16742", "0.16742"]),
+        (5, 2, &["0.802", "0.2348"]),
+        (6, 2, &["1.3765", "0.5763"]),
+    ];
+    put(&mut system, &kinds);
+    let studies = [Study::Summary {}, window("5", None), window("5", Some(Signal::X))];
+    Scenario {
+        id: "sensitive",
+        title: "Кривая чувствительна к данным: частые переключения".into(),
+        params: json!({ "timeTo": "5" }),
+        answers: studies.map(|study| answer(&system, study)).into(),
+        system,
+    }
+}
+
+/// Звенья с этими номерами, без букв.
+fn put(system: &mut SystemInput, kinds: &[(usize, u32, &[&str])]) {
+    for (k, kind, params) in kinds {
+        system.elements[*k].kind = *kind;
+        system.elements[*k].params = params.iter().map(|p| (*p).to_owned()).collect();
+        system.elements[*k].formula = None;
+    }
+    system.letters = Letters::default();
+}
+
+fn window(to: &str, second: Option<Signal>) -> Study {
+    let (from, to) = (Some("0".to_owned()), Some(to.to_owned()));
+    Study::Process { from, to, second, band: Band::Five, resume: None }
+}
+
 /// Чего на кривой нет: 1/(p² + 0,1p + 1)³⁰. Около ω = 1 знаменатель меньше ошибки
 /// счёта, рядом значениям верить нельзя, а корни кратности 30 не разделены.
 pub(crate) fn holes() -> Scenario {
@@ -159,6 +225,34 @@ pub(crate) fn add_missing(scenario: &mut Scenario) {
     scenario.answers.extend(studies.map(|study| answer(&system, study)));
 }
 
+/// Процесс, каким его не показывают сценарии: полоса ±2 % (UC-05, наибольший K),
+/// и следующее окно после «Продолжить» (UC-07). Числа — тест `studies`, модуль
+/// `process`.
+pub(crate) fn add_process(scenario: &mut Scenario) {
+    let find = |s: &Scenario, last: bool| {
+        let mut all = s.answers.iter().filter(|a| matches!(a.study, Study::Process { .. }));
+        let a = if last { all.next_back() } else { all.next() };
+        a.map(|a| (a.system.clone(), a.study.clone(), a.result.clone()))
+    };
+    match scenario.id {
+        "uc-05" => {
+            let (system, mut study, _) = find(scenario, true).unwrap();
+            if let Study::Process { band, .. } = &mut study {
+                *band = Band::Two;
+            }
+            scenario.answers.push(answer(&system, study));
+        }
+        "uc-07" => {
+            let (system, mut study, first) = find(scenario, false).unwrap();
+            if let Study::Process { resume, .. } = &mut study {
+                *resume = first.unwrap().meta.path;
+            }
+            scenario.answers.push(answer(&system, study));
+        }
+        _ => {}
+    }
+}
+
 /// Большие кривые анализа сверены у всех систем, а хранится у сценария по одной:
 /// иначе образцы заняли бы 30 МБ. Подставное ядро отвечает ближайшей.
 pub(crate) fn drop_repeats(scenario: &mut Scenario) {
@@ -166,7 +260,11 @@ pub(crate) fn drop_repeats(scenario: &mut Scenario) {
     scenario.answers.retain(|a| {
         let big = matches!(
             a.study,
-            Study::ClosedBode {} | Study::Sensitivity { .. } | Study::Nichols { .. }
+            Study::ClosedBode {}
+                | Study::Sensitivity { .. }
+                | Study::Nichols { .. }
+                | Study::Weight {}
+                | Study::PhasePortrait {}
         );
         let repeat = big && seen.contains(&a.study);
         if big {
@@ -199,6 +297,9 @@ pub(crate) fn replace(scenario: &mut Scenario) {
                 | Study::Nichols { .. }
                 | Study::ClosedBode {}
                 | Study::Sensitivity { .. }
+                | Study::Process { .. }
+                | Study::Weight {}
+                | Study::PhasePortrait {}
         );
         if !connected {
             continue;
@@ -214,7 +315,18 @@ pub(crate) fn replace(scenario: &mut Scenario) {
             continue;
         };
         let Outcome::Done(got) = outcome else { panic!("{name}: {outcome:?}") };
-        compare(answer, &got, &wanted, &name);
+        match &answer.study {
+            // Своё окно программы короче, чем у эталона: сверяется окно эталона, а
+            // хранится то, что увидит человек
+            Study::Process { second, band, .. } => {
+                let to = wanted.meta.path.as_ref().map(|p| p.to.clone());
+                let study =
+                    Study::Process { from: None, to, second: *second, band: *band, resume: None };
+                let whole = self::answer(&answer.system, study).result.unwrap();
+                compare(answer, &whole, &wanted, &name);
+            }
+            _ => compare(answer, &got, &wanted, &name),
+        }
         answer.result = Some(got);
         answer.kind = "recorded";
         answer.from = format!("ядро; сверено с {}", answer.from);

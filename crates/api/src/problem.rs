@@ -354,6 +354,10 @@ reasons! {
     CriticalUnresolved = "criticalUnresolved",
     /// То же с границами участка.
     CriticalUnresolvedAt = "criticalUnresolvedAt",
+    /// Корень ушёл через бесконечность: старший коэффициент обратился в ноль.
+    RootEscapes = "rootEscapes",
+    /// Шаг A велик для запаздывания: часть пересечений могла остаться незамеченной.
+    StepTooCoarse = "stepTooCoarse",
     /// События искались не по всем узлам: по скольким из скольких.
     SearchThinned = "searchThinned",
     /// Смен числа правых корней больше, чем поиск успевает разобрать.
@@ -362,6 +366,64 @@ reasons! {
     UndampedPair = "undampedPair",
     /// То же с границами участка.
     UndampedAt = "undampedAt",
+    /// Решение растёт без предела.
+    ProcessOverflow = "processOverflow",
+    /// Окно процесса ограничено 50 с.
+    WindowLimited = "windowLimited",
+    /// Корни не разделены: длительность окна — запасная, 10 с.
+    WindowGuessed = "windowGuessed",
+    /// Шаг РК4 не проверен: корни не найдены.
+    StepUnchecked = "stepUnchecked",
+    /// Импульс короче шага РК4: его площадь не сохраняется.
+    ShortPulse = "shortPulse",
+    /// После частых переключений кривая чувствительна к данным.
+    CurveSensitive = "curveSensitive",
+    /// Переключений слишком много: дальше кривая не проверена.
+    CurveUnchecked = "curveUnchecked",
+    /// Точность y ограничена вычитанием больших воздействий.
+    CurveRounding = "curveRounding",
+    /// Процесс не установился: значение — по посчитанному окну.
+    ByWindow = "byWindow",
+    /// Хвост кривой не установился: среднее и дрейф.
+    TailUnsettled = "tailUnsettled",
+    /// Среднее хвоста расходится с точным пределом.
+    TailDeviates = "tailDeviates",
+    /// Установившееся значение близко к нулю: нормировать не на что.
+    NearZeroSteady = "nearZeroSteady",
+    /// Кривая не дошла до 90 % установившегося значения.
+    LevelNotReached = "levelNotReached",
+    /// Наибольшее значение — на краю окна: вершина ещё впереди.
+    MaximumAtEdge = "maximumAtEdge",
+    /// Задание стремится к нулю: ошибку не с чем сравнить.
+    ZeroReference = "zeroReference",
+    /// Воздействие не приходит к постоянному значению.
+    NoInputLimit = "noInputLimit",
+    /// Установившихся колебаний в окне нет.
+    NoCycle = "noCycle",
+    /// Воздействие переменное: колебания вынужденные.
+    CycleForced = "cycleForced",
+    /// Колебания повторяются через несколько размахов.
+    CycleRepeats = "cycleRepeats",
+    /// Колебания не прекратятся: предела у процесса нет.
+    CycleLasts = "cycleLasts",
+    /// Режим 1.1: размах гуляет из-за шага счёта.
+    CycleJitters = "cycleJitters",
+    /// Полных периодов меньше трёх.
+    CycleTooFew = "cycleTooFew",
+    /// Колебания ещё не установились.
+    CycleChanging = "cycleChanging",
+    /// Нелинейность в колебаниях не участвует: размах задали начальные условия.
+    CycleLinear = "cycleLinear",
+    /// Система на границе устойчивости: точного предела нет.
+    OnBoundary = "onBoundary",
+    /// Обратная связь не единичная: ε — отличие y от f.
+    FeedbackNotUnit = "feedbackNotUnit",
+    /// N включена: w — производная отклика, а не импульсная характеристика.
+    WeightNonlinear = "weightNonlinear",
+    /// На каком интервале времени построен портрет.
+    PortraitWindow = "portraitWindow",
+    /// Траектория портрета не посчиталась.
+    TrackFailed = "trackFailed",
     /// Что такое K на годографе по K.
     GainMeaning = "gainMeaning",
     /// Файл больше 4 МиБ.

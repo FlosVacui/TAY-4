@@ -591,11 +591,7 @@ const whenReady = () => {
   Menu.setApplicationMenu(menu);
   harden(session.fromPartition('tay4'), join(here, '../renderer'));
   const wasm = new WasmCore(new WebAssembly.Module(readFileSync(join(here, 'tay4.wasm'))));
-  const insensitive = process.platform !== 'linux';
-  host = new SessionHost(wasm, (path) => (insensitive ? path.toLowerCase() : path), {
-    ...DEFAULT_SETTINGS,
-    lang: language(),
-  });
+  host = new SessionHost(wasm, { ...DEFAULT_SETTINGS, lang: language() });
   documents = createDocuments(wasm);
   journal.write({
     e: 'start',

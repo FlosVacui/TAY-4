@@ -79,7 +79,7 @@ REQUIRED = {
     "core.yml": """
         cargo test --locked --workspace
         cargo test --locked -p tay4-core --features parallel
-        cargo test --locked -p tay4-control --features parallel --test minimum
+        cargo test --locked -p tay4-control --features parallel --test minimum --test minimum_table
         python tools/ci/bits.py make out
         python tools/ci/bits.py compare out --min-runs 4
         python crates/core/scripts/check_fma.py

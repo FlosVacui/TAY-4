@@ -1,9 +1,9 @@
 // Файл пользователя не теряется: настоящий диск, своя временная папка, окон нет
 // (variant-v3, раздел 6; FR-FIL-004…006, 009, 010).
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileFormat, Problem } from '../../contract';
 import type { Key } from '../../i18n';
 import { Dictionary } from '../../i18n';
@@ -13,9 +13,14 @@ import type { Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
 import { MAX_FILE, backup, digestOf, diskProblem, readBytes, removeStale, writeAtomic } from '../../shell/disk';
 import { Documents, formatOf } from '../../shell/documents';
+import { sameEntry } from '../../shell/names';
+import { canMind, linkTo, mindCase, minds, networkPath, shortPath } from './paths';
 import { BAD_FILES, EXAMPLES } from './schemas';
 import { FakeClock } from './tools';
 import { loadWasm } from './wasm';
+
+// Здесь настоящий диск: на занятой машине десятки файлов пишутся дольше обычных 5 с
+vi.setConfig({ testTimeout: 30_000 });
 
 const core = loadWasm();
 let folder: string;
@@ -54,7 +59,7 @@ function as(format: FileFormat, bytes = example('uc-05.json')): string {
 
 function program(hooks?: Hooks) {
   const clock = new FakeClock();
-  const host = new SessionHost(core, (path) => path.toLowerCase());
+  const host = new SessionHost(core);
   const asked: Problem[] = [];
   /** Чего ждёт ответ: пользователь думает. */
   const during: { answer?: Promise<void> } = {};
@@ -463,6 +468,41 @@ describe('файл изменила другая программа (MSG-068)', 
     expect(text('a.json')).toBe(example('uc-01.json'));
   });
 
+  it('своя версия, прочитанная заново, — всё ещё своя: чужую поверх неё не пропускаем', async () => {
+    for (const between of [false, true]) {
+      writeFileSync(at('a.json'), example('uc-05.json'));
+      writeFileSync(at('b.json'), example('uc-01.json'));
+      const p = program();
+      await p.open(at('a.json'));
+      p.edit('3.31');
+      if (between) await p.open(at('b.json'));
+      await p.open(at('a.json'));
+      expect([p.letter(), p.asked]).toEqual(['3.31', []]);
+      // Версия 3.31 осталась только в окне
+      writeFileSync(at('a.json'), example('uc-04.json'));
+      p.answers.push('dlg.reread');
+      await p.open(at('b.json'));
+      expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+      expect(text('a — моя правка.json')).toContain('"A": "3.31"');
+      rmSync(at('a — моя правка.json'));
+    }
+  });
+
+  it('записанное через «Сохранить как» и прочитанное снова — тоже своё', async () => {
+    writeFileSync(at('b.json'), example('uc-01.json'));
+    const p = program();
+    p.edit('3.31');
+    p.picks.push(at('a.json'));
+    await p.run({ t: 'file.saveAs' });
+    await p.open(at('b.json'));
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), example('uc-04.json'));
+    p.answers.push('dlg.reread');
+    await p.open(at('b.json'));
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    expect(text('a — моя правка.json')).toContain('"A": "3.31"');
+  });
+
   it('«Перечитать», когда в файле тот же вариант другими байтами: копия не нужна', async () => {
     writeFileSync(at('a.json'), example('uc-05.json'));
     const p = program();
@@ -659,7 +699,7 @@ describe('старые форматы (variant-v3, раздел 6, «Имя и �
     p.edit('5');
     await p.live();
     expect(text('ЛР (2).json')).toContain('"A": "5"');
-    expect(p.host.ownerOf(at('ЛР.vrt'))).toBeNull();
+    expect(await p.documents.ownerOf(at('ЛР.vrt'))).toBeNull();
   });
 
   it('имя рядом занято другим окном, хотя файла ещё нет', async () => {
@@ -835,7 +875,7 @@ describe('сохранить как и новый вариант', () => {
     await p.live();
     expect(text('a.json')).toContain('"A": "5"');
     expect(text('к2.json')).toBe(exported);
-    expect(p.host.ownerOf(at('к2.json'))).toBeNull();
+    expect(await p.documents.ownerOf(at('к2.json'))).toBeNull();
   });
 
   it('файл открыт в другом окне: открыть — перейти, сохранить поверх — отказ', async () => {
@@ -847,13 +887,171 @@ describe('сохранить как и новый вариант', () => {
     await p.run({ t: 'file.open', window: 'new' });
     const other = p.opened[0] ?? 0;
     expect(p.host.get(other)?.snapshot.file.name).toBe('b.json');
+    // Тот же ли это файл, решает папка, а не ОС
     await p.open(at('B.JSON'));
-    expect(p.activated).toEqual(process.platform === 'linux' ? [] : [other]);
+    if (minds(folder)) {
+      expect(p.activated).toEqual([]);
+      expect(p.asked.at(-1)).toMatchObject({ msg: 'MSG-027', reason: 'file_not_found' });
+    } else expect(p.activated).toEqual([other]);
     p.picks.push(at('b.json'));
     p.answers.push('dlg.cancel');
     await p.run({ t: 'file.saveAs' });
     expect(p.asked.at(-1)?.msg).toBe('MSG-071');
     expect(text('b.json')).toBe(example('uc-01.json'));
+  });
+
+  /** Второе окно той же программы. */
+  const beside = (p: ReturnType<typeof program>) => {
+    const other = p.host.open() as Session;
+    p.documents.attach(other.id);
+    return other;
+  };
+
+  /** Папка, записанная иначе. */
+  const spellings = (): [string, string | null][] => [
+    ['короткое имя', shortPath(folder)],
+    ['ссылка', linkTo(folder, join(folder, '..', 'ссылка'))],
+    ['сетевой путь', networkPath(folder)],
+  ];
+
+  it('файл открыт в другом окне, а папка записана иначе: это тот же файл', async () => {
+    writeFileSync(at('b.json'), example('uc-01.json'));
+    const p = program();
+    await p.open(at('b.json'));
+    const other = beside(p);
+    for (const [kind, like] of spellings()) {
+      if (like === null) continue;
+      p.picks.push(join(like, 'b.json'));
+      await p.documents.run(other.id, { t: 'file.open', window: 'same' });
+      expect(p.activated.splice(0), kind).toEqual([p.id]);
+      p.picks.push(join(like, 'b.json'));
+      p.answers.push('dlg.goTo');
+      await p.documents.run(other.id, { t: 'file.saveAs' });
+      expect(p.asked.splice(0).map((q) => q.msg), kind).toEqual(['MSG-071']);
+      expect(p.activated.splice(0), kind).toEqual([p.id]);
+      // Своему окну другой путь не мешает
+      await p.open(join(like, 'b.json'));
+      expect([p.activated, p.asked, p.file().name], kind).toEqual([[], [], 'b.json']);
+    }
+    expect(text('b.json')).toBe(example('uc-01.json'));
+  });
+
+  it('имя занято, но файла ещё нет: ни другой путь, ни другой регистр его не отдаёт', async () => {
+    const p = program();
+    await p.run({ t: 'file.new' });
+    expect([p.file().name, names()]).toEqual(['Вариант 1.json', []]);
+    const other = beside(p);
+    other.run({ t: 'letters.set', letter: 'A', text: '4' });
+    const paths = spellings().flatMap(([, like]) => (like === null ? [] : [join(like, 'Вариант 1.json')]));
+    for (const path of [...paths, at('ВАРИАНТ 1.json')]) {
+      p.picks.push(path);
+      p.answers.push('dlg.cancel');
+      await p.documents.run(other.id, { t: 'file.saveAs' });
+      expect(p.asked.splice(0).map((q) => q.msg), path).toEqual(['MSG-071']);
+    }
+    expect(names()).toEqual([]);
+  });
+
+  it('два окна сохраняют один файл разными путями сразу: имя достаётся одному', async () => {
+    for (const [kind, like] of spellings()) {
+      if (like === null) continue;
+      const p = program();
+      const other = beside(p);
+      p.edit('3');
+      other.run({ t: 'letters.set', letter: 'A', text: '4' });
+      p.picks.push(at(`${kind}.json`), join(like, `${kind}.json`));
+      p.answers.push('dlg.cancel');
+      await Promise.all([p.run({ t: 'file.saveAs' }), p.documents.run(other.id, { t: 'file.saveAs' })]);
+      expect(p.asked.map((q) => q.msg), kind).toEqual(['MSG-071']);
+      // Кто успел первым, тот и записан; у второго правка осталась в окне
+      const dirty = [p.file().dirty, other.snapshot.file.dirty];
+      expect(dirty.filter(Boolean), kind).toHaveLength(1);
+      expect(text(`${kind}.json`)).toContain(dirty[0] ? '"A": "4"' : '"A": "3"');
+    }
+  });
+
+  it.runIf(canMind)('папка различает регистр: a.json и A.json — два файла в двух окнах', async () => {
+    const own = join(folder, 'регистр');
+    mkdirSync(own);
+    expect(mindCase(own)).toBe(true);
+    writeFileSync(join(own, 'a.json'), example('uc-05.json'));
+    writeFileSync(join(own, 'A.json'), example('uc-01.json'));
+    const p = program();
+    await p.open(join(own, 'a.json'));
+    const other = beside(p);
+    p.picks.push(join(own, 'A.json'));
+    await p.documents.run(other.id, { t: 'file.open', window: 'same' });
+    expect([p.activated, p.asked]).toEqual([[], []]);
+    p.edit('3');
+    other.run({ t: 'letters.set', letter: 'A', text: '4' });
+    await p.live();
+    await p.documents.idle(other.id);
+    expect(readFileSync(join(own, 'a.json'), 'utf8')).toContain('"A": "3"');
+    expect(readFileSync(join(own, 'A.json'), 'utf8')).toContain('"A": "4"');
+    expect(readdirSync(own).sort()).toEqual(['A.json', 'a.json']);
+    rmSync(own, { recursive: true });
+  });
+
+  it('файл заменили новым между двумя вопросами диску: спросить ещё раз', async () => {
+    const ids = (...answers: (string | null)[]) => () => Promise.resolve(answers.shift() ?? null);
+    expect(await sameEntry('a', 'A', ids('1', '2', '2', '2'))).toBe(true);
+    expect(await sameEntry('a', 'A', ids(null, '2', '2', '2'))).toBe(true);
+    expect(await sameEntry('a', 'A', ids('1', '2', '1', '2', '1', '2'))).toBe(false);
+    expect(await sameEntry('a', 'A', ids('1', null, '1', null, '1', null))).toBe(false);
+  });
+
+  it('рядом пишется новый .json, а другое окно сохраняет под тем же именем: файлы у каждого свои', async () => {
+    writeFileSync(at('ЛР.vrt'), as('vrt'));
+    let during: () => Promise<void> = () => Promise.resolve();
+    const p = program({
+      // Имя уже занято пустым файлом, а содержимое ещё пишется
+      write: async (file, data) => {
+        if (data.length > 0) await during();
+        await okWrite(file, data);
+      },
+      rename: okRename,
+    });
+    await p.open(at('ЛР.vrt'));
+    const other = beside(p);
+    other.run({ t: 'letters.set', letter: 'A', text: '4.25' });
+    during = async () => {
+      during = () => Promise.resolve();
+      p.picks.push(at('ЛР.json'));
+      p.answers.push('dlg.cancel');
+      await p.documents.run(other.id, { t: 'file.saveAs' });
+    };
+    p.session.run({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+    await p.run({ t: 'file.save' });
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-071']);
+    expect(p.file()).toMatchObject({ name: 'ЛР.json', dirty: false });
+    expect(text('ЛР.json')).toContain('1.23456789');
+    expect(other.snapshot.file).toMatchObject({ name: null, dirty: true });
+  });
+
+  it('имя всё же досталось другому окну: в его файл больше не пишем, вариант остаётся в окне', async () => {
+    writeFileSync(at('ЛР.vrt'), as('vrt'));
+    let steal = (): void => undefined;
+    const p = program({
+      write: async (file, data) => {
+        await okWrite(file, data);
+        if (data.length > 0) steal();
+      },
+      rename: okRename,
+    });
+    await p.open(at('ЛР.vrt'));
+    const { variant } = p.session.snapshot;
+    steal = () => {
+      steal = () => undefined;
+      const path = join(realpathSync.native(folder), 'ЛР.json');
+      p.host.open({ variant, file: { name: 'ЛР.json', path } });
+    };
+    p.session.run({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+    await p.live();
+    expect(p.file()).toMatchObject({ name: null, dirty: true, problem: { msg: 'MSG-071' } });
+    const written = text('ЛР.json');
+    p.edit('5');
+    await p.live();
+    expect(text('ЛР.json')).toBe(written);
   });
 
   it('два окна сохраняют под одним именем сразу: имя достаётся одному', async () => {
@@ -910,7 +1108,7 @@ describe('сохранить как и новый вариант', () => {
     expect(p.file()).toMatchObject({ name: 'Вариант 3.json', dirty: false });
     expect([text('Вариант 1.json'), text('Вариант 2.json')]).toEqual(['чужой', 'тоже чужой']);
     expect(text('Вариант 3.json')).toContain('"A": "3"');
-    expect(p.host.ownerOf(at('Вариант 3.json'))).toBe(p.id);
+    expect(await p.documents.ownerOf(at('Вариант 3.json'))).toBe(p.id);
   });
 
   it('«без имени»: автозаписи нет, уход спрашивает (MSG-062)', async () => {

@@ -91,8 +91,11 @@ describe.skipIf(!present)('два транспорта, один контрак�
         }
         connected += 1;
         if (problem) {
-          expect(mine).toEqual({ t: 'failed', problem });
+          expect(mine).toMatchObject({ t: 'failed', problem });
           expect(theirs.meta).toMatchObject({ t: 'failed', problem });
+          // Готовая часть остановленного счёта — тоже одинаковая
+          const parts = [mine.t === 'failed' ? mine.result : undefined, theirs.meta.t === 'failed' && theirs.meta.result ? theirs : undefined];
+          expect(print(parts[0]?.columns.map((c) => [...c]))).toBe(print(parts[1]?.columns.map((c) => [...c])));
           continue;
         }
         if (mine.t !== 'done' || theirs.meta.t !== 'done') throw new Error(`${study.kind}: нет ответа`);

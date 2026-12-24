@@ -29,6 +29,13 @@ const CURVES: Record<string, Key> = {
   magnitude: 'curve.magnitude',
   y: 'curve.y',
   second: 'curve.second',
+  f: 'signalName.f',
+  g: 'signalName.g',
+  h: 'signalName.h',
+  u: 'signalName.u',
+  v: 'signalName.v',
+  x: 'signalName.x',
+  z: 'signalName.z',
   weight: 'curve.weight',
   step: 'curve.step',
   zeros: 'curve.zeros',
@@ -37,6 +44,10 @@ const CURVES: Record<string, Key> = {
   sensitivity: 'curve.sensitivity',
   complementary: 'curve.complementary',
   trajectory: 'curve.trajectory',
+  trackMinusOne: 'curve.trackMinusOne',
+  trackMinusHalf: 'curve.trackMinusHalf',
+  trackHalf: 'curve.trackHalf',
+  trackOne: 'curve.trackOne',
   describing: 'curve.describing',
   boundary: 'curve.boundary',
   stableNodes: 'curve.stableNodes',
@@ -55,7 +66,18 @@ const POINTS: ReadonlySet<PointCode> = new Set<NamedPoint>([
 ]);
 
 /** Подстановки, которые ядро присылает числом в виде текста. */
-const NUMBERS: ReadonlySet<string> = new Set(['from', 'to', 'value', 'omega']);
+const NUMBERS: ReadonlySet<string> = new Set([
+  'from',
+  'to',
+  'value',
+  'omega',
+  'turn',
+  'step',
+  'error',
+  'mean',
+  'drift',
+  'change',
+]);
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */
 export class Words {

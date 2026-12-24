@@ -109,7 +109,7 @@ const MENU: [Key, CommandId[][]][] = [
   [
     'menu.calc',
     [
-      ['calc.recalc', 'calc.stop', 'calc.stopAll', 'calc.restart'],
+      ['calc.recalc', 'calc.continue', 'calc.stop', 'calc.stopAll', 'calc.restart'],
       ['calc.auto', 'calc.params', 'calc.compat'],
     ],
   ],

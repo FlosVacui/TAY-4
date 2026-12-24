@@ -55,7 +55,7 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           cargo test --locked -p tay4-core --features parallel
-          cargo test --locked -p tay4-control --features parallel --test minimum
+          cargo test --locked -p tay4-control --features parallel --test minimum --test minimum_table
 
       - name: Хеши — релиз, отладка, с потоками, WASM в Node
         id: bits

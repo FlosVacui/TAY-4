@@ -519,7 +519,7 @@ describe('откат ползунка (М-K-137)', () => {
 
 describe('жест и падение окна', () => {
   it('окна не стало: жест закончен, новое окно не залипает в «движется»', () => {
-    const host = new SessionHost(core, (path) => path);
+    const host = new SessionHost(core);
     const id = host.open({ variant: WORKING, file: { name: null } })?.id ?? 0;
     host.run(id, { t: 'slider.start', gesture: 1, target: A });
     host.run(id, { t: 'slider.move', gesture: 1, text: '3' });
