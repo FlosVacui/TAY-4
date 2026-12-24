@@ -3,7 +3,7 @@ import type { Problem, SyncCore } from '../../contract';
 import { problem } from '../../contract';
 import type { Snapshot } from '../../session';
 import { AUTOSAVE, Autosave, HISTORY_LIMIT, Session, SessionHost, selected } from '../../session';
-import { FakeClock } from './tools';
+import { FakeClock, WORKING } from './tools';
 import { loadWasm } from './wasm';
 
 const core = loadWasm();
@@ -118,7 +118,7 @@ describe('ползунок', () => {
   const slide = (s: Session, gesture: number, text: string) => s.run({ t: 'slider.move', gesture, text });
 
   it('жест — одна запись отмены, все окна видят движение', () => {
-    const s = make();
+    const s = new Session(1, core, { variant: WORKING });
     s.run({ t: 'letters.set', letter: 'A', text: '1' });
     s.run({ t: 'slider.start', gesture: 7, target: { by: 'letter', letter: 'A' } });
     expect(s.snapshot.sliding).not.toBeNull();
@@ -132,7 +132,7 @@ describe('ползунок', () => {
   });
 
   it('запоздалое движение прошлого жеста не попадает в новый', () => {
-    const s = make();
+    const s = new Session(1, core, { variant: WORKING });
     const target = { by: 'letter', letter: 'A' } as const;
     s.run({ t: 'slider.start', gesture: 1, target });
     s.run({ t: 'slider.end', gesture: 1 });
@@ -144,24 +144,27 @@ describe('ползунок', () => {
   });
 
   it('значение, с которым система не собирается, не записывается (М-K-137)', () => {
-    const refusal = problem('MSG-011');
-    const strict: SyncCore = {
-      ask: ((request, columns) => {
-        if (request.kind !== 'trialBuild') return core.ask(request, columns);
-        const bad = request.system.letters.A === '-1';
-        return { ok: true, reply: { kind: 'trialBuild', problem: bad ? refusal : null } };
-      }) as SyncCore['ask'],
-    };
-    const s = make(strict);
-    s.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    const s = new Session(1, core, { variant: WORKING });
+    s.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'B' } });
     slide(s, 1, '1');
     const { version } = s.snapshot;
-    expect(slide(s, 1, '-1')).toEqual({ ok: false, problem: refusal });
-    expect(s.snapshot).toMatchObject({ version, variant: { letters: { A: '1' } } });
+    // K_R·K_G = −1: MSG-011, в схеме остаётся прежнее
+    expect(slide(s, 1, '-1')).toEqual({
+      ok: false,
+      problem: {
+        msg: 'MSG-057',
+        reason: 'loopZeroCharacteristic',
+        args: { value: '-1', old: '1' },
+        severity: 'error',
+      },
+    });
+    expect(s.snapshot).toMatchObject({ version, variant: { letters: { B: '1' } } });
+    // Та же строка — не движение: ни отмены, ни записи
+    expect(slide(s, 1, '1.0')).toEqual({ ok: true, version });
   });
 
   it('вид не посчитался — откат возвращает значение до жеста', () => {
-    const s = make();
+    const s = new Session(1, core, { variant: WORKING });
     s.run({ t: 'letters.set', letter: 'A', text: '1' });
     s.run({ t: 'slider.start', gesture: 2, target: { by: 'letter', letter: 'A' } });
     slide(s, 2, '5');
@@ -260,6 +263,18 @@ describe('автозапись (FR-FIL-006)', () => {
     await settle();
     expect(report).toHaveBeenLastCalledWith(null);
     expect(auto.pending).toBe(false);
+  });
+
+  it('после отказа ползунок не отодвигает повтор', async () => {
+    const { clock, write, auto } = stand(true);
+    auto.touch();
+    clock.tick(1000);
+    await settle();
+    for (let i = 0; i < 30; i += 1) {
+      auto.touch(true);
+      clock.tick(1000);
+    }
+    expect(write).toHaveBeenCalledTimes(2);
   });
 
   it('файл изменён снаружи — записи нет до решения пользователя', async () => {

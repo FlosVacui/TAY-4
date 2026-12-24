@@ -87,7 +87,7 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
     ...(options.start && {
       start: {
         recent: SCENARIOS.slice(0, 3).map((s, id) => ({ id, name: `${s.id}.json`, path: `samples/${s.id}.json` })),
-        examples: SCENARIOS.filter((s) => s.id !== 'special').map((s) => ({
+        examples: SCENARIOS.filter((s) => s.id.startsWith('uc-')).map((s) => ({
           id: s.id,
           title: words.t(`example.${s.id}` as Key),
           note: s.id.toUpperCase(),

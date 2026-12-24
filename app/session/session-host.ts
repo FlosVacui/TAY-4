@@ -12,7 +12,7 @@ import { DEFAULT_SETTINGS } from './snapshot';
 export class SessionHost {
   readonly #core: SyncCore;
   /** Сравнимое имя файла: настоящее, на Windows и macOS — без регистра. */
-  readonly #same: (path: string) => string;
+  readonly same: (path: string) => string;
   readonly #sessions = new Map<number, Session>();
   readonly #paths = new Map<string, number>();
   #settings: Settings;
@@ -20,7 +20,7 @@ export class SessionHost {
 
   constructor(core: SyncCore, same: (path: string) => string, settings = DEFAULT_SETTINGS) {
     this.#core = core;
-    this.#same = same;
+    this.same = same;
     this.#settings = settings;
   }
 
@@ -34,13 +34,13 @@ export class SessionHost {
     if (path !== undefined && this.ownerOf(path) !== null) return null;
     const session = new Session(this.#next++, this.#core, { ...load, settings: this.#settings });
     this.#sessions.set(session.id, session);
-    if (path !== undefined) this.#paths.set(this.#same(path), session.id);
+    if (path !== undefined) this.#paths.set(this.same(path), session.id);
     return session;
   }
 
   /** Сеанс, который держит файл. */
   ownerOf(path: string): number | null {
-    return this.#paths.get(this.#same(path)) ?? null;
+    return this.#paths.get(this.same(path)) ?? null;
   }
 
   /**
@@ -54,8 +54,8 @@ export class SessionHost {
     if (owner !== null && owner !== id) {
       return { ok: false, problem: problem('MSG-071', undefined, { args: { name } }) };
     }
-    this.#release(id);
-    this.#paths.set(this.#same(path), id);
+    this.release(id);
+    this.#paths.set(this.same(path), id);
     session.setFile({ name, path });
     return { ok: true, version: session.snapshot.version };
   }
@@ -66,7 +66,7 @@ export class SessionHost {
   }
 
   close(id: number): void {
-    this.#release(id);
+    this.release(id);
     this.#sessions.delete(id);
   }
 
@@ -96,7 +96,8 @@ export class SessionHost {
     return reply;
   }
 
-  #release(id: number): void {
+  /** Сеанс больше не держит файла: вариант стал «без имени». */
+  release(id: number): void {
     for (const [path, owner] of this.#paths) if (owner === id) this.#paths.delete(path);
   }
 }

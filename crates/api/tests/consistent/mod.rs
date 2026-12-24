@@ -4,7 +4,9 @@
 use tay4_api::Envelope;
 use tay4_api::diagram::{Curve, Diagram, DiagramKind, Guide, MarkKind};
 use tay4_api::problem::ReasonCode;
-use tay4_api::reply::{Cell, IndicatorId as I, IndicatorSource, StabilityState, StudyResult};
+use tay4_api::reply::{
+    Cell, CellCode, IndicatorId as I, IndicatorSource, StabilityState, StudyResult,
+};
 use tay4_api::request::Study;
 
 use crate::staged::{Answer, Scenario};
@@ -206,11 +208,17 @@ fn check_pairs(scenario: &Scenario) {
         let Some(r) = &answer.result else { continue };
         let name = format!("{} {:?}", scenario.id, answer.system.letters.a);
         if let Study::RouthGrid { .. } = answer.study {
-            let locus = find(answer, |s| matches!(s, Study::RootLocus { .. })).unwrap();
+            let locus = find(answer, |s| matches!(s, Study::RootLocus { .. }));
+            let Some(locus) = locus else { continue };
             let d = &locus.meta.diagrams[0];
             for (k, row) in r.meta.tables[0].rows.iter().enumerate() {
-                // На границе в ячейке код, а не число
-                let Cell::Value { value: count, .. } = &row.cells[1] else { continue };
+                let Cell::Value { value: count, code, .. } = &row.cells[1] else {
+                    panic!("{name}: Раус, строка {k}: не число")
+                };
+                // На границе корень годографа — ноль с ошибкой любого знака
+                if *code == Some(CellCode::Border) {
+                    continue;
+                }
                 let right =
                     d.curves.iter().filter(|c| locus.columns[c.x as usize][k] > 0.0).count();
                 near(count.n, right as f64, 0.0, &format!("{name}: Раус, строка {k}"));

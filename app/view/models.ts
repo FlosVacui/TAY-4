@@ -53,6 +53,8 @@ export interface TabModel {
   problem?: ProblemModel;
   /** Замечания к ответу: «запаздывание заменено дробью Паде». */
   notes: string[];
+  /** «A = 2,5»: при каких буквах посчитано. Сказано и в `notes`. */
+  subject?: string;
   /** Полоса настроек, порядок важен. */
   settings: FieldModel[];
   views: { id: ViewId; label: string }[];
@@ -79,7 +81,18 @@ export interface FormulaModel {
 export interface TableModel {
   columns: { label: Rich; align: 'left' | 'right' }[];
   rows: {
-    cells: { text: string; hint?: string; code?: CellCode }[];
+    cells: {
+      text: string;
+      hint?: string;
+      code?: CellCode;
+      /** Клетка Рауса: корни на мнимой оси или рядом (звёздочка уже в `text`)
+       * либо близость не определена — тогда звёздочки может не хватать. */
+      near?: 'near' | 'unknown';
+      /** «Принять» A и B этой клетки: есть, когда столбцы — значения A. */
+      accept?: () => void;
+      /** Клетка нынешних A и B. */
+      current?: boolean;
+    }[];
     current: boolean;
     /** «Принять» A, B этой строки. */
     accept?: () => void;
@@ -115,9 +128,18 @@ export interface PropertiesModel {
   chooseType(type: number): void;
   latex: string;
   params: (FieldModel & { group?: 'num' | 'den'; slider?: SliderModel })[];
-  /** Тип 21, при вводе. Ждёт 5.2: сейчас всегда причина. */
+  /** Тип 21: приведённый вид или почему его нет. */
   reduced?:
-    | { latex: string; num: number; den: number; delay: string | null }
+    | {
+        latex: string;
+        num: number;
+        den: number;
+        delay: string | null;
+        /** «A = 2,5»: при каких буквах показано; пусто — букв в формуле нет. */
+        letters: string;
+        /** Вид есть, но звено не годится своей позиции: система не соберётся. */
+        warning?: string;
+      }
     | { problem: Problem; char?: number };
 }
 

@@ -20,6 +20,7 @@ export interface SyncCore {
   ask<R extends SyncRequest>(
     request: R,
     columns?: Float64Array[],
+    blobs?: Uint8Array[],
   ): { ok: true; reply: ReplyOf<R['kind']> } | { ok: false; problem: Problem };
 }
 
@@ -78,8 +79,8 @@ export class WasmCore implements SyncCore {
     return null;
   }
 
-  ask<R extends SyncRequest>(request: R, columns: Float64Array[] = []) {
-    const answer = this.#call<SyncReply>('sync', pack(envelope<SyncRequest>(request, columns)));
+  ask<R extends SyncRequest>(request: R, columns: Float64Array[] = [], blobs: Uint8Array[] = []) {
+    const answer = this.#call<SyncReply>('sync', pack(envelope<SyncRequest>(request, columns, blobs)));
     const reply = answer?.meta;
     if (!reply) return { ok: false as const, problem: problem('MSG-067') };
     if (reply.kind === 'refused') return { ok: false as const, problem: reply.problem };

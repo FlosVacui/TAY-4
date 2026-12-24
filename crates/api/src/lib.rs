@@ -5,7 +5,8 @@
 //! их через `ts-rs` в `app/contract/generated.ts` (тест `contract`, признак
 //! сборки `ts`).
 //!
-//! Правил расчёта здесь нет: они в `tay4-core` и `tay4-control`.
+//! Правил расчёта здесь нет: они в `tay4-core` и `tay4-control`. Как запрос
+//! становится моделью — `system`, какие исследования подключены — `study`.
 
 pub mod area;
 pub mod check;
@@ -20,6 +21,9 @@ pub mod quick;
 pub mod reply;
 pub mod request;
 pub mod run;
+mod study;
+mod system;
+pub mod variant;
 
 pub use problem::Problem;
 pub use quick::{SyncReply, SyncRequest, sync};

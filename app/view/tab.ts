@@ -1,4 +1,14 @@
-import type { Clock, CoreClient, Envelope, JobRequest, Priority, StudyResult, SyncCore } from '../contract';
+import type {
+  Cell,
+  Clock,
+  CoreClient,
+  Envelope,
+  JobRequest,
+  Priority,
+  StudyResult,
+  Subject,
+  SyncCore,
+} from '../contract';
 import { envelope } from '../contract';
 import type { Rich } from '../i18n';
 import { parseRich, richText } from '../i18n';
@@ -95,7 +105,8 @@ export class Tab {
     const key = this.#wanted()?.key;
     const { runner } = this;
     if (key === undefined || runner.running?.key === key) return null;
-    if (runner.failure?.key === key) return 'failed';
+    // Неподключённый вид не считается ни при каком значении: откатывать нечего
+    if (runner.failure?.key === key) return runner.failure.problem.reason === 'notReady' ? 'done' : 'failed';
     return runner.answer?.key === key ? 'done' : null;
   }
 
@@ -211,6 +222,7 @@ export class Tab {
     plot.show(data && view.show === 'plot' ? plotted(data) : null, this.pins);
     const drawing = view.show === 'plot' ? plot.model() : undefined;
     const { progress } = runner;
+    const subject = words.subject(data?.meta.subject ?? data?.meta.tables[0]?.preamble ?? []);
     const statusText =
       status === 'empty'
         ? words.t(refused ? 'state.noLetters' : demand ? 'state.emptyDemand' : 'state.empty')
@@ -222,10 +234,14 @@ export class Tab {
       ...(progress &&
         progress.total > 0 && { progress: { ...progress, text: words.t('state.progress', progress) } }),
       ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? ['calc.recalc'] : []) }),
-      notes: (data?.meta.notes ?? []).map((note) => {
-        const { title, text } = words.problem(note);
-        return [title, text].filter(Boolean).join('. ');
-      }),
+      notes: [
+        ...(subject ? [subject] : []),
+        ...(data?.meta.notes ?? []).map((note) => {
+          const { title, text } = words.problem(note);
+          return [title, text].filter(Boolean).join('. ');
+        }),
+      ],
+      ...(subject && { subject }),
       settings: view.settings.map((spec) =>
         settingField(words, core, spec, spec.read(params), (draft) => {
           // Черновик проверяет поле; сеанс получает хранимую запись
@@ -273,6 +289,14 @@ export class Tab {
       ...table.rows.flatMap((r) => r.cells.flatMap((c) => (c.t === 'value' ? [c.value] : []))),
     ]);
     const next = () => numbers.shift() ?? '';
+    const isCurrent = (subject: readonly Subject[]) =>
+      subject.length > 0 && subject.every((s) => letters[s.letter] === s.text);
+    const accept = (subject: readonly Subject[]) => () => {
+      const values = subject.map(({ letter, text }) => ({ letter, text }));
+      void session.send({ t: 'letters.accept', values });
+    };
+    // У сетки A × B значение A — в столбце, B — в строке: принимается клетка
+    const byCell = table.columns.some((c) => (c.subject ?? []).length > 0);
     const columns = table.columns.map((c, i) => {
       const unit = words.unit(c.unit).trim();
       const name = [...words.quantity(c.quantity), ...parseRich(unit && `, ${unit}`)];
@@ -284,30 +308,54 @@ export class Tab {
     const rows = table.rows.map((row) => {
       const { subject = [] } = row;
       return {
-        cells: row.cells.map((cell) => {
-          if (cell.t === 'empty') {
-            const { title, text } = words.problem(cell.reason);
-            return { text: '—', hint: [title, text].filter(Boolean).join('. ') };
-          }
-          const code = cell.code;
-          const text = cell.t === 'value' ? next() : words.t(`table.${cell.code}`);
-          const hint = code === 'border' || code === 'degenerate' || code === 'best';
+        cells: row.cells.map((cell, i) => {
+          const own = [...(table.columns[i]?.subject ?? []), ...subject];
+          const chosen = byCell && own.length > subject.length;
           return {
-            text,
-            ...(code && { code }),
-            ...(hint && { hint: words.t(`table.${code}Hint`) }),
+            ...this.#cell(cell, next),
+            ...(chosen && { accept: accept(own), current: isCurrent(own) }),
           };
         }),
-        current: subject.length > 0 && subject.every((s) => letters[s.letter] === s.text),
-        ...(subject.length > 0 && {
-          accept: () => {
-            const values = subject.map(({ letter, text }) => ({ letter, text }));
-            void session.send({ t: 'letters.accept', values });
-          },
-        }),
+        current: !byCell && isCurrent(subject),
+        ...(!byCell && subject.length > 0 && { accept: accept(subject) }),
       };
     });
     return { table: { columns, rows } };
+  }
+
+  /** Клетка: `next` отдаёт готовую строку следующего числа. */
+  #cell(cell: Cell, next: () => string): TableModel['rows'][number]['cells'][number] {
+    const words = this.#owner.words();
+    const why = (reason: Parameters<Words['problem']>[0]) => {
+      const { title, text } = words.problem(reason);
+      return [title, text].filter(Boolean).join('. ');
+    };
+    if (cell.t === 'empty') return { text: '—', hint: why(cell.reason) };
+    if (cell.t === 'code') {
+      const { code, reason } = cell;
+      const known = code === 'border' || code === 'degenerate' || code === 'best';
+      const hint = reason ? why(reason) : known ? words.t(`table.${code}Hint`) : '';
+      return { text: words.t(`table.${code}`), code, ...(hint && { hint }) };
+    }
+    const { code, near } = cell;
+    const star = near === 'exact' || near === 'noise';
+    const hint =
+      code === 'border' || code === 'best'
+        ? words.t(`table.${code}Hint`)
+        : star
+          ? words.t('table.nearHint')
+          : near === 'unresolved'
+            ? words.t('table.unresolvedHint')
+            : '';
+    // У двузначного числа звёздочке места нет: признак остаётся в подсказке (М-D-010)
+    const text = `${next()}${star && cell.value.n < 10 ? '*' : ''}`;
+    return {
+      text,
+      ...(code && { code }),
+      ...(hint && { hint }),
+      ...(star && { near: 'near' as const }),
+      ...(near === 'unresolved' && { near: 'unknown' as const }),
+    };
   }
 
   #formulas(data: Envelope<StudyResult>) {

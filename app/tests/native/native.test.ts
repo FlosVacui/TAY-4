@@ -10,6 +10,8 @@ import { CONTRACT_HASH, CoreClient, envelope } from '../../contract';
 import type { EngineEvent, NativeModule } from '../../core-host';
 import { Dispatcher, nativeEngine } from '../../core-host';
 import { fromNative, toNative } from '../../core-host/native';
+import { SCENARIOS } from '../../dev/samples';
+import { BAD_FILES, EXAMPLES } from '../unit/schemas';
 import { SYNC_CASES } from '../unit/sync-cases';
 import { channel, job } from '../unit/tools';
 import { loadWasm } from '../unit/wasm';
@@ -62,12 +64,56 @@ describe.skipIf(!present)('два транспорта, один контрак�
     }
   });
 
-  it('расчёт отвечает одинаково; пока — честным «ещё не подключён»', async () => {
-    const engine = nativeEngine(load(), () => undefined);
-    const end = await new Promise<EngineEvent>((done) => void engine.start(job(), done));
-    const { t, problem } = loadWasm().run(job()).meta as { t: string; problem: unknown };
-    expect(end).toEqual({ t, problem });
-    expect(problem).toMatchObject({ msg: 'MSG-034', reason: 'notReady' });
+  it('расчёт отвечает одинаково до бита: каждый образец ядра', async () => {
+    const [engine, wasm] = [nativeEngine(load(), () => undefined), loadWasm()];
+    const run = (request: Envelope<JobRequest>) =>
+      new Promise<EngineEvent>((done) => {
+        engine.start(request, (event) => {
+          if (event.t !== 'begin' && event.t !== 'chunk' && event.t !== 'progress') done(event);
+        });
+      });
+    const print = (value: unknown) =>
+      // В JSON нет NaN, а у пустых точек он и должен быть одинаков
+      JSON.stringify(value, (_, v: unknown) => (typeof v === 'number' && !Number.isFinite(v) ? String(v) : v));
+    let connected = 0;
+    for (const { answers, system } of SCENARIOS.filter((s) => s.id !== 'special')) {
+      for (const { study, letters, elements, source } of answers) {
+        const own = system.elements.map((e) => elements.find((o) => o.position === e.position) ?? e);
+        const request = job(study);
+        request.meta.system = { ...system, elements: own, letters };
+        const mine = await run(request);
+        const theirs = wasm.run(request);
+        if (source.kind === 'staged') {
+          expect(mine).toMatchObject({ t: 'failed', problem: { msg: 'MSG-034', reason: 'notReady' } });
+          expect(theirs.meta).toMatchObject({ t: 'failed', problem: { msg: 'MSG-034', reason: 'notReady' } });
+          continue;
+        }
+        connected += 1;
+        if (mine.t !== 'done' || theirs.meta.t !== 'done') throw new Error(`${study.kind}: нет ответа`);
+        expect(print(mine.result.meta)).toBe(print(theirs.meta.result));
+        expect(print(mine.result.columns.map((c) => [...c]))).toBe(print(theirs.columns.map((c) => [...c])));
+      }
+    }
+    expect(connected).toBeGreaterThan(100);
+  }, 60_000);
+
+  it('файлы читаются одинаково: примеры и порченые', () => {
+    const [native, wasm] = [load(), loadWasm()];
+    const ask = (request: SyncRequest, bytes: Uint8Array) => {
+      const mine = JSON.parse(native.sync(toNative(envelope<SyncRequest>(request, [], [bytes])))) as SyncReply;
+      const theirs = wasm.ask(request, [], [bytes]);
+      const other = theirs.ok ? theirs.reply : { kind: 'refused', problem: theirs.problem };
+      expect(JSON.stringify(mine)).toBe(JSON.stringify(other));
+      return mine;
+    };
+    for (const { file: name, bytes } of BAD_FILES) {
+      expect(ask({ kind: 'parseVariant', name }, bytes).kind, name).toBe('refused');
+    }
+    for (const bytes of EXAMPLES.values()) {
+      const got = ask({ kind: 'parseVariant', name: 'x.json' }, bytes);
+      if (got.kind !== 'parseVariant') throw new Error('пример не прочитан');
+      ask({ kind: 'writeVariant', variant: got.variant, format: 'control2', name: 'x.json', rule: 'exact' }, bytes);
+    }
   });
 
   it('негодный запрос — отказ, а не падение', async () => {
