@@ -798,17 +798,50 @@ impl Events<u32> for Ladder {
 }
 
 #[test]
-fn m_f_016_hundred_switches_pass_and_one_more_fails() {
-    let ladder = |n| start(Ladder { n, changes: true, noise: 0.0 }, &[0.0], 0);
-    let mut s = ladder(100.0);
-    s.run(&[0.0, 1.0], &(), &mut ()).unwrap();
-    assert_eq!(*s.mode(), 100);
+fn m_f_016_switch_limit_is_per_window() {
+    // Предел — на окно, а не на интервал выдачи: от сетки исход не зависит
+    let options = Options { max_switches: 100, ..Options::default() };
+    let ladder =
+        |n| Dopri5::new(Ladder { n, changes: true, noise: 0.0 }, 0.0, &[0.0], 0, options).unwrap();
+    for nodes in [&[0.0, 1.0][..], &[0.0, 0.5, 1.0], &grid(0.0, 1.0, 1000)] {
+        let mut s = ladder(100.0);
+        s.run(nodes, &(), &mut ()).unwrap();
+        assert_eq!(*s.mode(), 100);
+        let mut s = ladder(101.0);
+        assert_eq!(s.run(nodes, &(), &mut ()), Err(Error::EventFailure));
+        assert!((s.time() - 100.5 / 101.0).abs() < 1e-9, "{}", s.time());
+    }
+    // Следующее окно начинает новый счёт
     let mut s = ladder(101.0);
-    assert_eq!(s.run(&[0.0, 1.0], &(), &mut ()), Err(Error::EventFailure));
-    // Счётчик — на один интервал выдачи.
-    let mut s = ladder(101.0);
-    s.run(&[0.0, 0.5, 1.0], &(), &mut ()).unwrap();
+    s.run(&[0.0, 0.5], &(), &mut ()).unwrap();
+    s.run(&[1.0], &(), &mut ()).unwrap();
     assert_eq!(*s.mode(), 101);
+    assert_eq!(Options::default().max_switches, 500_000);
+}
+
+#[test]
+fn m_f_016_tightened_copy_is_the_strict_run() {
+    // Двойник с допусками вдесятеро строже — те же биты, что у расчёта, который так
+    // и начат
+    let strict = Options {
+        rtol: 1e-9 * 0.1,
+        atol: 1e-12 * 0.1,
+        max_switches: 7,
+        max_steps: 900,
+        ..Options::default()
+    };
+    let system = || OpenDelay([Delay { signal: 0, tau: 0.035, direct: false }]);
+    let mut a = start(system(), &[0.0], ());
+    a.tighten(0.1, 7, 900);
+    let mut b = Dopri5::new(system(), 0.0, &[0.0], (), strict).unwrap();
+    assert_eq!(a.options(), b.options());
+    let (mut x, mut y) = (Trajectory::new(), Trajectory::new());
+    a.run(&grid(0.0, 1.0, 3), &(), &mut x).unwrap();
+    b.run(&grid(0.0, 1.0, 3), &(), &mut y).unwrap();
+    assert_eq!((x, a.stats()), (y, b.stats()));
+    // Ослабить допуски нельзя
+    a.tighten(10.0, 1, 1);
+    assert_eq!(a.options(), b.options());
 }
 
 #[test]
@@ -1011,7 +1044,7 @@ impl Events<i8> for Sliding {
 fn m_f_016_sliding_is_refused() {
     let mut out = Trajectory::new();
     let mut s = start(Sliding, &[0.5], 1);
-    assert_eq!(s.run(&grid(0.0, 1.0, 10), &(), &mut out), Err(Error::EventFailure));
+    assert_eq!(s.run(&grid(0.0, 1.0, 10), &(), &mut out), Err(Error::Sliding));
     // Готовый префикс — до t = 0,5 включительно.
     assert_eq!(out.times().len(), 6);
     assert!((s.time() - 0.5).abs() < 1e-9);

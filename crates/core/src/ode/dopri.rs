@@ -4,8 +4,8 @@ use super::history::{History, Reader, lagrange};
 use super::scan::{Cell, Tracker, VALUE_REST, bernstein, fifth_power};
 use super::tableau::{self, C, Dense, STAGES};
 use super::{
-    Cause, Delays, Direction, Event, Events, Kind, Options, Point, Probe, Sink, Surface, System,
-    TimeLaw, Unfinished, check_nodes, not_finite,
+    Cause, Delays, Direction, Event, Events, Kind, Options, Point, Probe, Sink, Step, Surface,
+    System, TimeLaw, Unfinished, check_nodes, not_finite,
 };
 use crate::U;
 use crate::cancel::Cancel;
@@ -19,6 +19,9 @@ use core::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 const MAX_REJECTS: u32 = 50;
 /// Повторов локализации одного события.
 const MAX_LOCALIZE: u32 = 50;
+/// Наибольшее округление сигнала истории, доля суммы модулей его слагаемых: в сто
+/// раз строже допуска самих слагаемых.
+const ROUNDING: f64 = 1e-11;
 /// Предел участков истории на один шаг.
 const MAX_PARTS: usize = 4096;
 /// Наименьшая доля пробы, до которой делится участок истории.
@@ -160,6 +163,12 @@ pub struct Dopri5<S: System> {
     /// Поверхность уже сработала, режим не изменился: до возврата молчит.
     muted: Vec<bool>,
     switches: u32,
+    /// Переключения подряд на одном пороге.
+    streak: Streak,
+    /// Наибольшие с начала расчёта [`System::sizes`].
+    sizes: [f64; 2],
+    /// Шагов, потраченных на текущее окно.
+    spent: u64,
     /// Пересечений подряд, между которыми почти ничего не произошло.
     crowded: u32,
     crossed_at: f64,
@@ -280,6 +289,9 @@ impl<S: System> Dopri5<S> {
             surfaces: Vec::new(),
             muted: Vec::new(),
             switches: 0,
+            streak: Streak::new(),
+            sizes: [0.0; 2],
+            spent: 0,
             crowded: 0,
             crossed_at: f64::NEG_INFINITY,
             span: vec![NOTHING; guards],
@@ -335,6 +347,38 @@ impl<S: System> Dopri5<S> {
     #[must_use]
     pub fn system(&self) -> &S {
         &self.system
+    }
+
+    /// Система с правом правки: дополнить её данными о будущем — например,
+    /// календарём воздействий следующего окна (М-F-019). Правая часть и режимы
+    /// до [`Dopri5::time`] меняться не должны: счёт этого не проверяет.
+    pub fn system_mut(&mut self) -> &mut S {
+        &mut self.system
+    }
+
+    /// Настройки расчёта.
+    #[must_use]
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    /// Ужесточить допуски в `1/factor` раз и сменить пределы переключений и шагов:
+    /// копия расчёта с более строгими допусками показывает его ошибку (М-F-016).
+    /// `factor` — от нуля до единицы; иначе ничего не меняется.
+    pub fn tighten(&mut self, factor: f64, max_switches: u32, max_steps: u64) {
+        if factor > 0.0 && factor <= 1.0 {
+            self.options.max_steps = max_steps;
+            self.options.rtol *= factor;
+            self.options.atol *= factor;
+            self.units.iter_mut().for_each(|u| *u *= factor);
+            self.options.max_switches = max_switches;
+        }
+    }
+
+    /// Наибольшие с начала расчёта [`System::sizes`] по концам принятых шагов.
+    #[must_use]
+    pub fn sizes(&self) -> [f64; 2] {
+        self.sizes
     }
 
     /// Счётчики работы.
@@ -393,7 +437,7 @@ impl<S: System> Dopri5<S> {
     /// пробе, он не продвинется); [`Error::TimeGrid`] — узлы не возрастают, раньше текущего времени
     /// или не те, что остались; [`Error::NotFinite`] — узел не число;
     /// [`Error::StepAccuracy`], [`Error::StepBudget`], [`Error::HistoryMemory`],
-    /// [`Error::EventFailure`], [`Error::RangeHigh`], [`Error::NotFinite`] —
+    /// [`Error::EventFailure`], [`Error::Sliding`], [`Error::RangeHigh`], [`Error::NotFinite`] —
     /// причины М-F-010, 013, 016.
     pub fn run(&mut self, nodes: &[f64], cancel: &impl Cancel, out: &mut impl Sink) -> Result<()> {
         check_nodes(nodes, self.t)?;
@@ -401,9 +445,13 @@ impl<S: System> Dopri5<S> {
         let (Some(&first), Some(&last)) = (nodes.first(), nodes.last()) else {
             return Ok(());
         };
-        let mut budget = self.options.max_steps;
-        if !self.readers.is_empty() && !fits(last - self.t, self.tau_min, budget)? {
-            return Err(Error::StepBudget);
+        let limit = self.options.max_steps;
+        if self.unfinished.0.is_empty() {
+            self.spent = 0;
+            self.switches = 0;
+            if !self.readers.is_empty() && !fits(last - self.t, self.tau_min, limit)? {
+                return Err(Error::StepBudget);
+            }
         }
         out.begin(nodes.len(), self.system.outputs())?;
         if self.h == 0.0 {
@@ -421,7 +469,7 @@ impl<S: System> Dopri5<S> {
             self.settle(out)?;
         }
         let mut done = 0;
-        let end = self.walk(nodes, &mut budget, &mut done, cancel, out);
+        let end = self.walk(nodes, &mut done, cancel, out);
         self.unfinished.0.clear();
         if end.is_err() {
             self.unfinished.0.extend_from_slice(&nodes[done..]);
@@ -433,22 +481,20 @@ impl<S: System> Dopri5<S> {
     fn walk(
         &mut self,
         nodes: &[f64],
-        budget: &mut u64,
         done: &mut usize,
         cancel: &impl Cancel,
         out: &mut impl Sink,
     ) -> Result<()> {
         for &node in nodes {
             while node - self.t > resolution(self.t) {
-                if *budget == 0 {
+                if self.spent >= self.options.max_steps {
                     return Err(Error::StepBudget);
                 }
                 self.advance(node, cancel, out)?;
-                *budget -= 1;
+                self.spent += 1;
             }
             self.emit(node, out)?;
             *done += 1;
-            self.switches = 0;
         }
         Ok(())
     }
@@ -599,8 +645,9 @@ impl<S: System> Dopri5<S> {
         }
         if counted {
             self.switches += 1;
+            self.streak.add(&cause, self.t, self.tau_min);
             if self.switches > self.options.max_switches {
-                return Err(Error::EventFailure);
+                return Err(if self.streak.slides { Error::Sliding } else { Error::EventFailure });
             }
         }
         Ok(())
@@ -614,9 +661,10 @@ impl<S: System> Dopri5<S> {
         if changed {
             let old = core::mem::replace(&mut self.mode, next);
             self.visited.push(old);
-            // Возврат без продвижения времени: скольжение.
+            // Возврат без продвижения времени: при пересечении — скольжение.
             if self.visited.contains(&self.mode) {
-                return Err(Error::EventFailure);
+                let crossing = crossed.is_some();
+                return Err(if crossing { Error::Sliding } else { Error::EventFailure });
             }
             self.refresh_surfaces()?;
         } else if let Some(i) = crossed {
@@ -644,7 +692,8 @@ impl<S: System> Dopri5<S> {
             // Короче наименьшего шага — только ровно до события или узла.
             let exact = t1 == target || localized > 0;
             if h <= 0.0 || (h < resolution(t) && !exact) || rejects >= MAX_REJECTS {
-                return Err(reason);
+                let ends = reason == Error::StepAccuracy && self.explodes();
+                return Err(if ends { Error::RangeHigh } else { reason });
             }
             self.refresh()?;
             let error = match self.check(t1, h) {
@@ -705,12 +754,29 @@ impl<S: System> Dopri5<S> {
                 t1 = t + 0.5 * h;
                 continue;
             }
+            let dense = Dense { t, t1, h, y0: &self.y, y1: &self.y1, r: &self.buf.r };
+            out.step(&Step::new(dense))?;
+            let end = Point { t: t1, y: &self.y1, delayed: &self.buf.delayed, mode: &self.mode };
+            for (top, x) in self.sizes.iter_mut().zip(self.system.sizes(&end)) {
+                *top = top.max(x);
+            }
             self.accept(t1, h, error, rejects > 0);
             if let Some(hit) = hit.filter(|h| !h.cut) {
                 self.cross(hit.index, out)?;
             }
             return self.settle(out);
         }
+    }
+
+    /// Решение уходит в бесконечность за конечное время: координата растёт так,
+    /// что умножится за тысячу наименьших шагов. Последней пробе там всё равно,
+    /// кончиться переполнением или отказом точности, и причина зависела бы от
+    /// сетки выдачи. М-F-016.
+    fn explodes(&self) -> bool {
+        let soon = 1e3 * resolution(self.t);
+        self.y.iter().zip(&self.k).zip(&self.units).any(|((y, k), atol)| {
+            y * k > 0.0 && k.abs() * soon >= y.abs() && y.abs() >= 1e12 * atol
+        })
     }
 
     fn cross(&mut self, index: usize, out: &mut impl Sink) -> Result<()> {
@@ -721,7 +787,7 @@ impl<S: System> Dopri5<S> {
         let soon = self.t - self.crossed_at <= CROWD_TIME * self.t.abs().max(1.0);
         self.crowded = if still && soon { self.crowded + 1 } else { 0 };
         if self.crowded > MAX_CROWDED {
-            return Err(Error::EventFailure);
+            return Err(Error::Sliding);
         }
         self.crossed_at = self.t;
         self.span.fill(NOTHING);
@@ -1016,6 +1082,15 @@ impl<S: System> Dopri5<S> {
             delayed: &mut self.buf.delayed,
         };
         let mut bad = None;
+        if delays.constant(&self.mode) {
+            stack.clear();
+            delays.record(&point.at(0.0), &mut row);
+            bad = not_finite(&row);
+            parts.push((point.dense.time(0.0), point.dense.time(1.0)));
+            for &s in row.iter() {
+                values.extend([s; 5]);
+            }
+        }
         while let Some((a, b)) = stack.pop() {
             for i in 0..GRID {
                 let theta = if i == 8 { b } else { a + (b - a) * part(i) };
@@ -1026,15 +1101,30 @@ impl<S: System> Dopri5<S> {
             if bad.is_some() {
                 break;
             }
-            let good = (0..signals).all(|s| {
-                let v = [0, 1, 2, 3, 4].map(|j| grid[2 * j * signals + s]);
-                let size = v.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
-                let unit = self.options.atol + self.options.rtol * size;
-                CHECKS.iter().all(|(i, w)| {
-                    let p = weighted(w, &v);
-                    (p - grid[i * signals + s]).abs() <= unit
+            let fits = |terms: &[f64]| {
+                (0..signals).all(|s| {
+                    let v = [0, 1, 2, 3, 4].map(|j| grid[2 * j * signals + s]);
+                    let size = v.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
+                    let rounding = signal_rounding(&v, terms[s], t1, h * (b - a));
+                    let unit = self.options.atol + self.options.rtol * size + rounding;
+                    CHECKS.iter().all(|(i, w)| {
+                        let p = weighted(w, &v);
+                        (p - grid[i * signals + s]).abs() <= unit
+                    })
                 })
-            });
+            };
+            row.fill(0.0);
+            let mut good = fits(&row);
+            if !good {
+                // Сумма, в которой слагаемые сократились, точнее них не бывает:
+                // деление участка этого не лечит.
+                delays.terms(&point.at(b), &mut row);
+                bad = not_finite(&row);
+                if bad.is_some() {
+                    break;
+                }
+                good = fits(&row);
+            }
             if good {
                 parts.push((point.dense.time(a), point.dense.time(b)));
                 for s in 0..signals {
@@ -1108,6 +1198,87 @@ impl<S: System> Dopri5<S> {
 /// Σ wⱼvⱼ.
 fn weighted(w: &[f64; 5], v: &[f64]) -> f64 {
     w.iter().zip(v).fold(0.0, |a, (w, v)| a + w * v)
+}
+
+/// Округление сигнала истории на участке длиной `length`: 4u·Σ — самого значения,
+/// 16u·t·Δs/Δt — времени, в которое оно взято; `v` — пять узлов участка. Не больше
+/// 10⁻¹¹Σ: крутизна необъявленного скачка — не повод его пропустить. М-F-010.
+fn signal_rounding(v: &[f64; 5], terms: f64, t: f64, length: f64) -> f64 {
+    let step = v.windows(2).fold(0.0, |a: f64, w| a.max((w[1] - w[0]).abs()));
+    let time = 16.0 * U * t.abs() * (4.0 * step / length);
+    (4.0 * U * terms + time).min(ROUNDING * terms)
+}
+
+/// Переключения подряд на одном пороге: по периодам, то есть парам «туда и
+/// обратно». М-F-016.
+///
+/// Закон без гистерезиса возвращает вход на порог с обеих сторон, и переключения
+/// сгущаются. У реле с полосой пороги чередуются, а у цикла — установившегося или
+/// с дрейфом — соседние периоды почти одинаковы.
+#[derive(Clone, Debug)]
+struct Streak {
+    guard: usize,
+    level: f64,
+    count: u32,
+    /// Конец последнего периода и конец последней длинной серии.
+    end: f64,
+    mark: f64,
+    /// Последние периоды, новый — последним.
+    periods: [f64; Streak::ROW],
+    /// Переключения сгустились: скольжение.
+    slides: bool,
+}
+
+impl Streak {
+    /// Сколько периодов подряд обязаны укорачиваться.
+    const ROW: usize = 6;
+    /// Во сколько раз второй из них длиннее последнего. При подходе к скольжению
+    /// частота растёт линейно, k-й период ∝ 1/(k − 1/2), и отношение равно 3,7.
+    /// Первый не считается: в него попадает пауза до начала переключений.
+    const SHRINK: f64 = 2.0;
+    /// Столько переключений за время [`CROWD_TIME`] — время почти стоит.
+    const STILL: u32 = 24;
+
+    fn new() -> Self {
+        Self {
+            guard: usize::MAX,
+            level: 0.0,
+            count: 0,
+            end: 0.0,
+            mark: 0.0,
+            periods: [f64::INFINITY; Self::ROW],
+            slides: false,
+        }
+    }
+
+    /// Учесть переключение в момент `t`; `tau` — наименьшее запаздывание. Цикл,
+    /// который держится на запаздывании, чаще него не переключается.
+    fn add(&mut self, cause: &Cause, t: f64, tau: f64) {
+        let Cause::Cross(s) = cause else {
+            *self = Self::new();
+            return;
+        };
+        if self.count == 0 || (self.guard, self.level) != (s.guard, s.level) {
+            let start = Self { guard: s.guard, level: s.level, end: t, ..Self::new() };
+            *self = Self { mark: t, ..start };
+        }
+        self.count += 1;
+        if self.count.is_multiple_of(2) {
+            let last = t - self.end;
+            self.end = t;
+            self.periods.rotate_left(1);
+            self.periods[Self::ROW - 1] = last;
+            let known = self.periods[0].is_finite();
+            let falls = known && self.periods.windows(2).all(|w| w[1] < w[0]);
+            self.slides |= falls && self.periods[1] >= Self::SHRINK * last && last < 2.0 * tau;
+        }
+        if self.count.is_multiple_of(Self::STILL) {
+            let last = t - self.mark;
+            self.mark = t;
+            let still = last <= CROWD_TIME * t.abs().max(1.0);
+            self.slides |= still && last < f64::from(Self::STILL) * tau;
+        }
+    }
 }
 
 /// Доля участка истории, в которой берётся точка номер i.
@@ -1222,5 +1393,42 @@ mod tests {
         let near = |x| model.fits(0, &[1e3; 5], x, 1.0, 0.0);
         assert_eq!((near(1e3 + 5e-7), near(1e3 + 5e-6)), (Ok(true), Ok(false)));
         assert_eq!(near(f64::NAN), Err(Error::NotFinite));
+    }
+
+    /// Периоды подряд, у каждого — включение на 0,3 и выключение в конце; `cause` —
+    /// чем вызвано переключение с данным номером.
+    fn streak(periods: &[f64], tau: f64, cause: impl Fn(usize) -> Cause) -> Streak {
+        let (mut s, mut t) = (Streak::new(), 1.0);
+        for (k, p) in periods.iter().enumerate() {
+            s.add(&cause(2 * k), t + 0.3 * p, tau);
+            t += p;
+            s.add(&cause(2 * k + 1), t, tau);
+        }
+        s
+    }
+
+    fn at(level: f64) -> Cause {
+        Cause::Cross(Surface { id: 0, guard: 0, level, direction: Direction::Up })
+    }
+
+    #[test]
+    fn m_f_016_chattering_is_recognized() {
+        let one = |_| at(0.5);
+        let slides = |p: &[f64], tau| streak(p, tau, one).slides;
+        // Подход к скольжению: k-й период ∝ 1/(k − 1/2)
+        let law: Vec<f64> = (0..12).map(|k| 0.1 / (f64::from(k) + 0.5)).collect();
+        assert!(slides(&law[..6], f64::INFINITY) && !slides(&law[..5], f64::INFINITY));
+        // Пауза перед началом и медленное укорочение — не скольжение
+        assert!(!slides(&[9.0, 0.1, 0.099, 0.098, 0.097, 0.096, 0.095, 0.094], f64::INFINITY));
+        assert!(!slides(&[0.1; 40], f64::INFINITY));
+        // Чаще запаздывания цикл сам не переключается
+        assert!(slides(&law, 0.02) && !slides(&law, 0.004));
+        // Время почти стоит: 24 переключения за 10⁻⁶
+        assert!(slides(&[4e-8; 12], 1.0) && !slides(&[4e-8; 11], 1.0));
+        assert!(!slides(&[2e-7; 12], 1.0) && !slides(&[4e-8; 12], 1e-9));
+        // Два порога по очереди, фронт посередине — серия начинается заново
+        assert!(!streak(&law, 1.0, |k| at(k as f64 % 2.0)).slides);
+        let front = |k| if k == 8 { Cause::Jump { until: 0.0 } } else { at(0.5) };
+        assert!(!streak(&law[..7], 1.0, front).slides);
     }
 }
