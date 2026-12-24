@@ -1,21 +1,22 @@
 //! Корневой годограф: точки по узлам параметра (М-C-030…033), ветви
 //! (М-K-021) и пересечения мнимой оси (М-K-022).
 //!
-//! Параметр — буква A или коэффициент K: ядро получает готовые узлы и функцию
+//! Параметр — буква A или коэффициент K: ядро получает готовые узлы
+//! ([`crate::grid::Grid::nodes`], у годографа по K — сетка М-K-020) и функцию
 //! «значение → характеристический многочлен». Корни в каждом узле ищутся с
 //! нуля, без прогрева соседними (М-C-031), поэтому узел не зависит ни от
 //! шага, ни от числа потоков.
 
-use core::sync::atomic::{AtomicBool, Ordering};
-
 use super::{Root, Roots, Side, Status};
-use crate::cancel::Cancel;
+use crate::cancel::{Cancel, Latch};
 use crate::complex::Complex;
 use crate::error::{Error, Result};
 use crate::poly::Bounded;
+use crate::routh::{RootCount, routh};
 
 /// Метод поиска корней: [`super::find`] или [`super::compat::find`].
-pub type Finder = fn(&Bounded) -> Result<Roots>;
+/// Отмену опрашивает сам на каждой итерации.
+pub type Finder = fn(&Bounded, &dyn Cancel) -> Result<Roots>;
 
 /// Узлов в порции — не больше.
 const MAX_PORTION: usize = 256;
@@ -46,8 +47,8 @@ pub struct Locus {
 /// Корни во всех узлах `values`. М-C-031.
 ///
 /// `system` собирает многочлен при значении параметра. Отмена — не отказ:
-/// остаются узлы от первого до последнего посчитанного подряд, нулевой узел
-/// считается всегда (FR-ROO-008). С признаком сборки `parallel` узлы считаются
+/// остаются узлы от первого до последнего посчитанного подряд (FR-ROO-008).
+/// Прервать можно и нулевой узел: тогда годограф пуст. С признаком сборки `parallel` узлы считаются
 /// в потоках `rayon`, результат тот же до бита.
 ///
 /// # Errors
@@ -79,18 +80,16 @@ pub fn locus_in_portions<E: From<Error> + Send>(
     mut ready: impl FnMut(usize, &[Roots]),
 ) -> core::result::Result<Locus, E> {
     // Ответ «отменено» окончателен для всех потоков
-    let stopped = AtomicBool::new(false);
+    let cancel = &Latch::new(cancel);
     let node = |k: usize| -> Option<core::result::Result<Roots, E>> {
-        if k > 0 {
-            if stopped.load(Ordering::Relaxed) {
-                return None;
-            }
-            if cancel.is_cancelled() {
-                stopped.store(true, Ordering::Relaxed);
-                return None;
-            }
+        if cancel.is_cancelled() {
+            return None;
         }
-        Some(system(values[k]).and_then(|p| finder(&p).map_err(E::from)))
+        match system(values[k]).map(|p| finder(&p, cancel)) {
+            Ok(Err(Error::Cancelled)) => None,
+            Ok(r) => Some(r.map_err(E::from)),
+            Err(e) => Some(Err(e)),
+        }
     };
     let mut roots: Vec<Roots> = Vec::with_capacity(values.len());
     // первая порция — один узел: по нему виден порядок
@@ -171,10 +170,94 @@ pub struct Crossing {
     pub root: Root,
     /// Направление этой ветви. Об устойчивости всей системы оно не говорит.
     pub direction: Direction,
-    /// Номер ветви.
+    /// Номер ветви в узле перед событием.
     pub branch: usize,
     /// Номера узлов, между которыми лежит событие.
     pub nodes: (usize, usize),
+    /// Точное число правых и осевых корней всей системы перед событием
+    /// (М-D-008).
+    pub before: RootCount,
+    /// То же после события.
+    pub after: RootCount,
+}
+
+impl Crossing {
+    /// «Дальше устойчива»: после события корней справа и на оси нет, а до него
+    /// были. М-K-022.
+    #[must_use]
+    pub fn stabilizes(&self) -> bool {
+        let stable = RootCount { right: 0, axis: 0 };
+        self.after == stable && self.before != stable
+    }
+}
+
+/// События на мнимой оси. М-K-022.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Crossings {
+    /// Пересечения и касания по порядку значений параметра.
+    pub events: Vec<Crossing>,
+    /// «Пересечение не определено»: номера узлов, между которыми корень сменил
+    /// сторону, но точку найти не удалось — он прыгнул, ушёл через
+    /// бесконечность или его круг слишком велик.
+    pub unresolved: Vec<(usize, usize)>,
+}
+
+/// Корни при одном значении параметра и номера их ветвей.
+struct Slice {
+    value: f64,
+    roots: Vec<Root>,
+    branch: Vec<usize>,
+}
+
+impl Slice {
+    fn new(value: f64, roots: &Roots) -> Self {
+        let roots = roots.as_slice().to_vec();
+        Self { value, branch: (0..roots.len()).collect(), roots }
+    }
+
+    /// Корень каждой ветви в следующем наборе; номера ветвей переходят туда.
+    fn follow(&self, next: &mut Self) -> Vec<Option<usize>> {
+        let map = assign(&places(&self.roots), &places(&next.roots));
+        next.branch = vec![usize::MAX; next.roots.len()];
+        for (&branch, j) in self.branch.iter().zip(&map) {
+            if let Some(j) = *j {
+                next.branch[j] = branch;
+            }
+        }
+        map
+    }
+
+    /// Размер набора: наибольший модуль корня.
+    fn size(&self) -> f64 {
+        self.roots.iter().map(|r| r.z.abs()).fold(0.0, f64::max)
+    }
+
+    /// Круг корня мал: «на оси» — это место, а не незнание.
+    fn is_sharp(&self, root: &Root) -> bool {
+        root.radius <= SHARP * self.size()
+    }
+}
+
+/// Доля размера набора: круг или скачок больше неё пересечения не определяет.
+const SHARP: f64 = 1e-6;
+
+/// Стороны разные, и обе известны.
+fn opposite(a: Side, b: Side) -> bool {
+    a != b && a != Side::Axis && b != Side::Axis
+}
+
+/// Направление смены стороны.
+fn towards(side: Side) -> Direction {
+    if side == Side::Right { Direction::Right } else { Direction::Left }
+}
+
+/// Событие до точного счёта корней.
+#[derive(Clone, Copy)]
+struct Found {
+    value: f64,
+    root: Root,
+    direction: Direction,
+    branch: usize,
 }
 
 impl Locus {
@@ -244,96 +327,219 @@ impl Locus {
         branches
     }
 
-    /// Пересечения мнимой оси всеми ветвями, по возрастанию номера ветви и
-    /// номера узла. М-K-022.
+    /// Пересечения мнимой оси всеми ветвями. М-K-022.
     ///
-    /// Событие — смена стороны корня между узлами; узел, где корень на оси
-    /// (|re| ≤ r), стороны не имеет. Внутри скобки — деление пополам до
-    /// 10⁻¹⁴·max(1, |K|) или до попадания корня на ось. Касание видно, только
-    /// если корень оказался на оси в узле; два пересечения одной ветви между
-    /// соседними узлами не видны. Устойчивость всей системы по обе стороны
-    /// решает точный счёт правых корней (М-D-008), здесь его нет.
+    /// Событие — смена стороны корня; корень на оси (|re| ≤ r) стороны не
+    /// имеет. Отрезок между узлами, где сторона сменилась, делится пополам,
+    /// пока не станет уже 10⁻¹⁴·max(1, |K|) или корень не попадёт на ось. В
+    /// каждой середине ветви прослеживаются заново в обеих половинах, поэтому
+    /// ошибка сопоставления далёких узлов не даёт ложного события. Число правых
+    /// корней до и после события считается точно (М-D-008) и обязано измениться
+    /// согласно направлениям; иначе — [`Crossings::unresolved`].
+    ///
+    /// Касание видно, только если корень оказался на оси в узле. Не видны два
+    /// встречных пересечения между соседними узлами: сетка должна быть частой.
     ///
     /// # Errors
-    /// Отказ сборки или поиска корней внутри скобки; [`Error::Cancelled`] —
+    /// Отказ сборки или поиска корней внутри отрезка; [`Error::Cancelled`] —
     /// отмена: неполный список событий был бы неотличим от полного.
     pub fn crossings<E: From<Error>>(
         &self,
-        branches: &[Branch],
         system: impl Fn(f64) -> core::result::Result<Bounded, E>,
         finder: Finder,
         cancel: &dyn Cancel,
-    ) -> core::result::Result<Vec<Crossing>, E> {
-        let solve = |value: f64| -> core::result::Result<Roots, E> {
-            if cancel.is_cancelled() {
-                return Err(Error::Cancelled.into());
-            }
-            finder(&system(value)?).map_err(E::from)
-        };
-        let mut events = Vec::new();
-        for (index, branch) in branches.iter().enumerate() {
-            let mut last: Option<(usize, Side)> = None;
-            for (k, root) in branch.roots.iter().enumerate() {
-                let side = root.side();
-                if side == Side::Axis {
+    ) -> core::result::Result<Crossings, E> {
+        let search = Search { system, finder, cancel };
+        let mut out = Crossings::default();
+        let Some(first) = self.roots.first() else { return Ok(out) };
+        let mut here = Slice::new(self.values[0], first);
+        // последняя известная сторона ветви и первый узел на оси после неё
+        let mut last: Vec<Option<(usize, Side)>> = vec![None; here.roots.len()];
+        let mut on_axis: Vec<Option<(usize, Root, bool)>> = vec![None; here.roots.len()];
+        for k in 0..self.roots.len() {
+            let mut found: Vec<(Found, usize)> = Vec::new();
+            for (root, &b) in here.roots.iter().zip(&here.branch) {
+                if b == usize::MAX {
                     continue;
                 }
-                let found = match last {
-                    Some((from, before)) if before != side => {
-                        let direction =
-                            if side == Side::Right { Direction::Right } else { Direction::Left };
-                        let start = branch.roots[from].z;
-                        let (value, root) = self.refine((from, k), start, before, &solve)?;
-                        Some((from, value, root, direction))
-                    }
-                    Some((from, _)) if k > from + 1 => {
-                        let on_axis = branch.roots[from + 1];
-                        Some((from, self.values[from + 1], on_axis, Direction::Touch))
-                    }
-                    _ => None,
-                };
-                if let Some((from, value, root, direction)) = found {
-                    let nodes = (from, k);
-                    events.push(Crossing { value, root, direction, branch: index, nodes });
+                let side = root.side();
+                if side == Side::Axis {
+                    on_axis[b].get_or_insert((k, *root, here.is_sharp(root)));
+                    continue;
                 }
-                last = Some((k, side));
+                if let (Some((from, before)), Some((at, root, sharp))) = (last[b], on_axis[b]) {
+                    let direction = if side == before { Direction::Touch } else { towards(side) };
+                    if sharp {
+                        let value = self.values[at];
+                        found.push((Found { value, root, direction, branch: b }, from));
+                    } else if direction != Direction::Touch {
+                        out.unresolved.push((from, k));
+                    }
+                }
+                (last[b], on_axis[b]) = (Some((k, side)), None);
             }
+            // события в узле: соседи по отрезку — узлы с известной стороной
+            while let Some(&(Found { value, .. }, from)) = found.first() {
+                let same: Vec<Found> =
+                    found.extract_if(.., |(f, _)| f.value == value).map(|(f, _)| f).collect();
+                search.confirm(&same, (from, k), self, &mut out)?;
+            }
+            let Some(next) = self.roots.get(k + 1) else { break };
+            let mut next = Slice::new(self.values[k + 1], next);
+            let map = here.follow(&mut next);
+            let crossed =
+                here.roots.iter().zip(&map).any(|(root, j)| {
+                    j.is_some_and(|j| opposite(root.side(), next.roots[j].side()))
+                });
+            if crossed {
+                let mut found = Vec::new();
+                let complete = search.walk(&here, &next, &mut found)?;
+                if !complete {
+                    out.unresolved.push((k, k + 1));
+                }
+                while let Some(&Found { value, .. }) = found.first() {
+                    let same: Vec<Found> = found.extract_if(.., |f| f.value == value).collect();
+                    search.confirm(&same, (k, k + 1), self, &mut out)?;
+                }
+            }
+            here = next;
         }
-        Ok(events)
+        out.unresolved.dedup();
+        Ok(out)
+    }
+}
+
+/// Поиск событий внутри отрезка.
+struct Search<'a, S> {
+    system: S,
+    finder: Finder,
+    cancel: &'a dyn Cancel,
+}
+
+impl<E: From<Error>, S: Fn(f64) -> core::result::Result<Bounded, E>> Search<'_, S> {
+    fn poll(&self) -> Result<()> {
+        if self.cancel.is_cancelled() { Err(Error::Cancelled) } else { Ok(()) }
     }
 
-    /// Деление пополам между узлами `nodes`; `start` — корень ветви в левом.
-    fn refine<E>(
+    fn slice(&self, value: f64) -> core::result::Result<Slice, E> {
+        self.poll()?;
+        Ok(Slice::new(value, &(self.finder)(&(self.system)(value)?, self.cancel)?))
+    }
+
+    /// Деление отрезка пополам. Ответ `false` — у какой-то ветви смена стороны
+    /// есть, а точки нет.
+    fn walk(
         &self,
-        nodes: (usize, usize),
-        start: Complex,
-        before: Side,
-        solve: &impl Fn(f64) -> core::result::Result<Roots, E>,
-    ) -> core::result::Result<(f64, Root), E> {
-        let (mut low, mut high) = (self.values[nodes.0], self.values[nodes.1]);
-        let first = self.roots[nodes.0].as_slice();
-        let mut left = places(first);
-        let mut track = left.iter().position(|z| *z == start).unwrap_or(0);
-        let mut best = (low, first[track]);
-        loop {
-            let middle = low + (high - low) / 2.0;
-            let set = solve(middle)?;
-            let z = places(set.as_slice());
-            // порядок упал внутри скобки: остаётся последняя найденная точка
-            let Some(i) = assign(&left, &z).get(track).copied().flatten() else {
-                return Ok(best);
+        low: &Slice,
+        high: &Slice,
+        found: &mut Vec<Found>,
+    ) -> core::result::Result<bool, E> {
+        let map = assign(&places(&low.roots), &places(&high.roots));
+        let pairs = || {
+            let ends = low.roots.iter().zip(&low.branch).zip(&map);
+            ends.filter_map(|((a, &branch), j)| j.map(|j| (a, high.roots[j], branch)))
+        };
+        let crossed = |a: &Root, b: &Root| opposite(a.side(), b.side());
+        if !pairs().any(|(a, b, _)| crossed(a, &b)) {
+            return Ok(true);
+        }
+        let middle = low.value + (high.value - low.value) / 2.0;
+        let narrow = (high.value - low.value).abs() <= 1e-14 * high.value.abs().max(1.0);
+        if narrow || middle == low.value || middle == high.value {
+            let near = SHARP * low.size().max(high.size());
+            let mut complete = true;
+            for (a, b, branch) in pairs().filter(|(a, b, _)| crossed(a, b)) {
+                if (a.z - b.z).abs() <= near {
+                    let root = if a.z.re.abs() < b.z.re.abs() { *a } else { b };
+                    let direction = towards(b.side());
+                    found.push(Found { value: middle, root, direction, branch });
+                } else {
+                    complete = false;
+                }
+            }
+            return Ok(complete);
+        }
+        let mut centre = self.slice(middle)?;
+        let first = low.follow(&mut centre);
+        let second = assign(&places(&centre.roots), &places(&high.roots));
+        let mut on_axis = Vec::new();
+        let mut complete = true;
+        for (i, j) in first.iter().enumerate() {
+            let end = j.and_then(|j| second[j]);
+            let (Some(j), Some(k)) = (*j, end) else {
+                // порядок упал: ветвь через середину не прошла
+                let side = map[i].map(|k| high.roots[k].side());
+                complete &= !side.is_some_and(|s| opposite(low.roots[i].side(), s));
+                continue;
             };
-            let root = set.as_slice()[i];
-            best = (middle, root);
-            let narrow = (high - low).abs() <= 1e-14 * high.abs().max(1.0);
-            if narrow || root.side() == Side::Axis {
-                return Ok(best);
+            let (root, end) = (centre.roots[j], high.roots[k].side());
+            if root.side() == Side::Axis && opposite(low.roots[i].side(), end) {
+                if centre.is_sharp(&root) {
+                    let direction = towards(end);
+                    on_axis.push(Found { value: middle, root, direction, branch: low.branch[i] });
+                } else {
+                    complete = false;
+                }
             }
-            if root.side() == before {
-                (low, left, track) = (middle, z, i);
-            } else {
-                high = middle;
+        }
+        complete &= self.walk(low, &centre, found)?;
+        found.extend(on_axis);
+        complete &= self.walk(&centre, high, found)?;
+        Ok(complete)
+    }
+
+    /// Точный счёт корней по обе стороны событий с одним значением параметра.
+    /// Точки счёта отходят от события, пока разность не совпадёт с
+    /// направлениями: вплотную к нему ответ решает округление коэффициентов.
+    fn confirm(
+        &self,
+        same: &[Found],
+        nodes: (usize, usize),
+        locus: &Locus,
+        out: &mut Crossings,
+    ) -> core::result::Result<(), E> {
+        let Some(&Found { value, .. }) = same.first() else { return Ok(()) };
+        let count = |d: Direction| same.iter().filter(|f| f.direction == d).count();
+        let (right, left) = (count(Direction::Right), count(Direction::Left));
+        let ends = (locus.values[nodes.0], locus.values[nodes.1]);
+        let forward = if ends.0 <= ends.1 { 1.0 } else { -1.0 };
+        let clamp = |x: f64| x.max(ends.0.min(ends.1)).min(ends.0.max(ends.1));
+        // корни на оси, которые есть и вдали от события: общий множитель p
+        let standing = [nodes.0, nodes.1].map(|k| locus.roots[k].count(Side::Axis));
+        let standing = standing[0].min(standing[1]);
+        let mut h = 1e-14 * value.abs().max(1.0);
+        loop {
+            let sides = [clamp(value - forward * h), clamp(value + forward * h)];
+            let mut counts = [None; 2];
+            for (x, c) in sides.into_iter().zip(&mut counts) {
+                self.poll()?;
+                *c = match routh(&(self.system)(x)?, self.cancel) {
+                    Ok(r) => Some(r.count),
+                    Err(Error::ZeroPolynomial) => None,
+                    Err(e) => return Err(e.into()),
+                };
             }
+            if let [Some(before), Some(after)] = counts
+                && before.axis.max(after.axis) <= standing
+                && before.right + right == after.right + left
+            {
+                let event = |f: &Found| Crossing {
+                    value: f.value,
+                    root: f.root,
+                    direction: f.direction,
+                    branch: f.branch,
+                    nodes,
+                    before,
+                    after,
+                };
+                out.events.extend(same.iter().map(event));
+                return Ok(());
+            }
+            if sides == [ends.0, ends.1] {
+                out.unresolved.push(nodes);
+                return Ok(());
+            }
+            h *= 4.0;
         }
     }
 }
@@ -354,6 +560,10 @@ pub fn value_decimals(value: f64) -> u32 {
 
 /// Назначение: каждому `from[i]` — номер в `to` или `None`, если точек в `to`
 /// меньше. Сумма квадратов расстояний наименьшая. М-K-021.
+///
+/// Ограничение: квадраты считаются в f64. Рядом с корнями дальше 10¹² от
+/// остальных малые расстояния теряются, и малые ветви могут поменяться
+/// номерами.
 pub(super) fn assign(from: &[Complex], to: &[Complex]) -> Vec<Option<usize>> {
     let (n, m) = (from.len(), to.len());
     if n == 0 || m == 0 {

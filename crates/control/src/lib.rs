@@ -38,7 +38,7 @@ mod testing;
 pub use calc::{CalcParams, Mode};
 pub use error::{BadElement, BuildError, LoopReason, RangeReason};
 pub use formula::{Formula, FormulaError, FormulaReason};
-pub use linear::{Channel, ChannelFraction, LinearModel, Opening};
+pub use linear::{Channel, ChannelFraction, CharacteristicFamily, LinearModel, Opening};
 pub use link::LinkView;
 pub use process::ProcessModel;
 pub use random::{DelphiRandom, TooManySteps};

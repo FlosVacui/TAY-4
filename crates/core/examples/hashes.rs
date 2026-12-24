@@ -220,6 +220,7 @@ fn root_set(o: &mut Bytes, r: &Roots) {
         o.f(x.multiplicity as f64);
         o.f(x.doubtful.into());
     }
+    r.groups().iter().for_each(|g| o.f(g.center_error));
 }
 
 /// Корни обоими методами: контуры с Паде, кратные множители, случайные
@@ -246,7 +247,7 @@ fn polynomial_roots(o: &mut Bytes) {
             _ => poly((0..2 + k % 12).map(|_| r.wide(60)).collect()),
         };
         for find in finders {
-            match find(&p) {
+            match find(&p, &()) {
                 Ok(x) => root_set(o, &x),
                 Err(e) => o.error(e),
             }
@@ -257,10 +258,9 @@ fn polynomial_roots(o: &mut Bytes) {
     let values: Vec<f64> = (0..600).map(|k| f64::from(k) * 0.05).collect();
     let l = locus::<Error>(&values, system, roots::find, &()).unwrap();
     l.roots().iter().for_each(|x| root_set(o, x));
-    let branches = l.branches();
-    branches.iter().flat_map(|b| &b.roots).for_each(|x| o.f(x.z.im));
-    for c in l.crossings::<Error>(&branches, system, roots::find, &()).unwrap() {
-        [c.value, c.root.z.im].into_iter().for_each(|v| o.f(v));
+    l.branches().iter().flat_map(|b| &b.roots).for_each(|x| o.f(x.z.im));
+    for c in l.crossings::<Error>(system, roots::find, &()).unwrap().events {
+        [c.value, c.root.z.im, c.after.right as f64].into_iter().for_each(|v| o.f(v));
     }
 }
 

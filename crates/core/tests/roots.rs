@@ -68,7 +68,7 @@ proptest! {
     #[test]
     fn circles_cover_known_roots((p, z) in known(8)) {
         for finder in [find as Finder, compat::find] {
-            let r = finder(&p).unwrap();
+            let r = finder(&p, &()).unwrap();
             prop_assert!(finite(&r));
             covered(&r, &z)?;
         }
@@ -76,7 +76,7 @@ proptest! {
 
     #[test]
     fn complex_roots_come_in_bitwise_pairs((p, _) in known(8)) {
-        let r = find(&p).unwrap();
+        let r = find(&p, &()).unwrap();
         prop_assume!(r.status() == Status::Ready);
         let z: Vec<Complex> = r.as_slice().iter().map(|r| r.z).collect();
         let count = |w: Complex| z.iter().filter(|x| **x == w).count();
@@ -89,19 +89,19 @@ proptest! {
     fn power_of_two_factor_changes_nothing((p, _) in known(6), k in -300_i32..=300) {
         let scaled = p.poly().coeffs().iter().map(|x| x.ldexp(k)).collect();
         let scaled: Bounded = Poly::new(scaled).unwrap().into();
-        prop_assert_eq!(find(&p), find(&scaled));
+        prop_assert_eq!(find(&p, &()), find(&scaled, &()));
     }
 
     #[test]
     fn any_coefficients_do_not_panic(
         c in prop::collection::vec(any::<u64>().prop_map(f64::from_bits), 1..12),
-        extra in 0_i32..80,
+        extra in 0_i32..2000,
     ) {
         if let Ok(p) = Poly::new(c) {
             let m = p.coeffs().iter().map(|x| ldexp(x.abs(), extra).min(f64::MAX)).collect();
             let p = Bounded::new(p.to_dd(), Poly::new(m).unwrap()).unwrap();
             for finder in [find as Finder, compat::find] {
-                match finder(&p) {
+                match finder(&p, &()) {
                     Ok(r) => prop_assert!(finite(&r), "{:?}", r),
                     Err(e) => prop_assert!(matches!(e, Error::RangeLow | Error::RangeHigh)),
                 }
@@ -117,7 +117,7 @@ proptest! {
             c.iter().map(|&(e, m, neg)| ldexp(if neg { -m } else { m }, e)).collect();
         let p = Bounded::from(&Poly::new(c.clone()).unwrap());
         for finder in [find as Finder, compat::find] {
-            let r = finder(&p).unwrap();
+            let r = finder(&p, &()).unwrap();
             prop_assert_eq!(r.as_slice().len(), c.len() - 1);
             prop_assert!(finite(&r));
             let sides = [Side::Left, Side::Axis, Side::Right].map(|s| r.count(s));
@@ -148,7 +148,8 @@ fn order_10(k: f64) -> Result<Bounded> {
 #[test]
 fn locus_equals_separate_nodes() {
     let values: Vec<f64> = (0..700).map(|k| f64::from(k) / 14.0).collect();
-    let single: Vec<Roots> = values.iter().map(|&k| find(&order_10(k).unwrap()).unwrap()).collect();
+    let single: Vec<Roots> =
+        values.iter().map(|&k| find(&order_10(k).unwrap(), &()).unwrap()).collect();
     let l = locus(&values, order_10, find, &()).unwrap();
     assert_eq!((l.values(), l.roots()), (&values[..], &single[..]));
     // и от числа потоков ответ не зависит
@@ -187,7 +188,7 @@ fn m_c_050_golden_systems() {
         let part = |q| column(&doc, "roots11", q).into_iter().map(|x| x.to_f64().value());
         let mut left: Vec<Complex> =
             part("re").zip(part("im")).map(|(re, im)| Complex::new(re, im)).collect();
-        let (old, new) = (compat::find(&p).unwrap(), find(&p).unwrap());
+        let (old, new) = (compat::find(&p, &()).unwrap(), find(&p, &()).unwrap());
         assert_eq!((old.status(), new.status()), (Status::Ready, Status::Ready));
         assert_eq!((old.as_slice().len(), new.as_slice().len()), (left.len(), left.len()));
         for (a, b) in old.as_slice().iter().zip(new.as_slice()) {

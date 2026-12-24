@@ -2,6 +2,7 @@
 //! вещественность и сопряжённые пары (М-C-020).
 
 use super::aberth::{Nodes, Work};
+use super::disk::Disk;
 use super::eval::{bound, exp_limited, ln_product, ln_scale, taylor};
 use crate::complex::{Complex, ComplexDd};
 use crate::dd::Dd;
@@ -15,11 +16,29 @@ pub(super) const RHO: f64 = U;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Circle {
     pub(super) z: Complex,
+    /// Ошибка центра (М-D-009); у простого корня — r.
+    pub(super) center_error: f64,
     pub(super) r: f64,
     pub(super) s: f64,
     pub(super) multiplicity: usize,
     /// Приближение отклонённой компоненты: пары для него не ищутся (М-C-020).
     pub(super) rejected: bool,
+    /// Номер группы, если это одна из μ записей с общим значением (М-C-052), а
+    /// не круг на всю группу. Само значение группу не опознаёт: разные числа
+    /// double-double после округления бывают равны.
+    pub(super) repeated: Option<usize>,
+}
+
+impl Circle {
+    /// Записи одной группы.
+    pub(super) fn same_group(&self, other: &Self) -> bool {
+        self.repeated.is_some() && self.repeated == other.repeated
+    }
+
+    /// Простой корень.
+    pub(super) fn simple(z: Complex, r: f64, s: f64) -> Self {
+        Self { z, center_error: r, r, s, multiplicity: 1, rejected: false, repeated: None }
+    }
 }
 
 /// Связные компоненты: номер компоненты каждого элемента — наименьший номер
@@ -51,9 +70,24 @@ pub(super) fn sensitivity(
     ln_product(gaps).map_or(super::eval::LIMIT, |p| exp_limited((front - p) / multiplicity as f64))
 }
 
-/// Общий центр группы и её радиус; `None` — центр не согласуется с кратностью.
-/// М-C-018, п. 2–5.
-pub(super) fn center(work: &Work, z: &[ComplexDd], r: &[f64]) -> Option<(ComplexDd, f64)> {
+/// Группа с общим центром.
+pub(super) struct Center {
+    pub(super) c: ComplexDd,
+    /// Ошибка центра. М-D-009.
+    pub(super) error: f64,
+    /// Радиус круга, в котором лежат все корни группы. М-C-018, п. 5.
+    pub(super) radius: f64,
+}
+
+/// Центр группы, его ошибка и радиус; `None` — центр не согласуется с
+/// кратностью. `free(c)` — расстояние от c до ближайшего чужого круга.
+/// М-C-018, п. 2–5; М-D-009.
+pub(super) fn center(
+    work: &Work,
+    z: &[ComplexDd],
+    r: &[f64],
+    free: impl Fn(ComplexDd) -> f64,
+) -> Option<Center> {
     let mu = z.len();
     let count = Dd::from(mu as f64);
     let sum = z.iter().fold(ComplexDd::ZERO, |s, &x| s + x);
@@ -64,7 +98,7 @@ pub(super) fn center(work: &Work, z: &[ComplexDd], r: &[f64]) -> Option<(Complex
     // Замена p = 2^σ·t с |t| ≤ 1: степени |c| не выходят за диапазон. Масштаб
     // 2^(σk) у Tₖ и его порога общий, поэтому решения не меняются.
     let sigma = exponent(mean.abs()).map_or(0, |e| e + 1);
-    let (a, m) = rescale(work, sigma);
+    let (a, m) = rescale(&work.a, &work.m, sigma);
     let scaled = |c: ComplexDd| ComplexDd::new(c.re.ldexp(-sigma), c.im.ldexp(-sigma));
     let mut c = mean;
     for _ in 0..6 {
@@ -82,17 +116,30 @@ pub(super) fn center(work: &Work, z: &[ComplexDd], r: &[f64]) -> Option<(Complex
         let noise = U_DD * (4.0 * n * t.b[k] + work.gamma * t.bm[k]);
         t.t[k].abs() <= 16.0 * noise
     });
-    fits.then(|| (c, spread(c)))
+    if !fits {
+        return None;
+    }
+    let cover = spread(c);
+    let size = z.iter().fold(0.0_f64, |m, x| m.max((*x - c).abs()));
+    let disk = Disk::new(work.input(), c, size);
+    // радиус по Руше; если не доказан — радиус покрытия
+    Some(match disk.radius(mu, cover, free(c)) {
+        Some(r) => {
+            let radius = r + U * c.abs();
+            Center { c, error: disk.center_error(mu, r).min(radius), radius }
+        }
+        None => Center { c, error: cover, radius: cover },
+    })
 }
 
 /// Коэффициенты многочлена от t, p = 2^σ·t, снова нормированные.
-pub(super) fn rescale(work: &Work, sigma: i32) -> (Vec<Dd>, Vec<f64>) {
-    let n = work.degree();
+pub(super) fn rescale(a: &[Dd], m: &[f64], sigma: i32) -> (Vec<Dd>, Vec<f64>) {
+    let n = a.len() - 1;
     let power = |k: usize| sigma * (n - k) as i32;
-    let top = work.a.iter().enumerate().filter_map(|(k, x)| exponent(x.hi()).map(|e| e + power(k)));
+    let top = a.iter().enumerate().filter_map(|(k, x)| exponent(x.hi()).map(|e| e + power(k)));
     let top = top.max().unwrap_or(0) + 1;
-    let a = work.a.iter().enumerate().map(|(k, x)| x.ldexp(power(k) - top)).collect();
-    let m = work.m.iter().enumerate().map(|(k, &x)| ldexp(x, power(k) - top).min(f64::MAX));
+    let a = a.iter().enumerate().map(|(k, x)| x.ldexp(power(k) - top)).collect();
+    let m = m.iter().enumerate().map(|(k, &x)| ldexp(x, power(k) - top).min(f64::MAX));
     (a, m.collect())
 }
 
@@ -107,31 +154,42 @@ pub(super) fn circles(work: &Work, nodes: &Nodes) -> (Vec<Circle>, bool) {
         components(n, |i, j| gap(i, j) <= r[i] + r[j])
     };
     let mut failed = nodes.failed;
-    // центр, радиус, кратность и отказ каждого круга
-    let mut units: Vec<(ComplexDd, f64, usize, bool)> = Vec::with_capacity(n);
+    // центр с радиусом, кратность и отказ каждого круга
+    let mut units: Vec<(Center, usize, bool)> = Vec::with_capacity(n);
+    let alone = |i: usize, r: f64| Center { c: z[i], error: r, radius: r };
     for root in (0..n).filter(|&i| label[i] == i) {
         let members: Vec<usize> = (root..n).filter(|&j| label[j] == root).collect();
         if members.len() == 1 {
-            units.push((z[root], r[root], 1, false));
+            units.push((alone(root, r[root]), 1, false));
             continue;
         }
         let zs: Vec<ComplexDd> = members.iter().map(|&j| z[j]).collect();
         let rs: Vec<f64> = members.iter().map(|&j| r[j]).collect();
-        if let Some((c, radius)) = center(work, &zs, &rs) {
-            units.push((c, radius, members.len(), false));
+        let free = |c: ComplexDd| {
+            let strangers = (0..n).filter(|&j| label[j] != root);
+            strangers.map(|j| (c - z[j]).abs() - r[j]).fold(f64::INFINITY, f64::min)
+        };
+        if let Some(center) = center(work, &zs, &rs, free) {
+            units.push((center, members.len(), false));
         } else {
             failed = true;
             for &i in &members {
                 let cover = members.iter().fold(0.0_f64, |m, &j| m.max(gap(i, j) + r[j]));
-                units.push((z[i], cover, 1, true));
+                units.push((alone(i, cover), 1, true));
             }
         }
     }
-    let circle = |(i, &(c, r, multiplicity, rejected)): (usize, &(ComplexDd, f64, usize, bool))| {
+    let circle = |(i, (center, multiplicity, rejected)): (usize, &(Center, usize, bool))| {
+        let (c, multiplicity) = (center.c, *multiplicity);
         let gaps = units.iter().enumerate().filter(|(j, _)| *j != i);
-        let gaps = gaps.flat_map(|(_, u)| core::iter::repeat_n((c - u.0).abs(), u.2));
+        let gaps = gaps.flat_map(|(_, u)| core::iter::repeat_n((c - u.0.c).abs(), u.1));
         let s = sensitivity(work, c, multiplicity, gaps);
-        Circle { z: c.to_f64(), r, s, multiplicity, rejected }
+        Circle {
+            center_error: center.error,
+            multiplicity,
+            rejected: *rejected,
+            ..Circle::simple(c.to_f64(), center.radius, s)
+        }
     };
     (units.iter().enumerate().map(circle).collect(), failed)
 }
@@ -171,8 +229,9 @@ pub(super) fn mirror(c: &mut [Circle]) -> bool {
                     let (a, b) = (c[i], c[j]);
                     let w = (a.z + b.z.conj()) * 0.5;
                     let (r, s) = (a.r.max(b.r), a.s.max(b.s));
-                    c[i] = Circle { z: w, r, s, ..a };
-                    c[j] = Circle { z: w.conj(), r, s, ..b };
+                    let center_error = a.center_error.max(b.center_error);
+                    c[i] = Circle { z: w, center_error, r, s, ..a };
+                    c[j] = Circle { z: w.conj(), center_error, r, s, ..b };
                 }
             }
             _ => failed = true,

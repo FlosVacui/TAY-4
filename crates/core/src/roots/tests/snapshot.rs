@@ -27,6 +27,7 @@ impl Hash {
             [x.z.re, x.z.im, x.radius, x.sensitivity].iter().for_each(|v| self.add(v.to_bits()));
             self.add(x.multiplicity as u64 * 2 + u64::from(x.doubtful));
         }
+        r.groups().iter().for_each(|g| self.add(g.center_error.to_bits()));
     }
 }
 
@@ -99,14 +100,14 @@ fn corpus() -> Vec<Bounded> {
 fn bits_and_course_are_frozen() {
     let (mut main, mut old) = (Hash(0xcbf2_9ce4_8422_2325), Hash(0xcbf2_9ce4_8422_2325));
     for p in corpus() {
-        main.roots(&find(&p));
-        old.roots(&compat::find(&p));
+        main.roots(&find(&p, &()));
+        old.roots(&compat::find(&p, &()));
         if p.is_zero() {
             continue;
         }
         let p = p.reduce_degree();
         if p.degree() > 2 && !p.poly().coeffs()[p.degree()].is_zero() {
-            let nodes = work(&p, 64.0).solve(Limits::SPEC);
+            let nodes = work(&p, 64.0).solve(Limits::SPEC, &()).unwrap();
             nodes.passes.iter().for_each(|&k| main.add(k as u64));
             for (z, r) in nodes.z.iter().zip(&nodes.r) {
                 main.dd(z.re);
@@ -115,7 +116,7 @@ fn bits_and_course_are_frozen() {
             }
         }
         let mut b = Bairstow::new(p.poly().coeffs());
-        b.run();
+        b.run(&()).unwrap();
         old.add(b.iterations as u64);
         for z in &b.z {
             old.dd(z.re);
@@ -124,7 +125,7 @@ fn bits_and_course_are_frozen() {
     }
     assert_eq!(
         (main.0, old.0),
-        (0x0251_da5b_6d4a_9dfc, 0xe77b_afd8_5cd6_4577),
+        (0xc77f_890b_d8c8_f62a, 0xfee7_4ee0_d288_5482),
         "{:#018x}, {:#018x}",
         main.0,
         old.0

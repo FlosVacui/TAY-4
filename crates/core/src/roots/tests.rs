@@ -89,21 +89,21 @@ fn cube_minus_one() -> Bounded {
 
 #[test]
 fn m_c_001_states_and_degree() {
-    let zero = find(&from_f64(&[0.0, 0.0])).unwrap();
+    let zero = find(&from_f64(&[0.0, 0.0]), &()).unwrap();
     assert_eq!((zero.status(), zero.as_slice().len()), (Status::ZeroPolynomial, 0));
-    let constant = find(&from_f64(&[0.0, 0.0, 4.0])).unwrap();
+    let constant = find(&from_f64(&[0.0, 0.0, 4.0]), &()).unwrap();
     assert_eq!((constant.status(), constant.as_slice().len()), (Status::Ready, 0));
     // действительная степень, а не длина массива
-    let r = find(&from_f64(&[0.0, 2.0, 6.0])).unwrap();
+    let r = find(&from_f64(&[0.0, 2.0, 6.0]), &()).unwrap();
     assert_eq!(values(&r), [(-3.0, 0.0)]);
     // предел степени
     let long = |n: usize| from_f64(&vec![1.0; n + 1]);
-    assert_eq!(find(&long(MAX_ROOT_DEGREE + 1)), Err(Error::RootDegree));
+    assert_eq!(find(&long(MAX_ROOT_DEGREE + 1), &()), Err(Error::RootDegree));
     let mut edge = vec![0.0; MAX_ROOT_DEGREE + 1];
     edge[0] = 1.0;
-    assert_eq!(find(&from_f64(&edge)).unwrap().as_slice().len(), MAX_ROOT_DEGREE);
+    assert_eq!(find(&from_f64(&edge), &()).unwrap().as_slice().len(), MAX_ROOT_DEGREE);
     // отношение коэффициентов больше 2⁹⁶⁹
-    assert_eq!(find(&from_f64(&[1e300, 1.0, 1.0, 1e-10])), Err(Error::RangeLow));
+    assert_eq!(find(&from_f64(&[1e300, 1.0, 1.0, 1e-10]), &()), Err(Error::RangeLow));
 }
 
 /// UC-03, схема А: D = [0,316017; 1,5571; 2,27; 1 + K].
@@ -113,53 +113,56 @@ fn uc03(k: f64) -> Bounded {
 
 #[test]
 fn m_c_001_scenarios() {
-    let r = find(&uc03(1.0)).unwrap();
+    let r = find(&uc03(1.0), &()).unwrap();
     near_z(r.as_slice()[0].z, -0.79080398626, 1.12528512411, 1e-11);
     near_z(r.as_slice()[2].z, -3.34565859858, 0.0, 1e-11);
     assert_eq!(marks(&r), 0);
-    let r = find(&uc03(10.184895116402)).unwrap();
+    let r = find(&uc03(10.184895116402), &()).unwrap();
     near_z(r.as_slice()[0].z, 0.0, 2.68014138957, 1e-11);
     near_z(r.as_slice()[2].z, -4.92726657110, 0.0, 1e-11);
     // W типа 12 из golden.txt: пара −1,5 ± 0,866j и ещё две
-    let r = find(&once(&ints(&[1, 3, 3]))).unwrap();
+    let r = find(&once(&ints(&[1, 3, 3])), &()).unwrap();
     near_z(r.as_slice()[0].z, -1.5, 0.86602540378443, 1e-14);
 }
 
 #[test]
 fn m_c_002_zero_roots() {
-    let r = find(&once(&ints(&[1, 1, 0, 0, 0]))).unwrap();
+    let r = find(&once(&ints(&[1, 1, 0, 0, 0])), &()).unwrap();
     assert_eq!(values(&r), [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-1.0, 0.0)]);
     assert_eq!((sizes(&r), marks(&r)), (vec![3, 3, 3, 1], 0));
     assert!(r.as_slice()[..3].iter().all(|r| r.radius == 0.0 && r.sensitivity == 0.0));
-    let r = find(&with_majorant(&[1.0, 1.0, 0.0], &[1.0, 1.0, 1.0])).unwrap();
+    let r = find(&with_majorant(&[1.0, 1.0, 0.0], &[1.0, 1.0, 1.0]), &()).unwrap();
     assert_eq!(values(&r), [(0.0, 0.0), (-1.0, 0.0)]);
     let zero = r.as_slice()[0];
     near(zero.radius, 1.776e-15, 1e-3);
     near(zero.sensitivity, 1.110e-16, 1e-3);
     assert!(zero.doubtful && !r.as_slice()[1].doubtful);
     // двойной ноль с мажорантой 4: корень степени 2 от 4ρ
-    let r = find(&with_majorant(&[1.0, 2.0, 0.0, 0.0], &[1.0, 2.0, 4.0, 1.0])).unwrap();
+    let r = find(&with_majorant(&[1.0, 2.0, 0.0, 0.0], &[1.0, 2.0, 4.0, 1.0]), &()).unwrap();
     near(r.as_slice()[0].sensitivity, (2.0 * crate::U).sqrt(), 1e-12);
     assert_eq!(sizes(&r), [2, 2, 1]);
+    // наибольшая мажоранта — у свободного члена, а не у последнего снятого
+    let r = find(&with_majorant(&[1.0, 2.0, 0.0, 0.0], &[1.0, 2.0, 1.0, 4.0]), &()).unwrap();
+    near(r.as_slice()[0].sensitivity, (2.0 * crate::U).sqrt(), 1e-12);
     // p³: только нулевые
-    let r = find(&once(&ints(&[5, 0, 0, 0]))).unwrap();
+    let r = find(&once(&ints(&[5, 0, 0, 0])), &()).unwrap();
     assert_eq!((values(&r), marks(&r)), (vec![(0.0, 0.0); 3], 0));
     // очень большой множитель у нуля: оценка ограничена, а не бесконечна
-    let r = find(&with_majorant(&[1e-200, 0.0], &[1e-200, 1e200])).unwrap();
+    let r = find(&with_majorant(&[1e-200, 0.0], &[1e-200, 1e200]), &()).unwrap();
     assert_eq!((r.as_slice()[0].radius, r.status()), (1e300, Status::NotConverged));
 }
 
 #[test]
 fn m_c_003_degree_one() {
-    let r = find(&from_f64(&[2.0, 6.0])).unwrap().as_slice()[0];
+    let r = find(&from_f64(&[2.0, 6.0]), &()).unwrap().as_slice()[0];
     assert_eq!((r.z.re, r.z.im, r.multiplicity, r.doubtful), (-3.0, 0.0, 1, false));
     near(r.radius, 3.33e-16, 1e-3);
     near(r.sensitivity, 6.66e-16, 1e-3);
-    assert_eq!(find(&from_f64(&[1.0, 3.0])).unwrap().as_slice()[0].z.re, -3.0);
+    assert_eq!(find(&from_f64(&[1.0, 3.0]), &()).unwrap().as_slice()[0].z.re, -3.0);
     // края диапазона
-    assert_eq!(find(&from_f64(&[1.0, 1e-300])).unwrap().as_slice()[0].z.re, -1e-300);
-    assert_eq!(find(&from_f64(&[1e-200, 1e200])), Err(Error::RangeHigh));
-    assert_eq!(find(&from_f64(&[1e200, 1e-200])), Err(Error::RangeLow));
+    assert_eq!(find(&from_f64(&[1.0, 1e-300]), &()).unwrap().as_slice()[0].z.re, -1e-300);
+    assert_eq!(find(&from_f64(&[1e-200, 1e200]), &()), Err(Error::RangeHigh));
+    assert_eq!(find(&from_f64(&[1e200, 1e-200]), &()), Err(Error::RangeLow));
 }
 
 #[test]
@@ -167,29 +170,32 @@ fn m_c_003_004_assembly_error_is_in_the_radius() {
     // a₁ — остаток от сокращения чисел порядка 1: ошибка сборки 16·u_d больше
     // округления корня. Без этой добавки круг не покрыл бы точный корень.
     let shift = 16.0 * crate::U_DD;
-    let r = find(&with_majorant(&[1.0, 1e-14], &[1.0, 1.0])).unwrap().as_slice()[0];
+    let r = find(&with_majorant(&[1.0, 1e-14], &[1.0, 1.0]), &()).unwrap().as_slice()[0];
     assert!(r.radius > crate::U * 1e-14 + 0.9 * shift, "{:e}", r.radius);
     let p = [1.0, 3.0, 1e-14];
-    let r = find(&with_majorant(&p, &[1.0, 3.0, 1.0])).unwrap().as_slice()[0];
+    let r = find(&with_majorant(&p, &[1.0, 3.0, 1.0]), &()).unwrap().as_slice()[0];
     assert!(r.radius > crate::U * 3.3e-15 + 0.9 * 24.0 * crate::U_DD / 3.0, "{:e}", r.radius);
 }
 
 #[test]
 fn m_c_004_degree_two() {
-    let r = find(&from_f64(&[1.0, 1e8, 1.0])).unwrap();
+    let r = find(&from_f64(&[1.0, 1e8, 1.0]), &()).unwrap();
     assert_eq!(values(&r), [(-1e-8, 0.0), (-99999999.99999999, 0.0)]);
-    let r = find(&from_f64(&[1.0, 2.0, 5.0])).unwrap();
+    let r = find(&from_f64(&[1.0, 2.0, 5.0]), &()).unwrap();
     assert_eq!((values(&r), marks(&r)), (vec![(-1.0, 2.0), (-1.0, -2.0)], 0));
     // s = ρ·B_M/(2|a₀|·im), B_M = 5 + 2√5 + 5
     near(r.as_slice()[0].sensitivity, crate::U * (10.0 + 2.0 * 5.0_f64.sqrt()) / 4.0, 1e-12);
-    let r = find(&from_f64(&[1.0, 2.0, 1.0])).unwrap();
+    let r = find(&from_f64(&[1.0, 2.0, 1.0]), &()).unwrap();
     assert_eq!((values(&r), sizes(&r)), (vec![(-1.0, 0.0); 2], vec![2, 2]));
     near(r.as_slice()[0].radius, 1.37e-15, 5e-3);
     near(r.as_slice()[0].sensitivity, 2.11e-8, 5e-3);
     assert_eq!(marks(&r), 2);
-    assert_eq!(values(&find(&from_f64(&[1.0, 6.0, 5.0])).unwrap()), [(-1.0, 0.0), (-5.0, 0.0)]);
+    assert_eq!(
+        values(&find(&from_f64(&[1.0, 6.0, 5.0]), &()).unwrap()),
+        [(-1.0, 0.0), (-5.0, 0.0)]
+    );
     // a₁ > 0, a₁ < 0, a₁ = 0; отрицательный старший коэффициент
-    let v = |c: &[f64]| values(&find(&from_f64(c)).unwrap());
+    let v = |c: &[f64]| values(&find(&from_f64(c), &()).unwrap());
     assert_eq!(v(&[2.0, -6.0, 4.0]), [(2.0, 0.0), (1.0, 0.0)]);
     assert_eq!(v(&[-1.0, 0.0, 9.0]), [(3.0, 0.0), (-3.0, 0.0)]);
     assert_eq!(v(&[-1.0, 0.0, -9.0]), [(0.0, 3.0), (0.0, -3.0)]);
@@ -202,11 +208,11 @@ fn m_c_004_degree_two() {
     );
     // r и s умножаются на тот же масштаб
     let (a, b) = (from_f64(&[1.0, 2.0, 5.0]), from_f64(&[1.0, 2048.0, 5.0 * 1048576.0]));
-    let (a, b) = (find(&a).unwrap().as_slice()[0], find(&b).unwrap().as_slice()[0]);
+    let (a, b) = (find(&a, &()).unwrap().as_slice()[0], find(&b, &()).unwrap().as_slice()[0]);
     assert_eq!(b.z, a.z * 1024.0);
     assert_eq!((b.radius, b.sensitivity), (a.radius * 1024.0, a.sensitivity * 1024.0));
     // отношение корней 10³¹⁰: меньший нельзя представить вместе с масштабом
-    assert_eq!(find(&from_f64(&[1.0, 1e300, 1.0])), Err(Error::RangeLow));
+    assert_eq!(find(&from_f64(&[1.0, 1e300, 1.0]), &()), Err(Error::RangeLow));
 }
 
 #[test]
@@ -215,6 +221,9 @@ fn m_c_010_scaling() {
     let w = work(&p, 0.0);
     assert_eq!(w.a, [Dd::from(0.25), Dd::from(0.75)]);
     assert_eq!(w.m, [0.25, 0.75]);
+    // мажоранта обрезается только на 2⁹⁰⁰
+    let cap = |m: f64| Work::new(&[Dd::from(0.5); 2], &[0.5, m], 0.0).unwrap().m[1];
+    assert_eq!((cap(1e200), cap(1e300)), (1e200, ldexp(1.0, 900)));
     // граница 2⁻⁹⁶⁹ после нормировки
     let edge = |e: i32| Work::new(&[Dd::from(0.5), Dd::from(ldexp(1.0, e))], &[0.5; 2], 0.0);
     assert!(edge(-969).is_ok() && edge(-970).is_err());
@@ -269,7 +278,7 @@ fn m_c_012_start() {
 fn m_c_013_one_pass() {
     let w = work(&cube_minus_one(), 0.0);
     let mut z = w.initial();
-    assert_eq!(w.stage1(&mut z, 1), 1);
+    assert_eq!(w.stage1(&mut z, 1, &()).unwrap(), 1);
     near_z(z[0], -0.545184712812, -0.838315948146, 1e-11);
     near_z(z[1], 0.999677950310, -0.025377069630, 1e-11);
     near_z(z[2], -0.504473653037, 0.863427086320, 1e-11);
@@ -281,19 +290,19 @@ fn m_c_013_guards() {
     let w = work(&cube_minus_one(), 0.0);
     let twin = Complex::new(2.0, 0.0);
     let mut z = [twin, twin, Complex::new(-3.0, 0.0)];
-    w.stage1(&mut z, 1);
+    w.stage1(&mut z, 1, &()).unwrap();
     near_z(z[0], 2.003, 0.0021, 1e-15);
     let mut z = [Complex::ZERO, twin, Complex::new(-3.0, 0.0)];
-    w.stage1(&mut z, 1);
+    w.stage1(&mut z, 1, &()).unwrap();
     near_z(z[0], 1e-3, 7e-4, 1e-18);
     // и дальше счёт сходится
-    w.stage1(&mut z, 60);
+    w.stage1(&mut z, 60, &()).unwrap();
     assert!(z.iter().all(|z| (z.abs() - 1.0).abs() < 1e-14), "{z:?}");
 }
 
 #[test]
 fn m_c_014_passes() {
-    let nodes = work(&cube_minus_one(), 32.0).solve(Limits::SPEC);
+    let nodes = work(&cube_minus_one(), 32.0).solve(Limits::SPEC, &()).unwrap();
     assert_eq!((nodes.passes, nodes.isolated), ([4, 0], true));
 }
 
@@ -319,7 +328,7 @@ fn m_c_015_016_048_control_input() {
     let p = degree48(true);
     near(p.poly().coeffs()[0].to_f64(), 2.44140625e-34, 1e-15);
     assert_eq!(p.poly().coeffs()[48].to_f64(), 6.0);
-    let r = find(&p).unwrap();
+    let r = find(&p, &()).unwrap();
     assert_eq!((r.status(), sizes(&r), marks(&r)), (Status::Ready, vec![1; 48], 42));
     let z = |i: usize| r.as_slice()[i].z;
     near_z(z(0), 0.149390080432207, 0.350902230534016, 1e-10);
@@ -360,20 +369,20 @@ fn system60() -> (Poly<RBig>, Poly<RBig>) {
 fn m_c_016_019_order_60() {
     let (d, m) = system60();
     let assembled = Bounded::new(d.to_dd().unwrap(), m.to_dd().unwrap().to_f64()).unwrap();
-    let nodes = work(&assembled, 488.0).solve(Limits::SPEC);
+    let nodes = work(&assembled, 488.0).solve(Limits::SPEC, &()).unwrap();
     assert_eq!(nodes.passes, [14, 7]);
-    let r = find(&assembled).unwrap();
+    let r = find(&assembled, &()).unwrap();
     assert_eq!((r.status(), sizes(&r), marks(&r)), (Status::Ready, vec![1; 60], 35));
     near(worst(&r, |r| r.radius), 4.35e-11, 0.02);
     near(worst(&r, |r| r.sensitivity), 2.49, 5e-3);
-    let r = find(&once(&d)).unwrap();
+    let r = find(&once(&d), &()).unwrap();
     assert_eq!((r.status(), marks(&r)), (Status::Ready, 29));
     near(worst(&r, |r| r.sensitivity), 1.74, 5e-3);
 }
 
 #[test]
 fn m_c_018_group_of_sixty() {
-    let r = find(&once(&power(&plus(RBig::ONE), 60))).unwrap();
+    let r = find(&once(&power(&plus(RBig::ONE), 60)), &()).unwrap();
     assert_eq!((r.as_slice().len(), marks(&r)), (60, 60));
     let group = r.as_slice()[0];
     assert_eq!((r.status(), group.multiplicity), (Status::Ready, 60));
@@ -382,7 +391,7 @@ fn m_c_018_group_of_sixty() {
 
 #[test]
 fn m_c_018_false_cluster_is_rejected() {
-    let r = find(&degree48(false)).unwrap();
+    let r = find(&degree48(false), &()).unwrap();
     assert_eq!((r.status(), r.as_slice().len(), marks(&r)), (Status::NotConverged, 48, 48));
     assert_eq!(sizes(&r), vec![1; 48]);
     assert!(r.as_slice().iter().all(|r| r.z.is_finite() && r.radius <= 1e300));
@@ -407,13 +416,13 @@ fn m_c_015_large_correction_goes_to_stage_three() {
 
 #[test]
 fn m_c_016_wilkinson() {
-    let r = find(&wilkinson(20, -1)).unwrap();
+    let r = find(&wilkinson(20, -1), &()).unwrap();
     let want: Vec<_> = (1..=20).rev().map(|k| (f64::from(k), 0.0)).collect();
     assert_eq!((values(&r), sizes(&r), marks(&r)), (want, vec![1; 20], 17));
     near(worst(&r, |r| r.sensitivity), 6.0e-3, 0.02);
     // метки нет у корней 3, 2, 1 — в конце списка
     assert!(r.as_slice()[17..].iter().all(|r| !r.doubtful));
-    let r = find(&wilkinson(10, -1)).unwrap();
+    let r = find(&wilkinson(10, -1), &()).unwrap();
     let want: Vec<_> = (1..=10).rev().map(|k| (f64::from(k), 0.0)).collect();
     assert_eq!((values(&r), marks(&r)), (want, 0));
     near(worst(&r, |r| r.sensitivity), 2.6e-10, 0.02);
@@ -422,7 +431,7 @@ fn m_c_016_wilkinson() {
 #[test]
 fn m_c_016_refines_until_the_iteration_limit() {
     // Предел 1: лучшие приближения, метки у всех
-    let r = find_limited(&wilkinson(20, -1), Limits { single: 60, total: 1 }).unwrap();
+    let r = find_limited(&wilkinson(20, -1), Limits { single: 60, total: 1 }, &()).unwrap();
     assert_eq!((r.status(), r.as_slice().len(), marks(&r)), (Status::NotConverged, 20, 20));
     assert!(r.as_slice().iter().all(|r| r.z.is_finite() && r.radius.is_finite()));
 }
@@ -504,7 +513,7 @@ fn m_c_015_radius_formula() {
 #[test]
 fn m_c_018_groups() {
     let check = |p: Poly<RBig>, want: &[(f64, f64, usize)]| {
-        let r = find(&once(&p)).unwrap();
+        let r = find(&once(&p), &()).unwrap();
         assert_eq!(r.status(), Status::Ready, "{r:?}");
         for (r, &(re, im, mu)) in r.as_slice().iter().zip(want) {
             near_z(r.z, re, im, 1.2e-16);
@@ -531,13 +540,13 @@ fn m_c_018_groups() {
 #[test]
 fn m_c_018_close_roots_stay_apart() {
     let p = [RBig::ONE, RBig::ONE + dec(1, -9), RBig::from(3)].map(plus);
-    let r = find(&once(&Poly::product(&p).unwrap())).unwrap();
+    let r = find(&once(&Poly::product(&p).unwrap()), &()).unwrap();
     assert_eq!(values(&r), [(-1.0, 0.0), (-1.000000001, 0.0), (-3.0, 0.0)]);
     assert_eq!((sizes(&r), marks(&r)), (vec![1; 3], 2));
     near(worst(&r, |r| r.sensitivity), 8.9e-7, 0.01);
     // 10⁻¹⁴ — уже группа с верным покрытием
     let p = [RBig::ONE, RBig::ONE + dec(1, -14), RBig::from(3)].map(plus);
-    let r = find(&once(&Poly::product(&p).unwrap())).unwrap();
+    let r = find(&once(&Poly::product(&p).unwrap()), &()).unwrap();
     let group = r.as_slice()[0];
     assert_eq!((r.status(), group.multiplicity), (Status::Ready, 2));
     assert!((group.z.re + 1.0).abs() < 1.1e-14 && group.radius > 5e-15, "{group:?}");
@@ -547,20 +556,20 @@ fn m_c_018_close_roots_stay_apart() {
 fn m_c_019_sensitivity() {
     let one = plus(RBig::ONE);
     for (k, want) in [(2, 2.11e-8), (3, 9.61e-6), (4, 2.05e-4)] {
-        let r = find(&once(&power(&one, k))).unwrap();
+        let r = find(&once(&power(&one, k)), &()).unwrap();
         near(worst(&r, |r| r.sensitivity), want, 5e-3);
         assert_eq!(marks(&r), k);
     }
     // большая мажоранта увеличивает s, но не меняет корень
-    let plain = find(&from_f64(&[1.0, 6.0, 11.0, 6.0])).unwrap();
-    let noisy = find(&with_majorant(&[1.0, 6.0, 11.0, 6.0], &[1.0, 6.0, 11.0, 6e6])).unwrap();
+    let plain = find(&from_f64(&[1.0, 6.0, 11.0, 6.0]), &()).unwrap();
+    let noisy = find(&with_majorant(&[1.0, 6.0, 11.0, 6.0], &[1.0, 6.0, 11.0, 6e6]), &()).unwrap();
     assert_eq!(values(&plain), values(&noisy));
     assert_eq!((marks(&plain), marks(&noisy)), (0, 0));
     near(noisy.as_slice()[0].sensitivity, crate::U * 6e6 / 2.0, 1e-5);
 }
 
 fn circle(re: f64, im: f64, r: f64) -> Circle {
-    Circle { z: Complex::new(re, im), r, s: r, multiplicity: 1, rejected: false }
+    Circle::simple(Complex::new(re, im), r, r)
 }
 
 /// Узлы с радиусами М-C-017 для заданных приближений.
@@ -648,7 +657,7 @@ fn m_c_020_rules() {
 
 #[test]
 fn m_c_020_conjugates_match_bitwise() {
-    let r = find(&cube_minus_one()).unwrap();
+    let r = find(&cube_minus_one(), &()).unwrap();
     let z: Vec<_> = r.as_slice().iter().map(|r| r.z).collect();
     assert_eq!(z[0], Complex::new(1.0, 0.0));
     near_z(z[1], -0.5, 0.866025403784, 1e-12);
@@ -657,19 +666,21 @@ fn m_c_020_conjugates_match_bitwise() {
 
 #[test]
 fn m_c_021_order() {
-    let root = |(re, im): (f64, f64)| Root {
-        z: Complex::new(re, im),
-        radius: 0.0,
-        sensitivity: 0.0,
-        multiplicity: 1,
-        doubtful: false,
+    let sort = |z: &[(f64, f64)]| {
+        Roots::assemble(z.iter().map(|&(re, im)| circle(re, im, 0.0)).collect(), false)
     };
-    let input = [(-1.0, -1.0), (2.0, 0.0), (-1.0, -0.0), (-1.0, 1.0)].map(root);
-    let r = Roots::assemble(input.to_vec(), false, |r| r.sensitivity);
+    let r = sort(&[(-1.0, -1.0), (2.0, 0.0), (-1.0, -0.0), (-1.0, 1.0)]);
     assert_eq!(values(&r), [(2.0, 0.0), (-1.0, 0.0), (-1.0, 1.0), (-1.0, -1.0)]);
     assert!(r.as_slice()[1].z.im.is_sign_positive());
-    let r = Roots::assemble(vec![root((-0.0, 0.0))], false, |r| r.sensitivity);
-    assert!(r.as_slice()[0].z.re.is_sign_positive());
+    assert!(sort(&[(-0.0, 0.0)]).as_slice()[0].z.re.is_sign_positive());
+    // группа развёрнута по кратности, порядок групп тот же
+    let mut pair = [circle(-1.0, 1.0, 0.0), circle(-1.0, -1.0, 0.0), circle(3.0, 0.0, 0.0)];
+    pair[0].multiplicity = 2;
+    pair[1].multiplicity = 2;
+    let r = Roots::assemble(pair.to_vec(), false);
+    assert_eq!(r.groups().iter().map(|g| g.multiplicity).collect::<Vec<_>>(), [1, 2, 2]);
+    assert_eq!(sizes(&r), [1, 2, 2, 2, 2]);
+    assert_eq!(values(&r)[1..3], [(-1.0, 1.0); 2]);
 }
 
 #[test]
@@ -679,7 +690,7 @@ fn m_c_023_side_of_the_axis() {
     let last = &a1 * &a2 / &a0;
     let near_axis = |free: RBig| {
         let c = coeff.iter().cloned().chain([free]).collect();
-        find(&once(&Poly::new(c).unwrap())).unwrap()
+        find(&once(&Poly::new(c).unwrap()), &()).unwrap()
     };
     // точная граница: оба корня на оси
     let r = near_axis(last);
@@ -699,7 +710,7 @@ fn m_c_023_side_of_the_axis() {
 fn chapter_7_control_inputs() {
     let with = |a: i64| {
         let p = power(&plus(RBig::ONE), 4).add(&ints(&[a])).unwrap();
-        find(&once(&p)).unwrap()
+        find(&once(&p), &()).unwrap()
     };
     assert_eq!(marks(&with(0)), 4);
     let r = with(1);
@@ -709,7 +720,7 @@ fn chapter_7_control_inputs() {
     near_z(r.as_slice()[2].z, -h - 1.0, h, 1e-15);
     // очень разные корни
     let f = [dec(1, 30), dec(2, 30), dec(1, 0), dec(1, -30)].map(plus);
-    let r = find(&once(&Poly::product(&f).unwrap())).unwrap();
+    let r = find(&once(&Poly::product(&f).unwrap()), &()).unwrap();
     for ((re, im), want) in values(&r).into_iter().zip([-1e-30, -1.0, -1e30, -2e30]) {
         near(re, want, 1.2e-16);
         assert_eq!(im, 0.0);

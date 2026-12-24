@@ -5,15 +5,18 @@
 //! Метод может молча ошибиться, поэтому каждый корень получает круг.
 
 use super::aberth::Work;
-use super::cluster::{Circle, components, rescale, sensitivity};
-use super::eval::{LIMIT, exp_limited, ln_product, ln_scale, sqrt, taylor, value};
-use super::{Root, Roots, prepare};
+use super::cluster::{Circle, components, sensitivity};
+use super::disk::Disk;
+use super::eval::{LIMIT, exp_limited, ln_product, ln_scale, sqrt, value};
+use super::removed::Removed;
+use super::{Prepared, Roots, prepare};
+use crate::U;
+use crate::cancel::Cancel;
 use crate::complex::ComplexDd;
 use crate::dd::Dd;
-use crate::error::Result;
-use crate::math::{exp, exponent, ln};
+use crate::error::{Error, Result};
+use crate::math::{exp, ln};
 use crate::poly::Bounded;
-use crate::{U, U_DD};
 
 /// Верных цифр: K = 12.
 const DIGITS: i32 = 12;
@@ -26,29 +29,20 @@ const MAX_ITERATIONS: usize = 100;
 ///
 /// # Errors
 /// Как у [`super::find`].
-pub fn find(p: &Bounded) -> Result<Roots> {
-    let Some((p, gamma)) = prepare(p)? else { return Ok(Roots::zero_polynomial()) };
-    let (a, m) = (p.poly().coeffs(), p.majorant());
+pub fn find(p: &Bounded, cancel: &dyn Cancel) -> Result<Roots> {
+    let Some(Prepared { reduced, gamma, lead }) = prepare(p)? else {
+        return Ok(Roots::zero_polynomial());
+    };
+    let (a, m) = (reduced.poly().coeffs(), reduced.majorant());
     if a.len() == 1 {
-        return Ok(Roots::assemble(Vec::new(), false, weight));
+        return Ok(Roots::assemble(Vec::new(), false));
     }
     let work = Work::new(a, m, gamma)?;
     let mut solver = Bairstow::new(a);
-    solver.run();
-    let (circles, failed) = estimate(&work, &solver.z);
-    let roots = solver.z.iter().zip(circles).map(|(z, c)| Root {
-        z: z.to_f64(),
-        radius: c.r,
-        sensitivity: c.s,
-        multiplicity: c.multiplicity,
-        doubtful: false,
-    });
-    Ok(Roots::assemble(roots.collect(), failed || solver.failed, weight))
-}
-
-/// Метка в совместимости: max(r, s) против τ_c|z|. М-C-052, п. 2.
-fn weight(r: &Root) -> f64 {
-    r.radius.max(r.sensitivity)
+    solver.run(cancel)?;
+    let (mut circles, mut failed) = estimate(&work, &solver.z);
+    failed |= Removed::new(p, gamma, lead, 0).apply(&mut circles, None);
+    Ok(Roots::assemble(circles, failed || solver.failed))
 }
 
 /// Порог R = 10^`digits` и ε = 1/R. М-C-050.
@@ -130,7 +124,7 @@ impl Bairstow {
     }
 
     /// Шаги Б0…Б7. М-C-050.
-    pub(super) fn run(&mut self) {
+    pub(super) fn run(&mut self, cancel: &dyn Cancel) -> Result<()> {
         // Б0: порог абсолютный, это метод 1.1
         let eps = Threshold::new(DIGITS).eps;
         while self.degree() > 0 && at(&self.a, self.degree() as isize).abs() < eps {
@@ -143,9 +137,10 @@ impl Bairstow {
                 self.real_root(self.linear());
                 self.a.pop();
             } else {
-                self.factor();
+                self.factor(cancel)?;
             }
         }
+        Ok(())
     }
 
     /// Б2: масштаб; ответ — нужно ли обращение Б3.
@@ -167,7 +162,7 @@ impl Bairstow {
 
     /// Б1…Б7 для одного квадратичного множителя; вещественные корни, найденные
     /// по пути, снимаются без сброса состояния.
-    fn factor(&mut self) {
+    fn factor(&mut self, cancel: &dyn Cancel) -> Result<()> {
         let mut limit = Threshold::new(DIGITS);
         // pp, qq и p′, q′
         let (mut older, mut previous) = ((Dd::ZERO, Dd::ZERO), (Dd::ZERO, Dd::ZERO));
@@ -182,26 +177,30 @@ impl Bairstow {
             if q.abs() <= limit.eps {
                 (p, q) = self.guess(limit.eps);
                 if self.degree() == 2 {
-                    return self.quadratic(p, q, vec![Dd::ONE]);
+                    self.quadratic(p, q, vec![Dd::ONE]);
+                    return Ok(());
                 }
                 x = Dd::ZERO;
             }
             // Б5, Б6
             loop {
-                match self.iterate(&mut p, &mut q, &mut x, limit) {
-                    Outcome::Quadratic(rest) => return self.quadratic(p, q, rest),
+                match self.iterate(&mut p, &mut q, &mut x, limit, cancel)? {
+                    Outcome::Quadratic(rest) => {
+                        self.quadratic(p, q, rest);
+                        return Ok(());
+                    }
                     Outcome::Stalled => break,
                     Outcome::Real(rest) => {
                         x = self.real_root(x);
                         self.a = rest;
                         if self.degree() == 0 {
-                            return;
+                            return Ok(());
                         }
                         // М-C-051, п. 2: формула вместо итераций
                         if self.degree() == 1 {
                             self.real_root(self.linear());
                             self.a.pop();
-                            return;
+                            return Ok(());
                         }
                     }
                 }
@@ -219,7 +218,8 @@ impl Bairstow {
                 let mut rest = Vec::new();
                 self.divide(p, q, &mut rest);
                 rest.truncate(self.degree() - 1);
-                return self.quadratic(p, q, rest);
+                self.quadratic(p, q, rest);
+                return Ok(());
             }
             self.reverse();
         }
@@ -247,13 +247,23 @@ impl Bairstow {
     }
 
     /// Б5: до `MaxIt` итераций.
-    fn iterate(&mut self, p: &mut Dd, q: &mut Dd, x: &mut Dd, limit: Threshold) -> Outcome {
+    fn iterate(
+        &mut self,
+        p: &mut Dd,
+        q: &mut Dd,
+        x: &mut Dd,
+        limit: Threshold,
+        cancel: &dyn Cancel,
+    ) -> Result<Outcome> {
         let Threshold { r, eps, .. } = limit;
         let n = self.degree();
         let k = n as isize;
         let (mut b, mut c, mut d) = (Vec::new(), Vec::new(), Vec::new());
         let small = |v: Dd| v.abs() < eps;
         for _ in 0..MAX_ITERATIONS {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
             #[cfg(test)]
             {
                 self.iterations += 1;
@@ -283,7 +293,7 @@ impl Bairstow {
             // 3
             if passed && (small(b[n]) || (self.a[n] / b[n]).abs() > r) {
                 b.truncate(n - 1);
-                return Outcome::Quadratic(b);
+                return Ok(Outcome::Quadratic(b));
             }
             // 4
             d.clear();
@@ -297,7 +307,7 @@ impl Bairstow {
             }
             if small(d[n]) || (self.a[n] / d[n]).abs() > r {
                 d.truncate(n);
-                return Outcome::Real(d);
+                return Ok(Outcome::Real(d));
             }
             // 5: поправка Бэрстоу
             let (c2, c3) = (at(&c, k - 2), at(&c, k - 3));
@@ -314,7 +324,7 @@ impl Bairstow {
             // 6
             *x = if small(e_prev) { *x + -1.0 } else { *x - d[n] / e_prev };
         }
-        Outcome::Stalled
+        Ok(Outcome::Stalled)
     }
 
     /// Б6: запись вещественного корня; возвращает x после обращения.
@@ -371,12 +381,9 @@ fn estimate(work: &Work, z: &[ComplexDd]) -> (Vec<Circle>, bool) {
         return grouped(work, z);
     }
     let gaps = |i: usize| z.iter().enumerate().filter(move |(j, _)| *j != i);
-    let circle = |(i, (&c, r)): (usize, (&ComplexDd, f64))| Circle {
-        z: c.to_f64(),
-        r,
-        s: sensitivity(work, c, 1, gaps(i).map(|(_, w)| (c - *w).abs())),
-        multiplicity: 1,
-        rejected: false,
+    let circle = |(i, (&c, r)): (usize, (&ComplexDd, f64))| {
+        let s = sensitivity(work, c, 1, gaps(i).map(|(_, w)| (c - *w).abs()));
+        Circle::simple(c.to_f64(), r, s)
     };
     (z.iter().zip(r).enumerate().map(circle).collect(), limited)
 }
@@ -408,58 +415,33 @@ pub(super) fn grouped(work: &Work, z: &[ComplexDd]) -> (Vec<Circle>, bool) {
             let r = ln_product(gaps(i)).map_or(LIMIT, |g| exp_limited((front - g) / mu as f64));
             ((r + U * ac).min(LIMIT), sensitivity(work, c, mu, gaps(i)))
         };
-        Circle { z: c.to_f64(), r, s, multiplicity: mu, rejected: false }
+        let repeated = (mu > 1).then_some(label[i]);
+        Circle { multiplicity: mu, repeated, ..Circle::simple(c.to_f64(), r, s) }
     };
     let mut circles: Vec<Circle> = z.iter().enumerate().map(circle).collect();
     let apart = (0..n).all(|i| {
         (0..i).all(|j| label[i] == label[j] || (z[i] - z[j]).abs() > circles[i].r + circles[j].r)
     });
     let proven = apart
-        && (0..n)
-            .filter(|&i| label[i] == i && !structural(i))
-            .all(|i| circles[i].r < LIMIT && rouche(work, z[i], count(i), circles[i].r));
+        && (0..n).filter(|&i| label[i] == i && !structural(i)).all(|i| {
+            let r = circles[i].r;
+            r < LIMIT && Disk::new(work.input(), z[i], r).holds(count(i), r)
+        });
     if !proven {
         for c in &mut circles {
             c.r = work.cauchy(c.z.abs());
+            c.center_error = c.r;
         }
     }
     (circles, !proven)
-}
-
-/// В круге |p − c| ≤ r ровно μ корней: член T_μ·r^μ больше суммы остальных
-/// вместе с их ошибками. М-C-052, п. 1.
-pub(super) fn rouche(work: &Work, c: ComplexDd, mu: usize, r: f64) -> bool {
-    // Замена p = 2^σ·t с радиусом порядка единицы: степени rᵏ не выходят за
-    // диапазон, а масштаб у всех членов общий.
-    let reach = c.abs().max(r);
-    let sigma = exponent(reach).map_or(0, |e| e + 1);
-    let (a, m) = rescale(work, sigma);
-    let center = ComplexDd::new(c.re.ldexp(-sigma), c.im.ldexp(-sigma));
-    let n = work.degree();
-    let t = taylor(&a, &m, center, n);
-    let r = crate::math::ldexp(r, -sigma);
-    let noise = |k: usize| U_DD * (4.0 * n as f64 * t.b[k] + work.gamma * t.bm[k]);
-    let (mut main, mut rest, mut power) = (0.0, 0.0, 1.0);
-    for (k, value) in t.t.iter().enumerate() {
-        if k == mu {
-            main = (value.abs() - noise(k)) * power;
-        } else {
-            rest += (value.abs() + noise(k)) * power;
-        }
-        power *= r;
-    }
-    main > rest
 }
 
 /// Точно совпавшие узлы основного режима: s — по группам совпадений, r — общая
 /// оценка по границе Коши. М-C-017, М-C-052.
 pub(super) fn coincident(work: &Work, z: &[ComplexDd]) -> Vec<Circle> {
     let (circles, _) = grouped(work, z);
-    let bounded = circles.into_iter().map(|c| Circle {
-        r: work.cauchy(c.z.abs()),
-        multiplicity: 1,
-        rejected: true,
-        ..c
-    });
+    let bounded = circles
+        .into_iter()
+        .map(|c| Circle { rejected: true, ..Circle::simple(c.z, work.cauchy(c.z.abs()), c.s) });
     bounded.collect()
 }

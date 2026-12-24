@@ -159,6 +159,7 @@ jobs:
         run: |
           cargo build --locked --release --example roots
           python crates/core/scripts/roots_check.py random --count 80 | tee -a "$GITHUB_STEP_SUMMARY"
+          python crates/core/scripts/crossings_check.py | tee -a "$GITHUB_STEP_SUMMARY"
           python crates/core/scripts/roots_check.py fixtures --only 'R2[5-9]*' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Сборка системы — fixtures, случайные системы, значения в jω
         run: |

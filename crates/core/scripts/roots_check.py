@@ -9,8 +9,8 @@
 собирается в точных дробях и один раз округляется до 106 бит (`god`). Поэтому ρ_вх = 0,
 кроме `god` против Delphi. Эталон — `oracle roots`, 30 знаков.
 
-Основной режим: число корней и состояние, ПД-17 и ПД-18, покрытие кругами r, оценка s ±5 %,
-метка «?», сопряжённость до бита. Совместимость: с Delphi — пара Б, с mpmath — покрытие.
+Основной режим: число корней и состояние, ПД-17 и ПД-18, покрытие кругами r, ровно μ корней в
+круге каждой группы и ошибка её центра, оценка s ±5 %, метка «?», сопряжённость до бита. Совместимость: с Delphi — пара Б, с mpmath — покрытие.
 Код 1 — есть расхождение сверх допуска.
 """
 import argparse
@@ -64,8 +64,13 @@ def solve(cases, exe):
     assert len(out) == len(cases)
     for c, line in zip(cases, out):
         c.status, *rows = line.split(" ")
-        c.roots = []
+        c.roots, c.groups = [], []
         for r in rows:
+            if r.startswith("g:"):               # центр, ошибка центра, радиус, кратность
+                *w, mu = r[2:].split(",")
+                re, im, err, rad = (struct.unpack(">d", bytes.fromhex(x))[0] for x in w)
+                c.groups.append((complex(re, im), err, rad, int(mu)))
+                continue
             *w, mu, q = r.split(",")
             re, im, rad, s = (struct.unpack(">d", bytes.fromhex(x))[0] for x in w)
             c.roots.append((complex(re, im), rad, s, int(mu), q == "1"))
@@ -175,6 +180,20 @@ class Report:
             self.worst[k] = max(self.worst.get(k, 0.0), v)
 
 
+def union(rep, kind, case, ref):
+    """Компонента из k кругов содержит ровно k корней эталона; лишние корни вне кругов."""
+    z, r = [mp.mpc(x[0]) for x in case.roots], [x[1] * (1 + 1e-9) for x in case.roots]
+    comp = list(range(len(z)))
+    for i in range(len(z)):
+        for j in range(i):
+            if comp[i] != comp[j] and abs(z[i] - z[j]) <= r[i] + r[j]:
+                comp = [comp[j] if x == comp[i] else x for x in comp]
+    for k in set(comp):
+        own = [i for i in range(len(z)) if comp[i] == k]
+        count = sum(m for w, m in zip(ref.z, ref.mult) if any(abs(w - z[i]) <= r[i] for i in own))
+        rep.flag(kind, count == len(own), (case.name, complex(z[own[0]]), len(own), count))
+
+
 def coverage(rep, kind, case, ref):
     """ПД-20: каждая компонента из k кругов содержит k корней эталона."""
     z = [mp.mpc(r[0]) for r in case.roots]
@@ -196,6 +215,40 @@ def coverage(rep, kind, case, ref):
     rep.flag(kind, inside == Counter(comp), (case.name, "число корней в компонентах"))
 
 
+def check_groups(rep, kind, case, ref):
+    """Круг каждой группы содержит ровно μ корней, а центр отстоит от их среднего не больше
+    ошибки центра (М-C-018, М-D-009)."""
+    for c, err, rad, mu in case.groups:
+        inside = [(z, m) for z, m in zip(ref.z, ref.mult) if abs(z - mp.mpc(c)) <= rad * (1 + 1e-9)]
+        count = sum(m for _, m in inside)
+        rep.flag(f"{kind}: ровно μ корней в круге группы", count == mu, (case.name, c, rad, mu, count))
+        if count == mu:
+            mean = sum(z * m for z, m in inside) / mu
+            rep.add(f"{kind}: ошибка центра", abs(mean - mp.mpc(c)), err * (1 + 1e-9), (case.name, c, mu))
+
+
+def check_removed(rep, case, roots):
+    """Сняты ненулевые коэффициенты: корней меньше, чем у полного многочлена, но каждый круг
+    содержит ровно свои корни полного (R-5.4-1). Сторона оси не ложная."""
+    w = case.window
+    if case.status != "Ready":
+        rep.notes[f"{w}: НетСходимости"] += 1
+        rep.flag(f"{w}: метки при неудаче", all(r[4] for r in case.roots), case.name)
+        return
+    ref = Reference(case, roots, 8 * len(case.poly) * UD)
+    if case.mode == "main":
+        check_groups(rep, w, case, ref)
+    else:                                            # круги близких корней здесь сливаются
+        union(rep, f"{w}: число корней в компонентах", case, ref)
+    for c, _, rad, mu in case.groups:
+        if abs(c.real) > rad:
+            sides = {mp.re(z) > 0 for z in ref.z if abs(z - mp.mpc(c)) <= rad * (1 + 1e-9)}
+            rep.flag(f"{w}: сторона оси", sides == {c.real > 0}, (case.name, c, rad))
+    for z, _, _, _, q in case.roots:
+        off = min(abs(z - x) for x in ref.z)
+        rep.flag(f"{w}: ошибка больше 10⁻⁹ помечена", q or off <= 1e-9 * abs(z), (case.name, z))
+
+
 def check_main(rep, case, roots):
     w, name = case.window, case.name
     n = len(case.poly) - 1
@@ -213,6 +266,7 @@ def check_main(rep, case, roots):
     if case.status != "Ready":
         rep.notes[f"{w}: НетСходимости"] += 1
         return
+    check_groups(rep, w, case, ref)
     to = match(values, ref.groups)
     # Группа программы шире группы эталона: круги М-C-017 больше допуска в n раз. Такие корни
     # проверены покрытием, а центр — кругом группы.
@@ -335,6 +389,25 @@ def random_cases(count):
     return out
 
 
+def removed_cases(count):
+    """Крайние коэффициенты у порога нуля ε₀M (М-B-003): половина снята, половина нет."""
+    rnd, out = random.Random(541), []
+    for i in range(count):
+        p = product([quadratic(rnd) for _ in range(rnd.randint(2, 6))])
+        if i % 3 == 0:                               # пара у мнимой оси
+            p = mul(p, [F(1), F(rnd.randint(-9, 9), 10**7), F(rnd.randint(1, 9))])
+        major = [abs(x) for x in p]
+        for side in rnd.choice([(0,), (1,), (0, 1)]):
+            for _ in range(rnd.randint(1, 2)):
+                small = F(10.0 ** rnd.uniform(-14, -2)) * rnd.choice([-1, 1])
+                bound = abs(small) * 2**49 * F(rnd.choice([0.6, 1.1, 3, 100]))
+                p, major = ([small, *p], [bound, *major]) if side == 0 else ([*p, small], [*major, bound])
+        for mode in ("main", "compat"):
+            out.append(Case(f"снятые {i}", p, major, "снятые коэффициенты"
+                            + (", совместимость" if mode == "compat" else ""), mode))
+    return out
+
+
 KINDS = ["контуры с Паде", "кратные", "близкие", "случайные коэффициенты", "разброс порядков",
          "у мнимой оси", "Уилкинсон и малые степени", "масштабы корней"]
 
@@ -358,7 +431,9 @@ def random_pair(cases):
 def random_one(case, roots):
     rep = Report()
     if not case.status.startswith("CORE"):
-        if case.mode == "main":
+        if case.window.startswith("снятые"):
+            check_removed(rep, case, roots)
+        elif case.mode == "main":
             check_main(rep, case, roots)
         else:
             check_compat(rep, case, roots)
@@ -521,7 +596,7 @@ def main():
     ap.add_argument("--only", default="*")
     args = ap.parse_args()
     if args.set == "random":
-        cases, run = random_cases(args.count), random_pair
+        cases, run = random_cases(args.count) + removed_cases(args.count // 2), random_pair
         solve(cases, args.exe)
         jobs = list(zip(cases[::2], cases[1::2]))
     else:

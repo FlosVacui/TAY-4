@@ -105,7 +105,7 @@ pub(crate) fn system_order(orders: [usize; 4]) -> Result<()> {
 
 /// Прямые коэффициенты звеньев и K = K∞_R·K∞_G. Считаются после проверки всех
 /// звеньев: их отказ моложе MSG-007 (`b_scheme.md`, раздел 4). М-B-033, М-B-034.
-pub(crate) fn direct_loop(variant: &Variant, links: &[Tf; 4]) -> Result<([Dd; 4], Dd)> {
+pub(crate) fn direct_loop(variant: &Variant, links: [&Tf; 4]) -> Result<([Dd; 4], Dd)> {
     let mut direct = [Dd::ZERO; 4];
     for ((k, tf), position) in direct.iter_mut().zip(links).zip(Position::LINKS) {
         let place = || element(variant.selected(position), None);
@@ -201,7 +201,7 @@ pub fn view_record(record: &Record, letters: &LetterValues) -> Result<Option<Lin
         return Ok(None);
     }
     let mode = Substitution::Linear;
-    let tf = transfer(record, letters, mode).map_err(|e| e.into_error(record))?;
+    let tf = transfer(record, letters, mode, None).map_err(|e| e.into_error(record))?;
     let refusal = check(&tf, record, letters, mode, None).map_err(|e| e.into_error(record)).err();
     Ok(Some(LinkView { tf, refusal }))
 }
@@ -225,6 +225,20 @@ impl Raw {
     }
 }
 
+/// Готовое звено с уже разобранной формулой или `None`, если оно не годится:
+/// причину называет [`Links::build`]. М-B-030.
+pub(crate) fn linear_link(
+    record: &Record,
+    letters: &LetterValues,
+    mode: Substitution,
+    pade: PadeOrder,
+    formula: Option<&Formula>,
+) -> Option<Tf> {
+    let tf = transfer(record, letters, mode, formula).ok()?;
+    check(&tf, record, letters, mode, Some(pade)).ok()?;
+    Some(tf)
+}
+
 /// Построение звена и его проверка. М-B-010…М-B-015, М-B-020, М-B-030.
 fn build(
     record: &Record,
@@ -232,16 +246,24 @@ fn build(
     mode: Substitution,
     pade: Option<PadeOrder>,
 ) -> Built<Tf> {
-    let tf = transfer(record, letters, mode)?;
+    let tf = transfer(record, letters, mode, None)?;
     check(&tf, record, letters, mode, pade)?;
     Ok(tf)
 }
 
 /// Передаточная функция звена без проверки его степеней. М-B-010…М-B-015,
-/// М-B-020.
-fn transfer(record: &Record, letters: &LetterValues, mode: Substitution) -> Built<Tf> {
+/// М-B-020. `parsed` — формула типа 21, если её уже разобрали.
+fn transfer(
+    record: &Record,
+    letters: &LetterValues,
+    mode: Substitution,
+    parsed: Option<&Formula>,
+) -> Built<Tf> {
     let raw = if record.kind() == FORMULA_TYPE {
-        let value = Formula::parse(record.formula()).and_then(|f| f.eval(letters.a, letters.b));
+        let value = match parsed {
+            Some(f) => f.eval(letters.a, letters.b),
+            None => Formula::parse(record.formula()).and_then(|f| f.eval(letters.a, letters.b)),
+        };
         let v = value.map_err(|e| match e.reason {
             // низ диапазона — отказ MSG-042, как у прочих звеньев
             FormulaReason::NumberTooSmall => Failure::Range(Error::RangeLow),

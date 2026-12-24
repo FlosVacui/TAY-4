@@ -5,7 +5,7 @@
 //! слагаемых. У многочлена без сокращений добавка равна нулю.
 
 use super::cluster::{Circle, RHO};
-use super::eval::{bound, sqrt};
+use super::eval::{LIMIT, bound, sqrt};
 use crate::complex::Complex;
 use crate::dd::Dd;
 use crate::error::{Error, Result};
@@ -32,13 +32,9 @@ pub(super) fn linear(a: [Dd; 2], m: &[f64], gamma: f64) -> Result<Circle> {
     let x = unscale(x.to_f64(), e1 - e0)?;
     // B_M(x)/|a₀| = |x|·(M₀/|a₀| + M₁/|a₁|)
     let kappa: f64 = a.iter().zip(m).map(|(a, m)| m / a.abs().to_f64()).sum();
-    Ok(Circle {
-        z: Complex::new(x, 0.0),
-        r: x.abs() * (U + U_DD * (8.0 + gamma * kappa)),
-        s: x.abs() * (RHO * kappa),
-        multiplicity: 1,
-        rejected: false,
-    })
+    let r = x.abs() * (U + U_DD * (8.0 + gamma * kappa));
+    let s = x.abs() * (RHO * kappa);
+    Ok(Circle::simple(Complex::new(x, 0.0), r.min(LIMIT), s.min(LIMIT)))
 }
 
 /// Корни a₀p² + a₁p + a₂, a₂ ≠ 0. М-C-004.
@@ -79,24 +75,33 @@ pub(super) fn quadratic(a: [Dd; 3], m: &[f64], gamma: f64) -> Result<Vec<Circle>
     };
     let circle = |re: Dd, im: Dd, r: f64, s: f64, multiplicity: usize| -> Result<Circle> {
         let z = Complex::new(unscale(re.to_f64(), sigma)?, unscale(im.to_f64(), sigma)?);
-        Ok(Circle { z, r: ldexp(r, sigma), s: ldexp(s, sigma), multiplicity, rejected: false })
+        // предел М-C-017: признак неудачи ставит вызывающий
+        let limited = |x: f64| ldexp(x, sigma).min(LIMIT);
+        Ok(Circle { multiplicity, ..Circle::simple(z, limited(r), limited(s)) })
     };
     if delta.abs().to_f64() <= noise {
         let x = -a1 / (a0 * 2.0);
         let ax = x.hi().abs();
         let r = noise.sqrt() / (2.0 * size[0]) + U * ax;
-        return Ok(vec![circle(x, Dd::ZERO, r, (RHO * rate(&m, ax, 1.0)).sqrt(), 2)?]);
+        let double = circle(x, Dd::ZERO, r, (RHO * rate(&m, ax, 1.0)).sqrt(), 2)?;
+        // Центр −a₁/(2a₀) точен до округления и ошибки сборки a₁ и a₀
+        let loss = gamma * U_DD * (excess[1] + 2.0 * ax * excess[0]) / (2.0 * size[0]);
+        let center_error = ldexp(U * ax + 8.0 * U_DD * ax + loss, sigma).min(double.r);
+        return Ok(vec![Circle { center_error, ..double }]);
     }
     let root = sqrt(delta.abs());
     let gap = root.to_f64() / size[0];
     let spread = noise / (2.0 * root.to_f64() * size[0]);
-    let radius = |az: f64| spread + U * az + gamma * U_DD * rate(&excess, az, gap);
+    // округление корня и ошибка сборки коэффициентов
+    let own = |az: f64| U * az + gamma * U_DD * rate(&excess, az, gap);
     if delta.hi() > 0.0 {
         let q = -(a1 + if a1.hi() < 0.0 { -root } else { root }) * 0.5;
-        [q / a0, a2 / q]
-            .map(|x| {
+        // δq = η_Δ/(4√Δ): у меньшего корня a₂/q ошибка относительная и малая
+        let small = noise / (4.0 * root.to_f64() * q.hi().abs());
+        [(q / a0, spread), (a2 / q, (a2 / q).hi().abs() * small)]
+            .map(|(x, from_delta)| {
                 let ax = x.hi().abs();
-                circle(x, Dd::ZERO, radius(ax), RHO * rate(&m, ax, gap), 1)
+                circle(x, Dd::ZERO, from_delta + own(ax), RHO * rate(&m, ax, gap), 1)
             })
             .into_iter()
             .collect()
@@ -104,7 +109,7 @@ pub(super) fn quadratic(a: [Dd; 3], m: &[f64], gamma: f64) -> Result<Vec<Circle>
         let re = -a1 / (a0 * 2.0);
         let im = root / (a0.abs() * 2.0);
         let az = Complex::new(re.to_f64(), im.to_f64()).abs();
-        let (r, s) = (radius(az), RHO * rate(&m, az, gap));
+        let (r, s) = (spread + own(az), RHO * rate(&m, az, gap));
         [im, -im].map(|im| circle(re, im, r, s, 1)).into_iter().collect()
     }
 }

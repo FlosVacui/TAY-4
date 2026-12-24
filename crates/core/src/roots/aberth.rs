@@ -5,9 +5,11 @@
 
 use core::f64::consts::PI;
 
+use super::disk::Input;
 use super::eval::{
     LIMIT, bound, exp_limited, horner, inverse, inverse_dd, ln_product, ln_scale, value,
 };
+use crate::cancel::Cancel;
 use crate::complex::{Complex, ComplexDd, Cx};
 use crate::dd::Dd;
 use crate::error::{Error, Result};
@@ -86,6 +88,11 @@ impl Work {
         self.a.len() - 1
     }
 
+    /// Многочлен для разложения вокруг точки.
+    pub(super) fn input(&self) -> Input<'_> {
+        Input { a: &self.a, m: &self.m, gamma: self.gamma }
+    }
+
     /// |a₀|.
     pub(super) fn lead(&self) -> f64 {
         self.c[0].abs()
@@ -125,12 +132,18 @@ impl Work {
     }
 
     /// Стадия 1: итерация в f64. Возвращает число проходов. М-C-014.
-    pub(super) fn stage1(&self, z: &mut [Complex], limit: usize) -> usize {
+    pub(super) fn stage1(
+        &self,
+        z: &mut [Complex],
+        limit: usize,
+        cancel: &dyn Cancel,
+    ) -> Result<usize> {
         let n = z.len();
         let nf = n as f64;
         let mut active: Vec<usize> = (0..n).collect();
         let mut passes = 0;
         while passes < limit && !active.is_empty() {
+            poll(cancel)?;
             passes += 1;
             active.retain(|&i| {
                 let zi = z[i];
@@ -154,7 +167,7 @@ impl Work {
                 step.abs() > 4.0 * U * z[i].abs()
             });
         }
-        passes
+        Ok(passes)
     }
 
     /// Стадия 2: один шаг Ньютона в double-double с доказанной изоляцией.
@@ -227,7 +240,12 @@ impl Work {
     }
 
     /// Стадия 3: итерация в double-double, уточнение, радиусы. М-C-016.
-    pub(super) fn stage3(&self, start: &[Complex], limit: usize) -> Nodes {
+    pub(super) fn stage3(
+        &self,
+        start: &[Complex],
+        limit: usize,
+        cancel: &dyn Cancel,
+    ) -> Result<Nodes> {
         let n = start.len();
         let nf = n as f64;
         let mut z: Vec<ComplexDd> = start.iter().map(|&w| w.into()).collect();
@@ -235,6 +253,7 @@ impl Work {
         let tiny = ldexp(1.0, -100);
         let mut passes = 0;
         while passes < limit && !active.is_empty() {
+            poll(cancel)?;
             passes += 1;
             active.retain(|&i| {
                 let zi = z[i];
@@ -267,9 +286,11 @@ impl Work {
             let (p, b) = value(&self.a, z[i], z[i].abs());
             p.abs() > 64.0 * nf * U_DD * b
         });
+        poll(cancel)?;
         self.polish(&mut z);
+        poll(cancel)?;
         let (r, limited, coincident) = self.radii(&z);
-        Nodes {
+        Ok(Nodes {
             z,
             r,
             isolated: false,
@@ -277,7 +298,7 @@ impl Work {
             coincident,
             #[cfg(test)]
             passes: [0, passes],
-        }
+        })
     }
 
     /// До трёх шагов Ньютона у каждого узла. М-C-016, п. 4.
@@ -334,14 +355,22 @@ impl Work {
     }
 
     /// Стадии 1–3. М-C-001, п. 4.
-    pub(super) fn solve(&self, limits: Limits) -> Nodes {
+    pub(super) fn solve(&self, limits: Limits, cancel: &dyn Cancel) -> Result<Nodes> {
         let mut z = self.initial();
-        let used = self.stage1(&mut z, limits.single.min(limits.total));
-        let nodes = self.stage2(&z).unwrap_or_else(|| self.stage3(&z, limits.total - used));
+        let used = self.stage1(&mut z, limits.single.min(limits.total), cancel)?;
+        let nodes = match self.stage2(&z) {
+            Some(nodes) => nodes,
+            None => self.stage3(&z, limits.total - used, cancel)?,
+        };
         #[cfg(test)]
         let nodes = Nodes { passes: [used, nodes.passes[1]], ..nodes };
-        nodes
+        Ok(nodes)
     }
+}
+
+/// Опрос отмены внутри долгого счёта.
+fn poll(cancel: &dyn Cancel) -> Result<()> {
+    if cancel.is_cancelled() { Err(Error::Cancelled) } else { Ok(()) }
 }
 
 /// N/(1 − N·S); `None` — N не конечна (a'(z) = 0). М-C-013.
