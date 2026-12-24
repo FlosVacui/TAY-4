@@ -7,8 +7,9 @@
   const { options } = useView();
 
   let host: HTMLDivElement;
-  let canvas: HTMLCanvasElement;
-  // Canvas сам не меняет уже нарисованный текст после загрузки локальных шрифтов.
+  let canvas = $state<HTMLCanvasElement>();
+  // Не показываем подписи временным шрифтом. Пока грузится Noto, область уже
+  // передаёт размеры и принимает клавиши. При ошибке загрузки остаётся запасной шрифт.
   let fontsReady = $state(false);
   $effect(() => {
     const css = getComputedStyle(host);
@@ -54,13 +55,13 @@
   $effect(() => {
     const { theme, grid, thickLines } = $options;
     const { plot, status } = tab;
+    if (!canvas) return;
     const context = canvas.getContext('2d');
     if (!context) return;
     canvas.width = Math.round(size.width * density);
     canvas.height = Math.round(size.height * density);
     context.setTransform(density, 0, 0, density, 0, 0);
     void theme;
-    void fontsReady;
     if (!plot) return;
     const faded = status === 'stale' || status === 'error';
     // Тема меняет токены: цвета читаются при каждом рисовании
@@ -68,7 +69,7 @@
   });
 
   const at = (event: MouseEvent): [number, number] => {
-    const frame = canvas.getBoundingClientRect();
+    const frame = (event.currentTarget as HTMLCanvasElement).getBoundingClientRect();
     return [event.clientX - frame.left - MARGINS.left, event.clientY - frame.top - MARGINS.top];
   };
 
@@ -82,7 +83,7 @@
     if (event.button !== 1 && !(event.button === 0 && event.shiftKey)) return;
     event.preventDefault();
     gesture = { mode: event.button === 1 ? 'pan' : 'box', x, y };
-    canvas.setPointerCapture(event.pointerId);
+    (event.currentTarget as HTMLCanvasElement).setPointerCapture(event.pointerId);
     tab.input.drag('start', x, y, gesture.mode);
   }
   function move(event: PointerEvent) {
@@ -126,14 +127,16 @@
   aria-label={t('area.plot')}
   onkeydown={keydown}
 >
-  <canvas
-    bind:this={canvas}
-    onpointerdown={down}
-    onpointermove={move}
-    onpointerup={up}
-    onpointercancel={up}
-    onwheel={wheel}
-  ></canvas>
+  {#if fontsReady}
+    <canvas
+      bind:this={canvas}
+      onpointerdown={down}
+      onpointermove={move}
+      onpointerup={up}
+      onpointercancel={up}
+      onwheel={wheel}
+    ></canvas>
+  {/if}
   {#if box}
     <div
       class="box"
