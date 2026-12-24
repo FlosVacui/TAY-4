@@ -904,6 +904,13 @@ history:
     rounds: 3
     tokens: 2622416
     link: "docs/reviews/RV-4.3c-3.md"
+  - date: 2026-12-24
+    item: "5.9"
+    what: "5.9б: таблицы, командная строка и Python приняты"
+    who: "Opus 5.6 / high, субагенты"
+    rounds: 2
+    tokens: 3010903
+    link: "docs/reviews/RV-5.9b-2.md"
 
 reviews:
   - id: "R-0.2-1"
