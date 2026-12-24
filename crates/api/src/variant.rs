@@ -262,7 +262,7 @@ fn build(data: &VariantData) -> Result<Variant, Problem> {
 
 // ------------------------------------------------------------------ сообщения
 
-fn from_file(error: &FileError) -> Problem {
+pub(crate) fn from_file(error: &FileError) -> Problem {
     let problem = reason(&error.reason);
     let Some(place) = &error.place else { return problem };
     // Файл не больше 4 МиБ
@@ -359,7 +359,7 @@ fn fields(problem: Problem, list: &FieldList) -> Problem {
     problem.text("names", names.join(", ")).count("more", list.total - names.len())
 }
 
-fn warning(w: &Warning) -> Problem {
+pub(crate) fn warning(w: &Warning) -> Problem {
     use ReasonCode as R;
     match w {
         Warning::SeveralSelected { position, count } => {

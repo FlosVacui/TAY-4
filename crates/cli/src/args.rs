@@ -1,0 +1,355 @@
+//! Разбор ключей. FR-CLI-002…006, FR-CLI-010, FR-CLI-012.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+use tay4_control::tables::Setup;
+use tay4_control::{BlockOrder, Letter, Mode, NumberText, Opening, value::MAX_VALUE_LEN};
+use tay4_core::freq::Range;
+use tay4_core::pade::PadeOrder;
+use tay4_core::poly::RBig;
+
+/// Файл результата, в порядке записи.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Output {
+    Bode,
+    Nyquist,
+    Magnitude,
+    Step,
+    Roots,
+    Quality,
+    Functions,
+    Sheet,
+}
+
+impl Output {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Bode,
+        Self::Nyquist,
+        Self::Magnitude,
+        Self::Step,
+        Self::Roots,
+        Self::Quality,
+        Self::Functions,
+        Self::Sheet,
+    ];
+
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Bode => "bode",
+            Self::Nyquist => "nyquist",
+            Self::Magnitude => "ach",
+            Self::Step => "step",
+            Self::Roots => "roots",
+            Self::Quality => "quality",
+            Self::Functions => "tf",
+            Self::Sheet => "tab",
+        }
+    }
+
+    pub(crate) const fn title(self) -> &'static str {
+        match self {
+            Self::Bode => "ЛАЧХ и ЛФЧХ",
+            Self::Nyquist => "АФХ",
+            Self::Magnitude => "АЧХ замкнутой системы",
+            Self::Step => "Переходная характеристика",
+            Self::Roots => "Корни",
+            Self::Quality => "Показатели качества",
+            Self::Functions => "Передаточные функции",
+            Self::Sheet => "Таблицы Control.tab",
+        }
+    }
+}
+
+/// Разобранные ключи.
+#[derive(Clone, Debug)]
+pub(crate) struct Options {
+    pub(crate) help: bool,
+    pub(crate) calc: Option<PathBuf>,
+    /// Файлы результатов в порядке [`Output::ALL`].
+    pub(crate) outputs: Vec<(Output, PathBuf)>,
+    pub(crate) log: Option<PathBuf>,
+    pub(crate) letters: Vec<(Letter, NumberText)>,
+    pub(crate) order: Option<BlockOrder>,
+    pub(crate) setup: Setup,
+    /// Границы частот; `None` — ключа нет, у `/quality` свои.
+    pub(crate) from: Option<f64>,
+    pub(crate) to: Option<f64>,
+    pub(crate) points: usize,
+    pub(crate) duration: Option<RBig>,
+    pub(crate) intervals: usize,
+    /// Полоса, проценты.
+    pub(crate) band: f64,
+    pub(crate) force: bool,
+    pub(crate) append: bool,
+    pub(crate) dos: bool,
+    pub(crate) date: Option<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            help: false,
+            calc: None,
+            outputs: Vec::new(),
+            log: None,
+            letters: Vec::new(),
+            order: None,
+            setup: Setup::default(),
+            from: None,
+            to: None,
+            points: 400,
+            duration: None,
+            intervals: 2000,
+            band: 5.0,
+            force: false,
+            append: false,
+            dos: false,
+            date: None,
+        }
+    }
+}
+
+impl Options {
+    /// Диапазон частотных файлов: 0,01…100. FR-CLI-006.
+    pub(crate) fn range(&self) -> (f64, f64) {
+        (self.from.unwrap_or(0.01), self.to.unwrap_or(100.0))
+    }
+
+    /// Диапазон `/quality`: 10⁻⁴…10⁴, если границы не заданы. FR-CLI-006.
+    pub(crate) fn quality_range(&self) -> Range {
+        let (from, to) = self.range();
+        let given = self.from.is_some() || self.to.is_some();
+        if given { Range::new(from, to).unwrap_or(Range::PANEL) } else { Range::PANEL }
+    }
+}
+
+/// Аргумент — ключ? «/» — только на Windows: в других ОС это начало пути.
+/// FR-CLI-002.
+fn is_key(arg: &str, windows: bool) -> bool {
+    arg.starts_with('-') || (windows && arg.starts_with('/'))
+}
+
+/// Ключи без значения.
+const FLAGS: [&str; 6] = ["help", "?", "h", "force", "append", "dos"];
+/// Ключи со значением, кроме файлов результатов.
+const VALUES: [&str; 17] = [
+    "calc", "log", "a", "b", "c", "d", "openpt", "order", "pade", "wmin", "wmax", "points", "tmax",
+    "tpoints", "band", "mode", "date",
+];
+
+type Result<T> = core::result::Result<T, String>;
+
+/// Число ключа: та же запись, что в поле ввода (М-V-003), но пустое значение и
+/// лишние знаки — отказ. Поле режет строку до 16 знаков, здесь это дало бы
+/// другое число.
+fn number(key: &str, value: &str) -> Result<NumberText> {
+    let bad = || format!("Неверное число у ключа /{key}: {value}");
+    let text = value.trim();
+    if text.is_empty() || text.chars().count() > MAX_VALUE_LEN {
+        return Err(bad());
+    }
+    NumberText::entry(text).map_err(|_| bad())
+}
+
+fn positive(key: &str, value: &str) -> Result<NumberText> {
+    let x = number(key, value)?;
+    if x.number().value() > 0.0 {
+        Ok(x)
+    } else {
+        Err(format!("Ключ /{key}: нужно положительное число, получено {value}"))
+    }
+}
+
+fn count(key: &str, value: &str, limits: core::ops::RangeInclusive<usize>) -> Result<usize> {
+    let n: usize = value
+        .trim()
+        .parse()
+        .map_err(|_| format!("Ключ /{key}: нужно целое число, получено {value}"))?;
+    if limits.contains(&n) {
+        Ok(n)
+    } else {
+        Err(format!("Ключ /{key}: от {} до {}", limits.start(), limits.end()))
+    }
+}
+
+/// Дата блока таблицы: `YYYY-MM-DD HH:MM:SS`.
+fn date(value: &str) -> Result<String> {
+    let mask = |(i, b): (usize, u8)| match i {
+        4 | 7 => b == b'-',
+        10 => b == b' ',
+        13 | 16 => b == b':',
+        _ => b.is_ascii_digit(),
+    };
+    if value.len() == 19 && value.bytes().enumerate().all(mask) {
+        Ok(value.to_owned())
+    } else {
+        Err(format!("Ключ /date: нужна дата вида 2026-12-31 23:59:59, получено {value}"))
+    }
+}
+
+/// Разобрать аргументы. При отказе [`Options`] всё равно нужны: в них может быть
+/// файл журнала.
+pub(crate) fn parse(args: &[OsString], windows: bool) -> (Options, Result<()>) {
+    let mut options = Options::default();
+    let done = fill(args, windows, &mut options);
+    options.outputs.sort_by_key(|(o, _)| Output::ALL.iter().position(|x| x == o));
+    let done = done.and_then(|()| check(&options));
+    if done.is_err() {
+        // Журнал пишется и сейчас, но какой из файлов — вариант, могло остаться
+        // неизвестным: ничего существующего не заменяем
+        options.force = false;
+    }
+    (options, done)
+}
+
+fn fill(args: &[OsString], windows: bool, o: &mut Options) -> Result<()> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let shown = arg.to_string_lossy();
+        let text = arg.to_str().filter(|a| is_key(a, windows));
+        let Some(text) = text else {
+            return Err(format!("Лишний аргумент: {shown}"));
+        };
+        let body = text.strip_prefix("--").unwrap_or(&text[1..]);
+        let (name, joined) = match body.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (body, None),
+        };
+        let name = name.to_lowercase();
+        let output = Output::ALL.into_iter().find(|x| x.key() == name);
+        let is_flag = FLAGS.contains(&name.as_str());
+        if !is_flag && output.is_none() && !VALUES.contains(&name.as_str()) {
+            return Err(format!("Неизвестный ключ: {shown}"));
+        }
+        if seen.contains(&name) {
+            return Err(format!("Ключ /{name} задан дважды"));
+        }
+        seen.push(name.clone());
+        if is_flag {
+            if joined.is_some() {
+                return Err(format!("У ключа /{name} значения не бывает"));
+            }
+            match name.as_str() {
+                "force" => o.force = true,
+                "append" => o.append = true,
+                "dos" => o.dos = true,
+                _ => o.help = true,
+            }
+            continue;
+        }
+        let value: &OsStr = match joined {
+            Some(v) => v.as_ref(),
+            None => args.next().ok_or_else(|| format!("У ключа {shown} нет значения"))?,
+        };
+        let file = || {
+            // Пробелы вокруг имени — часть имени, но имя из одних пробелов — нет
+            if value.to_str().is_some_and(|v| v.trim().is_empty()) {
+                Err(format!("У ключа /{name} пустое имя файла"))
+            } else {
+                Ok(PathBuf::from(value))
+            }
+        };
+        if let Some(output) = output {
+            o.outputs.push((output, file()?));
+            continue;
+        }
+        match name.as_str() {
+            "calc" => o.calc = Some(file()?),
+            "log" => o.log = Some(file()?),
+            _ => {
+                let text =
+                    value.to_str().ok_or_else(|| format!("Неверное значение у ключа /{name}"))?;
+                set(o, &name, text)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn set(o: &mut Options, name: &str, value: &str) -> Result<()> {
+    let choice = value.trim().to_lowercase();
+    match name {
+        "a" | "b" | "c" | "d" => {
+            if let Some(letter) = Letter::from_text(&name.to_uppercase()) {
+                o.letters.push((letter, number(name, value)?));
+            }
+        }
+        "openpt" => {
+            o.setup.opening = match choice.as_str() {
+                "h" | "1" => Opening::H,
+                "x" | "2" => Opening::X,
+                _ => return Err(format!("Ключ /openpt: h или x, получено {value}")),
+            }
+        }
+        "order" => {
+            o.order = Some(match choice.as_str() {
+                "r" => BlockOrder::RN,
+                "n" => BlockOrder::NR,
+                _ => return Err(format!("Ключ /order: R или N, получено {value}")),
+            });
+        }
+        "mode" => {
+            o.setup.mode = match choice.as_str() {
+                "main" => Mode::Main,
+                "1.1" => Mode::Compat11,
+                _ => return Err(format!("Ключ /mode: main или 1.1, получено {value}")),
+            }
+        }
+        "pade" => {
+            let order = choice.parse::<u32>().ok().and_then(|n| PadeOrder::try_from(n).ok());
+            o.setup.pade =
+                order.ok_or(format!("Ключ /pade: 2, 4, 6, 8 или 10, получено {value}"))?;
+        }
+        "wmin" => o.from = Some(positive(name, value)?.number().value()),
+        "wmax" => o.to = Some(positive(name, value)?.number().value()),
+        "tmax" => o.duration = Some(positive(name, value)?.number().exact()),
+        "band" => {
+            o.band = positive(name, value)?.number().value();
+            if o.band >= 100.0 {
+                return Err(format!("Ключ /band: процент от 0 до 100, получено {value}"));
+            }
+        }
+        "points" => o.points = count(name, value, 2..=1_000_000)?,
+        "tpoints" => o.intervals = count(name, value, 10..=2_000_000)?,
+        "date" => o.date = Some(date(value)?),
+        // Список ключей и разбор обязаны совпадать: см. тест
+        _ => return Err(format!("Ключ /{name} не разобран")),
+    }
+    Ok(())
+}
+
+/// Сочетания ключей.
+fn check(o: &Options) -> Result<()> {
+    if o.help {
+        return Ok(());
+    }
+    let (from, to) = o.range();
+    if to <= from {
+        return Err("Диапазон частот: /wmax должно быть больше /wmin".into());
+    }
+    if !o.setup.mode.pade_orders().contains(&o.setup.pade) {
+        return Err("Ключ /pade: в режиме 1.1 — 2 или 4".into());
+    }
+    let has_sheet = o.outputs.iter().any(|(x, _)| *x == Output::Sheet);
+    for (given, key) in [(o.append, "append"), (o.dos, "dos"), (o.date.is_some(), "date")] {
+        if given && !has_sheet {
+            return Err(format!("Ключ /{key} действует только вместе с /tab"));
+        }
+    }
+    if o.calc.is_none() {
+        return Err("Не задан обязательный ключ /calc ФАЙЛ".into());
+    }
+    // Один файл у двух ключей: один результат затёр бы другой, а то и вариант
+    let mut files: Vec<(&str, &Path)> = Vec::new();
+    files.extend(o.calc.as_deref().map(|p| ("calc", p)));
+    files.extend(o.outputs.iter().map(|(x, p)| (x.key(), p.as_path())));
+    files.extend(o.log.as_deref().map(|p| ("log", p)));
+    for (i, (key, path)) in files.iter().enumerate() {
+        if let Some((other, _)) = files[..i].iter().find(|(_, p)| crate::disk::is_same(p, path)) {
+            return Err(format!("Ключи /{other} и /{key} указывают на один файл"));
+        }
+    }
+    Ok(())
+}

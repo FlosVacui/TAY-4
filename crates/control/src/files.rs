@@ -15,6 +15,7 @@ mod record;
 mod v3;
 mod write;
 
+pub(crate) use old::to_cp1251;
 pub use reason::{FieldList, FieldName, FileError, Place, Reason, RecordReason, Warning};
 pub use write::{Export, Loss, Misfit, Note, UnknownFieldError, to_control2, to_v3, to_vrt};
 

@@ -39,6 +39,16 @@ fn cp1251(byte: u8) -> char {
     }
 }
 
+/// Байт Windows-1251; `None` — такого знака в ней нет.
+pub(crate) fn to_cp1251(c: char) -> Option<u8> {
+    match c {
+        '\0'..='\x7F' => u8::try_from(c).ok(),
+        // А…я идут подряд с 0xC0
+        'А'..='я' => u8::try_from(u32::from(c) - 0x410 + 0xC0).ok(),
+        _ => CP1251_HIGH.iter().position(|&h| h == c).map(|i| 0x80 + i as u8),
+    }
+}
+
 /// Строка файла.
 struct Line<'a> {
     /// Номер с единицы.
