@@ -8,7 +8,7 @@
 use sha2::{Digest, Sha256};
 use tay4_control::{
     BlockOrder, Channel, Formula, Grid, LetterValues, LinearModel, Mode, NumberText, Position,
-    Process, ProcessModel, Quantity, Settings, Side, Value, Variant, link,
+    Process, ProcessModel, Quantity, Settings, Side, Value, Variant, files, link,
 };
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::ode::{Options, Trajectory};
@@ -248,6 +248,27 @@ fn processes(o: &mut Bytes) {
     }
 }
 
+/// Файлы варианта: байты записи в трёх форматах, отказы и места.
+fn variant_files(o: &mut Bytes) {
+    let mut r = Rng(5);
+    for i in 0..1500 {
+        let mut v = random_variant(&mut r);
+        v.random_seed = (i % 3 != 0).then_some(i);
+        v.set_order([None, Some(BlockOrder::RN), Some(BlockOrder::NR)][r.below(3) as usize]);
+        v.set_title(["", "Реле \"1\"", "\u{85}😀"][r.below(3) as usize]).unwrap();
+        let mut data = files::to_v3(&v).unwrap();
+        o.0.extend(&data);
+        o.0.extend(files::to_control2(&v).data);
+        match files::to_vrt(&v) {
+            Ok(e) => o.0.extend(e.data),
+            Err(why) => o.text(&format!("{why:?}")),
+        }
+        let at = r.below(data.len() as u64) as usize;
+        data[at] = b"\"{}[],:0a\\"[r.below(10) as usize];
+        o.text(&format!("{:?}", files::read(&data, "x.json").map(|l| l.warnings)));
+    }
+}
+
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -256,12 +277,13 @@ fn hex(data: &[u8]) -> String {
 type Group = (&'static str, fn(&mut Bytes));
 
 fn main() {
-    let groups: [Group; 5] = [
+    let groups: [Group; 6] = [
         ("control-systems", systems),
         ("control-formula", formulas),
         ("control-nonlin", nonlinearities),
         ("control-signals", signals),
         ("control-process", processes),
+        ("control-files", variant_files),
     ];
     for (name, fill) in groups {
         let mut out = Bytes::default();
