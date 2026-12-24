@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-SKIP_DIRS = {".git", "node_modules", "target", "graphify-out", "local", ".backup"}
+SKIP_DIRS = {".git", "node_modules", "target", "graphify-out", "local", ".backup", ".scratch"}
 LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
 CODE_FENCE_RE = re.compile(r"^```.*?^```", re.S | re.M)
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")

@@ -1,0 +1,85 @@
+# Приложение: чему хватает одной машины — снимки вида и модуль для поставки.
+# Сам не запускается: его зовёт check.yml.
+name: app-once
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Эталоны сняты на Windows. Имена шагов «Не проверено: …» и «Отличия: …»
+  # читает tools/ci/verdict.py и выносит в итог
+  visual:
+    name: снимки вида (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Есть ли эталоны
+        id: shots
+        run: |
+          count=$(find app/tests/visual/shots/win32 -name '*.png' 2>/dev/null | wc -l || true)
+          echo "эталонов: $count"
+          echo "count=$((count))" >> "$GITHUB_OUTPUT"
+      - name: 'Не проверено: эталонов снимков в репозитории нет'
+        if: steps.shots.outputs.count == '0'
+        run: echo "::warning::Снимки вида не проверены - нет app/tests/visual/shots/win32/*.png"
+      - uses: ./.github/actions/setup
+        if: steps.shots.outputs.count != '0'
+        with:
+          target: wasm32-unknown-unknown
+          packages: 'true'
+      - name: Свежий WASM и Chromium
+        if: steps.shots.outputs.count != '0'
+        working-directory: app
+        run: |
+          npm run core:wasm
+          npx playwright install chromium-headless-shell
+      # Ответ шаг пишет сам: что API отдаёт для упавшего шага с continue-on-error,
+      # в документации не сказано
+      - name: Снимки
+        id: visual
+        if: steps.shots.outputs.count != '0'
+        working-directory: app
+        run: |
+          if npm run test:visual; then answer=same; else answer=different; fi
+          echo "answer=$answer" >> "$GITHUB_OUTPUT"
+      - name: 'Отличия: снимки не совпали с эталонами, архив visual-diff'
+        if: steps.visual.outputs.answer == 'different'
+        run: echo "::warning::Снимки вида отличаются от эталонов - архив visual-diff"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.visual.outputs.answer == 'different'
+        with:
+          name: visual-diff
+          path: app/test-results/
+          if-no-files-found: error
+
+  release-module:
+    name: модуль для поставки без проверочных задач
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - run: |
+          cd app
+          npm run core:native
+          node -e "
+            const names = Object.keys(require('./native/tay4_node.node')).sort().join();
+            if (names !== 'CancelFlag,start,sync,version') throw new Error(names);
+          "

@@ -1,49 +1,24 @@
-# Ядро (crates/core) и модель CONTROL (crates/control): формат, clippy, тесты
-# на трёх ОС, одинаковые биты нативно и в WASM, отсутствие FMA, сверка с
-# оракулом, покрытие.
-# Версия Rust — в rust-toolchain.toml. Скрипты можно запускать и локально.
+# Ядро (crates/core) и модель CONTROL (crates/control) на каждой ОС: тесты,
+# одинаковые биты нативно и в WASM, отсутствие FMA. Сам не запускается: его зовут
+# check.yml, macos.yml и nightly.yml. ОС приходят параметром, поэтому проверка на
+# всех трёх одна и та же. Чему хватает одной машины — core-once.yml. Версия Rust —
+# в rust-toolchain.toml.
 name: core
 
 on:
-  push:
-    paths:
-      - 'crates/**'
-      - 'fixtures/**'
-      - 'oracle/**'
-      - 'schemas/**'
-      - 'tools/variant_v3.py'
-      - 'tools/tests/variant_bad_cases.py'
-      - 'Cargo.*'
-      - 'rust-toolchain.toml'
-      - 'clippy.toml'
-      - 'rustfmt.toml'
-      - '.github/workflows/core.yml'
-  pull_request:
-    paths:
-      - 'crates/**'
-      - 'fixtures/**'
-      - 'oracle/**'
-      - 'schemas/**'
-      - 'tools/variant_v3.py'
-      - 'tools/tests/variant_bad_cases.py'
-      - 'Cargo.*'
-      - 'rust-toolchain.toml'
-      - 'clippy.toml'
-      - 'rustfmt.toml'
-      - '.github/workflows/core.yml'
-  workflow_dispatch:
+  workflow_call:
     inputs:
-      mutants:
-        description: 'Мутационный прогон ядра (кроме error.rs и math/mod.rs) и модели CONTROL (до двух часов)'
+      os:
+        description: Метки машин, список JSON
+        type: string
+        required: true
+      spare:
+        description: Машины может не найтись — запуск из-за этого не падает
         type: boolean
         default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: core-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: never
@@ -54,223 +29,54 @@ defaults:
     shell: bash
 
 jobs:
-  lint:
-    name: формат и clippy
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install && rustc -vV
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo clippy --locked -p tay4-core -p tay4-control --all-targets --features tay4-control/parallel -- -D warnings
-      - name: Документация без битых ссылок
-        run: cargo doc --locked --workspace --no-deps
-        env:
-          RUSTDOCFLAGS: -D warnings
-
   test:
     name: тесты и биты (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(inputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    continue-on-error: ${{ inputs.spare }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install && rustc -vV
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
+        id: setup
         with:
-          node-version: '26'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
+          node: 'true'
 
       - name: Тесты
         run: cargo test --locked --workspace
 
+      # Дальше шаги независимы: сломанный не прячет остальные
       - name: Тесты с признаком parallel
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           cargo test --locked -p tay4-core --features parallel
           cargo test --locked -p tay4-control --features parallel --test minimum --test minimum_table
 
-      - name: Скорость ЭС-3 (справочно)
-        run: cargo run --locked --release -p tay4-core --features parallel --example es3 -- 1 4
-
-      - name: Хеши — релиз, отладка, WASM в Node
+      - name: Хеши — релиз, отладка, с потоками, WASM в Node
+        id: bits
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
-          mkdir -p out
-          LABEL=$(echo '${{ runner.os }}-${{ runner.arch }}' | tr '[:upper:]' '[:lower:]')
-          for e in hashes control_hashes; do
-            cargo run --locked --release --example $e >> "out/hashes-$LABEL-native.txt"
-            cargo run --locked --release --features tay4-control/parallel --example $e >> "out/hashes-$LABEL-parallel.txt"
-            cargo run --locked --example $e >> "out/hashes-$LABEL-debug.txt"
-            cargo build --locked --release --example $e --target wasm32-wasip1
-            node crates/core/scripts/run_wasi.mjs target/wasm32-wasip1/release/examples/$e.wasm >> "out/hashes-$LABEL-wasm.txt"
-          done
-          python crates/core/scripts/compare_hashes.py out --min-runs 4
-
-      - name: Нет FMA; контроль с -fp-contract=fast обязан её найти
-        run: |
-          python crates/core/scripts/check_fma.py
-          python crates/core/scripts/check_fma.py --cpu native
-          python crates/core/scripts/check_fma.py --cpu native --contract
-
-      - uses: actions/upload-artifact@v4
-        if: always()
+          python tools/ci/bits.py make out
+          python tools/ci/bits.py compare out --min-runs 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.bits.outcome != 'skipped' }}
         with:
           name: core-hashes-${{ matrix.os }}
           path: out/
           if-no-files-found: error
 
-  compare:
-    name: биты совпали на трёх ОС и в WASM
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: core-hashes-*
-          path: all
-      - run: |
-          python crates/core/scripts/compare_hashes.py all --min-runs 12 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Нет FMA; контроль с -fp-contract=fast обязан её найти
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          python crates/core/scripts/check_fma.py
+          python crates/core/scripts/check_fma.py --cpu native
+          python crates/core/scripts/check_fma.py --cpu native --contract
 
-  oracle:
-    name: оракул mpmath и ULP
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install && rustc -vV
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python -m pip install mpmath==1.3.0 numpy==2.5.3 scipy==1.18.1
-      - name: Многочлены, jω, Паде, сплайн, деления осей
-        run: |
-          cargo run --locked --release --example control > control.txt
-          python crates/core/scripts/oracle_check.py control.txt | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Корни — случайные многочлены и выгрузка Delphi (выборка)
-        run: |
-          cargo build --locked --release --example roots
-          python crates/core/scripts/roots_check.py random --count 80 | tee -a "$GITHUB_STEP_SUMMARY"
-          python crates/core/scripts/roots_check.py axis | tee -a "$GITHUB_STEP_SUMMARY"
-          python crates/core/scripts/roots_check.py fixtures --only 'R2[5-9]*' | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Сборка системы — fixtures, случайные системы, значения в jω
-        run: |
-          python crates/control/scripts/scheme_check.py | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Частотные характеристики — fixtures, случайные системы, полнота поиска
-        run: |
-          python crates/control/scripts/freq_check.py --random 60 | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Свойства частотного поиска на большом числе систем
-        run: cargo test --locked --release -p tay4-core --test freq
-        env:
-          PROPTEST_CASES: 1000
-      - name: Автоколебания и характеристики по корням — случайные системы, касания, оракул
-        run: |
-          cargo build --locked --release -p tay4-core --example harmonic_dump --example response_dump
-          for mode in '--count 60' '--count 60 --touch' '--count 12 --oracle'; do
-            python crates/core/scripts/harmonic_check.py target/release/examples/harmonic_dump $mode | tail -5 | tee -a "$GITHUB_STEP_SUMMARY"
-          done
-          python crates/core/scripts/response_check.py target/release/examples/response_dump | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Свойства поиска автоколебаний на большом числе систем
-        run: cargo test --locked --release -p tay4-core --test harmonic
-        env:
-          PROPTEST_CASES: 500
-      - name: Фаззинг разбора формулы
-        run: cargo test --locked --release -p tay4-control --test fuzz_formula
-        env:
-          FUZZ_ITER: 1000000
-      - name: Файлы варианта — сверка с эталонным преобразователем, фаззинг (10⁶ входов)
-        run: |
-          cargo build --locked --release --example variant_files
-          python crates/control/scripts/files_check.py target/release/examples/variant_files | tee -a "$GITHUB_STEP_SUMMARY"
-          FUZZ_ITER=250000 cargo test --locked --release -p tay4-control --test fuzz_files
-      - name: Командная строка и модуль Python — друг против друга до бита и против Delphi
-        run: |
-          python -m pip install pytest
-          cargo build --locked --release -p tay4-cli
-          python crates/py/build_ext.py
-          python -m pytest crates/py/tests -q -p no:cacheprovider
-          python crates/cli/scripts/cli_check.py target/release/control-cli --module target/pyext | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Раус, определители Гурвица, узлы сеток
-        run: |
-          cargo build --locked --release --example routh_eval
-          python crates/core/scripts/routh_check.py target/release/examples/routh_eval | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Интеграторы — процесс, интегралы, реле
-        run: |
-          cargo run --locked --release --example ode_control > ode.json
-          python crates/core/scripts/ode_check.py ode.json | tee -a "$GITHUB_STEP_SUMMARY"
-          cargo run --locked --release --example ode_sweep | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Показатели качества — Delphi, точные дроби, оракул
-        run: |
-          cargo build --locked --release -p tay4-control --example quality_eval
-          python crates/control/scripts/quality_check.py target/release/examples/quality_eval | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Процесс — модель метода 1.1, выгрузка Delphi, мелкий РК4, аналитика
-        run: |
-          cargo build --locked --release -p tay4-control --example process_dump
-          python crates/control/scripts/process_check.py target/release/examples/process_dump | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Поиск минимума — выгрузка Delphi, модель метода 1.1, точный счёт
-        run: |
-          cargo build --locked --release -p tay4-control --example minimum_dump
-          python crates/control/scripts/minimum_check.py target/release/examples/minimum_dump | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Процесс — большой перебор случайных схем
-        env:
-          PROCESS_CASES: "8000"
-        run: cargo test --locked --release -p tay4-control --test process_properties
-      - name: Таблицы — сетка в два миллиона узлов
-        run: cargo test --locked --release -p tay4-control --test tables
-      - name: Ошибка функций не больше 1 ULP (выборка)
-        run: |
-          python crates/core/scripts/ulp_check.py --points 200000 --other 50000 --hard 10000 --jobs 4 | tee -a "$GITHUB_STEP_SUMMARY"
-
-  coverage:
-    name: покрытие не ниже 90 %
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install && rustc -vV
-      - run: cargo install --locked cargo-llvm-cov
-      # tay4-py: тестов нет, а его проверочная программа на Linux просит функции Python
-      - run: |
-          cargo llvm-cov --locked --workspace --exclude tay4-py --lib --tests --summary-only --fail-under-lines 90 | tee cov.txt
-          { echo '```'; cat cov.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
-  mutants:
-    name: мутационный прогон
-    if: github.event_name == 'workflow_dispatch' && inputs.mutants
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install && rustc -vV
-      - run: cargo install --locked cargo-mutants
-      # Код 2 — есть выжившие; эквивалентные перечислены в docs/reports/5.1-core.md и 5.2-model.md
-      - run: cargo mutants -p tay4-core -j 2 --timeout 120 -e '**/error.rs' -e '**/math/mod.rs' || [ $? -eq 2 ]
-      - run: cargo mutants -p tay4-control -o mutants.out.control -j 2 --timeout 120 || [ $? -eq 2 ]
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: core-mutants
-          path: |
-            mutants.out/*.txt
-            mutants.out.control/mutants.out/*.txt
+      - name: Скорость ЭС-3 (справочно)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo run --locked --release -p tay4-core --features parallel --example es3 -- 1 4
