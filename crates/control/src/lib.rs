@@ -25,6 +25,7 @@ pub mod formula;
 pub mod linear;
 pub mod link;
 pub mod process;
+pub mod quality;
 pub mod random;
 pub mod response;
 pub mod scheme;

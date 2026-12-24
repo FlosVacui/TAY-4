@@ -20,6 +20,7 @@ pub mod math;
 pub mod nonlin;
 pub mod pade;
 pub mod poly;
+pub mod quality;
 pub mod routh;
 pub mod spline;
 pub mod tf;
