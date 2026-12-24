@@ -49,6 +49,7 @@ fn uc_08_two_cycles() {
     assert!(c.gain[0].z.is_none() && c.gain[499].z.is_some());
     near(c.hodograph[1199].parameter, 1e3, 1e-12);
     assert!(c.radius >= 3.0 * z.abs());
+    assert!(small.is_trusted() && big.is_trusted() && !m.differs_from_process());
     // классические числа: 4,4250 и 1,9704 при 0,90803; q(3) = 0,71301
     let m = m.classical();
     near(m.describing().at(3.0).unwrap().re, 0.713_014_145_052, 1e-11);
@@ -56,6 +57,19 @@ fn uc_08_two_cycles() {
     near(r.details[0].cycle.amplitude, 1.9704, 5e-5);
     near(r.details[1].cycle.amplitude, 4.4250, 5e-5);
     near(r.details[1].cycle.omega, 0.908_03, 5e-6);
+}
+
+/// Объект с правым полюсом (ОМ-K-13): мера фильтра мала, но ничего не
+/// подтверждает.
+#[test]
+fn om_k_13_unstable_plant_is_not_trusted() {
+    let w = "55.741*(3.5166p+1)/(p*(0.88402p^2+0.3458p+1)*(3.57195p-1))";
+    let cells = [(N, 5, &["1.3306", "0.5249", "0.5249"][..]), (W, 21, &[w][..])];
+    let r = model(&cells, "0", Mode::Main).unwrap().report(&()).unwrap();
+    let d = r.details.iter().find(|d| (d.cycle.omega - 0.942_73).abs() < 1e-4).unwrap();
+    assert!(d.filtering.unwrap().is_trusted() && !d.is_trusted(), "{d:?}");
+    let s = d.stability.unwrap();
+    assert_eq!((s.verdict, s.doubt), (CycleStability::Undetermined, Some(Doubt::UnstablePlant)));
 }
 
 /// Колонки «ГЛ» таблицы UC-07 — формула без полосы.
@@ -105,6 +119,18 @@ fn dz_2_region_and_least_gain() {
         [State::Absent, State::Unknown, State::Present]
     );
     near(15.0 * r[2].from, least, 1e-7);
+    near(least, 11.148, 5e-4);
+    // с полосой процесса — 11,1471
+    let r = model(&UC_08, "2.15", Mode::Main).unwrap().over_gain(0.01, 2.0, &()).unwrap();
+    near(15.0 * r[2].from, 11.1471, 5e-5);
+    // астатический объект (R-5.6b-1): K_min = 1,50960
+    let cells = [(N, 2, &["2.1", "1.8", "1.8", "0"][..]), (W, 21, &["1/(p(2.2p+1)(1.5p+1))"][..])];
+    let r = model(&cells, "0", Mode::Main).unwrap().classical().over_gain(0.01, 5.0, &()).unwrap();
+    assert_eq!(
+        r.iter().map(|s| s.state).collect::<Vec<_>>(),
+        [State::Absent, State::Unknown, State::Present]
+    );
+    near(r[2].from, 1.509_60, 5e-6);
     assert_eq!(m.over_gain(0.0, 1.0, &()), Err(HarmonicError::Calc(tay4_core::Error::OutOfDomain)));
     // буква в пороге N
     let v = variant(&[(N, 3, &["1", "A"]), (W, 21, &["1/(p+1)^3"])]);
@@ -166,4 +192,10 @@ fn msg_035_and_build_refusals() {
     let v = variant(&[w, (N, 3, &["C", "D"])]);
     let m = HarmonicModel::build(&v, &letters(["0", "0", "2", "0.5"]), Mode::Main, P4).unwrap();
     assert_eq!(m.describing().law().params()[..2], [2.0, 0.5]);
+    assert!(!m.differs_from_process());
+    // а в звене — нет, и об этом сказано
+    let v =
+        variant(&[(W, 21, &["1/(p+1)^3"]), (H, 20, &["C"]), (G, 20, &["1"]), (N, 3, &["1", "0"])]);
+    let m = HarmonicModel::build(&v, &letters(["0", "0", "2", "0"]), Mode::Main, P4).unwrap();
+    assert!(m.differs_from_process() && m.classical().differs_from_process());
 }

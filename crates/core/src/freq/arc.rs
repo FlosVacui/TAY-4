@@ -5,10 +5,11 @@
 
 use super::model::{Channel, Group, Side, Term};
 use super::phase::{around, axis_zeros};
-use super::search::{Equation, Search};
 use super::series::{EXP_TAIL, Field, exp_series, narrow, shift, shift_c, turn, unit_phase};
 use crate::U_DD;
-use crate::complex::{Complex, ComplexDd};
+use crate::complex::Complex;
+#[cfg(test)]
+use crate::complex::ComplexDd;
 use crate::dd::Dd;
 use crate::error::Result;
 use crate::math::{exponent, ldexp};
@@ -142,6 +143,82 @@ impl Arcs {
     }
 }
 
+/// Членов ряда по p у начала координат.
+pub(crate) const ORIGIN_TERMS: usize = 32;
+
+/// Сторона около p = 0 в замене p = 2ˢq: вещественные коэффициенты при qᵏ с
+/// ошибками и граница остатка: |остаток| ≤ tail·|q|^[`ORIGIN_TERMS`] при |q| ≤ 1.
+#[derive(Clone, Debug)]
+pub(crate) struct OriginSide {
+    pub(crate) c: Vec<(f64, f64)>,
+    pub(crate) tail: f64,
+}
+
+impl OriginSide {
+    fn scaled(self, k: i32) -> Self {
+        // ненулевое не должно стать точным нулём
+        let lost = |x: f64, w: f64| if x != 0.0 && w.abs() < 1e-290 { 1e-290 } else { 0.0 };
+        let part = |(v, e): (f64, f64)| {
+            let (w, e) = (ldexp(v, k), ldexp(e, k));
+            (w, e + lost(v, w))
+        };
+        let tail = ldexp(self.tail, k);
+        Self { c: self.c.into_iter().map(part).collect(), tail: tail + lost(self.tail, tail) }
+    }
+}
+
+/// Ряд стороны с общей задержкой `tau`; `None` — задержка на 2ˢ больше половины
+/// радиана или число вне f64. Второе число — двоичный порядок ряда.
+fn origin_side(z: &Side, tau: Dd, s: i32) -> Option<(OriginSide, i32)> {
+    let mut sum = vec![(Dd::ZERO, 0.0); ORIGIN_TERMS];
+    let mut tail = 0.0;
+    let mut parts = Vec::new();
+    let mut top = i32::MIN;
+    for g in &z.groups {
+        let p = Bounded::product(&g.factors.iter().collect::<Vec<_>>()).ok()?;
+        let n = p.degree() as i32;
+        let order = |(k, m): (usize, &f64)| exponent(*m).map(|e| e + s * (n - k as i32));
+        top = top.max(p.majorant().iter().enumerate().filter_map(order).max()?);
+        parts.push((p, (g.rel + tau).ldexp(s)));
+    }
+    for (p, x) in &parts {
+        let size = x.to_f64().abs();
+        if size > 0.5 {
+            return None;
+        }
+        // (−x)ᵏ/k! и граница Σ_{l ≥ k} |x|ˡ/l! ≤ 2|x|ᵏ/k!
+        let mut e = vec![Dd::ONE; ORIGIN_TERMS + 1];
+        let mut rest = vec![2.0; ORIGIN_TERMS + 1];
+        for k in 1..=ORIGIN_TERMS {
+            e[k] = -(e[k - 1] * *x) / Dd::from(k as f64);
+            rest[k] = rest[k - 1] * size / k as f64;
+        }
+        let unit = 8.0 * (p.degree() + ORIGIN_TERMS) as f64 * U_DD;
+        let coeffs = p.poly().coeffs().iter().zip(p.majorant()).rev().enumerate();
+        for (i, (a, m)) in coeffs {
+            let k = s * i as i32 - top;
+            let (a, m) = (a.ldexp(k), ldexp(*m, k));
+            for (j, c) in sum.iter_mut().enumerate().skip(i) {
+                c.0 = c.0 + a * e[j - i];
+                c.1 += m * e[j - i].abs().to_f64() * unit;
+            }
+            tail += m * rest[ORIGIN_TERMS.saturating_sub(i)] * (1.0 + 1e-12);
+        }
+    }
+    let round = |(k, (c, e)): (usize, (Dd, f64))| {
+        let v = c.to_f64();
+        // порядок нуля в начале координат решён по структуре
+        if k < z.order || (v == 0.0 && e == 0.0) {
+            (0.0, 0.0)
+        } else {
+            (v, e + f64::EPSILON * v.abs())
+        }
+    };
+    let c: Vec<_> = sum.into_iter().enumerate().map(round).collect();
+    let finite = tail.is_finite() && c.iter().all(|x| x.0.is_finite() && x.1.is_finite());
+    finite.then_some((OriginSide { c, tail }, top))
+}
+
 /// Частоты, на которых D/B вещественно.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum RealPlaces {
@@ -200,6 +277,7 @@ impl Channel {
     }
 
     /// D(jω) и B(jω)·e^(−jωτ) в общем масштабе, double-double.
+    #[cfg(test)]
     pub(crate) fn sides_at(&self, omega: f64) -> (ComplexDd, ComplexDd) {
         let w = Dd::from(omega);
         let (d, n) = (self.den.value(w), self.num.value(w));
@@ -239,6 +317,16 @@ impl Channel {
             if holds(k) { high = k } else { low = k }
         }
         Some(ldexp(1.0, high))
+    }
+
+    /// D(p) и B(p)·e^(−τp) обоих каналов около p = 0 в замене p = 2ˢq и общем
+    /// для всех четырёх масштабе.
+    pub(crate) fn origin(&self, other: &Self, s: i32) -> Option<[[OriginSide; 2]; 2]> {
+        let of =
+            |c: &Self| Some([origin_side(&c.den, Dd::ZERO, s)?, origin_side(&c.num, c.tau, s)?]);
+        let (a, b) = (of(self)?, of(other)?);
+        let e = a.iter().chain(&b).map(|x| x.1).max()?;
+        Some([a, b].map(|c| c.map(|(x, k)| x.scaled(k - e))))
     }
 
     /// Частоты, между которыми лежат модули всех ненулевых корней многочленов
@@ -339,11 +427,6 @@ impl Channel {
             out
         };
         (list(&self.den), list(&self.num))
-    }
-
-    /// Радиус r участка (0; r], на котором D/B не бывает вещественным.
-    pub(crate) fn quiet_origin(&self) -> f64 {
-        Search::new(self, Equation::RealAxis, &[], &()).quiet_origin()
     }
 }
 
@@ -542,7 +625,7 @@ mod tests {
     }
 
     #[test]
-    fn m_k_042_zeros_on_the_axis_and_the_quiet_origin() {
+    fn m_k_042_zeros_on_the_axis() {
         let make = |n: &[&[f64]], d: &[&[f64]], tau| {
             Channel::new(&[term(n, tau)], &[term(d, 0.0)]).unwrap()
         };
@@ -557,9 +640,43 @@ mod tests {
             zeros(&make(&[&[1.0, 0.0]], &[&[1.0, 1.0], &[1.0, 2.0]], 0.0)),
             (vec![], vec![0.0])
         );
-        // e^(−p)/(p + 1): вещественно впервые при ω + atan ω = π, ω = 2,0288
-        let r = make(&[&[1.0]], &[&[1.0, 1.0]], 1.0).quiet_origin();
-        assert!((0.1..2.0288).contains(&r), "{r}");
+    }
+
+    /// Ряд у нуля с его границами содержит сторону при всех |q| ≤ 1.
+    #[test]
+    fn m_k_042_origin_series_enclose_the_sides() {
+        let mut list = channels();
+        list.push(
+            Channel::new(&[term(&[&[2.0, 1.0]], 0.3)], &[term(&[&[1.0, 0.0], &[3.0, 1.0]], 0.0)])
+                .unwrap(),
+        );
+        for ch in list {
+            for s in [-3, -5, -20] {
+                let [[d, b], _] = ch.origin(&ch, s).unwrap();
+                let whole = |o: &OriginSide, h: f64| {
+                    let p = Complex::new(0.0, h);
+                    o.c.iter().rev().fold(Complex::ZERO, |z, c| z * p + Complex::new(c.0, 0.0))
+                };
+                for h in [1.0, 0.6, 0.1] {
+                    let (x, y) = ch.sides_at(ldexp(h, s));
+                    let ratio = x.to_f64() / y.to_f64();
+                    let got = whole(&d, h) / whole(&b, h);
+                    assert!(
+                        (ratio - got).abs() <= 1e-13 * ratio.abs(),
+                        "{s} {h}: {ratio:?} {got:?}"
+                    );
+                }
+                assert!(d.tail < 1e-12 && b.tail < 1e-12, "{d:?}");
+                assert!(d.c.iter().chain(&b.c).all(|c| c.1 <= 1e-15 * c.0.abs() + 1e-28), "{b:?}");
+            }
+        }
+        // масштаб общий: у второго канала усиление втрое больше
+        let gain =
+            |k: f64| Channel::new(&[term(&[&[k]], 0.0)], &[term(&[&[1.0, 1.0]], 0.0)]).unwrap();
+        let [[d, b], [d3, b3]] = gain(1.0).origin(&gain(3.0), -4).unwrap();
+        assert_eq!((d.c[0].0, 3.0 * b.c[0].0), (d3.c[0].0, b3.c[0].0));
+        let late = Channel::new(&[term(&[&[1.0]], 4.0)], &[term(&[&[1.0, 1.0]], 0.0)]).unwrap();
+        assert!(late.origin(&late, -2).is_none() && late.origin(&late, -3).is_some());
     }
 
     #[test]

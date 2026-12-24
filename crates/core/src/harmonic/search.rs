@@ -11,6 +11,7 @@
 //! Иначе прямоугольник делится. Место, где деление уже ничего не даёт (касание
 //! кривых, исчерпанный бюджет), возвращается областью [`Region`].
 
+use super::corner::{Origin, Quiet, real_range};
 use super::describing::{Describing, Piece};
 use super::interval::{Civ, Iv};
 use super::{Cause, Cycle, Cycles, Region};
@@ -18,7 +19,7 @@ use crate::cancel::Cancel;
 use crate::complex::Complex;
 use crate::error::{Error, Result};
 use crate::freq::{Arcs, Channel, RealPlaces};
-use crate::math::{exp, ldexp, ln};
+use crate::math::ldexp;
 
 /// Проверок прямоугольника на один участок частот и на весь поиск.
 const STRIP_BUDGET: usize = 10_000;
@@ -109,6 +110,11 @@ pub(super) struct Search<'a> {
     always_real: bool,
     /// Ниже этой частоты стороны канала ведут себя как свои младшие члены.
     slow: f64,
+    /// Углы ω → 0, N → 0, в которых решений нет доказуемо: кусок, параметры и
+    /// частоты.
+    corners: Vec<(usize, Iv, Quiet)>,
+    /// Сколько прямоугольников проверено.
+    spent: usize,
     /// Полюсы и нули канала на оси, ω ≥ 0.
     poles: Vec<f64>,
     zeros: Vec<f64>,
@@ -150,8 +156,7 @@ impl<'a> Search<'a> {
             real = match a.real_places() {
                 Some(RealPlaces::Within(lo, hi)) => (lo * (1.0 - 1e-6), hi * (1.0 + 1e-6)),
                 Some(RealPlaces::Nowhere) => (f64::INFINITY, f64::INFINITY),
-                Some(RealPlaces::Everywhere) => real,
-                None => (a.quiet_origin(), f64::INFINITY),
+                Some(RealPlaces::Everywhere) | None => real,
             };
         }
         let always_real =
@@ -159,8 +164,47 @@ impl<'a> Search<'a> {
         let slowest = [a, b].into_iter().filter_map(|c| c.root_scale()).map(|r| r.0);
         let delay = a.longest_delay().max(b.longest_delay());
         let slow = slowest.fold(1.0 / delay, f64::min) / 1024.0;
+        let origin = Origin::new(a, b, slow.min(1.0));
+        match real_range(a, b) {
+            Some(Some((lo, hi))) => real = (real.0.max(lo), real.1.min(hi)),
+            Some(None) => real = (f64::INFINITY, f64::INFINITY),
+            None => {}
+        }
+        let mut corners = Vec::new();
+        for (i, piece) in law.pieces().iter().enumerate() {
+            let Some(origin) = &origin else { break };
+            let proven = if piece.is_real() {
+                origin.never_real().map(|q| (Iv::WHOLE, q))
+            } else if let Some((t, rho, square)) = piece.far_corner() {
+                origin.far_end(rho, square).map(|q| (t, q))
+            } else {
+                let near = piece.threshold_corner();
+                near.and_then(|(t, k, sigma)| Some((t, origin.threshold(k, sigma)?)))
+            };
+            corners.extend(proven.map(|(t, q)| (i, t, q)));
+        }
+        // у вещественного N ниже этой частоты решений нет вовсе
+        if let Some((lo, hi)) = origin.as_ref().and_then(Origin::never_real)
+            && lo == 0.0
+        {
+            real.0 = real.0.max(hi);
+        }
         let (roots, regions) = (Vec::new(), Vec::new());
-        Self { plant, law, cancel, roots, regions, real, always_real, slow, poles, zeros, strict }
+        Self {
+            plant,
+            law,
+            cancel,
+            roots,
+            regions,
+            real,
+            always_real,
+            slow,
+            corners,
+            spent: 0,
+            poles,
+            zeros,
+            strict,
+        }
     }
 
     fn span(&self, up_to: f64) -> Span {
@@ -179,7 +223,11 @@ impl<'a> Search<'a> {
         // у канала без корней и задержек масштаб — сам верхний край
         let step = self.slow.min(ldexp(to, -10));
         let width = 8.0 / a.longest_delay().max(b.longest_delay());
-        Span { floor: ldexp(step, -10), step, from, to, closed, width }
+        // угол доказан, если деление до него дойдёт; ниже его нижнего края
+        // доказательства нет
+        let inner = |c: &(usize, Iv, Quiet)| if c.2.0 > 0.0 { 2.0 * c.2.0 } else { 0.5 * c.2.1 };
+        let floor = self.corners.iter().map(inner).fold(ldexp(step, -10), f64::min);
+        Span { floor, step, from, to, closed, width }
     }
 
     /// Поиск на (0; `up_to`]. Ответ — проверенный диапазон; `None` — только при
@@ -192,7 +240,6 @@ impl<'a> Search<'a> {
             return Ok(Some((0.0, f64::INFINITY)));
         }
         let span = self.span(up_to);
-        let mut total = 0;
         let mut origin = 0.0_f64;
         let mut lo = span.from;
         while lo < span.to {
@@ -201,11 +248,11 @@ impl<'a> Search<'a> {
             let found = self.roots.len();
             // при огромной задержке участок короче разряда самой частоты
             let stuck = hi <= lo;
-            if stuck || total > TOTAL_BUDGET + ROOT_BUDGET * found || found > MAX_ROOTS {
+            if stuck || self.spent > TOTAL_BUDGET + ROOT_BUDGET * found || found > MAX_ROOTS {
                 self.unresolved(lo, span.to, None, Cause::Budget);
                 break;
             }
-            total += self.strip(lo, hi, span.floor, &mut origin)?;
+            self.spent += self.strip(lo, hi, span.floor, &mut origin)?;
             if self.strict && !(self.regions.is_empty() && self.roots.is_empty()) {
                 return Ok(None);
             }
@@ -217,6 +264,11 @@ impl<'a> Search<'a> {
             return Ok(None);
         }
         Ok(Some((origin, to)))
+    }
+
+    /// Сколько прямоугольников проверено.
+    pub(super) fn spent(&self) -> usize {
+        self.spent
     }
 
     /// Один участок частот со всеми амплитудами. Ответ — сколько проверок ушло.
@@ -316,7 +368,14 @@ impl<'a> Search<'a> {
             .map_or((0.0, f64::INFINITY), |(s, p)| p.amplitudes(Iv::new(s.lo, s.hi)));
         // при вещественных N и D/B решения идут сплошной линией
         let line = self.always_real && piece.is_none_or(Piece::is_real);
-        let cause = if line { Cause::Continuum } else { cause };
+        let edge = side.zip(piece).is_some_and(|(s, p)| {
+            !p.is_flat() && !p.diverges() && s.hi == p.hi && p.hi - s.lo <= 1e-9 * p.hi
+        });
+        let cause = match (line, edge) {
+            (true, _) => Cause::Continuum,
+            (_, true) => Cause::Threshold,
+            _ => cause,
+        };
         self.regions.push(Region { omega: (a, b), amplitude, cause });
     }
 
@@ -327,7 +386,7 @@ impl<'a> Search<'a> {
         // D/B = −N: вещественное вещественному или комплексное комплексному
         if (real && (b <= self.real.0 || a >= self.real.1))
             || (!real && self.always_real)
-            || self.is_quiet_corner(piece, side, b)
+            || self.is_quiet_corner(side, a, b)
         {
             return Answer::Empty;
         }
@@ -440,55 +499,11 @@ impl<'a> Search<'a> {
         (far_end, threshold)
     }
 
-    /// Угол области, где ω → 0 вместе с N → 0 (бесконечная амплитуда или порог
-    /// срабатывания у канала с интеграторами): доказано ли, что решений в нём
-    /// нет.
-    ///
-    /// Равенство D/B = −N там проверяется по направлениям. Оба вектора при
-    /// подходе к углу прижимаются к осям: D/B ~ (jω)^m отходит от оси на угол
-    /// порядка ω, а N — порядка t или, у порога люфта, √σ. Если оси разные,
-    /// решений нет. Если ось одна, отклонения сравниваются там, где модули
-    /// равны: ближе к углу большее из них обгоняет меньшее ещё сильнее.
-    fn is_quiet_corner(&self, piece: &Piece, side: &Side, b: f64) -> bool {
-        if b > self.slow || piece.is_real() || matches!(self.plant, Plant::Between(..)) {
-            return false;
-        }
-        let far_end = side.lo == 0.0 && piece.vanishes();
-        let threshold = side.hi == piece.hi && piece.starts_from_zero();
-        let [ch, _] = self.plant.ends();
-        let order = -ch.order_at_zero();
-        if !(far_end || threshold) || order < 1 {
-            return false;
-        }
-        let n = piece.enclose(Iv::point(if far_end { side.hi } else { side.lo }));
-        let target = -n.p.middle();
-        let ratio = |w: f64| {
-            let (d, b) = ch.sides_at(w);
-            (d / b).to_f64()
-        };
-        let (near, tiny) = (ratio(b), ratio(ldexp(b, -10)));
-        let ((q0, d0), (q1, d1), (qn, dn)) = (axis(near), axis(tiny), axis(target));
-        // ведущий член уже решает: отклонение мало и убывает вместе с ω
-        // N у бесконечной амплитуды прижат к вещественной оси, у порога люфта — к
-        // мнимой, и отклонение растёт с удалением от угла
-        let limit = if far_end { qn % 2 == 0 } else { qn % 2 == 1 };
-        if !(d0 < 0.1 && dn < 0.1 && limit && q0 == q1 && d1 <= 0.01 * d0) {
-            return false;
-        }
-        if q0 != qn {
-            return true;
-        }
-        // Точка области, где модули равны и которая дальше всех от угла: или на
-        // краю по амплитуде, или на верхней частоте. Во втором случае N берётся
-        // ближе к углу; у порога его отклонение убывает как √σ, модуль — как σ
-        let scale = target.abs() / near.abs();
-        let omega = b * exp(ln(scale) / f64::from(order)).min(1.0);
-        let (_, dq) = axis(ratio(omega));
-        if far_end {
-            order >= 2 && dq >= 3.0 * dn
-        } else {
-            order == 1 && dn * (1.0 / scale).min(1.0).sqrt() >= 3.0 * dq
-        }
+    /// Прямоугольник лежит в углу, где решений нет доказуемо ([`Origin`]).
+    fn is_quiet_corner(&self, side: &Side, a: f64, b: f64) -> bool {
+        self.corners.iter().any(|(i, t, (lo, hi))| {
+            *i == side.piece && a >= *lo && b <= *hi && t.lo <= side.lo && side.hi <= t.hi
+        })
     }
 
     /// Единственное возможное решение прямоугольника: найти и подтвердить.
@@ -615,23 +630,30 @@ impl<'a> Search<'a> {
             let amplitude = piece.amplitude(r.t);
             let (lo, hi) = piece.amplitudes(Iv::new(r.t - r.t_error, r.t + r.t_error));
             let amplitude_error = (amplitude - lo).max(hi - amplitude);
+            let place = [(amplitude, amplitude_error), (r.omega, r.omega_error)];
             let same = |c: &Cycle| {
-                (c.omega - r.omega).abs() <= 2.0 * (c.omega_error + r.omega_error)
-                    && (c.amplitude - amplitude).abs()
-                        <= 2.0 * (c.amplitude_error + amplitude_error)
+                let other = [(c.amplitude, c.amplitude_error), (c.omega, c.omega_error)];
+                other.iter().zip(&place).all(|(x, y)| is_same(*x, *y))
             };
-            if found.iter().rev().any(same) {
+            let twin = found.iter().rposition(same);
+            // у стыка кусков N то же решение находит и сосед, но грубо: остаётся
+            // точное
+            if twin.is_some_and(|i| found[i].amplitude_error <= amplitude_error) {
                 continue;
             }
             let g = piece.enclose(Iv::point(r.t));
             let gain = self.law.at(amplitude);
-            found.push(Cycle {
+            let cycle = Cycle {
                 amplitude,
                 amplitude_error,
                 omega: r.omega,
                 omega_error: r.omega_error,
                 gain: gain.unwrap_or_else(|| g.p.middle() * (1.0 / g.r.middle())),
-            });
+            };
+            match twin {
+                Some(i) => found[i] = cycle,
+                None => found.push(cycle),
+            }
         }
         found.sort_by(|a, b| a.omega.total_cmp(&b.omega).then(a.amplitude.total_cmp(&b.amplitude)));
         let unresolved = merged(core::mem::take(&mut self.regions));
@@ -639,13 +661,10 @@ impl<'a> Search<'a> {
     }
 }
 
-/// Ближайшая полуось (номер четверти) и тангенс отклонения от неё.
-fn axis(z: Complex) -> (u8, f64) {
-    if z.re.abs() >= z.im.abs() {
-        (if z.re > 0.0 { 0 } else { 2 }, (z.im / z.re).abs())
-    } else {
-        (if z.im > 0.0 { 1 } else { 3 }, (z.re / z.im).abs())
-    }
+/// Одно и то же число, найденное в двух соседних прямоугольниках: разница не
+/// больше удвоенных ошибок (число, ошибка).
+fn is_same(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() <= 2.0 * (a.1 + b.1)
 }
 
 /// Сливает соприкасающиеся области в охватывающие.
@@ -672,4 +691,38 @@ fn merged(mut regions: Vec<Region>) -> Vec<Region> {
         a.omega.0.total_cmp(&b.omega.0).then(a.amplitude.0.total_cmp(&b.amplitude.0))
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn m_k_042_only_the_same_solution_is_merged() {
+        assert!(is_same((1.0, 1e-15), (1.0 + 3e-15, 1e-15)));
+        assert!(!is_same((1.0, 1e-15), (1.0 + 1e-14, 1e-15)));
+        assert!(!is_same((1.0 + 1e-14, 1e-15), (1.0, 1e-15)));
+    }
+
+    #[test]
+    fn m_k_042_regions_are_merged_only_when_they_touch() {
+        let region = |a: f64, b: f64, x: f64, y: f64, cause| Region {
+            omega: (a, b),
+            amplitude: (x, y),
+            cause,
+        };
+        let (u, c) = (Cause::Unresolved, Cause::Budget);
+        let r = merged(vec![
+            region(2.0, 3.0, 1.0, 2.0, u),
+            region(1.0, 2.0, 1.5, 4.0, u),
+            region(1.0, 2.0, 1.5, 4.0, c),
+            region(5.0, 6.0, 1.0, 2.0, u),
+            region(2.0, 3.0, 9.0, 10.0, u),
+        ]);
+        assert_eq!(r.len(), 4, "{r:?}");
+        assert!(
+            r.contains(&region(1.0, 3.0, 1.0, 4.0, u))
+                && r.contains(&region(1.0, 2.0, 1.5, 4.0, c))
+        );
+    }
 }

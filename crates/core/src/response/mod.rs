@@ -13,13 +13,18 @@ use crate::cancel::Cancel;
 use crate::complex::{Complex, ComplexDd};
 use crate::dd::Dd;
 use crate::error::{Error, Result};
-use crate::math::{cos, exp, expm1, exponent, ldexp, sin};
+use crate::math::{cos, exp, expm1, exponent, ldexp, ln, sin};
 use crate::poly::Bounded;
 use crate::roots::{self, Group, Side, Status};
 use crate::{U, U_DD};
 
 /// Полюсы ближе этой доли большего модуля — кратные или близкие. М-K-083.
 pub const CLOSE_POLES: f64 = 1e-3;
+
+/// Доля наибольшего |h|, с которой ошибка суммы — отказ. М-K-083.
+const LOST: f64 = 1e-6;
+/// Узлов окна, на котором она проверяется.
+const WINDOW: u32 = 60;
 
 /// Почему характеристики по корням нет. М-K-083.
 ///
@@ -32,7 +37,8 @@ pub enum Refusal {
     ImproperFraction,
     /// Полюс в нуле: Φ(0) не существует.
     PoleAtZero,
-    /// Полюсы кратные или ближе [`CLOSE_POLES`] большего модуля.
+    /// Полюсы кратные или ближе [`CLOSE_POLES`] большего модуля, либо их
+    /// скопление съедает верные цифры суммы.
     ClosePoles,
     /// Корни знаменателя не найдены раздельно. М-C-022.
     RootsNotSeparated,
@@ -119,11 +125,13 @@ impl Mode {
             return (c.re * twice, twice * c_error);
         }
         let (a, b) = (x.pole.re * t, x.pole.im * t);
-        // младшие слова показателя и угла входят линейно
+        // показатель не больше 710, и младшее слово входит линейно
         let growth = exp(a.hi());
         let e = Dd::from(growth) + Dd::from(growth * a.lo());
         let (s, k) = (sin(b.hi()), cos(b.hi()));
-        let (s, k) = (s + k * b.lo(), k - s * b.lo());
+        // при βt > 10⁸ младшее слово угла уже не мало: полная формула сложения
+        let (ds, dk) = (sin(b.lo()), cos(b.lo()));
+        let (s, k) = (s * dk + k * ds, k * dk - s * ds);
         let value = (c.re * k - c.im * s) * e * twice;
         // сдвиг полюса на δ меняет e^(pt) не больше чем в e^(δt) раз
         let drift = expm1(x.pole_error * t);
@@ -210,7 +218,27 @@ impl RootResponse {
         let (size, d0) = (dc.abs().to_f64(), d0.abs().to_f64());
         let dc_error = (en + size * ed) / d0 + 8.0 * U_DD * size;
         let settles = groups.iter().all(|g| g.side() == Side::Left);
-        Ok(Self { dc, dc_error, modes, settles })
+        let out = Self { dc, dc_error, modes, settles };
+        if out.is_lost() { Err(Refusal::ClosePoles) } else { Ok(out) }
+    }
+
+    /// Скопление полюсов, у которого граница ошибки больше 10⁻⁶ от наибольшего
+    /// |h| на окне: расстояние между соседними его не выдаёт, а вычеты
+    /// уничтожаются почти целиком. М-K-083.
+    ///
+    /// Окно — от десятой доли самого быстрого движения до десяти самых
+    /// медленных, у растущих — пока значение помещается в f64.
+    fn is_lost(&self) -> bool {
+        let size = self.modes.iter().map(|m| m.pole.abs());
+        let (slow, fast) = size.fold((f64::INFINITY, 0.0_f64), |(a, b), p| (a.min(p), b.max(p)));
+        let (from, to) = (0.1 / fast, 10.0 / slow);
+        let ratio = to / from;
+        let node = |k: u32| from * exp(ln(ratio) * f64::from(k) / f64::from(WINDOW));
+        let (mut top, mut error) = (0.0_f64, 0.0_f64);
+        for h in (0..=WINDOW).map_while(|k| self.step(node(k)).ok()) {
+            (top, error) = (top.max(h.value.abs()), error.max(h.error));
+        }
+        error > LOST * top
     }
 
     /// Составляющие: по убыванию вещественной части полюса.

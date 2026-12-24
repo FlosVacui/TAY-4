@@ -11,7 +11,7 @@ use tay4_core::Complex;
 use tay4_core::cancel::Cancel;
 use tay4_core::freq::Channel as FreqChannel;
 use tay4_core::harmonic::{
-    self, Cycle, Cycles, Describing, Filtering, PlanePoint, StabilityCheck, Stretch, Verdict,
+    self, Cycle, Cycles, Describing, Doubt, Filtering, PlanePoint, StabilityCheck, Stretch, Verdict,
 };
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::pade::PadeOrder;
@@ -21,7 +21,7 @@ use crate::error::{BadElement, BuildError};
 use crate::linear::{Channel, LinearModel, Opening};
 use crate::link::{Substitution, params};
 use crate::scheme::Position;
-use crate::value::{Letter, Scalar};
+use crate::value::{Letter, Scalar, Value};
 use crate::variant::{LetterValues, Variant};
 
 /// У стольких первых по частоте решений считаются устойчивость и фильтрация: у
@@ -92,6 +92,18 @@ pub struct CycleDetails {
     pub filtering: Option<Filtering>,
 }
 
+impl CycleDetails {
+    /// Мере фильтра можно верить: она не больше порога и линейная часть
+    /// устойчива. У объекта с правыми полюсами мера мала и у режима, от которого
+    /// процесс уходит, поэтому подтверждением она там не служит. М-K-043.
+    #[must_use]
+    pub fn is_trusted(&self) -> bool {
+        let unstable = |s: &StabilityCheck| s.doubt == Some(Doubt::UnstablePlant);
+        self.filtering.is_some_and(|f| f.is_trusted())
+            && self.stability.as_ref().is_some_and(|s| !unstable(s))
+    }
+}
+
 /// Ответ окна «Гармоническая линеаризация». FR-ANL-006.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HarmonicReport {
@@ -117,6 +129,7 @@ pub struct HarmonicCurves {
 pub struct HarmonicModel {
     channel: FreqChannel,
     describing: Describing,
+    other_scheme: bool,
 }
 
 /// Закон N выбранного варианта. Буквы подставляются все четыре, как в процессе:
@@ -162,7 +175,11 @@ impl HarmonicModel {
             return Err(HarmonicError::NotIncluded);
         }
         let describing = Describing::new(&law).ok_or(HarmonicError::Undefined)?;
-        Ok(Self { channel: channel(variant, letters, mode, pade)?, describing })
+        // C и D в звене линейная сборка заменяет нулём, а процесс — значением
+        let letter = |v: &Value| matches!(v.letter(), Some(Letter::C | Letter::D));
+        let other_scheme =
+            Position::LINKS.iter().any(|&p| variant.selected(p).params().iter().any(letter));
+        Ok(Self { channel: channel(variant, letters, mode, pade)?, describing, other_scheme })
     }
 
     /// То же по классическим формулам, без полосы реле δ: числа ручного расчёта
@@ -171,7 +188,15 @@ impl HarmonicModel {
     pub fn classical(&self) -> Self {
         let same = || self.describing.clone();
         let describing = Describing::classical(self.describing.law()).unwrap_or_else(same);
-        Self { channel: self.channel.clone(), describing }
+        Self { channel: self.channel.clone(), describing, ..*self }
+    }
+
+    /// Буквы C или D стоят в звене W, R, H или G: здесь они — нули (ОВ-А-8), а в
+    /// процессе — свои значения. Панель обязана предупредить: процесс считает
+    /// другую схему.
+    #[must_use]
+    pub fn differs_from_process(&self) -> bool {
+        self.other_scheme
     }
 
     /// Линейная часть W_x.
@@ -220,7 +245,7 @@ impl HarmonicModel {
 
     /// При каких усилениях линейной части автоколебания есть: K меняется в
     /// `from`…`to` раз против схемы. Начало первого участка с автоколебаниями —
-    /// наименьшее усиление (ДЗ-2).
+    /// наименьшее усиление (ДЗ-2). Ответ относится только к этому отрезку.
     ///
     /// # Errors
     /// [`HarmonicError::Calc`] — диапазон не положителен или пуст; отмена.
@@ -234,7 +259,9 @@ impl HarmonicModel {
     }
 
     /// При каких значениях буквы автоколебания есть: область существования по τ
-    /// (ДЗ-2). `classical` — без полосы δ. М-K-042.
+    /// (ДЗ-2). `classical` — «по формуле», без полосы δ; иначе — «по закону
+    /// процесса». Ответ относится только к отрезку: «ни при каком τ» без его
+    /// границ не пишется. М-K-042.
     ///
     /// Если буква входит в коэффициенты линейно (постоянная времени или
     /// усиление), отсутствие доказано для всего участка, а не только в узлах.

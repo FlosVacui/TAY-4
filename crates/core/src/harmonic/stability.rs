@@ -29,11 +29,33 @@ pub enum CycleStability {
     Undetermined,
 }
 
+/// Почему устойчивость не определена. М-K-043.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Doubt {
+    /// У линейной части есть правые полюсы. Первая гармоника не видит ухода
+    /// среднего значения, и счёт корней здесь ничего не доказывает: режим надо
+    /// проверить процессом. ОМ-K-13.
+    UnstablePlant,
+    /// Правые корни есть по обе стороны решения: у контура есть и другая
+    /// растущая составляющая.
+    OtherGrowingMode,
+    /// Правых корней нет ни с одной стороны: амплитуда устойчивости не меняет.
+    NoChange,
+    /// Счёт корней невозможен: степень числителя канала не меньше степени
+    /// знаменателя, корень на оси или путь фазы не пройден.
+    NoCount,
+    /// Рядом, ближе 10⁻⁶ амплитуды, другое решение, неразобранная область или
+    /// порог, ниже которого N не определён.
+    Crowded,
+}
+
 /// Счёт правых корней по обе стороны решения. М-K-043.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StabilityCheck {
     /// Вывод.
     pub verdict: CycleStability,
+    /// Причина, если вывод — «не определена».
+    pub doubt: Option<Doubt>,
     /// Отступление амплитуды ε_a, при котором считались корни.
     pub step: f64,
     /// R₊ при a(1 − ε) и a(1 + ε); `None` — не посчитан.
@@ -92,11 +114,26 @@ pub fn right_roots(
     Ok(sure.then_some(right as usize))
 }
 
+/// Вывод по числу правых полюсов канала и правых корней при меньшей и большей
+/// амплитуде. М-K-043.
+fn judge(plant: Option<usize>, right: [Option<usize>; 2]) -> (CycleStability, Option<Doubt>) {
+    let unknown = |why| (CycleStability::Undetermined, Some(why));
+    match (plant, right) {
+        (Some(1..), _) => unknown(Doubt::UnstablePlant),
+        (Some(0), [Some(1..), Some(0)]) => (CycleStability::Stable, None),
+        (Some(0), [Some(0), Some(1..)]) => (CycleStability::Unstable, None),
+        (Some(0), [Some(0), Some(0)]) => unknown(Doubt::NoChange),
+        (Some(0), [Some(1..), Some(1..)]) => unknown(Doubt::OtherGrowingMode),
+        _ => unknown(Doubt::NoCount),
+    }
+}
+
 /// Устойчивость решения `cycles.found[index]`. М-K-043.
 ///
 /// ε_a = 10⁻² делится пополам, пока между a(1 − ε) и a(1 + ε) лежит амплитуда
 /// другого решения или неразобранной области либо N не определён; меньше 10⁻⁶ —
-/// «не определена».
+/// «не определена». То же, если у канала есть правые полюсы: счёт корней тогда
+/// приводится, но выводом не служит ([`Doubt::UnstablePlant`]).
 ///
 /// # Errors
 /// [`Error::OutOfDomain`] — нет решения с таким номером; [`Error::Cancelled`].
@@ -118,6 +155,8 @@ pub fn stability(
         .chain(cycles.unresolved.iter().map(|r| r.amplitude))
         .collect();
     let geometric = geometric(channel, law, cycle);
+    // правые полюсы самой линейной части: N = 0
+    let plant = right_roots(channel, Complex::ZERO, cycle.omega, cancel)?;
     let mut step = FIRST_STEP;
     while step >= LAST_STEP {
         let (lo, hi) = (a * (1.0 - step), a * (1.0 + step));
@@ -127,17 +166,15 @@ pub fn stability(
                 right_roots(channel, below, cycle.omega, cancel)?,
                 right_roots(channel, above, cycle.omega, cancel)?,
             ];
-            let verdict = match right {
-                [Some(1..), Some(0)] => CycleStability::Stable,
-                [Some(0), Some(1..)] => CycleStability::Unstable,
-                _ => CycleStability::Undetermined,
-            };
-            return Ok(StabilityCheck { verdict, step, right, geometric });
+            let (verdict, doubt) = judge(plant, right);
+            return Ok(StabilityCheck { verdict, doubt, step, right, geometric });
         }
         step *= 0.5;
     }
     let verdict = CycleStability::Undetermined;
-    Ok(StabilityCheck { verdict, step, right: [None; 2], geometric })
+    let doubt =
+        Some(if plant.is_some_and(|n| n > 0) { Doubt::UnstablePlant } else { Doubt::Crowded });
+    Ok(StabilityCheck { verdict, doubt, step, right: [None; 2], geometric })
 }
 
 /// t_W × t_Z > 0: с ростом амплитуды −1/N(a) уходит влево от годографа.
@@ -167,7 +204,11 @@ pub struct Filtering {
     pub bias: f64,
 }
 
-/// Наибольшие искажение и сдвиг, при которых ответ метода — оценка, а не догадка.
+/// Наибольшие искажение и сдвиг, при которых ответ метода — оценка, а не догадка:
+/// ошибка амплитуды у таких циклов до 15–20 %, при мере до 0,01 — до 2 %.
+///
+/// У канала с правыми полюсами мера ничего не подтверждает: см.
+/// [`Doubt::UnstablePlant`].
 pub const TRUSTED_DISTORTION: f64 = 0.1;
 
 impl Filtering {
@@ -205,4 +246,30 @@ pub fn filtering(channel: &Channel, law: &Describing, cycle: &Cycle) -> Option<F
         }
     };
     Some(Filtering { distortion: sum.sqrt(), bias })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// «Устойчиво» — только при правых корнях снизу, их отсутствии сверху и
+    /// устойчивом канале; у каждого сомнения своя причина.
+    #[test]
+    fn m_k_043_every_outcome_is_named() {
+        use CycleStability::{Stable, Undetermined, Unstable};
+        let (no, some) = (Some(0), Some(2));
+        for (plant, right, verdict, doubt) in [
+            (no, [some, no], Stable, None),
+            (no, [no, some], Unstable, None),
+            (no, [no, no], Undetermined, Some(Doubt::NoChange)),
+            (no, [some, Some(4)], Undetermined, Some(Doubt::OtherGrowingMode)),
+            (no, [None, no], Undetermined, Some(Doubt::NoCount)),
+            (no, [some, None], Undetermined, Some(Doubt::NoCount)),
+            (None, [some, no], Undetermined, Some(Doubt::NoCount)),
+            (Some(1), [some, no], Undetermined, Some(Doubt::UnstablePlant)),
+            (Some(1), [None, None], Undetermined, Some(Doubt::UnstablePlant)),
+        ] {
+            assert_eq!(judge(plant, right), (verdict, doubt), "{plant:?} {right:?}");
+        }
+    }
 }

@@ -1,9 +1,9 @@
 //! Существование автоколебаний вдоль параметра: области по постоянной времени,
 //! наименьшее усиление (М-K-042, ДЗ-2).
 
+use super::Verdict;
 use super::describing::Describing;
 use super::search::{Plant, Search};
-use super::{Verdict, cycles};
 use crate::cancel::Cancel;
 use crate::error::{Error, Result};
 use crate::freq::Channel;
@@ -22,22 +22,37 @@ pub struct Stretch {
 /// Что известно о системах участка.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum State {
-    /// Автоколебания есть в обоих концах и во всех узлах между ними, шаг узлов
-    /// не больше 1/64 диапазона. Между узлами доказательства нет.
+    /// Автоколебания есть во всех проверенных точках, шаг не больше 1/64
+    /// диапазона. Между точками доказательства нет.
     Present,
     /// Автоколебаний нет ни при одном значении участка: доказано.
     Absent,
-    /// В узлах автоколебаний нет, но для промежуточных значений доказательства
-    /// нет: канал зависит от параметра не линейно.
+    /// Автоколебаний нет во всех проверенных точках, шаг не больше 1/64
+    /// диапазона, но для промежуточных значений доказательства нет.
     AbsentAtNodes,
-    /// Не определено: граница области или место, где поиск не дал ответа.
+    /// Не определено: граница области (участок не шире 10⁻¹⁰ диапазона), место,
+    /// где поиск не дал ответа, или остаток после исчерпания бюджета.
     Unknown,
 }
 
-/// Наименьшая доля диапазона, до которой делится участок у границы.
+/// Наименьшая доля диапазона, до которой делится участок с разными ответами на
+/// концах.
 const FINEST: f64 = 1e-10;
-/// Наибольший шаг узлов, на котором наличие считается сплошным.
+/// Наибольший шаг проверенных точек.
 const COARSEST: f64 = 1.0 / 64.0;
+/// Столько раз подряд участок без автоколебаний делится дальше
+/// [`COARSEST`] ради доказательства: у самой границы нужны короткие.
+const PATIENCE: u32 = 5;
+/// Предел счёта на весь диапазон.
+struct Limits {
+    /// Проверенных точек.
+    nodes: usize,
+    /// Проверок прямоугольника во всех поисках вместе.
+    work: usize,
+}
+
+/// 64 крупных участка и по 34 деления на границу; объём счёта — секунды.
+const LIMITS: Limits = Limits { nodes: 400, work: 1_000_000 };
 
 /// Нет ли автоколебаний ни у одной системы, стороны которой — смесь сторон двух
 /// каналов: D = (1 − s)·D₁ + s·D₂, B так же, 0 ≤ s ≤ 1. `false` — не доказано.
@@ -54,27 +69,51 @@ pub fn absent_between(
     if !(up_to > 0.0 && up_to.is_finite()) {
         return Err(Error::OutOfDomain);
     }
-    let mut search = Search::new(Plant::Between(first, second), law, true, cancel);
-    Ok(search.run(up_to)?.is_some())
+    Ok(prove(first, second, law, up_to, cancel)?.0)
 }
 
-/// Узел семейства.
+/// [`absent_between`] и число истраченных проверок.
+fn prove(
+    first: &Channel,
+    second: &Channel,
+    law: &Describing,
+    up_to: f64,
+    cancel: &dyn Cancel,
+) -> Result<(bool, usize)> {
+    let mut search = Search::new(Plant::Between(first, second), law, true, cancel);
+    let proven = search.run(up_to)?.is_some();
+    Ok((proven, search.spent()))
+}
+
+/// Проверенная точка семейства.
+#[derive(Clone)]
 struct Node {
     at: f64,
     channel: Channel,
     verdict: Verdict,
 }
 
+/// Участок в работе.
+struct Piece {
+    a: Node,
+    b: Node,
+    /// Сколько раз подряд отсутствие на нём и на его родителях не доказалось.
+    failures: u32,
+}
+
 /// Участки параметра [from; to], на которых автоколебания есть и на которых их
-/// нет. `channel` строит канал по значению параметра.
+/// нет. `channel` строит канал по значению параметра. М-K-042.
 ///
 /// Отсутствие доказывается для всего участка, если коэффициенты канала зависят
 /// от параметра линейно (постоянная времени одного звена, усиление): это
-/// проверяется по узлам. Граница области уточняется до 10⁻¹⁰ диапазона.
+/// проверяется по точкам. До 10⁻¹⁰ диапазона делится только участок, у которого
+/// ответы на концах разные; с одинаковыми ответами — до 1/64 и чуть дальше, если
+/// не хватило доказательства. Число точек и объём счёта ограничены: остаток —
+/// [`State::Unknown`].
 ///
 /// # Errors
 /// Отказы `channel`; [`Error::OutOfDomain`] — диапазон пуст или `up_to` не
-/// положителен; [`Error::Cancelled`].
+/// положителен; [`Error::Cancelled`] — отмена опрашивается и внутри поисков.
 pub fn existence<E: From<Error>>(
     from: f64,
     to: f64,
@@ -83,15 +122,31 @@ pub fn existence<E: From<Error>>(
     up_to: f64,
     cancel: &dyn Cancel,
 ) -> core::result::Result<Vec<Stretch>, E> {
-    if !(from < to && from.is_finite() && to.is_finite()) {
+    sweep((from, to), channel, law, up_to, &LIMITS, cancel)
+}
+
+/// [`existence`] с пределами счёта.
+fn sweep<E: From<Error>>(
+    (from, to): (f64, f64),
+    channel: impl Fn(f64) -> core::result::Result<Channel, E>,
+    law: &Describing,
+    up_to: f64,
+    limits: &Limits,
+    cancel: &dyn Cancel,
+) -> core::result::Result<Vec<Stretch>, E> {
+    if !(from < to && from.is_finite() && to.is_finite() && up_to > 0.0) {
         return Err(Error::OutOfDomain.into());
     }
-    let node = |at: f64| -> core::result::Result<Node, E> {
+    let (mut nodes, mut work) = (2, 0);
+    let node = |at: f64, work: &mut usize| -> core::result::Result<Node, E> {
         let channel = channel(at)?;
-        let verdict = cycles(&channel, law, up_to, cancel)?.verdict();
+        let mut search = Search::new(Plant::One(&channel), law, false, cancel);
+        let checked = search.run(up_to)?.unwrap_or((0.0, 0.0));
+        *work += search.spent();
+        let verdict = search.finish(checked).verdict();
         Ok(Node { at, channel, verdict })
     };
-    let (first, last) = (node(from)?, node(to)?);
+    let (first, last) = (node(from, &mut work)?, node(to, &mut work)?);
     // линейная зависимость видна по трём внутренним точкам
     let mut linear = true;
     for s in [0.25, 0.5, 0.75] {
@@ -100,33 +155,194 @@ pub fn existence<E: From<Error>>(
         linear &= first.channel.mixes_to(&last.channel, s, &channel(at)?);
     }
     let mut out: Vec<Stretch> = Vec::new();
-    let mut work = vec![(first, last)];
-    while let Some((a, b)) = work.pop() {
+    let mut queue = vec![Piece { a: first, b: last, failures: 0 }];
+    // Сначала самый длинный: если бюджет кончится, грубая картина уже есть
+    while let Some(next) = (0..queue.len()).max_by(|&i, &j| {
+        let width = |k: usize| queue[k].b.at - queue[k].a.at;
+        width(i).total_cmp(&width(j)).then(j.cmp(&i))
+    }) {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
+        }
+        let Piece { a, b, mut failures } = queue.swap_remove(next);
         let share = (b.at - a.at) / (to - from);
-        let same = |v: Verdict| a.verdict == v && b.verdict == v;
-        let state = if same(Verdict::Present) && share <= COARSEST {
-            Some(State::Present)
-        } else if !same(Verdict::Absent) {
-            (share <= FINEST).then_some(State::Unknown)
-        } else if linear {
-            let absent = absent_between(&a.channel, &b.channel, law, up_to, cancel)?;
-            absent.then_some(State::Absent).or((share <= FINEST).then_some(State::Unknown))
-        } else {
-            (share <= COARSEST).then_some(State::AbsentAtNodes)
-        };
         let middle = 0.5 * (a.at + b.at);
-        let state = state.or((middle <= a.at || middle >= b.at).then_some(State::Unknown));
-        if let Some(state) = state {
-            match out.last_mut().filter(|s| s.state == state) {
-                Some(s) => s.to = b.at,
-                None => out.push(Stretch { from: a.at, to: b.at, state }),
+        let spent =
+            nodes >= limits.nodes || work >= limits.work || middle <= a.at || middle >= b.at;
+        let coarse = share <= COARSEST;
+        let state = if a.verdict != b.verdict {
+            (spent || share <= FINEST).then_some(State::Unknown)
+        } else {
+            match a.verdict {
+                Verdict::Present if coarse => Some(State::Present),
+                Verdict::Undetermined if coarse => Some(State::Unknown),
+                Verdict::Absent => {
+                    let mut proven = false;
+                    if linear && work < limits.work {
+                        let used;
+                        (proven, used) = prove(&a.channel, &b.channel, law, up_to, cancel)?;
+                        work += used;
+                    }
+                    failures += 1;
+                    if proven {
+                        Some(State::Absent)
+                    } else if coarse && (spent || !linear || failures > PATIENCE) {
+                        Some(State::AbsentAtNodes)
+                    } else {
+                        spent.then_some(State::Unknown)
+                    }
+                }
+                _ => spent.then_some(State::Unknown),
             }
+        };
+        if let Some(state) = state {
+            out.push(Stretch { from: a.at, to: b.at, state });
             continue;
         }
-        let m = node(middle)?;
-        let copy = Node { at: m.at, channel: m.channel.clone(), verdict: m.verdict };
-        work.push((m, b));
-        work.push((a, copy));
+        let m = node(middle, &mut work)?;
+        nodes += 1;
+        // у крупного участка счёт неудач ещё не начат
+        let failures = if coarse { failures } else { 0 };
+        queue.push(Piece { a, b: m.clone(), failures });
+        queue.push(Piece { a: m, b, failures });
     }
-    Ok(out)
+    out.sort_by(|x, y| x.from.total_cmp(&y.from));
+    let mut merged: Vec<Stretch> = Vec::new();
+    for s in out {
+        match merged.last_mut().filter(|last| last.state == s.state) {
+            Some(last) => last.to = s.to,
+            None => merged.push(s),
+        }
+    }
+    Ok(merged)
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cell::Cell;
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    use super::*;
+    use crate::Poly;
+    use crate::freq::Term;
+    use crate::nonlin::{MAX_PARAMS, Nonlinearity};
+    use crate::poly::Bounded;
+
+    fn channel(num: &[f64], den: &[f64]) -> Channel {
+        let side = |c: &[f64]| {
+            let p = Bounded::from(&Poly::new(c.to_vec()).unwrap());
+            [Term::new(vec![p], 0.0.into()).unwrap()]
+        };
+        Channel::new(&side(num), &side(den)).unwrap()
+    }
+
+    fn law(kind: u8, p: &[f64]) -> Describing {
+        let mut all = [0.0; MAX_PARAMS];
+        all[..p.len()].copy_from_slice(p);
+        Describing::classical(&Nonlinearity::new(kind, all).unwrap()).unwrap()
+    }
+
+    /// Идеальное реле с полосой процесса.
+    fn relay() -> Describing {
+        let mut p = [0.0; MAX_PARAMS];
+        p[0] = 1.0;
+        Describing::new(&Nonlinearity::new(3, p).unwrap()).unwrap()
+    }
+
+    /// Участки, число построенных каналов.
+    fn count(
+        of: impl Fn(f64) -> Channel,
+        law: &Describing,
+        limits: &Limits,
+    ) -> (Vec<Stretch>, usize) {
+        let calls = Cell::new(0);
+        let build = |x: f64| -> Result<Channel> {
+            calls.set(calls.get() + 1);
+            Ok(of(x))
+        };
+        let r = sweep((0.0, 1.0), build, law, 1e3, limits, &()).unwrap();
+        assert_eq!((r[0].from, r[r.len() - 1].to), (0.0, 1.0));
+        assert!(r.windows(2).all(|w| w[0].to == w[1].from && w[0].state != w[1].state));
+        (r, calls.get())
+    }
+
+    /// Ответ «не определено» на обоих концах не делится мельче 1/64: искать там
+    /// нечего (R-5.6b-1).
+    #[test]
+    fn m_k_042_equal_unknown_ends_are_not_refined() {
+        // интегратор и реле с полосой: решение неотличимо от порога при любом K
+        let of = |x: f64| channel(&[1.0 + x], &[1.0, 0.0]);
+        let (r, calls) = count(of, &relay(), &LIMITS);
+        assert_eq!(r, [Stretch { from: 0.0, to: 1.0, state: State::Unknown }]);
+        assert_eq!(calls, 2 + 3 + 63);
+    }
+
+    /// Усиление скачет через границу много раз: счёт кончается на пределе точек,
+    /// остаток — «не определено».
+    #[test]
+    fn m_k_042_limits_stop_the_sweep() {
+        let zone = law(5, &[2.1, 1.8, 1.8]);
+        // (p + 1)³, K_min = 8·π·1,8/(2·2,1)
+        let least = 8.0 * core::f64::consts::PI * 1.8 / 4.2;
+        let jumps = |x: f64| {
+            let up = ((x * 1000.0) as u32).is_multiple_of(2);
+            channel(&[least * if up { 1.5 } else { 0.5 }], &[1.0, 3.0, 3.0, 1.0])
+        };
+        let (r, calls) = count(jumps, &zone, &LIMITS);
+        assert!(calls <= LIMITS.nodes + 3 && calls > LIMITS.nodes / 2, "{calls}");
+        assert!(r.iter().any(|s| s.state == State::Unknown && s.to - s.from > 1e-9), "{r:?}");
+        // то же у предела объёма: одна граница, но счёта нет
+        let ramp = |x: f64| channel(&[least * (0.5 + x)], &[1.0, 3.0, 3.0, 1.0]);
+        let (r, full) = count(ramp, &zone, &LIMITS);
+        assert_eq!(
+            r.iter().map(|s| s.state).collect::<Vec<_>>(),
+            [State::Absent, State::Unknown, State::Present]
+        );
+        assert!((r[2].from - 0.5).abs() < 1e-9, "{r:?}");
+        let (r, calls) = count(ramp, &zone, &Limits { nodes: 400, work: 1 });
+        assert_eq!(r, [Stretch { from: 0.0, to: 1.0, state: State::Unknown }]);
+        assert!(calls == 5 && full > 30, "{full}");
+    }
+
+    /// ДЗ-2, усиление на 10⁻⁹ меньше наименьшего по всем τ: автоколебаний нет, но
+    /// у τ* = √(T₁T₂) доказать это нечем. Деление сдаётся через пять шагов и
+    /// говорит, что проверены только точки.
+    #[test]
+    fn dz_2_unproven_absence_is_named() {
+        let of = |x: f64| {
+            let tau = 1.0 + 2.0 * x;
+            let least = |t: f64| {
+                let (a1, a2, a3) = (3.7 + t, 3.3 + 3.7 * t, 3.3 * t);
+                (a2 * a1 / a3 - 1.0) * core::f64::consts::PI * 1.8 / 4.2
+            };
+            let k = least(3.3_f64.sqrt()) * (1.0 - 1e-9);
+            channel(&[k], &[3.3 * tau, 3.3 + 3.7 * tau, 3.7 + tau, 1.0])
+        };
+        let (r, calls) = count(of, &law(5, &[2.1, 1.8, 1.8]), &LIMITS);
+        let states: Vec<_> = r.iter().map(|s| s.state).collect();
+        assert_eq!(states, [State::Absent, State::AbsentAtNodes, State::Absent], "{r:?}");
+        let star = 0.5 * (3.3_f64.sqrt() - 1.0);
+        assert!(r[1].from < star && star < r[1].to && r[1].to - r[1].from < 0.02, "{r:?}");
+        // 68 крупных и не больше 31 на каждый из двух соседних участков
+        assert!(calls <= 68 + 2 * 31, "{calls}");
+    }
+
+    #[test]
+    fn m_k_042_sweep_obeys_cancellation() {
+        /// Отмена на девятом канале.
+        struct After<'a>(&'a AtomicUsize);
+        impl Cancel for After<'_> {
+            fn is_cancelled(&self) -> bool {
+                self.0.load(Relaxed) > 8
+            }
+        }
+        let calls = AtomicUsize::new(0);
+        let build = |_: f64| -> Result<Channel> {
+            calls.fetch_add(1, Relaxed);
+            Ok(channel(&[2.0], &[1.0, 0.0]))
+        };
+        let r = existence(0.0, 1.0, build, &relay(), 1e3, &After(&calls));
+        assert_eq!(r, Err(Error::Cancelled));
+        assert_eq!(calls.load(Relaxed), 9);
+    }
 }

@@ -124,3 +124,81 @@ fn m_k_084_deviation() {
     h[3] = f64::NAN;
     assert_eq!(r.deviation(&t, &h), Err(Error::NotFinite));
 }
+
+/// Незатухающая составляющая при больших t: младшее слово угла учтено полностью,
+/// и ошибка не больше заявленной (R-5.6b-6). Числа — mpmath, 40 знаков.
+#[test]
+fn m_k_082_long_undamped_motion() {
+    let r = make(&[1.0], &[1.0, 0.0, 1.0]).unwrap();
+    for (t, want) in [
+        (1e7, 0.420_547_793_190_782_5),
+        (1e8, 0.931_639_027_109_726),
+        (3e8, -0.439_552_051_183_749_9),
+        (1.2e9, -0.969_010_493_614_446_9),
+        (1e12, -0.611_238_702_376_889_5),
+    ] {
+        let w = r.weight(t).unwrap();
+        assert!((w.value - want).abs() <= w.error + 1e-16, "{t}: {w:?}");
+        assert!(w.error < 1e-14, "{t}: {w:?}");
+    }
+    // 1/(p² + 2): β = √2, и младшее слово βt — до 10⁻⁵ рад
+    let r = make(&[1.0], &[1.0, 0.0, 2.0]).unwrap();
+    for (t, want) in [
+        (1e7, -0.684_455_670_020_274_5),
+        (1.2e9, -0.579_458_244_642_491_9),
+        (3e10, 0.636_548_374_822_266_4),
+        (7e10, -0.707_100_996_326_343_4),
+    ] {
+        let w = r.weight(t).unwrap();
+        assert!((w.value - want).abs() <= w.error + 1e-16 && w.error < 1e-14, "{t}: {w:?}");
+    }
+    // (p + 1)/(p² + 1): cos t + sin t около нулей — ошибка от больших слагаемых
+    let r = make(&[1.0, 1.0], &[1.0, 0.0, 1.0]).unwrap();
+    for (t, want) in [
+        (11.780972450961725, 6.066_069_247_704_001e-16),
+        (128.01990063378406, 1.836_220_756_084_245e-14),
+        (1048.5065481355934, -6.408_293_658_845_428e-14),
+        (3165.939996655114, -5.018_212_040_650_869e-14),
+    ] {
+        let w = r.weight(t).unwrap();
+        assert!((w.value - want).abs() <= w.error && w.error >= 5.0 * U, "{t}: {w:?}");
+    }
+}
+
+/// Каждое слагаемое границы ошибки на месте: сдвиг полюса, кривизна D у близких
+/// полюсов, Φ(0).
+#[test]
+fn m_k_082_every_part_of_the_bound_is_present() {
+    let den =
+        poly(&[1.0, 1.0]).mul(&poly(&[1.0, 1.002])).unwrap().mul(&poly(&[1.0, 1.004])).unwrap();
+    let r = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+    let e = r.modes()[0].exact;
+    // соседи в 0,002: относительный сдвиг вычета — не меньше δ/0,002
+    assert!(e.pole_error > 0.0 && e.step_error >= e.step.abs() * e.pole_error / 0.002);
+    assert!(r.dc_error >= 8.0 * U_DD * r.constant().abs());
+    // незатухающая пара: ошибка растёт как δ·t
+    let r = make(&[1.0], &[1.0, 0.0, 1.0]).unwrap();
+    let m = r.modes()[0];
+    let t = 1e18;
+    let least = 2.0 * m.step.abs() * m.exact.pole_error * t;
+    assert!(least > 1e-14 && r.step(t).unwrap().error >= least, "{least:e}");
+}
+
+/// Скопление полюсов, у которого верных цифр не остаётся, — отказ, хотя соседние
+/// дальше 10⁻³ друг от друга (R-5.6b-7).
+#[test]
+fn m_k_083_a_crowd_of_poles_is_refused() {
+    let crowd = |count: u32, gap: f64| {
+        let one = |k: u32| poly(&[1.0, 1.0 + gap * f64::from(k)]);
+        let den = (1..count).fold(one(0), |d, k| d.mul(&one(k)).unwrap());
+        RootResponse::new(&poly(&[1.0]), &den, &())
+    };
+    assert_eq!(crowd(6, 0.0015).err(), Some(Refusal::ClosePoles));
+    for (count, gap) in [(3, 0.0015), (4, 0.05), (6, 0.2)] {
+        let r = crowd(count, gap).unwrap();
+        let h = r.step(2.0).unwrap();
+        assert!(h.error < 1e-6 * h.value, "{count} {gap}: {h:?}");
+    }
+    // растущая составляющая и сильно разные полюсы — не повод для отказа
+    assert!(make(&[1.0], &[1.0, -1.0]).is_ok() && make(&[1.0], &[1.0, 1e6, 1.0]).is_ok());
+}

@@ -292,14 +292,23 @@ fn m_k_043_reference_counts() {
         (r[0].verdict, r[0].right, r[0].geometric),
         (Stable, [Some(2), Some(0)], Some(true))
     );
-    // правый полюс канала: 2(p + 1)/(p(p − 1)(0,1p + 1)), насыщение. Признак и
-    // счёт согласны, но при малой амплитуде контур устойчив
+    // правый полюс канала: 4(p + 1)/(p(p − 1)(0,1p + 1)), насыщение. Признак и
+    // счёт согласны, но выводом они здесь не служат
     let ch = channel(&[&[4.0], &[1.0, 1.0]], &[&[1.0, 0.0], &[1.0, -1.0], &[0.1, 1.0]], 0.0);
-    let r = check(&ch, 8, &[1.0, 1.0]);
-    assert_eq!(
-        r.iter().map(|r| (r.verdict, r.geometric)).collect::<Vec<_>>(),
-        [(Unstable, Some(false))]
-    );
+    let r = check(&ch, 8, &[1.0, 1.0])[0];
+    assert_eq!((r.right, r.geometric), ([Some(0), Some(2)], Some(false)));
+    assert_eq!((r.verdict, r.doubt), (CycleStability::Undetermined, Some(Doubt::UnstablePlant)));
+    // ОМ-K-13: a = 253,10, ω = 0,94273, счёт 2 → 0 и мера фильтра 0,7 %, а процесс
+    // уходит от этого цикла за 8–11 периодов (RV-5.6b-1)
+    let den: [&[f64]; 3] = [&[1.0, 0.0], &[0.88402, 0.3458, 1.0], &[3.57195, -1.0]];
+    let ch = channel(&[&[55.741], &[3.5166, 1.0]], &den, 0.0);
+    let r = find(&ch, 5, &[1.3306, 0.5249, 0.5249]);
+    let i = r.found.iter().position(|c| (c.omega - 0.94273).abs() < 1e-4).unwrap();
+    let law = n(5, &[1.3306, 0.5249, 0.5249]);
+    let s = stability(&ch, &law, &r, i, &()).unwrap();
+    assert!((r.found[i].amplitude - 253.1).abs() < 0.05);
+    assert_eq!((s.right, s.geometric), ([Some(2), Some(0)], Some(true)));
+    assert_eq!((s.verdict, s.doubt), (CycleStability::Undetermined, Some(Doubt::UnstablePlant)));
 }
 
 #[test]
@@ -321,6 +330,7 @@ fn m_k_043_close_solutions_and_refusals() {
         0.0,
     );
     for r in check(&ch, 3, &[1.0, 0.0]) {
+        assert_eq!(r.doubt, Some(Doubt::UnstablePlant), "{r:?}");
         assert_eq!(r.verdict, CycleStability::Undetermined, "{r:?}");
         assert!(r.right.iter().all(|r| r.is_some_and(|r| r > 0)));
     }
@@ -621,13 +631,142 @@ fn m_k_042_huge_delay_stops_with_a_region() {
     assert!(!r.is_complete() && last.cause == Cause::Budget && last.omega.1 > 1.0, "{last:?}");
 }
 
-/// Семейство с двойным интегратором: у самого нуля частот доказательства нет, и
-/// отсутствие не объявляется; одиночный канал при этом разобран до конца.
+/// Семейство с двойным интегратором: угол ω → 0 доказан сразу для всех смесей.
+/// Если между концами знак поправки фазы меняется, у нуля частот цикл есть, и
+/// отсутствие не объявляется.
 #[test]
-fn m_k_042_family_does_not_claim_the_unproven_origin() {
-    let ch = |k: f64| channel(&[&[k]], &[&[1.0, 0.0], &[1.0, 0.0], &[0.5, 1.0]], 0.0);
+fn m_k_042_family_at_the_origin() {
+    let ch = |k: f64, lead: f64| {
+        channel(&[&[k], &[lead, 1.0]], &[&[1.0, 0.0], &[1.0, 0.0], &[0.5, 1.0]], 0.0)
+    };
     let relay = n(3, &[1.0, 0.2]);
-    let one = cycles(&ch(2.0), &relay, 1e3, &()).unwrap();
+    let one = cycles(&ch(2.0, 0.0), &relay, 1e3, &()).unwrap();
     assert!(one.is_complete() && one.found.is_empty(), "{one:?}");
-    assert_eq!(absent_between(&ch(2.0), &ch(2.0), &relay, 1e3, &()), Ok(false));
+    let absent = |a: &Channel, b: &Channel| absent_between(a, b, &relay, 1e3, &()).unwrap();
+    assert!(absent(&ch(2.0, 0.0), &ch(2.1, 0.0)));
+    assert!(!absent(&ch(2.0, 0.4), &ch(2.0, 0.6)));
+    assert_eq!(cycles(&ch(2.0, 0.6), &relay, 1e3, &()).unwrap().found.len(), 1);
+}
+
+/// Первая поправка фазы равна нулю (Σ нулей = Σ полюсов), и отклонение D/B от
+/// оси — порядка ω³. Цикл a = 1,2916·10¹⁰, ω = 9,9288·10⁻⁶ не теряется молча.
+#[test]
+fn m_k_042_cancelled_phase_correction_hides_no_cycle() {
+    let num: [&[f64]; 3] = [&[1.0, 1.0]; 3];
+    for lag in [0.01, 0.1, 0.5] {
+        let den: [&[f64]; 4] = [&[1.0, 0.0], &[1.0, 0.0], &[lag, 1.0], &[3.0 - lag, 1.0]];
+        let r = find(&channel(&num, &den, 0.0), 3, &[1.0, 0.0]);
+        let covered = |omega: f64| {
+            r.found.iter().any(|c| (c.omega - omega).abs() < 1e-3 * omega)
+                || r.unresolved.iter().any(|g| g.omega.0 <= omega && omega <= g.omega.1)
+                || omega < r.checked.0
+        };
+        if lag == 0.01 {
+            assert!(covered(9.9288e-6), "{r:?}");
+            // 0,01 + 2,99 − 3 — ноль только в пределах округления: у самого начала
+            // знак поправки неизвестен, и проверенным оно не объявляется
+            assert!(r.checked.0 > 0.0 && r.checked.0 < 1e-9, "{r:?}");
+        }
+        assert!(r.found.iter().any(|c| c.omega < 1e-2) || !r.is_complete(), "{lag}: {r:?}");
+    }
+}
+
+/// Полюс канала на оси рядом с настоящим циклом: исключается только сам полюс,
+/// а не весь прямоугольник, в который он попал.
+#[test]
+fn m_k_042_cycle_next_to_a_pole_on_the_axis() {
+    // 3/((p² + 1)(Tp + 1)³): ось Re при ωT = √3, N = 8(1 − ω²)/3
+    for (t, k) in [(1.75, 3.0), (1.8, 3.0), (2.0, 3.0)] {
+        let lag: &[f64] = &[t, 1.0];
+        let ch = channel(&[&[k]], &[&[1.0, 0.0, 1.0], lag, lag, lag], 0.0);
+        let omega = 3.0_f64.sqrt() / t;
+        let r = find(&ch, 9, &[1.0, 0.5]);
+        assert!(r.is_complete() && r.found.len() == 1, "{r:?}");
+        assert!((r.found[0].omega - omega).abs() < 1e-14);
+        assert!((r.found[0].gain.re - 8.0 * (1.0 - omega * omega) / k).abs() < 1e-13);
+    }
+}
+
+/// Решение на бесконечной амплитуде: люфт пропускает её целиком, и линейный
+/// контур стоит на границе устойчивости. Это область, а не молчание.
+#[test]
+fn m_k_042_infinite_amplitude_is_a_region() {
+    let r = find(&plant(4.0), 11, &[1.0, 0.5]);
+    let at = r.unresolved.iter().find(|g| g.omega.0 <= 2.0 && 2.0 <= g.omega.1);
+    assert!(at.is_some_and(|g| g.amplitude.1 == f64::INFINITY), "{r:?}");
+    assert!(!r.is_complete());
+}
+
+/// K/p² и насыщение: на каждой частоте своя амплитуда, N(a) = ω²/K. Поиск
+/// исчерпывает бюджет, но ни одна из этих пар не остаётся вне областей.
+#[test]
+fn m_k_042_exhausted_budget_leaves_no_silent_part() {
+    let ch = channel(&[&[2.0]], &[&[1.0, 0.0, 0.0]], 0.0);
+    let law = n(8, &[1.0, 1.0]);
+    let r = cycles(&ch, &law, 1e3, &()).unwrap();
+    for i in 1..=60 {
+        let omega = 2.0_f64.sqrt() * (f64::from(i) / 60.5);
+        let (mut lo, mut hi) = (1.0, 1e9);
+        for _ in 0..200 {
+            let m = 0.5 * (lo + hi);
+            if law.at(m).unwrap().re > omega * omega / 2.0 { lo = m } else { hi = m }
+        }
+        let within = |x: f64, i: (f64, f64)| x >= i.0 * (1.0 - 1e-9) && x <= i.1 * (1.0 + 1e-9);
+        let named = r.unresolved.iter().any(|g| within(omega, g.omega) && within(lo, g.amplitude));
+        assert!(named || omega < r.checked.0, "{omega} {lo}: {r:?}");
+    }
+}
+
+/// 5/(p + 1) и реле: автоколебаний нет — и это доказано до конца, без предела по
+/// частоте; без полосы N вещественный, и вымышленных циклов на δ нет.
+#[test]
+fn m_k_042_simple_plants_get_a_definite_answer() {
+    let first = channel(&[&[5.0]], &[&[1.0, 1.0]], 0.0);
+    let second = channel(&[&[5.0]], &[&[1.0, 1.0], &[0.5, 1.0]], 0.0);
+    let static3 = channel(&[&[5.0]], &[&[1.0, 1.0], &[0.5, 1.0], &[0.2, 1.0]], 0.0);
+    let relay = law(3, &[1.0, 0.0]);
+    let (real, classical) =
+        (Describing::new(&relay).unwrap(), Describing::classical(&relay).unwrap());
+    let run = |ch: &Channel, law: &Describing| cycles(ch, law, search_limit(ch), &()).unwrap();
+    assert_eq!(run(&first, &real).verdict(), Verdict::Absent);
+    assert_eq!(run(&first, &classical).verdict(), Verdict::Absent);
+    assert_eq!(run(&second, &classical).verdict(), Verdict::Absent);
+    // полоса δ сама по себе даёт контуру второго порядка дребезг: a ~ 10⁻⁴
+    let r = run(&second, &real);
+    assert!(r.is_complete() && r.found.iter().all(|c| c.amplitude < 5e-3), "{r:?}");
+    // интегратор и реле: переключение ровно на пороге, a = h. Без полосы решений нет
+    let int = channel(&[&[3.0]], &[&[1.0, 0.0]], 0.0);
+    let r = run(&int, &real);
+    assert!(r.found.is_empty() && r.unresolved.len() == 1, "{r:?}");
+    assert_eq!(r.unresolved[0].cause, Cause::Threshold);
+    assert!((r.unresolved[0].amplitude.0 - 1e-4).abs() < 1e-18);
+    assert_eq!(run(&int, &classical).verdict(), Verdict::Absent);
+    // третий порядок: ω² = (1 + 0,5 + 0,2)/0,1, N = (0,8·17 − 1)/5, a = 4/(πN)
+    let r = run(&static3, &classical);
+    let (gain, omega) = ((0.8 * 17.0 - 1.0) / 5.0, 17.0_f64.sqrt());
+    assert!(r.is_complete() && r.found.len() == 1, "{r:?}");
+    assert!((r.found[0].amplitude - 4.0 / core::f64::consts::PI / gain).abs() < 1e-14);
+    assert!((r.found[0].omega - omega).abs() < 1e-14);
+    // N без полосы: мнимой части нет ни у реле, ни у зоны с равными порогами
+    assert!(classical.is_real() && !real.is_real());
+    let zone = |b: f64| Describing::classical(&law(5, &[2.1, 1.8, b])).unwrap();
+    assert!(zone(1.8).is_real() && !zone(1.9).is_real());
+    assert_eq!(classical.at(2.0), Some(Complex::new(2.0 / core::f64::consts::PI, 0.0)));
+    assert!((classical.at(1e-9).unwrap().re * 1e-9 - 4.0 / core::f64::consts::PI).abs() < 1e-15);
+}
+
+/// Полином делится на куски при a² = |c₃/c₅| = 146,4, а решение — a² = 146,396.
+/// Его находят оба куска, дальний — грубо; в ответе остаётся точное.
+#[test]
+fn m_k_042_solution_at_the_joint_of_two_pieces() {
+    // K/(p + 1)³: ω = √3, N = −(D/B) = 8/K; нужное N = −0,224043682…
+    let need = 0.224_043_682_5;
+    let ch = channel(&[&[-8.0 / need]], &[&[1.0, 3.0, 3.0, 1.0]], 0.0);
+    let r = find(&ch, 7, &[-0.22, 0.3, -1.22, 0.0, 0.01]);
+    let edge = 0.915_f64 / 0.00625;
+    let near = |c: &&Cycle| (c.amplitude * c.amplitude - edge).abs() < 0.01;
+    let c = r.found.iter().find(near).unwrap();
+    assert_eq!(r.found.iter().filter(near).count(), 1, "{r:?}");
+    assert!((c.gain.re + need).abs() < 1e-12 && c.amplitude_error < 1e-13, "{c:?}");
+    assert!((c.omega - 3.0_f64.sqrt()).abs() < 1e-14);
 }

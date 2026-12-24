@@ -28,7 +28,7 @@ mod phase;
 mod search;
 mod series;
 
-pub(crate) use arc::{Arc, Arcs, RealPlaces};
+pub(crate) use arc::{Arc, Arcs, ORIGIN_TERMS, OriginSide, RealPlaces};
 pub use curve::{
     BodePoint, Curve, Field, MARK_LIMIT, MIN_MARK, MagnitudePoint, Nyquist, NyquistPoint, bode,
     bode_cursor, bode_grid, magnitude, magnitude_grid, mark_series, nyquist, semicircle_tick,

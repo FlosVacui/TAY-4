@@ -12,6 +12,7 @@
 //!
 //! [`Nonlinearity`]: crate::nonlin::Nonlinearity
 
+mod corner;
 mod curves;
 mod describing;
 mod family;
@@ -27,7 +28,7 @@ pub use describing::Describing;
 pub use family::{State, Stretch, absent_between, existence};
 pub use quadrature::{Harmonics, describing_by_quadrature, harmonics};
 pub use stability::{
-    CycleStability, Filtering, StabilityCheck, TRUSTED_DISTORTION, filtering, right_roots,
+    CycleStability, Doubt, Filtering, StabilityCheck, TRUSTED_DISTORTION, filtering, right_roots,
     stability,
 };
 
@@ -57,6 +58,10 @@ pub enum Cause {
     /// Кривые касаются или почти касаются: сколько здесь решений — ни одного,
     /// одно или два, — неотличимо от ошибки счёта.
     Unresolved,
+    /// Решение неотличимо от порога срабатывания (ближе 10⁻⁹): N там ещё не
+    /// определён. Так ведёт себя интегратор с двухпозиционным реле — процесс
+    /// переключается ровно на пороге, a = h.
+    Threshold,
     /// Решения заполняют линию: частоту или амплитуду задают начальные условия.
     Continuum,
     /// Исчерпан бюджет поиска или найдено больше тысячи решений: дальше по
@@ -119,10 +124,17 @@ impl Cycles {
     }
 }
 
-/// Верхняя частота поиска для [`cycles`], если своей нет: не меньше 10³ рад/с и
-/// в тысячу раз выше самого быстрого корня канала. М-K-042.
+/// Верхняя частота поиска для [`cycles`], если своей нет. М-K-042.
+///
+/// Без запаздывания предел не нужен: поиск сам кончается на частоте, выше
+/// которой решений нет доказуемо. С запаздыванием решений бывает бесконечно
+/// много, а у канала равных степеней такой частоты нет: предел — не меньше 10³
+/// рад/с и в тысячу раз выше самого быстрого корня канала.
 #[must_use]
 pub fn search_limit(channel: &Channel) -> f64 {
+    if channel.longest_delay() == 0.0 && channel.dominated_beyond(channel, 1.0).is_some() {
+        return f64::MAX;
+    }
     let fastest = channel.root_scale().map_or(0.0, |r| r.1);
     (1e3 * fastest).clamp(1e3, 1e300)
 }

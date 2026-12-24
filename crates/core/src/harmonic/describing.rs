@@ -93,6 +93,8 @@ enum Form {
     Flat { gain: f64, top: f64 },
     /// t = a²: a₁ + c₃t + c₅t².
     Low([f64; 3]),
+    /// t = a, идеальное реле у нуля: N = P/R = (jump + slope·t)/t.
+    Pole { jump: f64, slope: f64 },
     /// t = 1/a²: отношение (c₅ + c₃t + a₁t²)/t² или (c₃ + a₁t)/t.
     High([f64; 3]),
 }
@@ -195,6 +197,7 @@ impl Piece {
             Form::Flat { top, .. } => t * top,
             Form::Low(_) => t.max(0.0).sqrt(),
             Form::High(_) => 1.0 / t.max(0.0).sqrt(),
+            Form::Pole { .. } => t.max(0.0),
             _ => 1.0 / t.max(0.0),
         }
     }
@@ -213,6 +216,27 @@ impl Piece {
             Form::Low(c) => c[0] == 0.0,
             _ => false,
         }
+    }
+
+    /// Угол у бесконечной амплитуды, где N = t(ρ + j·square·t): параметры
+    /// t ≤ `hi`/2, на них отрезок ρ и `square`. У остальных кусков его нет.
+    pub(super) fn far_corner(&self) -> Option<(Iv, Iv, f64)> {
+        let Form::Sum { outer, ramps, jumps, square, .. } = &self.form else { return None };
+        if self.lo != 0.0 || *outer != 0.0 || !ramps.is_empty() || *square == 0.0 {
+            return None;
+        }
+        let near = 0.5 * self.hi;
+        let sum = |t: f64| jumps.iter().map(|&(j, v)| j * root(v * t)).sum::<f64>();
+        Some((Iv::new(f64::NEG_INFINITY, near), Iv::new(sum(near), sum(0.0)).padded(), *square))
+    }
+
+    /// Угол у порога люфта, σ = 1 − a_N/a не больше 1/16: параметры t, наклон k
+    /// и наибольшее σ.
+    pub(super) fn threshold_corner(&self) -> Option<(Iv, f64, f64)> {
+        let Form::Backlash { k, .. } = self.form else { return None };
+        let sigma = 1.0 / 16.0;
+        // σ = 1 − t/hi
+        Some((Iv::new(self.hi * (1.0 - sigma), f64::INFINITY), k, sigma * (1.0 + 1e-12)))
     }
 
     /// N вещественен на всём куске.
@@ -239,7 +263,7 @@ impl Piece {
     /// R = 0 при t = 0: на бесконечной амплитуде N = ∞, и там корень — нуль
     /// канала.
     pub(super) fn diverges(&self) -> bool {
-        matches!(self.form, Form::High(_))
+        matches!(self.form, Form::High(_) | Form::Pole { .. })
     }
 
     /// N на отрезке параметра. Для любой точки отрезка — внутри.
@@ -328,6 +352,11 @@ impl Piece {
                 let p = a1.add(t.mul(c3.add(t.mul(c5))));
                 Gain::plain(real(p), real(c3.add(t.mul(c5).mul(Iv::point(2.0)))))
             }
+            Form::Pole { jump, slope } => {
+                let l = rounded(*slope);
+                let p = Iv::point(*jump).padded().add(t.mul(l));
+                Gain { p: real(p), r: t, dp: real(l), dr: Iv::ONE }
+            }
             Form::High([a1, c3, c5]) => {
                 let two = Iv::point(2.0);
                 let (k1, k3) = (Iv::point(*a1), Iv::point(*c3).padded());
@@ -353,6 +382,7 @@ impl Piece {
             Form::Flat { top, .. } => a <= top,
             Form::Low(_) => a * a <= self.hi,
             Form::High(_) => a * a >= 1.0 / self.hi,
+            Form::Pole { .. } => a <= self.hi,
             _ => a * self.hi > 1.0 && a * self.lo <= 1.0,
         }
     }
@@ -400,6 +430,7 @@ impl Piece {
                 Complex::new(4.0 * q / PI * s / a, 0.0)
             }
             Form::Flat { gain, .. } => Complex::new(*gain, 0.0),
+            Form::Pole { jump, slope } => Complex::new(jump / a + slope, 0.0),
             Form::Low([a1, c3, c5]) | Form::High([a1, c3, c5]) => {
                 let s = a * a;
                 Complex::new(a1 + s * (c3 + s * c5), 0.0)
@@ -425,12 +456,13 @@ impl Describing {
         Self::with_band(law, RELAY_BAND)
     }
 
-    /// То же по классическим формулам: полоса реле δ исчезающе мала (10⁻¹²).
-    /// Так считают вручную (ДЗ-2); процесс идёт с полосой 10⁻⁴, поэтому числа
-    /// расходятся с ним в четвёртом–пятом знаке. М-K-041.
+    /// То же по классическим формулам, без полосы реле: δ = 0 точно, и у реле с
+    /// равными порогами N вещественный. Так считают вручную (ДЗ-2); процесс идёт
+    /// с полосой 10⁻⁴, поэтому числа расходятся с ним в четвёртом–пятом знаке.
+    /// М-K-041.
     #[must_use]
     pub fn classical(law: &Nonlinearity) -> Option<Self> {
-        Self::with_band(law, 1e-12)
+        Self::with_band(law, 0.0)
     }
 
     fn with_band(law: &Nonlinearity, band: f64) -> Option<Self> {
@@ -449,7 +481,7 @@ impl Describing {
     #[must_use]
     pub fn threshold(&self) -> f64 {
         let edge = |p: &Piece| match p.form {
-            Form::Flat { .. } | Form::Low(_) => 0.0,
+            Form::Flat { .. } | Form::Low(_) | Form::Pole { .. } => 0.0,
             Form::High(_) => f64::INFINITY,
             _ => 1.0 / p.hi,
         };
@@ -482,6 +514,7 @@ impl Describing {
             Form::Flat { .. } => return Some(Complex::ZERO),
             Form::Low(_) => (a * a, 2.0 * a),
             Form::High(_) => (1.0 / (a * a), -2.0 / (a * a * a)),
+            Form::Pole { .. } => (a, 1.0),
             _ => (1.0 / a, -1.0 / (a * a)),
         };
         let g = piece.enclose(Iv::point(t));
@@ -516,10 +549,11 @@ impl Describing {
         &self.pieces
     }
 
-    /// Граница |N| сверху; у полинома степени выше первой — бесконечность.
+    /// Граница |N| сверху; у полинома степени выше первой и у идеального реле —
+    /// бесконечность.
     pub(super) fn largest(&self) -> f64 {
         let top = |p: &Piece| match p.form {
-            Form::High(_) => f64::INFINITY,
+            Form::High(_) | Form::Pole { .. } => f64::INFINITY,
             _ => p.enclose(Iv::new(p.lo, p.hi)).p.top(),
         };
         self.pieces.iter().map(top).fold(0.0, f64::max)
@@ -548,24 +582,37 @@ fn pieces(law: &Nonlinearity, band: f64) -> Vec<Piece> {
     // пороги реле: включение b + δ (у типов 2–4 a + δ), выключение a − δ
     let on = if matches!(law.kind(), 5 | 6) { p3 } else { p2 } + band;
     let inner = p2 - band;
-    // При a ≤ δ внутренней области нет. Если a > η, выход в полосе берёт знак
-    // входа, в нуле становится нулём и нулём остаётся до порога включения;
-    // при a ≤ η полоса держит прежний выход
-    let off = if inner > 0.0 { inner } else { ETA };
-    let zone = p2 > ETA;
-    let two_position = || sum(&[(whole, on)], -whole * on, 0.0, 1.0 / on);
+    // При a ≤ δ внутренней области нет: реле не выключается. Если a > η, выход
+    // берёт знак входа, и это идеальное реле; при a ≤ η полоса держит прежний
+    // выход
+    let kept = p2 > ETA;
+    let (off, zone) = (inner, kept && inner > 0.0);
+    let pole = |slope: f64, to: f64| Piece::new(Form::Pole { jump: whole, slope }, 0.0, to);
+    // идеальное реле с наклоном l; куски сходятся там, где N = 1 + l
+    let ideal =
+        |l: f64| vec![part([l, l], &[], &[(whole, 0.0)], 0.0, [0.0, 1.0 / whole]), pole(l, whole)];
+    let two_position = || {
+        if on > 0.0 { vec![sum(&[(whole, on)], -whole * on, 0.0, 1.0 / on)] } else { ideal(0.0) }
+    };
     match law.kind() {
         2 if law.is_relay() => {
             let l = law.slope();
             // наклон отсчитан от a, поэтому на пороге он уже даёт скачок
             let step = l * (on - p2);
-            vec![if zone {
-                let jumps = [(half + 4.0 * step / PI, on), (half, off)];
-                part([0.0, l], &[(l, on)], &jumps, -half * (on - off), [0.0, 1.0 / on])
+            let extra = 4.0 * step / PI;
+            let far = [0.0, 1.0 / on];
+            if zone {
+                let jumps = [(half + extra, on), (half, off)];
+                vec![part([0.0, l], &[(l, on)], &jumps, -half * (on - off), far)]
+            } else if kept {
+                let jumps = [(whole, 0.0), (extra, on)];
+                vec![part([0.0, l], &[(l, on)], &jumps, 0.0, far), pole(0.0, on)]
+            } else if on > 0.0 {
+                let all = whole + extra;
+                vec![part([0.0, l], &[(l, on)], &[(all, on)], -all * on, far)]
             } else {
-                let all = whole + 4.0 * step / PI;
-                part([0.0, l], &[(l, on)], &[(all, on)], -all * on, [0.0, 1.0 / on])
-            }]
+                ideal(l)
+            }
         }
         2 => {
             let (l, k) = (law.slope(), p1.abs() / (p3 - p2));
@@ -575,21 +622,29 @@ fn pieces(law: &Nonlinearity, band: f64) -> Vec<Piece> {
                 vec![part([k, l], &[(l - k, p3)], &[], 0.0, [0.0, 1.0 / p3]), flat(k, p3)]
             }
         }
-        3 => vec![two_position()],
         // опережение: выход меняет знак на пути к нулю
         4 if inner > 0.0 => vec![sum(&[(whole, off)], whole * off, 0.0, 1.0 / on)],
-        4 => vec![two_position()],
         5 if zone => {
             vec![sum(&[(half, on), (half, off)], -half * (on - off), 0.0, 1.0 / on)]
         }
-        5 => vec![two_position()],
-        6 if inner > 0.0 => vec![
-            sum(&[(half, on), (half, off)], half * (on - off), 0.0, 1.0 / on),
-            // верхнего порога вход не достигает: включение и выключение на a − δ
-            sum(&[(whole, off)], 0.0, 1.0 / on, 1.0 / off),
-        ],
-        // включение только на b + δ, там же и выключение
-        6 => vec![sum(&[(whole, on)], 0.0, 0.0, 1.0 / on)],
+        5 if kept => ideal(0.0),
+        6 if zone => {
+            let mut out = vec![sum(&[(half, on), (half, off)], half * (on - off), 0.0, 1.0 / on)];
+            if off < on {
+                // верхнего порога вход не достигает: включение и выключение на a − δ
+                out.push(sum(&[(whole, off)], 0.0, 1.0 / on, 1.0 / off));
+            }
+            out
+        }
+        6 if on > 0.0 => {
+            // включение только на b + δ, там же и выключение; ниже — знак входа
+            let mut out = vec![sum(&[(whole, on)], 0.0, 0.0, 1.0 / on)];
+            if kept {
+                out.push(pole(0.0, on));
+            }
+            out
+        }
+        3..=6 => two_position(),
         7 => polynomial([p1, 0.75 * p3, 0.625 * p5]),
         8 if p1 != 0.0 => {
             let v = p2 / p1.abs();

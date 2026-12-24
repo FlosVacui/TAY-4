@@ -7,8 +7,8 @@ use core::f64::consts::PI;
 use proptest::prelude::*;
 use tay4_core::freq::{AxisLine, Channel, Phase, Range, Term, crossings};
 use tay4_core::harmonic::{
-    Cause, CycleStability, Cycles, Describing, Verdict, cycles, describing_by_quadrature,
-    right_roots, search_limit, stability,
+    Cause, CycleStability, Cycles, Describing, State, Verdict, cycles, describing_by_quadrature,
+    existence, right_roots, search_limit, stability,
 };
 use tay4_core::math::exp10;
 use tay4_core::nonlin::{MAX_PARAMS, Nonlinearity};
@@ -300,7 +300,8 @@ proptest! {
         let h0 = r.step(0.0).unwrap();
         prop_assert!(h0.value.abs() <= h0.error, "{h0:?}");
         let fastest = r.modes().iter().map(|m| m.pole.abs()).fold(1.0, f64::max);
-        let n = (40.0 * end * fastest).ceil() as u32 * 2;
+        // на коротком окне w ~ tᵏ, и восьми отрезков Симпсону мало
+        let n = ((40.0 * end * fastest).ceil() as u32 * 2).max(64);
         let step = end / f64::from(n);
         let mut sum = 0.0;
         let mut top = 0.0_f64;
@@ -393,4 +394,80 @@ fn m_k_042_conservative_loop_is_a_continuum() {
     let r = cycles(&ch, &Describing::new(&law(8, &[1.0, 1.0])).unwrap(), 1e3, &()).unwrap();
     let g = r.unresolved.first().unwrap();
     assert!(r.found.is_empty() && g.omega.0 <= 2.0 && 2.0 <= g.omega.1, "{r:?}");
+}
+
+/// K_min у астатических объектов (R-5.6b-1): 36 сочетаний объекта и закона,
+/// усиление от 0,01 до 5. Раньше тринадцать из них не кончались.
+#[test]
+fn dz_2_least_gain_of_astatic_plants() {
+    let k = |d: &[&[f64]]| {
+        Bounded::product(&d.iter().map(|c| p(c)).collect::<Vec<_>>().iter().collect::<Vec<_>>())
+            .unwrap()
+    };
+    let int: &[f64] = &[1.0, 0.0];
+    let plants = [
+        (p(&[1.0]), k(&[int, &[2.2, 1.0], &[1.5, 1.0]])),
+        (p(&[1.0]), k(&[int, &[2.2, 1.0]])),
+        (p(&[3.0, 1.0]), k(&[int, int, &[1.5, 1.0]])),
+    ];
+    let laws: [(u8, &[f64]); 8] = [
+        (5, &[2.1, 1.8, 1.8]),
+        (3, &[2.1, 0.0]),
+        (3, &[2.1, 0.5]),
+        (2, &[2.1, 0.5, 1.5, 0.0]),
+        (8, &[2.0, 1.0]),
+        (9, &[1.0, 0.5]),
+        (11, &[1.0, 0.5]),
+        (5, &[2.1, 1.5, 1.8]),
+    ];
+    // K_min при объекте 1/(p(2,2p + 1)(1,5p + 1)): 37/33 от предела N(a)
+    let third = 3.7 / 3.3;
+    let zone = 4.2 / (1.8 * PI);
+    let expected: [[Option<(f64, f64)>; 8]; 3] = [
+        [
+            Some((third / zone, 2e-4)),
+            None,
+            None,
+            Some((0.904_420_4, 1e-6)),
+            Some((third / 2.0, 1e-9)),
+            Some((third, 1e-9)),
+            None,
+            Some((1.140_121_5, 2e-4)),
+        ],
+        [None; 8],
+        [None; 8],
+    ];
+    let mut count = 0;
+    for ((num, den), wanted) in plants.iter().zip(expected) {
+        for ((kind, q), wanted) in laws.iter().zip(wanted) {
+            for classical in [false, true] {
+                if classical && !matches!(kind, 3 | 5) {
+                    continue;
+                }
+                let law = law(*kind, q);
+                // в отладке двойной интегратор с памятью — секунды на случай
+                let slow = num.degree() > 0 && law.has_memory() && !classical;
+                if slow && cfg!(debug_assertions) {
+                    continue;
+                }
+                let n = if classical { Describing::classical(&law) } else { Describing::new(&law) };
+                let ch = channel(num, den, 0.0);
+                let r = existence(0.01, 5.0, |k| ch.scaled(k), &n.unwrap(), search_limit(&ch), &())
+                    .unwrap();
+                count += 1;
+                assert_eq!((r[0].from, r[r.len() - 1].to), (0.01, 5.0));
+                assert!(r.windows(2).all(|w| w[0].to == w[1].from));
+                let Some((least, digits)) = wanted else { continue };
+                let digits = if classical { digits.min(1e-9) } else { digits };
+                if *kind == 5 && q[1] < q[2] {
+                    continue;
+                }
+                let states: Vec<_> = r.iter().map(|s| s.state).collect();
+                assert_eq!(states, [State::Absent, State::Unknown, State::Present], "{r:?}");
+                assert!(r[1].to - r[1].from < 1e-8);
+                assert!((r[2].from - least).abs() <= digits * least, "{least}: {r:?}");
+            }
+        }
+    }
+    assert_eq!(count, if cfg!(debug_assertions) { 31 } else { 36 });
 }
