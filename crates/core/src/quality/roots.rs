@@ -117,11 +117,13 @@ pub struct RootQuality {
     pub psi: Indicator<Estimate>,
 }
 
-/// Затухание за период по колебательности: ψ = 1 − e^(−2π/μ), при μ = 0 — ноль.
-/// М-K-112.
+/// Затухание за период по колебательности: ψ = 1 − e^(−2π/μ). М-K-112.
+///
+/// При μ → 0 она стремится к единице; у самой μ = 0 периода нет, и показатель
+/// не выводится ([`Missing::NoOscillation`]).
 #[must_use]
 pub fn damping(mu: f64) -> f64 {
-    if mu > 0.0 { -expm1(-core::f64::consts::TAU / mu) } else { 0.0 }
+    -expm1(-core::f64::consts::TAU / mu)
 }
 
 /// Наибольшее по корням: `bounds` даёт у корня значение и границы, между
@@ -158,8 +160,14 @@ pub fn root_quality(roots: &[RootPoint]) -> Result<RootQuality> {
         Ok(RootCount::from(counts).stability())
     };
     let eta = largest(roots.iter(), |r| [r.z.re, r.z.re - r.radius, r.z.re + r.radius])
-        // −0 не выводится
-        .map(|x| Estimate { value: 0.0 - x.value, ..x })
+        .map(|x| {
+            if stability == Ok(Stability::Boundary) {
+                // самый правый корень на оси: знак его Re — шум
+                Estimate { value: 0.0, error: x.error + x.value.abs(), ..x }
+            } else {
+                Estimate { value: -x.value, ..x }
+            }
+        })
         .ok_or(Missing::NoRoots);
     let left = roots.iter().filter(|r| r.side() == RootSide::Left);
     let mu = largest(left, |r| {

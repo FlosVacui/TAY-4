@@ -4,8 +4,8 @@
 use proptest::prelude::*;
 use tay4_core::math::{cos, exp, ldexp, sin};
 use tay4_core::quality::{
-    Band, Curve, LocusNode, Missing, Model, RootPoint, Steady, StepQuality, compat, critical,
-    integrals_of_record, root_quality, step_quality,
+    Band, Curve, LocusNode, Missing, Model, ModelFn, RootPoint, Steady, StepQuality, compat,
+    critical, integrals_of_record, root_quality, step_quality,
 };
 use tay4_core::routh::{NodePoly, RootCount, Stability};
 use tay4_core::{Complex, Error, Poly};
@@ -39,6 +39,10 @@ impl Model for Waves {
             let (e, x, y) = (exp(-a * t), cos(w * t), sin(w * t));
             (s.0 + e * (b * x + c * y), s.1 + e * ((c * w - a * b) * x - (b * w + a * c) * y))
         }))
+    }
+
+    fn steps(&self) -> &[f64] {
+        &[]
     }
 }
 
@@ -89,7 +93,8 @@ proptest! {
             .map(|(i, x)| if sorted { i as f64 } else { f64::from_bits(x.0) }).collect();
         let y: Vec<f64> = raw.iter().map(|x| f64::from_bits(x.1)).collect();
         let c = Curve::new(&t, &y).unwrap();
-        let model = |t: f64| Some((f64::from_bits(t.to_bits().rotate_left(17)), t - 3.0));
+        let at = |t: f64| Some((f64::from_bits(t.to_bits().rotate_left(17)), t - 3.0));
+        let model = ModelFn::new(at, y.clone());
         for steady in [Steady::Tail, Steady::Exact(f64::from_bits(y_inf))] {
             for m in [None, Some(&model as &dyn Model)] {
                 let q = step_quality(&c, steady, Band::TWO, m);
@@ -161,6 +166,8 @@ proptest! {
         let dense = w.curve(20_000);
         let h = w.end() / 20_000.0;
         prop_assert!(q.y_inf == Ok(1.0));
+        // у оборванного на подъёме окна σ и yмакс нет
+        prop_assert!(q.y_max.is_ok() || q.y_max == Err(Missing::MaximumAtEdge));
         let top = dense.values().iter().copied().fold(0.0, f64::max);
         // узлы 20 000 точек не выше истинной вершины больше чем на шум
         if let Ok(y) = q.y_max {

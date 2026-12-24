@@ -18,7 +18,7 @@ use tay4_core::ode::{Dopri5, Options, System, Trajectory, WithIntegrals};
 use tay4_core::pade::{PadeOrder, pade_fraction, phase_error};
 use tay4_core::poly::JwPoly;
 use tay4_core::quality::{
-    Band, Curve, Indicator, LocusNode, Model, RootPoint, Steady, compat, critical,
+    Band, Curve, Indicator, LocusNode, Model, ModelFn, RootPoint, Steady, compat, critical,
     integrals_of_record, root_quality, step_quality,
 };
 use tay4_core::routh::{NodePoly, RootGroup, hurwitz, partition_2d, routh, routh_table};
@@ -321,10 +321,12 @@ fn quality(o: &mut Bytes) {
         let y: Vec<f64> = t.iter().map(|&t| at(t).unwrap().0).collect();
         let c = Curve::new(&t, &y).unwrap();
         let band = if i % 2 == 0 { Band::FIVE } else { Band::TWO };
+        let steps = (1..40).map(|n| end * math::pow(0.8, f64::from(40 - n))).collect();
+        let model = ModelFn::new(at, steps);
         for (steady, model) in [
             (Steady::Tail, None),
             (Steady::Exact(k), None),
-            (Steady::Exact(k), Some(&at as &dyn Model)),
+            (Steady::Exact(k), Some(&model as &dyn Model)),
         ] {
             let q = step_quality(&c, steady, band, model);
             for x in [q.y_inf, q.y_max, q.overshoot, q.peak_time, q.rise_time, q.settling_time] {

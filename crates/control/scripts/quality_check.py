@@ -7,7 +7,15 @@
   точных дробей по тем же параметрам;
 * `gain` — пара А: Kкр и ω вариантов окна `god` против `oracle critical_gain`;
 * `model` — пара А: σ, tм, tр, tн по модели между узлами у случайных
-  устойчивых систем против `oracle step`.
+  устойчивых систем против `oracle step`;
+* `locus` — пара А: все пересечения оси у случайных D = P(p) + A·Q(p), у цепей
+  звеньев с одной быстрой постоянной времени и у контуров со слабым затуханием
+  на сетках годографа по K (М-K-020), с шагом 1 и на шести редких узлах. Эталон — исключение ω из
+  D(jω) = 0 в mpmath, без Рауса и без корней по сетке. Пропуск без
+  предупреждения, лишнее событие и неверная частота — ошибка;
+* `windows` — показатели на случайном окне 1…8/η и на окне FR-PRC-003 против
+  тех же систем на длинном окне. Окно без предупреждения может обмануть любое
+  правило; доля таких случаев ограничена (`WINDOWS_LIMIT`).
 
     python crates/control/scripts/quality_check.py ИСПОЛНЯЕМЫЙ_ФАЙЛ [--part …] [--jobs N]
 
@@ -344,18 +352,237 @@ def model(seed):
         return row
 
 
+# ---------------------------------------------------------------- locus
+
+def eliminate(P, Q, last):
+    """Все (A, ω, ∂Re p/∂A) с P(jω) + A·Q(jω) = 0 на (0; last): Im(P·conj Q) = 0 — многочлен от ω."""
+    n = len(P)
+
+    def split(c):
+        re, im = [mp.mpf(0)] * n, [mp.mpf(0)] * n
+        for i, x in enumerate(c):
+            k = n - 1 - i
+            (re if k % 2 == 0 else im)[i] = x * (-1) ** (k // 2)
+        return re, im
+
+    def times(a, b):
+        out = [mp.mpf(0)] * (2 * n - 1)
+        for i, x in enumerate(a):
+            for j, y in enumerate(b):
+                out[i + j] += x * y
+        return out
+    P, Q = [mp.mpf(float(x)) for x in P], [mp.mpf(float(x)) for x in Q]
+    (r0, i0), (r1, i1) = split(P), split(Q)
+    q = [x - y for x, y in zip(times(r0, i1), times(i0, r1))]
+    while q and q[0] == 0:
+        q.pop(0)
+    omegas = [mp.mpf(0)] if q and q[-1] == 0 else []
+    while q and q[-1] == 0:
+        q.pop()
+    if len(q) > 1:
+        # масштаб ω: у цепи с быстрым звеном корни расходятся на много порядков
+        roots = mp.polyroots(q, maxsteps=5000, extraprec=600)
+        omegas += [mp.re(w) for w in roots if abs(mp.im(w)) < mp.mpf(10) ** -18 * abs(w) and mp.re(w) > 0]
+    out = []
+    for w in omegas:
+        z = mp.mpc(0, w)
+        a, b = mp.polyval(P, z), mp.polyval(Q, z)
+        if b == 0:
+            continue
+        A = mp.re(-a / b)
+        if not 0 < A < last:
+            continue
+        full = [x + A * y for x, y in zip(P, Q)]
+        slope = mp.polyval([c * (n - 1 - i) for i, c in enumerate(full[:-1])], z)
+        out.append((A, w, mp.re(-b / slope), z, full, slope))
+    return sorted(out, key=lambda e: e[0])
+
+
+def random_locus(r, chain):
+    if chain:                                    # три-пять звеньев, одно быстрое; регулятор П или ПИ
+        order = int(r.integers(2, 5))
+        lags = [10 ** r.uniform(-1, 2) for _ in range(order)] + [10 ** r.uniform(-4, -2)]
+        P = np.array([1.0])
+        for T in lags:
+            P = np.polymul(P, [T, 1])
+        if r.random() < 0.5:
+            Ti = 10 ** r.uniform(-0.5, 1.5)
+            P, Q = np.polymul(P, [Ti, 0]), np.array([Ti, 1.0])
+        else:
+            Q = np.array([1.0])
+    else:
+        order, P = int(r.integers(2, 10)), np.array([1.0])
+        while len(P) - 1 < order:
+            sign = 1 if r.random() < 0.85 else -1
+            if r.random() < 0.5:
+                P = np.polymul(P, [1, sign * 10 ** r.uniform(-1, 1)])
+            else:
+                w = 10 ** r.uniform(-0.7, 1)
+                P = np.polymul(P, [1, sign * 2 * r.uniform(0.02, 1) * w, w * w])
+        Q = np.array([1.0])
+        for _ in range(int(r.integers(0, len(P) - 1)) // 2):
+            w = 10 ** r.uniform(-0.7, 1)
+            Q = np.polymul(Q, [1, 2 * r.uniform(-0.5, 1) * w, w * w])
+        Q = Q * P[-1] / Q[-1] * (1 if r.random() < 0.8 else -1)
+    return P, np.concatenate([np.zeros(len(P) - len(Q)), Q])
+
+
+GRIDS = (sorted([0.0, 1.0] + [10 ** (-3 + 6 * j / 399) for j in range(400)]), [float(k) for k in range(13)],
+         [0.0, 5.0, 10.0, 50.0, 100.0, 1000.0])
+
+
+def random_loop(seed):
+    """Контуры ревью RV-5.4-2: неустойчивые звенья, слабое затухание, нули справа; Q бывает той же степени, что P."""
+    r = random.Random(seed)
+    P, weak = np.array([1.0]), r.random() < 0.5
+    for _ in range(r.randint(2, 7)):
+        if r.random() < 0.5:
+            P = np.polymul(P, [1, r.uniform(-1, 4)])
+        elif weak:
+            z, w = 2 * r.uniform(0.001, 0.2), r.uniform(0.3, 5)
+            P = np.polymul(P, [1, z * w, w * w])
+        else:
+            P = np.polymul(P, [1, r.uniform(-0.3, 2), r.uniform(0.1, 9)])
+    Q = np.array([r.choice([1, 1, -1]) * 10 ** r.uniform(-1, 1.5)])
+    while len(Q) - 1 < r.randint(0, min(5, len(P) - 1)):
+        Q = np.polymul(Q, [1, r.uniform(-1, 4)] if r.random() < 0.6 else [1, r.uniform(0, 0.5), r.uniform(0.1, 9)])
+    Q = Q[-len(P):]
+    return P, np.concatenate([np.zeros(len(P) - len(Q)), Q])
+
+
+KINDS = ("цепь", "разные", "грубая сетка", "контуры, сетка K", "контуры, шаг 1", "контуры, редкая")
+
+
+def locus(seed):
+    r = np.random.default_rng(seed)
+    kind = KINDS[seed % 6]
+    if seed % 6 < 3:
+        P, Q = random_locus(r, kind == "цепь")
+        last = 10 ** r.uniform(0, 3)
+        values = np.linspace(0, last, int(r.integers(4, 16) if kind == "грубая сетка" else r.integers(12, 61)) + 1)
+    else:
+        P, Q = random_loop(seed)
+        values = np.array(GRIDS[seed % 6 - 3])
+        last = values[-1]
+    count = len(values) - 1
+    with mp.workdps(50):
+        ref = eliminate(P, Q, last)
+        if any(abs(e[2]) < 1e-9 * abs(e[1] or 1) / last for e in ref):
+            return {"kind": kind, "skip": True}      # почти касание
+        nodes = []
+        for A in values:
+            z = np.roots(P + A * Q)
+            nodes.append({"A": bits(A), "roots": [[bits(x.real), bits(x.imag), bits(1e-12 * abs(x))] for x in z]})
+        a = ask({"kind": "locus", "P": [bits(x) for x in P], "Q": [bits(x) for x in Q], "nodes": nodes})["main"]
+        got = [(f64(e["A"]), f64(e["omega"]), e["direction"]) for e in a["events"] if e["direction"] in ("Left", "Right")]
+        row = {"seed": seed, "kind": kind, "skip": False, "events": len(ref), "found": 0, "warned": 0, "bad": [], "ratio": 0.0,
+               "false_gap": 0, "steps": count}
+        n, used = len(P) - 1, set()
+        for A, w, speed, z, full, slope in ref:
+            # tolerances.md, таблица 5.1: c_n·u·S_c/|∂Re z/∂A| + 6u|A|; коэффициенты округлены до f64
+            size = sum((abs(p) + A * abs(q)) * abs(z) ** (n - i) for i, (p, q) in enumerate(zip(P, Q)))
+            noise = 8 * (n + 1) * U * size / abs(slope)
+            TA = noise / abs(speed) + 6 * U * A
+            Tw = noise + 4 * U * w + abs(mp.im(mp.polyval([mp.mpf(float(q)) for q in Q], z) / slope)) * TA
+            way = "Right" if speed > 0 else "Left"
+            hit = next((i for i, e in enumerate(got) if i not in used and e[2] == way and abs(e[0] - A) <= TA), None)
+            if hit is not None:
+                used.add(hit)
+                row["found"] += 1
+                row["ratio"] = max(row["ratio"], float(abs(got[hit][0] - A) / TA))
+                if abs(got[hit][1] - w) > Tw:
+                    row["bad"].append(("частота", float(A), float(w), got[hit][1]))
+                continue
+            k = int(np.searchsorted(values, float(A), side="right")) - 1
+            if any(g[0] <= k < g[1] for g in a["unresolved"] + a["undamped"]):
+                row["warned"] += 1
+            else:
+                row["bad"].append(("молча", float(A), float(w)))
+        row["bad"] += [("лишнее", *e) for i, e in enumerate(got) if i not in used]
+        # ответ «первое»: верное число либо предупреждение
+        if a["first"] == "NoCrossing" and ref:
+            row["bad"].append(("нет Kкр", float(ref[0][0])))
+        elif len(a["first"]) == 16 and (not ref or abs(f64(a["first"]) - ref[0][0]) > 1e-6 * ref[0][0]):
+            row["bad"].append(("первое", f64(a["first"]), float(ref[0][0]) if ref else None))
+        row["false_gap"] = int(bool(a["unresolved"]) and row["found"] == len(ref))
+        return row
+
+
+# --------------------------------------------------------------- windows
+
+# Наибольшая доля «установился» с неверной σ или tр. Замер на 6000 системах — около 0,05 %.
+WINDOWS_LIMIT = 0.002
+
+
+def windows(seed):
+    r = np.random.default_rng(10**6 + seed)
+    out = collections.Counter()
+    examples = []
+    while out["систем"] < 50:
+        d = np.array([1.0])
+        for _ in range(int(r.integers(1, 4))):
+            if r.random() < 0.5:
+                d = np.polymul(d, [1, 10 ** r.uniform(-1, 0.7)])
+            else:
+                w = 10 ** r.uniform(-0.8, 0.7)
+                d = np.polymul(d, [1, 2 * r.uniform(0.05, 0.95) * w, w * w])
+        n = [d[-1]] if r.random() < 0.6 or len(d) < 3 else [d[-1] * r.uniform(-1, 3), d[-1]]
+        p = np.roots(d)
+        if len(p) > 1 and min(abs(a - b) for i, a in enumerate(p) for b in p[:i]) < 1e-3:
+            continue
+        eta = -max(p.real)
+        c = np.polyval(n, p) / (p * np.polyval(np.polyder(d), p))
+        ruled = r.random() < 0.5                 # окно по М-F-001 или случайное
+        T = (10.0 if eta <= 0.6 else round(6 / eta, 1)) if ruled else r.uniform(1, 8) / eta
+
+        def y(t):
+            return 1 + (c[:, None] * np.exp(p[:, None] * t)).sum(0).real
+        modes = [[bits(a.real), bits(a.imag), bits(b.real), bits(b.imag)] for a, b in zip(p, c)]
+        q = ask({"kind": "step", "t": [bits(T * k / 1000) for k in range(1001)], "band": bits(0.05), "limit": bits(1.0), "modes": modes})
+        out["систем"] += 1
+        # истина: длинное окно, отсчёты numpy
+        t = np.linspace(0, max(40 / eta, 2 * T), 40001)
+        u = np.concatenate([y(t[k:k + 10000]) for k in range(0, len(t), 10000)])
+        near = y(np.linspace(0, T, 10001))
+        sigma = max(0.0, 100 * (max(u.max(), near.max()) - 1))
+        out_of = np.nonzero(abs(u - 1) > 0.05)[0]
+        settling = t[out_of[-1]] if len(out_of) else 0.0
+        if q["settled"] != 1:
+            out["не установился"] += 1
+            out["причина " + q["settled"]] += 1
+            continue
+        out["установился"] += 1
+        wrong = []
+        if isinstance(q["sigma"], list) and abs(f64(q["sigma"][0]) - sigma) > 0.5:
+            wrong.append("σ")
+        elif q["sigma"] == "MaximumAtEdge":
+            out["σ не выведена: край"] += 1
+        if abs(f64(q["t_r"][0]) - settling) > 2 * t[1] + 1e-9:
+            wrong.append("tр")
+        for x in wrong:
+            out["неверно " + x] += 1
+        if wrong:
+            examples.append((seed, round(T * eta, 2), [round(float(x), 4) for x in d], wrong))
+    return dict(out), examples
+
+
 # ------------------------------------------------------------------ итог
+
+PARTS = ("stepq", "steady", "gain", "model", "locus", "windows")
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("exe")
-    ap.add_argument("--part", choices=("stepq", "steady", "gain", "model"), action="append")
+    ap.add_argument("--part", choices=PARTS, action="append")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--random", type=int, default=60)
+    ap.add_argument("--loci", type=int, default=3600)
+    ap.add_argument("--windows", type=int, default=6000)
     a = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    parts = a.part or ["stepq", "steady", "gain", "model"]
+    parts = a.part or PARTS
     exe = str(Path(a.exe).resolve()) + (".exe" if os.name == "nt" and not a.exe.endswith(".exe") else "")
     bad = 0
     with Pool(a.jobs, start, (exe,)) as pool:
@@ -416,6 +643,28 @@ def main():
                   + ", ".join(f"{k}: {n}, до {w:.3g}" for k, (n, w) in worst.items()))
             for r in over:
                 print("  СВЕРХ", r)
+        if "locus" in parts:
+            rows = [x for x in pool.imap(locus, range(a.loci), chunksize=20) if not x["skip"]]
+            over = [x for x in rows if x["bad"]]
+            bad += len(over)
+            for kind in KINDS:
+                part = [x for x in rows if x["kind"] == kind]
+                total = {k: sum(x[k] for x in part) for k in ("events", "found", "warned", "false_gap")}
+                print(f"locus, {kind}: систем {len(part)}, пересечений {total['events']}, найдено {total['found']}, с предупреждением "
+                      f"{total['warned']}, неверно {sum(len(x['bad']) for x in part)}, лишних предупреждений {total['false_gap']}, "
+                      f"|ΔA|/T до {max((x['ratio'] for x in part), default=0):.3g}")
+            for x in over[:20]:
+                print("  СВЕРХ", x["seed"], x["kind"], x["bad"])
+        if "windows" in parts:
+            tally, examples = collections.Counter(), []
+            for part, found in pool.imap(windows, range(-(-a.windows // 50))):
+                tally.update(part)
+                examples += found
+            share = (tally["неверно σ"] + tally["неверно tр"]) / max(1, tally["установился"])
+            bad += share > WINDOWS_LIMIT
+            print(f"windows: {dict(sorted(tally.items()))}, доля неверных {share:.2%} при пределе {WINDOWS_LIMIT:.2%}")
+            for x in examples[:10]:
+                print("  неверно", x)
     print("Не прошло:", bad)
     return 1 if bad else 0
 

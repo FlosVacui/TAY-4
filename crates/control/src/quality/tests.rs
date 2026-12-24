@@ -119,6 +119,10 @@ fn m_k_090_hidden_zero_root() {
     // H = 0: интегратор W ничем не охвачен
     let open: [Cell<'_>; 2] = [(W, 21, &["1/p"]), (H, 1, &["0"])];
     assert_eq!(steady(&[open[0], open[1], ONE]).output, Err(Missing::Unstable));
+    // рампа на другом входе опору «хвост» не даёт: выход уходит и без неё
+    let ramp: Cell<'_> = (InG, 7, &["1", "0"]);
+    let q = steady(&[open[0], open[1], ONE, ramp]);
+    assert_eq!((q.output, q.basis()), (Err(Missing::Unstable), Steady::Absent(Missing::Unstable)));
     // импульс: предел сигнала ноль, а интегратор его запомнит
     let pulse: Cell<'_> = (InF, 9, &["1", "1", "0"]);
     assert_eq!(steady(&[open[0], open[1], pulse]).output, Err(Missing::Unstable));
@@ -204,6 +208,30 @@ fn m_f_006_limits_of_signals() {
         assert!(same, "{kind} {texts:?}: {got:?}");
         assert_eq!(silent(&s, 10.0), quiet, "{kind} {texts:?}");
     }
+}
+
+#[test]
+fn m_k_090_error_with_the_tail_basis() {
+    // Реле в контуре: точного предела нет, ε — по хвосту кривой y → 0,8
+    let s = steady(&[(W, 3, &["2", "1"]), (N, 3, &["1", "0.1"]), ONE]);
+    let t: Vec<f64> = (0..=1000).map(|k| f64::from(k) * 0.02).collect();
+    let y: Vec<f64> = t.iter().map(|t| 0.8 * (1.0 - tay4_core::math::exp(-2.0 * t))).collect();
+    let curve = Curve::new(&t, &y).unwrap();
+    let q = step_quality(&curve, s.basis(), Band::FIVE, None);
+    near(s.error_for(&q), 20.0, 1e-9);
+    // короткое окно: нет y∞ — нет и ошибки
+    let short = Curve::new(&t[..60], &y[..60]).unwrap();
+    let q = step_quality(&short, s.basis(), Band::FIVE, None);
+    assert_eq!((s.error_for(&q), q.basis), (q.y_inf, Some(quality::Basis::Tail)));
+    assert!(q.y_inf.is_err());
+    // линейная система: точное число, а не разность округлённых
+    let s = steady(&[(W, 21, &["1/p"]), ONE]);
+    let q = step_quality(&curve, s.basis(), Band::FIVE, None);
+    assert_eq!(s.error_for(&q), Ok(0.0));
+    // без задания — причина
+    let s = steady(&[(W, 3, &["2", "1"]), (N, 3, &["1", "0.1"]), NO_F, (InG, 1, &["1"])]);
+    let q = step_quality(&curve, s.basis(), Band::FIVE, None);
+    assert_eq!(s.error_for(&q), Err(Missing::ZeroReference));
 }
 
 #[test]

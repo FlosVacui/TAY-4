@@ -10,13 +10,15 @@ use tay4_control::quality::{critical_gain, steady_state};
 use tay4_control::{
     BlockOrder, Letter, LetterValues, NumberText, Position, ProcessModel, Value, Variant,
 };
-use tay4_core::Complex;
 use tay4_core::math::{cos, exp, sin};
 use tay4_core::pade::PadeOrder;
+use tay4_core::quality;
 use tay4_core::quality::{
-    Band, Critical, Curve, Indicator, LocusNode, Model, Profile, RootPoint, Steady, compat,
+    Band, Basis, Critical, Curve, Indicator, LocusNode, Model, Profile, RootPoint, Steady, compat,
     step_quality,
 };
+use tay4_core::routh::NodePoly;
+use tay4_core::{Complex, Error, Poly};
 
 fn variant(doc: &Json) -> Variant {
     let mut v = Variant::default();
@@ -57,8 +59,8 @@ fn indicator(x: Indicator) -> Json {
     x.map_or_else(|e| json!(format!("{e:?}")), |x| json!([bits(x)]))
 }
 
-/// Сумма экспонент: предел и записи (Re p, Im p, Re c, Im c).
-struct Modes(f64, Vec<[f64; 4]>);
+/// Сумма экспонент: предел, записи (Re p, Im p, Re c, Im c) и моменты шагов.
+struct Modes(f64, Vec<[f64; 4]>, Vec<f64>);
 
 impl Model for Modes {
     fn at(&self, t: f64) -> Option<(f64, f64)> {
@@ -68,13 +70,21 @@ impl Model for Modes {
             (s.0 + y.re, s.1 + (Complex::new(pr, pi) * y).re)
         }))
     }
+
+    fn steps(&self) -> &[f64] {
+        &self.2
+    }
 }
 
 fn step(q: &Json) -> Json {
     let band = Band::new(number(&q["band"]));
     let modes = q["modes"].as_array().map(|m| {
         let row = |x: &Json| <[f64; 4]>::try_from(numbers(x)).unwrap();
-        Modes(number(&q["limit"]), m.iter().map(row).collect())
+        Modes(
+            number(&q["limit"]),
+            m.iter().map(row).collect(),
+            q["steps"].as_array().map_or(vec![], |_| numbers(&q["steps"])),
+        )
     });
     let t = numbers(&q["t"]);
     let y = modes
@@ -96,13 +106,14 @@ fn step(q: &Json) -> Json {
             "tpeak": bits(p.first_peak(1e-12).map_or(top.time, |x| x.time)),
             "trise": p.first_rise(0.9).zip(p.first_rise(0.1)).map(|(b, a)| bits(b - a)),
             "tsettle": bits(exit.time),
-            "settled": u8::from(p.settled(band.value()).is_ok()),
+            "settled": u8::from(p.settled(band.value(), Basis::Tail).is_ok()),
             "nosc": p.oscillations(band.value(), exit.time),
         })
     });
     json!({
         "raw": raw,
         "method": format!("{:?}", s.method),
+        "by_window": s.by_window,
         "y_inf": indicator(s.y_inf),
         "y_max": indicator(s.y_max),
         "sigma": indicator(s.overshoot),
@@ -115,7 +126,7 @@ fn step(q: &Json) -> Json {
 }
 
 fn events(q: &Critical) -> Json {
-    let event = |e: &tay4_core::quality::Crossing| {
+    let event = |e: &quality::Crossing| {
         json!({
             "A": bits(e.value),
             "omega": bits(e.omega),
@@ -125,16 +136,20 @@ fn events(q: &Critical) -> Json {
             "after": [e.after.right, e.after.axis],
         })
     };
-    json!({"events": q.events.iter().map(event).collect::<Vec<_>>(), "unresolved": q.unresolved})
+    json!({
+        "events": q.events.iter().map(event).collect::<Vec<_>>(),
+        "unresolved": q.unresolved,
+        "undamped": q.undamped,
+        "first": q.first().map_or_else(|e| json!(format!("{e:?}")), |c| bits(c.value)),
+    })
 }
 
 fn pade(q: &Json) -> PadeOrder {
     PadeOrder::try_from(u32::try_from(q["pade"].as_u64().unwrap()).unwrap()).unwrap()
 }
 
-fn critical(q: &Json) -> Json {
-    let v = variant(&q["variant"]);
-    let nodes: Vec<LocusNode> = q["nodes"]
+fn locus_nodes(q: &Json) -> Vec<LocusNode> {
+    q["nodes"]
         .as_array()
         .unwrap()
         .iter()
@@ -148,11 +163,29 @@ fn critical(q: &Json) -> Json {
                 roots: n["roots"].as_array().unwrap().iter().map(root).collect(),
             }
         })
-        .collect();
-    let refined =
-        critical_gain(&v, &LetterValues::from(&v.letters), pade(&q["variant"]), &nodes, &());
+        .collect()
+}
+
+/// Kкр по букве A схемы.
+fn critical(q: &Json) -> Json {
+    let (v, nodes) = (variant(&q["variant"]), locus_nodes(q));
+    let letters = LetterValues::from(&v.letters);
+    let refined = critical_gain(&v, &letters, pade(&q["variant"]), &nodes, &());
     json!({
         "main": refined.map_or_else(|e| json!(format!("{e:?}")), |r| events(&r)),
+        "compat": events(&compat::critical(&nodes).unwrap()),
+    })
+}
+
+/// Kкр у D(p, A) = P(p) + A·Q(p).
+fn locus(q: &Json) -> Json {
+    let (p, a, nodes) = (numbers(&q["P"]), numbers(&q["Q"]), locus_nodes(q));
+    let system = |x: f64| {
+        let c = p.iter().zip(&a).map(|(p, q)| p + x * q).collect();
+        Ok::<_, Error>(NodePoly::Poly((&Poly::new(c)?).into()))
+    };
+    json!({
+        "main": events(&quality::critical(&nodes, system, &()).unwrap()),
         "compat": events(&compat::critical(&nodes).unwrap()),
     })
 }
@@ -174,6 +207,7 @@ fn main() {
         let answer = match q["kind"].as_str().unwrap() {
             "step" => step(&q),
             "critical" => critical(&q),
+            "locus" => locus(&q),
             _ => steady(&q),
         };
         writeln!(out, "{answer}").unwrap();

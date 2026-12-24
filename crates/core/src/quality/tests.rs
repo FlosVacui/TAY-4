@@ -80,8 +80,8 @@ impl Step {
         Curve::new(&t, &y).unwrap()
     }
 
-    fn model(&self) -> impl Fn(f64) -> Option<(f64, f64)> + '_ {
-        |t| Some(self.at(t))
+    fn model(&self) -> impl Model + '_ {
+        ModelFn::new(|t| Some(self.at(t)), vec![])
     }
 
     /// По модели с точной опорой, окно `end`, 1000 интервалов.
@@ -145,7 +145,7 @@ fn m_k_090_steady_value() {
     // расхождение опор больше 0,1 полосы показывается
     let tail = |end| s.exact(end, Band::FIVE).tail.unwrap();
     assert!(tail(10.0).deviates && !tail(40.0).deviates);
-    assert!(s.by_nodes(40.0, Steady::Tail).tail.is_none());
+    assert!(!s.by_nodes(40.0, Steady::Tail).tail.unwrap().deviates);
     // порог — доля y∞, а не число: y∞ = 100, полоса 5 % → 0,5
     let of = |shift: f64| {
         let t: Vec<f64> = (0..100).map(f64::from).collect();
@@ -362,18 +362,26 @@ fn m_k_094_summit_never_leaves_the_higher_side() {
         let c3 = h * (s0 + s1) - 2.0 * d;
         Some((y0 + x * (h * s0 + x * (c2 + x * c3)), s0 + x * (2.0 * c2 + 3.0 * x * c3) / h))
     };
-    let point = |t: f64, y: f64, s: f64| curve::Point { t, y, v: s * y, u: y, node: 0 };
     for (mirror, s) in [(false, 1.0), (false, -1.0), (true, 1.0), (true, -1.0)] {
         // зеркало по времени и по знаку
-        let model = |t: f64| {
+        let at = |t: f64| {
             let (y, dy) = curve(if mirror { 3.0 - t } else { t })?;
             Some((s * y, if mirror { -s * dy } else { s * dy }))
         };
-        let at = |t: f64| point(t, model(t).unwrap().0, s);
-        let nodes = if mirror { [at(1.0), at(2.0), at(3.0)] } else { [at(0.0), at(1.0), at(2.0)] };
-        let (t, y) = curve::summit(&model, &nodes, s).unwrap();
+        let model = ModelFn::new(at, vec![]);
+        let end = |t: f64| {
+            let (y, dy) = at(t).unwrap();
+            (t, s * y, s * dy)
+        };
+        let top = |a, b| curve::summit(&model, end(a), end(b), s).unwrap();
+        let (t, y) = top(1.0, 2.0).unwrap();
         assert!((t - if mirror { 1.9 } else { 1.1 }).abs() < 1e-7, "{t}");
         assert!((y - s * 1.05).abs() < 1e-14, "{y}");
+        // монотонный отрезок и вершина ровно на конце: внутри ничего нет
+        let (a, b) = if mirror { (1.9, 2.6) } else { (0.4, 1.1) };
+        assert_eq!(top(a, b), None);
+        let (a, b) = if mirror { (2.1, 2.9) } else { (0.1, 0.9) };
+        assert_eq!(top(a, b), None);
     }
 }
 
@@ -390,10 +398,15 @@ fn m_k_094_model_refusal_returns_to_nodes() {
     let nan = |t: f64| Some((s.at(t).0, if t > 2.0 { f64::NAN } else { s.at(t).1 }));
     let inf =
         |t: f64| Some((if t > 4.97 && t < 5.0 { f64::INFINITY } else { s.at(t).0 }, s.at(t).1));
-    let models: [&dyn Model; 5] = [&never, &peak, &exit, &nan, &inf];
+    let models: [&dyn Fn(f64) -> Option<(f64, f64)>; 5] = [&never, &peak, &exit, &nan, &inf];
     for model in models {
-        assert_eq!(step_quality(&curve, steady, Band::FIVE, Some(model)), by_nodes);
+        let model = ModelFn::new(model, vec![]);
+        assert_eq!(step_quality(&curve, steady, Band::FIVE, Some(&model)), by_nodes);
     }
+    // отказ в момент шага интегратора
+    let gap = |t: f64| (t != 0.05).then(|| s.at(t));
+    let model = ModelFn::new(gap, vec![0.01, 0.05]);
+    assert_eq!(step_quality(&curve, steady, Band::FIVE, Some(&model)), by_nodes);
 }
 
 #[test]
@@ -403,7 +416,7 @@ fn m_k_095_settled_table() {
         let curve = s.curve(10.0, 1000);
         let p = Profile::new(&curve, y_inf, None).unwrap();
         let exit = p.last_exit(0.05);
-        (exit.node.unwrap(), p.drift(), p.settled(0.05), exit.time)
+        (exit.node.unwrap(), curve.drift(y_inf).unwrap(), p.settled(0.05, Basis::Tail), exit.time)
     };
     let (a, b) = (Step::uc05(0.4), Step::uc06());
     let tail = |s: &Step| s.curve(10.0, 1000).tail_mean().unwrap();
@@ -439,8 +452,9 @@ fn m_k_095_not_settled() {
     let q = Step::new(1.0, &[2.0, 1.0]).exact(3.0, Band::FIVE);
     assert_eq!(q.settled, Err(Missing::LateExit));
     assert_eq!((q.y_inf, q.rise_time), (Ok(1.0), Err(Missing::LevelNotReached)));
-    assert_eq!((q.peak_time, q.overshoot), (Err(Missing::LateExit), Err(Missing::LateExit)));
-    assert_eq!(q.y_max, Err(Missing::LateExit));
+    // σ = 0 — только «по окну»
+    assert_eq!((q.peak_time, q.overshoot), (Err(Missing::LateExit), Ok(0.0)));
+    assert!(q.by_window && q.y_max.unwrap() < 0.8);
     // последние 10 % узлов: из 100 — номера 90…99
     assert_eq!(unit(&flat(&[(90, 1.2)]), Band::FIVE).settled, Err(Missing::LateExit));
     assert_eq!(unit(&flat(&[(99, 1.2)]), Band::FIVE).settled, Err(Missing::LateExit));
@@ -454,14 +468,15 @@ fn m_k_095_short_window_does_not_invent_overshoot() {
     let s = Step::second(0.3, 1.0);
     let q = s.exact(2.0, Band::FIVE);
     assert!(s.at(2.0).0 > 1.01);
-    assert_eq!((q.overshoot, q.y_max), (Err(Missing::LateExit), Err(Missing::LateExit)));
-    assert_eq!(q.peak_time, Err(Missing::LateExit));
+    let edge = Missing::MaximumAtEdge;
+    assert_eq!((q.overshoot, q.y_max, q.peak_time), (Err(edge), Err(edge), Err(edge)));
     near(q.rise_time, 1.321339979566, 1e-11);
     // окно 4 с: вершина пройдена, числа верны, хотя процесс не установился
     let q = s.exact(4.0, Band::FIVE);
     assert_eq!((q.settled, q.settling_time), (Err(Missing::LateExit), Err(Missing::LateExit)));
     near(q.overshoot, 37.232610492659, 1e-11);
     near(q.peak_time, 3.293283941915, 1e-11);
+    assert!(q.by_window && !s.exact(40.0, Band::FIVE).by_window);
     // нарастающие колебания: вершина была, но наибольшее — на краю
     let t: Vec<f64> = (0..=1000).map(|k| f64::from(k) * 0.02).collect();
     let y: Vec<f64> = t.iter().map(|&t| 1.0 - exp(0.05 * t) * cos(t)).collect();
@@ -471,7 +486,154 @@ fn m_k_095_short_window_does_not_invent_overshoot() {
     let rising = Curve::new(&t[..=465], &y[..=465]).unwrap();
     let q = step_quality(&rising, Steady::Exact(1.0), Band::FIVE, None);
     assert!(q.peak_time.is_ok());
-    assert_eq!(q.overshoot, Err(Missing::LateExit));
+    assert_eq!(q.overshoot, Err(Missing::MaximumAtEdge));
+}
+
+#[test]
+fn m_k_095_window_ends_before_the_peak() {
+    // ζ = 0,6, ωₙ = 0,3: за 10 с кривая вошла в полосу и проходит y∞ на пути к
+    // вершине 1,0948. По первым двум условиям процесс «установился».
+    let s = Step::new(0.09, &[1.0, 0.36, 0.09]);
+    let short = [
+        s.exact(10.0, Band::FIVE),
+        s.by_nodes(10.0, Steady::Exact(1.0)),
+        s.exact(10.0, Band::new(0.07)),
+    ];
+    for q in short {
+        assert_eq!(q.settled, Err(Missing::Departing), "{q:?}");
+        assert_eq!(q.settling_time, Err(Missing::Departing));
+        assert_eq!(
+            (q.overshoot, q.y_max),
+            (Err(Missing::MaximumAtEdge), Err(Missing::MaximumAtEdge))
+        );
+    }
+    let q = s.exact(120.0, Band::FIVE);
+    near(q.overshoot, 9.478022482, 1e-6);
+    near(q.settling_time, 17.430, 1e-3);
+    near(q.peak_time, 13.090, 1e-3);
+    assert_eq!((q.settled, q.oscillations), (Ok(()), Ok(1)));
+    // кривая уходит от y∞, но из полосы не выйдет; возвращается — тоже можно
+    let end = |a: f64, b: f64| unit(&flat(&[(98, a), (99, b)]), Band::FIVE).settled;
+    // наклон 0,003 за шаг: за 0,1 окна — 0,0297
+    assert_eq!((end(1.0, 1.003), end(1.0, 0.997)), (Ok(()), Ok(())));
+    assert_eq!(
+        (end(1.0, 1.005), end(1.0, 0.995)),
+        (Err(Missing::Departing), Err(Missing::Departing))
+    );
+    assert_eq!((end(1.045, 1.04), end(0.955, 0.96)), (Ok(()), Ok(())));
+    // хвостовая опора: правила нет
+    let q = step_quality(&flat(&[(98, 1.0), (99, 1.005)]), Steady::Tail, Band::FIVE, None);
+    assert_eq!(q.settled, Ok(()));
+}
+
+#[test]
+fn m_k_095_departure_does_not_depend_on_units() {
+    // Окно 10 с, последние 0,2 с кривая уходит со скоростью s: порог полосы 5 %
+    // — 0,2s + 0,1·10·s = 0,05, то есть s = 0,041(6).
+    for (scale, start) in [(1.0, 0.0), (-100.0, 1000.0), (0.01, -50.0)] {
+        for (s, expected) in [(0.041, Ok(())), (0.0423, Err(Missing::Departing))] {
+            let at = |t: f64| {
+                let past = t - start - 9.8;
+                let u = if past > 0.0 { (1.0 + s * past, s) } else { (1.0, 0.0) };
+                Some((scale * u.0, scale * u.1))
+            };
+            let t: Vec<f64> = (0..=100).map(|k| start + 0.1 * f64::from(k)).collect();
+            let y: Vec<f64> = t.iter().map(|&t| at(t).unwrap().0).collect();
+            let curve = Curve::new(&t, &y).unwrap();
+            let model = ModelFn::new(at, vec![]);
+            for model in [None, Some(&model as &dyn Model)] {
+                let q = step_quality(&curve, Steady::Exact(scale), Band::FIVE, model);
+                assert_eq!(q.settled, expected, "{scale} {s} {:?}", q.method);
+            }
+        }
+    }
+}
+
+#[test]
+fn m_k_091_uc05_on_two_windows() {
+    for (share, sigma) in [(0.1, 10.112), (0.2, 24.206), (0.3, 36.255), (0.4, 46.531)] {
+        for end in [10.0, 40.0] {
+            near(Step::uc05(share).exact(end, Band::FIVE).overshoot, sigma, 5e-4);
+        }
+    }
+}
+
+#[test]
+fn m_k_095_tail_is_shown_without_indicators() {
+    // UC-05, K = 0,4·Kкр, 10 с: чисел нет, а среднее и дрейф — на экране
+    let s = Step::uc05(0.4);
+    let q = s.by_nodes(10.0, Steady::Tail);
+    assert_eq!((q.y_inf, q.overshoot), (Err(Missing::Drift), Err(Missing::Drift)));
+    let tail = q.tail.unwrap();
+    assert!((tail.mean - 0.790895).abs() < 1e-6 && !tail.deviates);
+    near(tail.drift, 0.017744, 1e-6);
+    // при точной опоре дрейф — от неё
+    near(s.exact(10.0, Band::FIVE).tail.unwrap().drift, 0.002507, 1e-6);
+    let q = step_quality(&s.curve(10.0, 1000), Steady::Absent(Missing::Unstable), Band::FIVE, None);
+    near(q.tail.unwrap().drift, 0.017744, 1e-6);
+    // негодная кривая хвоста не имеет
+    let short = Curve::new(&[0.0, 1.0], &[0.0, 1.0]).unwrap();
+    assert!(unit(&short, Band::FIVE).tail.is_none());
+}
+
+#[test]
+fn m_k_092_maximum_at_the_edge() {
+    // Φ = (1,6p + 1)/(p + 1): σ = 60 % в t = 0, вершины внутри окна нет
+    let t: Vec<f64> = (0..=1000).map(|k| f64::from(k) * 0.02).collect();
+    let y: Vec<f64> = t.iter().map(|&t| 1.0 + 0.6 * exp(-t)).collect();
+    let q = unit(&Curve::new(&t, &y).unwrap(), Band::FIVE);
+    near(q.overshoot, 60.0, 1e-12);
+    assert_eq!((q.y_max, q.peak_time), (Ok(1.6), Err(Missing::MaximumAtEdge)));
+    // Хвостовая опора, звено 1-го порядка: последний узел выше среднего хвоста
+    // на 2·10⁻⁵. Это ошибка опоры, σ остаётся числом.
+    let q = Step::new(1.0, &[2.0, 1.0]).by_nodes(20.0, Steady::Tail);
+    assert!(q.overshoot.unwrap() > 0.0 && q.overshoot.unwrap() < 0.01, "{q:?}");
+    assert_eq!(q.peak_time, Err(Missing::MaximumAtEdge));
+}
+
+#[test]
+fn m_k_094_spike_between_nodes() {
+    // y = 1 − e^(−t) + 2,5·(e^(−300t) − e^(−2000t)): выброс 1,52 короче шага 0,04
+    let at = |t: f64| {
+        let (a, b, c) = (exp(-t), exp(-300.0 * t), exp(-2000.0 * t));
+        Some((1.0 - a + 2.5 * (b - c), a + 2.5 * (2000.0 * c - 300.0 * b)))
+    };
+    let t: Vec<f64> = (0..=1000).map(|k| f64::from(k) * 0.04).collect();
+    let y: Vec<f64> = t.iter().map(|&t| at(t).unwrap().0).collect();
+    let curve = Curve::new(&t, &y).unwrap();
+    // шаги интегратора: растут в 1,5 раза; лишние — вне окна и на узлах
+    let mut steps = vec![-1.0, 0.0];
+    steps.extend((0..40).map(|k| 1e-5 * crate::math::pow(1.5, f64::from(k))));
+    let model = ModelFn::new(at, steps);
+    let q = step_quality(&curve, Steady::Exact(1.0), Band::FIVE, Some(&model));
+    near(q.overshoot, 52.15, 0.01);
+    near(q.rise_time, 2.7e-4, 1e-5);
+    let (y, slope) = at(q.peak_time.unwrap()).unwrap();
+    assert!(slope.abs() < 1e-9 && Ok(y) == q.y_max);
+    // узлы решают хвост и правило 10 %: статус и tр прежние
+    near(q.settling_time, crate::math::ln(20.0), 1e-11);
+    assert_eq!((q.method, q.oscillations), (Method::Model, Ok(1)));
+}
+
+#[test]
+fn m_k_090_steady_error_and_zero_limit() {
+    near(steady_error(1.0, 0.802915201343), 19.7084798657, 1e-9);
+    assert_eq!((steady_error(-2.0, -1.0), steady_error(2.0, 3.0)), (Ok(-50.0), Ok(-50.0)));
+    assert_eq!(steady_error(0.0, 1.0), Err(Missing::ZeroReference));
+    assert_eq!(steady_error(1e-300, 1e300), Err(Missing::NotFinite));
+    // возмущение в астатической системе: y∞ = 0 известен, нормировать не на что
+    let t: Vec<f64> = (0..=1000).map(|k| f64::from(k) * 0.04).collect();
+    let y: Vec<f64> = t.iter().map(|&t| exp(-t) - exp(-2.0 * t)).collect();
+    let curve = Curve::new(&t, &y).unwrap();
+    let q = step_quality(&curve, Steady::Exact(0.0), Band::FIVE, None);
+    assert_eq!(
+        (q.y_inf, q.overshoot, q.settled),
+        (Ok(0.0), Err(Missing::NearZero), Err(Missing::NearZero))
+    );
+    assert!(q.tail.is_some());
+    // хвост близ нуля — не точный ноль
+    let q = step_quality(&curve, Steady::Tail, Band::FIVE, None);
+    assert_eq!(q.y_inf, Err(Missing::NearZero));
 }
 
 #[test]
@@ -505,7 +667,9 @@ fn m_k_091_to_096_equal_values() {
     // дрейф ровно 0,2 полосы допустим
     let shifted: Vec<(usize, f64)> = (90..95).map(|i| (i, 1.125)).collect();
     let p = profile(&shifted);
-    assert_eq!((p.drift(), p.settled(0.625), p.settled(0.6)), (0.125, Ok(()), Err(Missing::Drift)));
+    assert_eq!(flat(&shifted).drift(1.0), Ok(0.125));
+    let settled = |band| p.settled(band, Basis::Exact);
+    assert_eq!((settled(0.625), settled(0.6)), (Ok(()), Err(Missing::Drift)));
 }
 
 #[test]
@@ -521,8 +685,13 @@ fn m_k_097_refusals() {
     let level = |y| {
         step_quality(&Curve::new(&t, &[1.0; 10]).unwrap(), Steady::Exact(y), Band::FIVE, None).y_inf
     };
-    assert_eq!((level(0.0), level(-0.99e-9)), (Err(Missing::NearZero), Err(Missing::NearZero)));
+    assert_eq!((level(0.0), level(-0.99e-9)), (Ok(0.0), Ok(-0.99e-9)));
     assert_eq!((level(1e-9), level(f64::NAN)), (Ok(1e-9), Err(Missing::NotFinite)));
+    let sigma = |y| {
+        step_quality(&Curve::new(&t, &[1.0; 10]).unwrap(), Steady::Exact(y), Band::FIVE, None)
+            .overshoot
+    };
+    assert_eq!((sigma(0.99e-9), sigma(1e-9).is_ok()), (Err(Missing::NearZero), true));
     // повтор времени в середине
     let repeat = [0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 6.0, 7.0, 8.0, 9.0];
     assert_eq!(Curve::new(&repeat, &t).unwrap().check(), Err(Missing::TimeNotIncreasing));
@@ -645,8 +814,15 @@ fn m_k_110_stability_and_eta() {
     assert_eq!((q.stability, q.eta.unwrap().value), (Ok(Stability::Unstable(2)), -0.3));
     let q = root_quality(&points(&[(0.0, 1.), (0.0, -1.), (-2., 0.0)])).unwrap();
     assert_eq!(q.stability, Ok(Stability::Boundary));
-    // η = 0 без знака
+    // на границе η — ровно 0 без знака, а не шум Re
     assert_eq!(q.eta.unwrap().value.to_bits(), 0);
+    for re in [1e-17, -3e-18] {
+        let eta = root_quality(&points(&[(re, 2.), (re, -2.), (-1., 0.0)])).unwrap().eta.unwrap();
+        assert_eq!((eta.value.to_bits(), eta.error), (0, 1e-15 + re.abs()));
+    }
+    // правый корень есть: η — его, хотя на оси тоже стоит пара
+    let eta = root_quality(&points(&[(0.3, 0.), (0.0, 1.), (0.0, -1.)])).unwrap().eta.unwrap();
+    assert_eq!(eta.value, -0.3);
     let cubic: Vec<_> = roots_of(&[1.0, 3.0, 3.0, 5.0]).iter().map(|z| (z.re, z.im)).collect();
     near(root_quality(&points(&cubic)).unwrap().eta.map(|x| x.value), 0.206299474016, 1e-12);
     let k = 0.920576734708;
@@ -671,7 +847,9 @@ fn m_k_110_radius_multiplicity_and_mark() {
     assert_eq!(q.counts, Counts { left: 3, axis: 2, right: 0 });
     assert_eq!(q.stability, Ok(Stability::Boundary));
     let eta = q.eta.unwrap();
-    assert!(eta.doubtful && (eta.error - 1e-3).abs() < 1e-18);
+    // на границе η = 0, а погрешность — от неё
+    assert_eq!((eta.value, eta.doubtful), (0.0, true));
+    assert!((eta.error - 1.5e-3).abs() < 1e-18);
     // |re| = r — ещё на оси
     assert_eq!(root(-1e-3, 1.0, 1e-3, 1, false).side(), RootSide::Axis);
     assert_eq!(root(1e-3, 1.0, 1e-3, 1, false).side(), RootSide::Axis);
@@ -733,7 +911,7 @@ fn m_k_112_damping() {
         (1.0, 0.998132557268),
         (2.301097073728, 0.934814437800),
         (1e-4, 1.0),
-        (0.0, 0.0),
+        (0.0, 1.0),
     ] {
         near(Ok(damping(mu)), psi, 1e-12);
     }
@@ -1317,16 +1495,16 @@ fn m_k_114_undamped_pair_makes_no_false_events() {
     assert!((e.value - 8.0).abs() < 0.3 && (e.omega - 3.0_f64.sqrt()).abs() < 0.05, "{e:?}");
     assert_eq!((e.before, e.after, e.boundary()), (count(0, 2), count(2, 2), None));
     // Точный счёт по округлённым коэффициентам видит у пары случайную сторону:
-    // ложных событий быть не должно, ответ — «не определено».
+    // ложных событий быть не должно. Сгущать сетку тоже бесполезно.
     let q = refined(undamped, &grid);
-    assert_eq!((q.events.len(), q.first()), (0, Err(Missing::Unresolved)));
-    assert_eq!(q.unresolved, [(0, 1), (1, 2)]);
-    // p² + A: пара на оси при всех A > 0, и это видно точно
+    assert_eq!((q.events.len(), q.first()), (0, Err(Missing::UndampedPair)));
+    assert_eq!((&q.undamped[..], q.unresolved.len()), (&[(0, 1), (1, 2)][..], 0));
+    // p² + A: частота зависит от A, но пара стоит на оси при всех A > 0
     fn conservative(a: f64) -> Vec<f64> {
         vec![1.0, 0.0, a]
     }
     let q = refined(conservative, &grid);
-    assert_eq!((&q, q.first()), (&Critical::default(), Err(Missing::NoCrossing)));
+    assert_eq!((q.events.len(), q.first()), (0, Err(Missing::UndampedPair)));
     let q = refined(conservative, &[-1.5, 1.0, 2.0]);
     let [e] = q.events[..] else { panic!("{q:?}") };
     assert_eq!((e.omega, e.direction), (0.0, Direction::OnAxis));
@@ -1360,7 +1538,7 @@ fn m_k_114_root_on_the_axis_at_the_edge() {
         assert_eq!((edge.value, edge.direction, edge.after), (6.0, Direction::OnAxis, count(0, 2)));
         assert_eq!(
             (edge.boundary(), q.first()),
-            (Some(Boundary::Destabilizes), Err(Missing::NoCrossing))
+            (Some(Boundary::Destabilizes), Err(Missing::BoundaryAtEdge))
         );
     }
 }
@@ -1434,6 +1612,285 @@ fn m_k_113_order_grows_after_the_first_node() {
 }
 
 #[test]
+fn m_k_113_slow_pair_beside_a_fast_root() {
+    // (100p + 1)³(0,001p + 1) + A: пара медленнее быстрого корня в 6·10⁴ раз
+    fn slow(a: f64) -> Vec<f64> {
+        vec![1000.0, 1_000_030.0, 30_000.3, 300.001, 1.0 + a]
+    }
+    // (10p + 1)³(0,0001p + 1) + A
+    fn faster(a: f64) -> Vec<f64> {
+        vec![0.1, 1000.03, 300.003, 30.0001, 1.0 + a]
+    }
+    let c = refined(slow, &steps(0, 12)).first().unwrap();
+    assert!((c.value - 7.999760009599).abs() < 1e-9, "{c:?}");
+    assert!((c.omega - 0.017320277141).abs() < 1e-11, "{c:?}");
+    let c = refined(faster, &steps(0, 12)).first().unwrap();
+    assert!((c.value - 7.99976).abs() < 1e-4 && (c.omega - 0.1732).abs() < 1e-3, "{c:?}");
+    // медленный вещественный корень переходит через ноль рядом с быстрым
+    fn zero(a: f64) -> Vec<f64> {
+        vec![0.001, 1.0, a - 5.5]
+    }
+    let c = refined(zero, &steps(0, 12)).first().unwrap();
+    assert_eq!((c.value, c.omega, c.direction), (5.5, 0.0, Direction::Left));
+}
+
+#[test]
+fn m_k_113_two_close_frequencies() {
+    // две пары с частотами 2 и 2,01 переходят ось при одном A = 1
+    fn close(a: f64) -> Vec<f64> {
+        let s = a - 1.0;
+        let (u, v) = ([1.0, -2.0 * s, s * s + 4.0], [1.0, -2.0 * s, s * s + 4.0401]);
+        let mut c = vec![0.0; 5];
+        for (i, x) in u.iter().enumerate() {
+            for (j, y) in v.iter().enumerate() {
+                c[i + j] += x * y;
+            }
+        }
+        c
+    }
+    let q = refined(close, &[0.0, 0.6, 1.3, 2.0]);
+    let [a, b] = q.events[..] else { panic!("{q:?}") };
+    assert!((a.omega - 2.0).abs() < 1e-6 && (b.omega - 2.01).abs() < 1e-6, "{q:?}");
+}
+
+#[test]
+fn m_k_114_boundary_at_the_edge() {
+    // граница A = 8 — последний или первый узел сетки
+    for grid in [steps(0, 8), steps(8, 12)] {
+        for q in [refined(cube, &grid), compat::critical(&nodes_of(cube, &grid)).unwrap()] {
+            assert_eq!(q.first(), Err(Missing::BoundaryAtEdge));
+            let e = q.edge().unwrap();
+            assert!((e.value - 8.0).abs() < 1e-14 && (e.omega - 3.0_f64.sqrt()).abs() < 1e-9);
+            // в первом узле не видно, что слева система устойчива
+            let known = (grid[0] < 8.0).then_some(Boundary::Destabilizes);
+            assert_eq!(e.boundary(), known);
+        }
+    }
+    // корень в нуле при A = 0 границей диапазона не считается
+    fn integrator(a: f64) -> Vec<f64> {
+        vec![1.0, 3.0, 2.0, a]
+    }
+    let q = refined(integrator, &steps(0, 5));
+    assert_eq!((q.events.len(), q.edge(), q.first()), (1, None, Err(Missing::NoCrossing)));
+    // а при A = 2 — считается
+    fn shifted(a: f64) -> Vec<f64> {
+        vec![1.0, 3.0, 2.0, a - 2.0]
+    }
+    let e = refined(shifted, &steps(2, 7)).edge().unwrap();
+    assert_eq!((e.value, e.omega, e.boundary()), (2.0, 0.0, Some(Boundary::Stabilizes)));
+    // система неустойчива с обеих сторон: граница не всей системы
+    let q = refined(right_branch, &steps(2, 5));
+    assert_eq!((q.edge(), q.first()), (None, Err(Missing::NoCrossing)));
+}
+
+#[test]
+fn m_k_114_opposite_crossings_on_a_coarse_grid() {
+    // p³(0,02p + 1)² + A(p + 1)²
+    fn triple(a: f64) -> Vec<f64> {
+        vec![0.0004, 0.04, 1.0, a, 2.0 * a, a]
+    }
+    // (0,06p − 1)(2p + 1)(p + 1) + A(8p + 1)(0,4p + 1)
+    fn lead(a: f64) -> Vec<f64> {
+        vec![0.12, -1.82 + 3.2 * a, -2.94 + 8.4 * a, a - 1.0]
+    }
+    let q = refined(triple, &[0.0, 100.0, 200.0]);
+    let c = q.first().unwrap();
+    // тройной нуль при A = 0 — одно событие, без пары с ω = 10⁻¹⁰⁰
+    assert_eq!((q.events.len(), q.events[0].omega), (3, 0.0), "{q:#?}");
+    assert!((c.value - 0.5433).abs() < 1e-3, "{q:?}");
+    let all: Vec<f64> = q.events.iter().filter(|e| e.is_critical()).map(|e| e.value).collect();
+    assert!(all.len() == 2 && (all[1] - 92.04).abs() < 0.01, "{all:?}");
+    let grid: Vec<f64> = (0..=10).map(|k| 5.0 * f64::from(k)).collect();
+    let q = refined(lead, &grid);
+    let near = |x: f64| q.events.iter().any(|e| e.is_critical() && (e.value - x).abs() < 1e-3);
+    assert!(near(0.364) && near(0.559), "{q:?}");
+    assert!(q.unresolved.is_empty(), "{q:?}");
+}
+
+#[test]
+fn m_k_114_broken_branches_are_not_turns() {
+    // Кубика p³ + a₁p² + a₂p + A на сетке из четырёх узлов: два вещественных
+    // корня внутри шага сходятся в пару, и ход ветви имеет излом. Пересечение
+    // одно, предупреждений нет.
+    fn cubic(a: f64) -> Vec<f64> {
+        vec![1.0, 2.7951971864884713, 3.823357230038113, a]
+    }
+    let limit = 2.7951971864884713 * 3.823357230038113;
+    let step = limit / 0.35669318219261087 / 3.0;
+    let grid: Vec<f64> = (0..=3).map(|k| 0.01 + step * f64::from(k)).collect();
+    let q = refined(cubic, &grid);
+    assert!((q.first().unwrap().value - limit).abs() < 1e-13, "{q:?}");
+    assert!(q.unresolved.is_empty());
+}
+
+#[test]
+fn m_k_114_crossings_in_both_nodes_are_not_a_standing_pair() {
+    // пара на оси при A = 2 и A = 5 — в соседних узлах, а между ними справа
+    let q = refined(window, &[-1.0, 2.0, 5.0, 8.0]);
+    assert!(q.undamped.is_empty() && q.unresolved.is_empty(), "{q:?}");
+    let [a, b] = q.events[..] else { panic!("{q:?}") };
+    assert!((a.value - 2.0).abs() < 1e-14 && (b.value - 5.0).abs() < 1e-14);
+    assert_eq!((a.direction, b.direction), (Direction::Right, Direction::Left));
+}
+
+#[test]
+fn m_k_114_root_passes_infinity_and_zero_in_one_step() {
+    // D = P + A·Q, степени равны. При A = 0,2868 старший коэффициент — ноль, и
+    // корень уходит из −∞ в +∞; при A = 0,5797 он проходит через ноль. На концах
+    // шага оба корня слева, и смещение малое: по корням ничего не заметно.
+    fn round(a: f64) -> Vec<f64> {
+        vec![
+            1.0 - 3.486786406475927 * a,
+            3.7551876035323706 - 10.740688568021959 * a,
+            2.801469765146497 - 4.832640617645789 * a,
+        ]
+    }
+    for grid in [steps(0, 3), vec![0.0, 5.0, 10.0, 50.0, 100.0]] {
+        let q = refined(round, &grid);
+        let [e] = q.events[..] else { panic!("{q:?}") };
+        assert!((e.value - 0.579697517).abs() < 1e-9 && e.omega == 0.0, "{e:?}");
+        assert_eq!((e.direction, e.boundary()), (Direction::Left, Some(Boundary::Stabilizes)));
+        // уход через бесконечность — не событие на оси
+        assert_eq!((q.unresolved, q.undamped.len()), (vec![(0, 1)], 0));
+    }
+}
+
+#[test]
+fn m_k_114_unseen_round_trip_in_a_later_step() {
+    // (1 − 2A)p + 1 − 2,2A: при A = 1/2,2 корень проходит через ноль, при A = 0,5 —
+    // через бесконечность. В узлах 0 и 1 он равен −1 и −1,2: смещение малое, и
+    // выдаёт шаг только знак коэффициентов.
+    fn single(a: f64) -> Vec<f64> {
+        vec![1.0 - 2.0 * a, 1.0 - 2.2 * a]
+    }
+    // то же с формальными нулями: старший коэффициент и корень p = 0
+    fn padded(a: f64) -> Vec<f64> {
+        vec![0.0, 1.0 - 2.0 * a, 1.0 - 2.2 * a, 0.0]
+    }
+    for family in [single as Family, padded] {
+        let q = refined(family, &steps(-2, 4));
+        let [e] = q.events[..] else { panic!("{q:?}") };
+        assert!((e.value - 1.0 / 2.2).abs() < 1e-15 && e.omega == 0.0, "{e:?}");
+        assert_eq!(
+            (e.nodes, e.direction, &q.unresolved[..]),
+            ((2, 3), Direction::Right, &[(2, 3)][..])
+        );
+    }
+}
+
+#[test]
+fn m_k_114_hole_beside_a_crossing_is_reported() {
+    // Внутри шага (1; 6) система выродилась у второго пересечения: первое
+    // найдено, но список неполон.
+    let hole = |a: f64| {
+        if (4.9..5.1).contains(&a) {
+            Ok::<_, Error>(NodePoly::Degenerate(Degeneracy::Declared))
+        } else {
+            system(window)(a)
+        }
+    };
+    let q = critical(&nodes_of(window, &[0.0, 1.0, 6.0, 7.0]), hole, &()).unwrap();
+    assert!(q.events.iter().any(|e| (e.value - 2.0).abs() < 1e-15), "{q:?}");
+    assert_eq!((&q.unresolved[..], q.first()), (&[(1, 2)][..], Err(Missing::Unresolved)));
+}
+
+#[test]
+fn m_k_113_pair_near_the_axis_is_not_crossing() {
+    // (p² + 2·10⁻⁵p + 1)((p + 1)³ + A): у оси стоит пара ω = 1, а при A = 8 её
+    // пересекает другая, ω = √3
+    fn near(a: f64) -> Vec<f64> {
+        let (b, d) = ([1.0, 2e-5, 1.0], [1.0, 3.0, 3.0, 1.0 + a]);
+        let mut c = vec![0.0; 6];
+        for (i, x) in b.iter().enumerate() {
+            for (j, y) in d.iter().enumerate() {
+                c[i + j] += x * y;
+            }
+        }
+        c
+    }
+    let q = refined(near, &[5.5, 6.5, 7.5, 8.5, 9.5]);
+    let [e] = q.events[..] else { panic!("{q:?}") };
+    assert!((e.value - 8.0).abs() < 1e-13 && (e.omega - 3.0_f64.sqrt()).abs() < 1e-13, "{e:?}");
+}
+
+#[test]
+fn m_k_114_undamped_pair_leaves_through_infinity() {
+    // (1 − 0,4A)p² + 1 + A: при A = 2,5 пара ±jω уходит в бесконечность и
+    // возвращается вещественной. Частоты у этого события нет.
+    fn away(a: f64) -> Vec<f64> {
+        vec![1.0 - 0.4 * a, 0.0, 1.0 + a]
+    }
+    let q = refined(away, &steps(0, 5));
+    assert!(q.events.is_empty(), "{q:?}");
+    assert_eq!((q.undamped, q.unresolved), (vec![(0, 1), (1, 2)], vec![(2, 3)]));
+}
+
+/// K (М-K-020): 0, 400 значений от 10⁻³ до 10³ и ровно 1.
+fn gain_grid() -> Vec<f64> {
+    let mut k: Vec<f64> =
+        (0..400).map(|j| crate::math::exp10(-3.0 + 6.0 * f64::from(j) / 399.0)).collect();
+    k.extend([0.0, 1.0]);
+    k.sort_by(f64::total_cmp);
+    k
+}
+
+#[test]
+fn m_k_022_locus_by_gain() {
+    // 1/(p(p + 1)(p + 2)): K = 6, ω = √2, дальше неустойчива
+    fn triple(k: f64) -> Vec<f64> {
+        vec![1.0, 3.0, 2.0, k]
+    }
+    let q = refined(triple, &gain_grid());
+    let c = q.first().unwrap();
+    assert!((c.value - 6.0).abs() < 1e-14 && (c.omega - 2.0_f64.sqrt()).abs() < 1e-15, "{c:?}");
+    assert_eq!((c.direction, c.before, c.after), (Direction::Right, count(0, 0), count(2, 0)));
+    assert_eq!(c.boundary(), Some(Boundary::Destabilizes));
+    // Нуль при K = 0 — начало годографа, а не событие; лишних событий нет.
+    assert_eq!((q.events.len(), q.events[0].direction), (2, Direction::OnAxis));
+    // −1/((p − 2)(p − 1)): K = 2, ω = 0, ветвь влево, но система неустойчива
+    let q = refined(right_branch, &gain_grid());
+    let [c] = q.events[..] else { panic!("{q:?}") };
+    assert!((c.value - 2.0).abs() < 1e-15 && c.omega == 0.0, "{c:?}");
+    assert_eq!((c.direction, c.before, c.after), (Direction::Left, count(2, 0), count(1, 0)));
+    assert_eq!(c.boundary(), None);
+    // «дальше устойчива»: p³ + Kp² + 2p + 4 при K = 2
+    let c = refined(stabilizing, &gain_grid()).first().unwrap();
+    assert!((c.value - 2.0).abs() < 1e-14);
+    assert_eq!((c.direction, c.boundary()), (Direction::Left, Some(Boundary::Stabilizes)));
+    // 1/((p + 1)(p + 2)): пересечений нет
+    let q = refined(|k| vec![1.0, 3.0, 2.0 + k], &gain_grid());
+    assert_eq!((q.first(), q.events.len()), (Err(Missing::NoCrossing), 0));
+}
+
+#[test]
+fn m_k_114_first_respects_earlier_gaps() {
+    let event = |value: f64, nodes| Crossing {
+        value,
+        omega: 1.0,
+        direction: Direction::Right,
+        before: count(0, 0),
+        after: count(2, 0),
+        nodes,
+    };
+    let found = event(3.5, (3, 4));
+    let of = |unresolved: &[(usize, usize)], undamped: &[(usize, usize)]| {
+        Critical {
+            events: vec![found],
+            unresolved: unresolved.to_vec(),
+            undamped: undamped.to_vec(),
+        }
+        .first()
+    };
+    assert_eq!(of(&[], &[]), Ok(found));
+    // нерешённый шаг раньше или тот же — первым пересечение не назвать
+    assert_eq!(of(&[(1, 2)], &[]), Err(Missing::Unresolved));
+    assert_eq!(of(&[(3, 4)], &[]), Err(Missing::Unresolved));
+    assert_eq!(of(&[(4, 5)], &[(4, 5)]), Ok(found));
+    assert_eq!(of(&[], &[(0, 1)]), Err(Missing::UndampedPair));
+    assert_eq!(of(&[(4, 5)], &[(0, 1)]), Err(Missing::UndampedPair));
+}
+
+#[test]
 fn m_k_113_two_pairs_at_one_value() {
     // (p² + (1 − A)p + 1)(p² + (1 − A)p + 4)(p + 5)
     fn both(a: f64) -> Vec<f64> {
@@ -1468,4 +1925,7 @@ fn m_k_113_errors_and_cancel() {
         }
     }
     assert_eq!(critical(&nodes, system(uc05), &Yes), Err(Error::Cancelled));
+    // и там, где пересечений нет вовсе
+    let calm = nodes_of(cube, &steps(1, 4));
+    assert_eq!(critical(&calm, system(cube), &Yes), Err(Error::Cancelled));
 }

@@ -3,7 +3,7 @@
 
 use core::cell::Cell;
 
-use super::{Indicator, Missing};
+use super::{Basis, Indicator, Missing};
 use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::math::ldexp;
@@ -93,6 +93,19 @@ impl Curve {
         let n = self.y.len();
         super::finite(ldexp(mean(&self.y[n - self.tail_len()..]).to_f64(), SHIFT))
     }
+
+    /// Дрейф: |среднее предыдущих 5 % узлов / y∞ − 1|. М-K-095.
+    ///
+    /// # Errors
+    /// Как у [`Curve::check`]; [`Missing::NearZero`].
+    pub fn drift(&self, y_inf: f64) -> Indicator {
+        self.check()?;
+        normal(y_inf)?;
+        // узлов не меньше 10, поэтому двух хвостов хватает всегда
+        let (n, tail) = (self.y.len(), self.tail_len());
+        let before = mean(&self.y[n - 2 * tail..n - tail]);
+        super::finite(((before - scaled(y_inf)) / scaled(y_inf)).to_f64().abs())
+    }
 }
 
 /// Среднее и превышение считаются в double-double от чисел, уменьшенных в 2⁶⁴
@@ -104,6 +117,12 @@ fn scaled(y: f64) -> Dd {
     ldexp(y, -SHIFT).into()
 }
 
+/// Годится ли y∞ для нормировки. М-K-097.
+fn normal(y_inf: f64) -> Indicator<()> {
+    super::finite(y_inf)?;
+    if y_inf.abs() < NEAR_ZERO { Err(Missing::NearZero) } else { Ok(()) }
+}
+
 /// Среднее, уменьшенное в 2⁶⁴ раз.
 fn mean(y: &[f64]) -> Dd {
     y.iter().fold(Dd::ZERO, |s, &x| s + scaled(x)) / Dd::from(y.len() as f64)
@@ -112,13 +131,38 @@ fn mean(y: &[f64]) -> Dd {
 /// Та же кривая между узлами: плотный вывод интегратора или формула. По ней
 /// уточняются вершины и пересечения. М-K-094, М-F-014.
 pub trait Model {
-    /// y и dy/dt в момент `t` внутри окна; `None` — значения нет.
+    /// y и dy/dt в момент `t` внутри окна; `None` — значения нет. В момент
+    /// скачка — предел справа.
     fn at(&self, t: f64) -> Option<(f64, f64)>;
+
+    /// Моменты, между которыми кривая гладкая и меняется плавно: принятые шаги
+    /// интегратора и события, по возрастанию. Вершины ищутся между соседними
+    /// моментами, поэтому выброс короче шага сетки выдачи не теряется. Пусто —
+    /// известны только узлы кривой: такой выброс останется незамеченным.
+    fn steps(&self) -> &[f64];
 }
 
-impl<F: Fn(f64) -> Option<(f64, f64)>> Model for F {
+/// Модель из функции `at(t) → (y, dy/dt)` и моментов шагов.
+#[derive(Clone, Debug)]
+pub struct ModelFn<F> {
+    at: F,
+    steps: Vec<f64>,
+}
+
+impl<F: Fn(f64) -> Option<(f64, f64)>> ModelFn<F> {
+    /// Модель; о `steps` — [`Model::steps`].
+    pub fn new(at: F, steps: Vec<f64>) -> Self {
+        Self { at, steps }
+    }
+}
+
+impl<F: Fn(f64) -> Option<(f64, f64)>> Model for ModelFn<F> {
     fn at(&self, t: f64) -> Option<(f64, f64)> {
-        self(t)
+        (self.at)(t)
+    }
+
+    fn steps(&self) -> &[f64] {
+        &self.steps
     }
 }
 
@@ -127,7 +171,8 @@ impl<F: Fn(f64) -> Option<(f64, f64)>> Model for F {
 pub enum Method {
     /// По узлам: парабола по трём точкам и линейная интерполяция, ошибка O(h²).
     Nodes,
-    /// По модели между узлами: ошибки сетки нет.
+    /// По модели между узлами: у найденных вершин и пересечений ошибки сетки
+    /// нет. Найдены все, если модель знает свои шаги ([`Model::steps`]).
     Model,
 }
 
@@ -168,13 +213,12 @@ pub(super) struct Point {
 
 /// Кривая, нормированная установившимся значением: u = y/y∞. М-K-091.
 ///
-/// Если модель известна, к узлам добавлены уточнённые вершины и впадины.
-/// Поэтому вершина между узлами, которая выходит за полосу, не теряется.
+/// Если модель известна, к узлам добавлены моменты её шагов и уточнённые вершины
+/// и впадины между ними. В хвост, дрейф и счёт последних 10 % они не входят.
 pub struct Profile<'a> {
     points: Vec<Point>,
     y_inf: f64,
     nodes: usize,
-    tail: usize,
     drift: f64,
     model: Option<&'a dyn Model>,
     /// Модель отказала при уточнении пересечения.
@@ -190,10 +234,7 @@ impl<'a> Profile<'a> {
     /// y/y∞ вне диапазона.
     pub fn new(curve: &Curve, y_inf: f64, model: Option<&'a dyn Model>) -> Indicator<Self> {
         curve.check()?;
-        super::finite(y_inf)?;
-        if y_inf.abs() < NEAR_ZERO {
-            return Err(Missing::NearZero);
-        }
+        normal(y_inf)?;
         let sign = if y_inf < 0.0 { -1.0 } else { 1.0 };
         let point = |t: f64, y: f64, node| Point { t, y, v: sign * y, u: y / y_inf, node };
         let nodes: Vec<Point> =
@@ -201,15 +242,14 @@ impl<'a> Profile<'a> {
         if !nodes.iter().all(|p| p.u.is_finite()) {
             return Err(Missing::NotFinite);
         }
-        let (n, tail) = (nodes.len(), curve.tail_len());
-        let before = mean(&curve.y[n - 2 * tail..n - tail]);
-        let drift = ((before - scaled(y_inf)) / scaled(y_inf)).to_f64().abs();
-        let refined = model.and_then(|m| Some((with_extrema(&nodes, m, &point)?, m)));
+        let n = nodes.len();
+        let drift = curve.drift(y_inf)?;
+        let refined = model.and_then(|m| Some((refine(&nodes, m, &point)?, m)));
         let (points, model) = match refined {
             Some((points, m)) => (points, Some(m)),
             None => (nodes, None),
         };
-        Ok(Self { points, y_inf, nodes: n, tail, drift, model, failed: Cell::new(false) })
+        Ok(Self { points, y_inf, nodes: n, drift, model, failed: Cell::new(false) })
     }
 
     /// Чем найдены вершины и пересечения. Если модель отказала на уже
@@ -218,12 +258,6 @@ impl<'a> Profile<'a> {
     #[must_use]
     pub fn method(&self) -> Method {
         if self.model.is_some() && !self.failed.get() { Method::Model } else { Method::Nodes }
-    }
-
-    /// Дрейф: |среднее предыдущих 5 % узлов / y∞ − 1|. М-K-095.
-    #[must_use]
-    pub fn drift(&self) -> f64 {
-        self.drift
     }
 
     fn peak(&self, time: f64, p: &Point) -> Peak {
@@ -287,18 +321,33 @@ impl<'a> Profile<'a> {
         Exit { time, node: Some(p.node) }
     }
 
+    /// Кривая в конце окна уходит от y∞ и по своему наклону за 0,1 окна вышла бы
+    /// из полосы. М-K-095, п. 3.
+    fn departs(&self, band: f64) -> bool {
+        let n = self.points.len();
+        let (first, before, last) = (self.points[0], self.points[n - 2], self.points[n - 1]);
+        let slope = match self.model.and_then(|m| m.at(last.t)) {
+            Some((_, dy)) => dy / self.y_inf,
+            None => (last.u - before.u) / (last.t - before.t),
+        };
+        let off = last.u - 1.0;
+        off * slope > 0.0 && off.abs() + 0.1 * (last.t - first.t) * slope.abs() > band
+    }
+
     /// Процесс установился: последний выход раньше последних 10 % узлов, дрейф
-    /// не больше 0,2 полосы. М-K-095.
+    /// не больше 0,2 полосы, а при точной опоре кривая ещё и не уходит от y∞ в
+    /// конце окна. М-K-095.
     ///
     /// # Errors
-    /// [`Missing::LateExit`], [`Missing::Drift`].
-    pub fn settled(&self, band: f64) -> Indicator<()> {
-        // Узлов не меньше 10, поэтому двух хвостов хватает всегда.
-        debug_assert!(self.nodes >= 2 * self.tail);
+    /// [`Missing::LateExit`], [`Missing::Drift`], [`Missing::Departing`].
+    pub fn settled(&self, band: f64, basis: Basis) -> Indicator<()> {
         if self.last_exit(band).node.is_some_and(|i| i >= self.nodes - self.nodes / 10) {
             return Err(Missing::LateExit);
         }
-        if self.drift > 0.2 * band { Err(Missing::Drift) } else { Ok(()) }
+        if self.drift > 0.2 * band {
+            return Err(Missing::Drift);
+        }
+        if basis == Basis::Exact && self.departs(band) { Err(Missing::Departing) } else { Ok(()) }
     }
 
     /// Число локальных максимумов выше 1 + `band` раньше `until`. М-K-096.
@@ -353,64 +402,73 @@ fn bisect(mut a: f64, mut b: f64, after: impl Fn(f64) -> Option<bool>) -> Option
     }
 }
 
-/// Узлы и уточнённые по модели вершины и впадины. `None` — модель отказала.
-fn with_extrema(
+/// Узлы, моменты шагов модели и уточнённые вершины и впадины между ними.
+/// `None` — модель отказала.
+fn refine(
     nodes: &[Point],
     model: &dyn Model,
     point: &impl Fn(f64, f64, usize) -> Point,
 ) -> Option<Vec<Point>> {
-    let mut out: Vec<Point> = Vec::with_capacity(nodes.len());
-    out.push(nodes[0]);
-    for w in nodes.windows(3) {
-        let top = w[1].v > w[0].v && w[1].v >= w[2].v;
-        let bottom = w[1].v < w[0].v && w[1].v <= w[2].v;
-        out.push(w[1]);
-        if !top && !bottom {
-            continue;
-        }
-        // знак, с которым y в точке — максимум
-        let sign = if top == (w[1].v == w[1].y) { 1.0 } else { -1.0 };
-        let (t, y) = summit(model, w, sign)?;
-        // хуже узла точка быть не может: тогда вершина — сам узел
-        if sign * y <= sign * w[1].y {
-            continue;
-        }
-        if t < w[1].t {
-            out.pop();
-            out.extend([point(t, y, w[0].node), w[1]]);
-        } else {
-            out.push(point(t, y, w[1].node));
+    let mut all = nodes.to_vec();
+    for &t in model.steps() {
+        // номер последнего узла не позже t; вне окна и на узле — не нужно
+        let after = nodes.partition_point(|p| p.t <= t);
+        if after > 0 && after < nodes.len() && nodes[after - 1].t < t {
+            let p = point(t, model.at(t)?.0, after - 1);
+            all.push(p.u.is_finite().then_some(p)?);
         }
     }
-    out.extend(nodes.last());
+    all.sort_by(|a, b| a.t.total_cmp(&b.t));
+    all.dedup_by(|a, b| a.t == b.t);
+    let slopes: Vec<f64> = all
+        .iter()
+        .map(|p| model.at(p.t).map(|x| x.1).filter(|x| x.is_finite()))
+        .collect::<Option<_>>()?;
+    let mut out: Vec<Point> = Vec::with_capacity(all.len());
+    for (w, g) in all.windows(2).zip(slopes.windows(2)) {
+        out.push(w[0]);
+        let mut inner = Vec::new();
+        // знак, с которым y в точке — максимум: вершина и впадина
+        for s in [1.0, -1.0] {
+            let end = |k: usize| (w[k].t, s * w[k].y, s * g[k]);
+            if let Some((t, y)) = summit(model, end(0), end(1), s)? {
+                inner.push(point(t, y, w[0].node));
+            }
+        }
+        inner.sort_by(|a, b| a.t.total_cmp(&b.t));
+        out.extend(inner);
+    }
+    out.extend(all.last());
     Some(out)
 }
 
-/// Максимум s·y между крайними из трёх узлов: деление пополам по знаку
-/// производной. На изломе (реле) сходится к излому.
-pub(super) fn summit(model: &dyn Model, w: &[Point], s: f64) -> Option<(f64, f64)> {
-    let at = |t: f64| {
-        let (y, dy) = model.at(t)?;
-        (y.is_finite() && dy.is_finite()).then_some((s * y, s * dy))
-    };
-    let slope = at(w[1].t)?.1;
-    if slope == 0.0 {
-        return Some((w[1].t, w[1].y));
-    }
-    // Внутри (a, b) есть максимум, если с одного края кривая входит вверх, а
-    // другой край не выше его. Это условие деление сохраняет.
-    let up = slope > 0.0;
-    let ((mut a, mut fa), (mut b, mut fb)) = if up {
-        ((w[1].t, s * w[1].y), (w[2].t, s * w[2].y))
+/// Максимум s·y строго внутри отрезка: деление пополам по знаку производной. На
+/// изломе (реле) сходится к излому. Концы — момент, s·y и s·dy/dt.
+///
+/// Снаружи `None` — модель отказала, внутри — максимума выше концов нет.
+pub(super) fn summit(
+    model: &dyn Model,
+    (mut a, mut fa, slope_a): (f64, f64, f64),
+    (mut b, mut fb, slope_b): (f64, f64, f64),
+    s: f64,
+) -> Option<Option<(f64, f64)>> {
+    // Внутри есть максимум, если с одного края кривая входит вверх, а другой
+    // край не выше его. Это условие деление сохраняет, поэтому найденный максимум
+    // выше обоих концов: если их несколько, к нижнему оно не уйдёт.
+    let (mut a_up, mut b_down) = if slope_a > 0.0 && fb <= fa {
+        (true, false)
+    } else if slope_b < 0.0 && fa <= fb {
+        (false, true)
     } else {
-        ((w[0].t, s * w[0].y), (w[1].t, s * w[1].y))
+        return Some(None);
     };
-    let (mut a_up, mut b_down) = (up, !up);
+    let ends = fa.max(fb);
     loop {
         let t = a + (b - a) / 2.0;
-        let (f, slope) = at(t)?;
+        let (y, dy) = model.at(t).filter(|x| x.0.is_finite() && x.1.is_finite())?;
+        let (f, slope) = (s * y, s * dy);
         if slope == 0.0 || narrow(a, b, t) {
-            return Some((t, s * f));
+            return Some((f > ends).then_some((t, y)));
         }
         if slope > 0.0 {
             if b_down || fb <= f {

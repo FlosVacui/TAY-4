@@ -22,10 +22,10 @@ mod roots;
 mod step;
 
 pub use critical::{Boundary, Critical, Crossing, Direction, LocusNode, critical};
-pub use curve::{Curve, Exit, Method, Model, Peak, Profile};
+pub use curve::{Curve, Exit, Method, Model, ModelFn, Peak, Profile};
 pub use integral::{IntegralSource, Integrals, integrals_of_record, integrals_of_state};
 pub use roots::{Counts, Estimate, RootPoint, RootQuality, RootSide, damping, root_quality};
-pub use step::{Band, Basis, Steady, StepQuality, Tail, step_quality};
+pub use step::{Band, Basis, Steady, StepQuality, Tail, steady_error, step_quality};
 
 /// Почему у показателя нет значения. Список закрыт: текст к каждой причине
 /// выбирает интерфейс. М-K-085, М-K-095, М-K-097, М-K-114.
@@ -49,11 +49,16 @@ pub enum Missing {
     /// «Процесс не установился»: среднее предыдущих 5 % узлов отличается от y∞
     /// больше чем на 0,2 полосы.
     Drift,
+    /// «Процесс не установился»: в конце окна кривая уходит от точного y∞ и по
+    /// своему наклону вышла бы из полосы. М-K-095.
+    Departing,
     /// Кривая не дошла до 90 % установившегося значения («время нарастания не
     /// определено»).
     LevelNotReached,
     /// Максимума выше установившегося значения нет.
     NoOvershoot,
+    /// Наибольшее значение выше y∞ стоит на краю окна: вершины внутри него нет.
+    MaximumAtEdge,
     /// Нелинейность включена: точного предела нет.
     Nonlinear,
     /// Воздействие не стремится к постоянному значению.
@@ -68,16 +73,23 @@ pub enum Missing {
     NoOscillation,
     /// «Корни не пересекают мнимую ось в заданном диапазоне».
     NoCrossing,
-    /// Пересечение или касание оси возможно, но не определено: см.
-    /// [`Critical::unresolved`].
+    /// Пересечения внутри диапазона нет, но на его краю лежит граница
+    /// устойчивости: значение даёт [`Critical::edge`].
+    BoundaryAtEdge,
+    /// Пересечение или касание оси возможно, но не определено: сетку надо
+    /// сгустить. См. [`Critical::unresolved`].
     Unresolved,
+    /// Незатухающая пара ±jω не сходит с оси при любом значении параметра:
+    /// границы устойчивости нет, и сгущать сетку бесполезно. См.
+    /// [`Critical::undamped`].
+    UndampedPair,
     /// Точка события не лежит на изображённой кривой.
     NotOnCurve,
 }
 
 impl Missing {
     /// Все причины.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 23] = [
         Self::TooFewPoints,
         Self::TimeNotIncreasing,
         Self::NotFinite,
@@ -86,8 +98,10 @@ impl Missing {
         Self::Interrupted,
         Self::LateExit,
         Self::Drift,
+        Self::Departing,
         Self::LevelNotReached,
         Self::NoOvershoot,
+        Self::MaximumAtEdge,
         Self::Nonlinear,
         Self::NoInputLimit,
         Self::ZeroReference,
@@ -95,7 +109,9 @@ impl Missing {
         Self::NoLeftRoots,
         Self::NoOscillation,
         Self::NoCrossing,
+        Self::BoundaryAtEdge,
         Self::Unresolved,
+        Self::UndampedPair,
         Self::NotOnCurve,
     ];
 }

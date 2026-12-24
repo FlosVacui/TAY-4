@@ -9,7 +9,7 @@ use core::f64::consts::PI;
 use tay4_core::cancel::Cancel;
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::{Reduced, reduce_ratio};
-use tay4_core::quality::{self, Critical, Indicator, LocusNode, Missing, Steady};
+use tay4_core::quality::{self, Critical, Indicator, LocusNode, Missing, Steady, StepQuality};
 use tay4_core::routh::{Degeneracy, NodePoly, routh};
 use tay4_core::{Bounded, Dd, EPS_ZERO, ETA, Error};
 
@@ -64,6 +64,18 @@ impl SteadyState {
             Ok(y) => Steady::Exact(y),
             Err(Missing::Nonlinear | Missing::NoInputLimit) => Steady::Tail,
             Err(reason) => Steady::Absent(reason),
+        }
+    }
+
+    /// Установившаяся ошибка ε, %, для панели: по точному пределу, а если его
+    /// нет — по y∞ из показателей кривой (опора — хвост). М-K-090, FR-QLT-001.
+    ///
+    /// # Errors
+    /// Причина, по которой нет задания или y∞.
+    pub fn error_for(&self, quality: &StepQuality) -> Indicator {
+        match self.output {
+            Ok(_) => self.error,
+            Err(_) => quality::steady_error(self.reference?, quality.y_inf?),
         }
     }
 }
