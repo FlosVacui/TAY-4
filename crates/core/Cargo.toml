@@ -21,6 +21,8 @@ rayon = { version = "1.12", optional = true }
 parallel = ["dep:rayon"]
 
 [dev-dependencies]
+# Свои пулы в тестах и замере: ответ не зависит от числа потоков
+rayon = "1.12"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 serde_json = "1"
 sha2 = "0.11"

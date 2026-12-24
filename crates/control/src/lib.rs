@@ -41,7 +41,7 @@ pub use calc::{CalcParams, Mode};
 pub use error::{BadElement, BuildError, LoopReason, RangeReason};
 pub use files::{FileError, Format, Loaded};
 pub use formula::{Formula, FormulaError, FormulaReason};
-pub use linear::{Channel, ChannelFraction, LinearModel, Opening};
+pub use linear::{Channel, ChannelFraction, CharacteristicFamily, LinearModel, Opening};
 pub use link::LinkView;
 pub use process::ProcessModel;
 pub use process::{Grid, Halt, Process, ProcessError, Quantity, Settings};
