@@ -163,6 +163,11 @@ jobs:
         run: |
           cargo build --locked --release --example routh_eval
           python crates/core/scripts/routh_check.py target/release/examples/routh_eval | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Интеграторы — процесс, интегралы, реле
+        run: |
+          cargo run --locked --release --example ode_control > ode.json
+          python crates/core/scripts/ode_check.py ode.json | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo run --locked --release --example ode_sweep | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Показатели качества — Delphi, точные дроби, оракул
         run: |
           cargo build --locked --release -p tay4-control --example quality_eval

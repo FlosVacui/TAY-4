@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Подэтап | 4.1б ([ROADMAP](../ROADMAP.md)), задание — [briefs/4.1b.md](../briefs/4.1b.md) |
-| Версия | 0.2 от 23.12.2026: доработка по [RV-4.1b-1](../reviews/RV-4.1b-1.md) |
+| Версия | 0.3 от 23.12.2026: слои и CSP по каркасу 4.3 ([RV-4.3-1](../reviews/RV-4.3-1.md)). Прежняя, 0.2 — доработка по [RV-4.1b-1](../reviews/RV-4.1b-1.md) |
 | Шаблон | [arc42](https://arc42.org/overview); схемы — уровни [C4](https://c4model.com/) 1–3. Рисуются обычными блок-схемами Mermaid: раскладка C4 в Mermaid [зависит от порядка строк](https://mermaid.js.org/syntax/c4.html) и на наших схемах неразборчива |
 | Решения | [ADR-0001](../adr/ADR-0001.md) стек, [ADR-0002](../adr/ADR-0002.md) ядро, [ADR-0003](../adr/ADR-0003.md) процессы, [ADR-0004](../adr/ADR-0004.md) контракт, [ADR-0005](../adr/ADR-0005.md) состояние |
 
@@ -110,10 +110,10 @@ app/tests        контрактные, сквозные, снимки
 
 ```mermaid
 flowchart LR
-    ui --> view & plot & i18n
-    ui -. "только типы" .-> contract
-    view --> contract & session
-    plot --> contract
+    ui --> view
+    view --> contract & session & plot & i18n
+    plot --> contract & i18n
+    i18n --> contract
     session --> contract
     core-host --> contract
     shell --> session & core-host & contract & i18n
@@ -132,7 +132,7 @@ flowchart LR
 
 **Правила слоёв** (проверяет ESLint, встроенное `no-restricted-imports`, и отдельный тест):
 1. `session`, `view`, `plot`, `contract`, `core-host` не знают ни Electron, ни DOM, ни Svelte.
-2. `ui` не импортирует `shell`, `electron`, `node:*` и не обращается к `session` мимо `view`.
+2. `ui` не импортирует `shell`, `electron`, `node:*` и не обращается к `session` мимо `view`. Типы контракта и слова он тоже получает из `view/index.ts`.
 3. `ui` импортируют только точки входа: `shell/renderer`, `web`, `dev`. Ничто из поставки не импортирует `dev`.
 4. Правил расчёта в TypeScript нет. Арифметика с числами результата — только в `plot` (точка ↔ пиксель).
 5. В `core` нет слов «звено», «буква», «MSG»; в `figure` — «Electron» и «CSS».
@@ -323,11 +323,11 @@ sequenceDiagram
 
 ```text
 default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self';
-style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self';
+img-src 'self' blob: data:; font-src 'self';
 connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 ```
 
-`style-src-attr` нужен для положения элементов и KaTeX; если каркас 4.3 обойдётся без него, строка убирается.
+Строки `style-src-attr` нет: Svelte и KaTeX ставят стили элементов через CSSOM, на него политика не действует. Проверено каркасом 4.3.
 
 Служебный процесс считаем **неизолированным**: в нём Node и доступ к файлам. Поэтому наружу смотрят только проверенные запросы, а `unsafe` в ядре запрещён. Сверка — с [перечнем Electron](https://www.electronjs.org/docs/latest/tutorial/security): 20 пунктов, тест на пункты 2–8, 12–15, 17–20 входит в 4.3.
 

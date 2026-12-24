@@ -1,0 +1,7 @@
+{
+  // Слои без Electron, DOM и Node (arc42, 5.2, правило 1): библиотек среды здесь
+  // нет, поэтому обращение к document или process — ошибка типов.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2023"] },
+  "include": ["types/runtime.d.ts", "contract", "core-host", "session", "view", "plot", "i18n"]
+}

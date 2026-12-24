@@ -7,3 +7,5 @@
 *.pdf binary
 *.png binary
 *.svg text
+# Собирается из crates: не сливать, а пересобрать (docs/architecture/dev-setup.md)
+*.wasm binary -merge

@@ -1,0 +1,104 @@
+import type { SyncCore } from '../contract';
+import { problem } from '../contract';
+import type { CommandReply, Load, SessionCommand } from './commands';
+import { Session } from './session';
+import type { Settings, Snapshot } from './snapshot';
+import { DEFAULT_SETTINGS } from './snapshot';
+
+/**
+ * Список сеансов программы: по одному на окно варианта (ADR-0005, раздел 1).
+ * Проверяет номер сеанса, следит, чтобы один файл не открыли дважды.
+ */
+export class SessionHost {
+  readonly #core: SyncCore;
+  /** Сравнимое имя файла: настоящее, на Windows и macOS — без регистра. */
+  readonly #same: (path: string) => string;
+  readonly #sessions = new Map<number, Session>();
+  readonly #paths = new Map<string, number>();
+  #settings: Settings;
+  #next = 1;
+
+  constructor(core: SyncCore, same: (path: string) => string, settings = DEFAULT_SETTINGS) {
+    this.#core = core;
+    this.#same = same;
+    this.#settings = settings;
+  }
+
+  get settings(): Settings {
+    return this.#settings;
+  }
+
+  /** Новый сеанс. Файл уже открыт — `null`: владелец активирует то окно. */
+  open(load?: Load): Session | null {
+    const path = load?.file.path;
+    if (path !== undefined && this.ownerOf(path) !== null) return null;
+    const session = new Session(this.#next++, this.#core, { ...load, settings: this.#settings });
+    this.#sessions.set(session.id, session);
+    if (path !== undefined) this.#paths.set(this.#same(path), session.id);
+    return session;
+  }
+
+  /** Сеанс, который держит файл. */
+  ownerOf(path: string): number | null {
+    return this.#paths.get(this.#same(path)) ?? null;
+  }
+
+  /**
+   * «Сохранить как» и «Вариант N»: занять имя до первой записи. Занято другим
+   * окном — MSG-071.
+   */
+  claim(id: number, path: string, name: string): CommandReply {
+    const session = this.#sessions.get(id);
+    if (!session) return unknownSession;
+    const owner = this.ownerOf(path);
+    if (owner !== null && owner !== id) {
+      return { ok: false, problem: problem('MSG-071', undefined, { args: { name } }) };
+    }
+    this.#release(id);
+    this.#paths.set(this.#same(path), id);
+    session.setFile({ name, path });
+    return { ok: true, version: session.snapshot.version };
+  }
+
+  /** Окно сеанса упало: сеанс жив, но начатый в окне жест закончить некому. */
+  windowGone(id: number): void {
+    this.#sessions.get(id)?.endGesture();
+  }
+
+  close(id: number): void {
+    this.#release(id);
+    this.#sessions.delete(id);
+  }
+
+  get(id: number): Session | null {
+    return this.#sessions.get(id) ?? null;
+  }
+
+  get ids(): number[] {
+    return [...this.#sessions.keys()];
+  }
+
+  subscribe(id: number, run: (snapshot: Snapshot) => void): () => void {
+    return this.#sessions.get(id)?.subscribe(run) ?? (() => undefined);
+  }
+
+  /** Команда окна. Чужой номер сеанса — отказ. */
+  run(id: number, command: SessionCommand): CommandReply {
+    const session = this.#sessions.get(id);
+    if (!session) return unknownSession;
+    const reply = session.run(command);
+    if (reply.ok && command.t === 'settings.set') {
+      this.#settings = session.snapshot.settings;
+      for (const other of this.#sessions.values()) {
+        if (other !== session) other.setSettings(this.#settings);
+      }
+    }
+    return reply;
+  }
+
+  #release(id: number): void {
+    for (const [path, owner] of this.#paths) if (owner === id) this.#paths.delete(path);
+  }
+}
+
+const unknownSession: CommandReply = { ok: false, problem: problem('MSG-067', 'badRequest') };

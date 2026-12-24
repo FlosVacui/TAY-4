@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Для кого | Модель Astra 6.3, которая доделывает визуальную часть, и её ревьюер |
-| Версия | 0.3 от 23.12.2026: доработка по [RV-4.1b-1](../reviews/RV-4.1b-1.md) и [RV-4.1b-2](../reviews/RV-4.1b-2.md) |
-| Читать вместе с | [HANDOFF-visual.md](../design/HANDOFF-visual.md) — что по виду готово и осталось; [3.2-ia.md](../design/3.2-ia.md) — что где лежит; [3.4-design-system.md](../design/3.4-design-system.md) — токены и компоненты |
+| Версия | 0.6 от 24.12.2026: одна команда стенда, разметка для тестов (2.6), Python, список линтера ([RV-4.3-2](../reviews/RV-4.3-2.md), R-4.3-22…25). 0.5 — раздел 2 по коду 4.3 ([RV-4.3-1](../reviews/RV-4.3-1.md)). Прежняя, 0.3 — доработка по [RV-4.1b-1](../reviews/RV-4.1b-1.md) и [RV-4.1b-2](../reviews/RV-4.1b-2.md) |
+| Читать вместе с | [HANDOFF-visual.md](../design/HANDOFF-visual.md) — что по виду готово, что осталось и с чего начать; [dev-setup.md](dev-setup.md) — установка и команды; [3.2-ia.md](../design/3.2-ia.md) — что где лежит; [3.4-design-system.md](../design/3.4-design-system.md) — токены и компоненты |
 | Почему так | [arc42.md](arc42.md), [ADR-0004](../adr/ADR-0004.md), [ADR-0005](../adr/ADR-0005.md) — читать, только если правила ниже мешают |
 
 **Коротко.** Astra владеет видом: `app/ui` и дизайн-документами. На вход она получает готовые данные слоя `view` на образцах ответов ядра. Считать, писать файлы и менять типы ей не нужно.
@@ -19,6 +19,8 @@
 | `docs/design/**`, кроме строки ниже | **Владеет** | Токены, макеты, аудит, документы 3.3–3.5. Группы `print`, `curve-style`, `plot` в `tokens.json` задают и вид рисунка в файле |
 | `docs/design/3.1-analysis.md`, `3.2-ia.md`, `HANDOFF-visual.md` | Читает, правка — через просьбу | Принятая структура окна и клавиши |
 | `app/tests/visual/**` | **Владеет** | Снимки и эталоны вида |
+| `app/tests/e2e/**` | Правит, если меняется разметка | Клавиатура и витрина. **Смысл проверок не меняется:** можно сменить, как найти поле, нельзя — что от него ждут. Что беречь — раздел 2.6 |
+| Остальные `app/tests/**` | Не трогает | Модули, N-API, Electron |
 | `app/i18n/ru.json`, `en.json` | Добавляет и правит подписи | Имена ключей не переименовывать: на них ссылается код |
 | `app/i18n/msg.*.json`, `catalog.json` | Предлагает правку текста | Состав сообщений задаёт каталог MSG в FR |
 | `app/view/**`, `app/plot/**`, `app/contract/**` | Читает | Модели вкладок, команды, геометрия; типы из Rust и образцы ответов |
@@ -33,121 +35,57 @@
 ### 2.1. Как компонент узнаёт об изменениях
 Слой `view` отдаёт объекты с методом `subscribe` — это [договор хранилищ Svelte](https://svelte.dev/docs/svelte/stores), самого Svelte `view` не импортирует. Компонент подписывается через `$` и перерисовывается сам; менять модель нельзя.
 
+Сокращённо из `app/ui/TabArea.svelte`:
+
 ```svelte
 <script lang="ts">
-  import { useTab, t, fmt } from '../view';
-  const tab = useTab('freq');          // { subscribe }, внутри TabModel
+  import type { TabId } from '../view';
+  import { t, useTab, useView } from '../view';
+  let { id }: { id: TabId } = $props();
+  const view = useView();                 // хранилища окна и команды
+  const tab = $derived(useTab(id));       // { subscribe }, внутри TabModel
 </script>
 
-{#if $tab.status === 'error'}
-  <ProblemBox problem={$tab.problem} />
-{:else}
-  <SettingsBar fields={$tab.settings} />
-  <PlotCanvas plot={$tab.plot} stale={$tab.status === 'stale'} />
+{#each $tab.settings as field (field.id)}<Field {field} />{/each}
+{$tab.statusText}
+{#if $tab.progress}
+  <button onclick={() => view.run('calc.stop')}>{t('cmd.stop')}</button>
 {/if}
+{#if $tab.problem}<ProblemBox problem={$tab.problem} />{/if}
+{#if $tab.table}<DataTable table={$tab.table} />{:else}<PlotCanvas tab={$tab} />{/if}
 ```
+
+Всё, что нужно компоненту, — из `'../view'`: и модели, и имена контракта (`Problem`, `Position`, `Letter`, `MarkKind`…). Импорт из `app/contract` линтер не пропустит.
 
 ### 2.2. Модели
+**Источник правды — [`app/view/models.ts`](../../app/view/models.ts)** и [`app/plot/model.ts`](../../app/plot/model.ts): там каждое поле с пояснением. Слова и числа в моделях уже готовы: на нужном языке, с нужным числом цифр.
 
-```ts
-type Key = keyof typeof import('../i18n/ru.json');      // ключ подписи
-type FieldCheck = { ok: true } | { ok: false; problem: Problem; char?: number };
+| Хранилище `useView()` | Модель | Что рисует |
+|---|---|---|
+| `scheme` | `SchemeModel` | Схема: звенья с формулами, буквы, запаздывание, NL и NG |
+| `properties` | `PropertiesModel` или `null` | Свойства выбранного звена: тип, поля, ползунки |
+| `values` | `ValuesModel` | «Значения»: буквы, где используются, ползунок |
+| `tabs` | `TabsModel` | Полоса вкладок и отметки состояния |
+| `indicators` | `IndicatorsModel` | Показатели: разделы, строки кривых. У пустой клетки — `reason` |
+| `status` | `StatusModel` | Строка состояния: файл, устойчивость, режим, счёт |
+| `menu` | `MenuModel` | Меню и панель: команды из реестра |
+| `options` | `OptionsModel` | Тема, язык, сетка, толщина линий |
+| `dialog` | `DialogModel` или `null` | Один открытый диалог, вид — по `kind` |
+| `notices` | `NoticeModel[]` | Сообщения поверх окна |
+| `start` | `StartModel` или `null` | Стартовый экран |
 
-interface TabModel {
-  id: 'system' | 'roots' | 'routh' | 'freq' | 'process' | 'minimum' | 'analysis';
-  status: 'empty' | 'computing' | 'ready' | 'stale' | 'partial' | 'error';
-  progress?: { done: number; total: number };
-  problem?: Problem;                 // показать на месте диаграммы
-  settings: FieldModel[];            // полоса настроек, порядок важен
-  views: { id: string; label: Key }[]; activeView: string;
-  plot?: PlotModel; table?: TableModel;
-}
-interface FieldModel {
-  id: string; label: Key; hint: Key; unit?: Unit;
-  kind: 'number' | 'letterOrNumber' | 'choice' | 'switch' | 'formula';
-  text: string;                      // принятое значение
-  choices?: { value: string; label: Key }[];
-  check(draft: string): FieldCheck;  // правило из ядра, отвечает сразу
-  commit(draft: string): void;
-  disabled: boolean;
-}
-interface SchemeModel {
-  order: 'R' | 'N'; selected: Position | null; locked: boolean;
-  blocks: { position: Position; type: number; caption: string; formula: MathNode;
-            letters: Letter[]; delay: boolean; problem?: Problem }[];
-  flags: { NL: boolean; NG: boolean };
-}
-interface PropertiesModel {          // «Свойства звена», 3.2, раздел 3.2
-  position: Position; role: Key; locked: boolean;
-  type: number;
-  types: { type: number; name: Key; formula: MathNode; icon: string }[];
-  chooseType(type: number): void;
-  formula: MathNode; drawing?: PlotModel;      // характеристика N
-  params: (FieldModel & { group?: 'num' | 'den'; slider?: SliderModel })[];
-  reduced?: { formula: MathNode; num: number; den: number; delay: Value | null }
-          | { problem: Problem; char?: number };              // тип 21, при вводе
-}
-interface ValuesModel {              // «Значения», 3.2, раздел 3.3
-  letters: { letter: Letter; field: FieldModel; usedIn: string[];   // «W: K», «R: T»
-             scope: 'all' | 'process'; slider?: SliderModel;
-             accepted: boolean }[];  // только что принято с годографа или из Рауса
-}
-interface SliderModel {
-  open: boolean; from: FieldModel; to: FieldModel;
-  position: number; steps: number;   // 0…200
-  start(): void; move(position: number): void; end(): void;   // один жест
-  revert(): void;                    // «Вернуть»
-  problem?: Problem; outside: boolean;
-}
-interface StartModel {               // стартовый экран, 3.2, раздел 3.11
-  recent: { id: number; name: string; path: string }[];       // в переносном режиме пусто
-  examples: { id: string; title: Key; note: Key }[];
-  drafts: { id: string; name: string | null; time: string; open(): void; remove(): void }[];
-  open(what: { recent: number } | { example: string }): void; // «Новый» и «Открыть…» — команды
-}
-type DialogModel =
-  | { kind: 'message'; msg: MsgCode; args: Problem['args']; buttons: { label: Key; run(): void }[] }
-  | { kind: 'form'; title: Key; fields: FieldModel[]; problem?: Problem; ok(): void; cancel(): void }
-  | { kind: 'page'; preview: string; fields: FieldModel[]; problem?: Problem;   // blob: SVG листа
-      ok(): void; cancel(): void }                            // расположение рисунка на листе
-  | { kind: 'about' | 'keys'; close(): void };
-interface IndicatorsModel {
-  sections: { tab: TabModel['id']; title: Key; held: boolean; stale: boolean;
-              columns: { id: IndicatorId; label: Key; info: Key }[];
-              rows: { curve: CurveStyle; caption: string; current: boolean;
-                      cells: { value: Value | null; reason?: Problem; goTo?: () => void }[] }[] }[];
-}
-interface StatusModel {
-  file: { name: string; path?: string; unsaved?: Problem };
-  stability: { order: number; state: 'stable' | 'border' | 'unstable' | 'unknown'; right: number } | null;
-  openAt: { nyquist: 'h' | 'x'; bode: 'h' | 'x' };
-  mode: 'main' | 'compat11'; pade: number;
-  jobs: { label: Key; progress?: { done: number; total: number }; stop(): void }[];
-  notices: { id: number; kind: 'info' | 'ok' | 'warn' | 'error'; problem?: Problem; label?: Key; actions: CommandId[] }[];
-}
-interface TableModel {
-  columns: { label: string; align: 'left' | 'right' }[];
-  rows: { cells: string[]; hints?: (Key | null)[]; current?: boolean }[];
-  select?(row: number, column: number): void;
-}
-interface PlotModel {                // всё в логических точках поля
-  frame: { width: number; height: number };
-  xTicks: Tick[]; yTicks: Tick[][];  // { at, label }: подпись уже строка
-  axisNames: Rich[];
-  curves: { style: CurveStyle; lines: Float32Array[]; markers: Float32Array }[];
-  labels: { x: number; y: number; text: Rich; leader?: [number, number] }[];
-  marks: { kind: MarkKind; x: number; y: number }[];
-  guides: { kind: GuideKind; line: Float32Array }[];
-  cursors: { x: number; y: number; text: string }[];
-  drawnPoints: number;               // сколько точек осталось после прореживания
-}
-interface CurveStyle { role: CurveRole; index: number }   // по ним — токены цвета, штриха, маркера
-```
+| Модель | Поля, на которые смотреть первыми |
+|---|---|
+| `TabModel` — `useTab(id)` | `status` (шесть состояний) и `statusText`; `problem`, `notes`; `settings`, `views`, `activeView`; одно из `plot`, `table`, `formulas`; `legend`; `input` — жесты диаграммы |
+| `FieldModel` | `kind`, `label`, `unit`, `text`, `choices`; `check(draft)` отвечает сразу, `commit(draft)` принимает. Черновик живёт в компоненте |
+| `ProblemModel` | `text` — готовое сообщение; `goTo` — выбрать звено с причиной; `actions` — команды |
+| `SliderModel` | `position` из `steps`; один жест — `start`, `move`…, `end`; `revert` — «Вернуть» |
+| `PlotModel` | Ломаные, маркеры, подписи, деления — в точках поля. `CurveStyle` (`role`, `index`) выбирает токены |
 
-Остальные имена (`Problem`, `Value`, `MathNode`, `Unit`, `MarkKind`…) — из `app/contract`, [ADR-0004](../adr/ADR-0004.md). Уточнять модели `view` может исполнитель 4.3; тогда он правит и этот раздел.
+Смена языка пересоздаёт окно, поэтому `t()` в разметке безопасен.
 
 ### 2.3. Команды и фокус
-- Всё, что делает пользователь, — команда из реестра: `commands.run('letters.accept')`. У команды есть ключ подписи, клавиша, доступность и тема справки. Меню, панель, палитра и подсказки строятся **из реестра**.
+- Всё, что делает пользователь, — команда из реестра: `view.run('calc.recalc')`, где `view = useView()`. Имена — тип `CommandId`. У команды есть подпись, клавиша и доступность; тема справки появится с 6.7. «Принять A, B» — не команда, а `accept()` строки таблицы. Меню, панель, палитра и подсказки строятся **из реестра**.
 - Клавиши раздаёт `view`. Компонент сообщает только область в фокусе: `scheme`, `properties`, `values`, `tabs`, `settings`, `plot`, `table`, `indicators`, `menu`, `dialog`.
 - На macOS меню рисует система из того же реестра, полоса меню окна там скрыта.
 - **Диалоги** — четыре вида `DialogModel`. `message` — все вопросы MSG одним компонентом. `form` — параметры счёта, семейство по A, выбор области, вывод таблицы, экспорт рисунка, сохранение кривых, настройки. `page` — расположение рисунка на листе. Ещё «О программе» и клавиши. Системные «Открыть» и «Сохранить» рисует ОС.
@@ -161,6 +99,7 @@ interface CurveStyle { role: CurveRole; index: number }   // по ним — т�
 ```ts
 interface PlotInput {
   resize(width: number, height: number): void;
+  metrics(metrics: PlotMetrics): void;                               // шаг маркеров и кегль из токенов
   wheel(x: number, y: number, steps: number): void;                  // + к себе
   drag(phase: 'start' | 'move' | 'end' | 'cancel', x: number, y: number,
        mode: 'pan' | 'box'): void;                                   // рамка меньше 4 точек — щелчок
@@ -172,11 +111,31 @@ interface PlotInput {
   «Масштаб назад», «Исходный масштаб», «Курсор на ωс» — команды реестра.
 
 ### 2.5. Числа, формулы, слова
-- Число — строка из `fmt(value)`. Под курсором, в делениях и таблицах строки уже готовы.
+- Число приходит готовой строкой — в показателях, таблицах, делениях, под курсором. Собирать и округлять нечего.
 - Нет значения — показать `reason`, а не прочерк без объяснения и не 0.
-- Формула — `<Formula node={…}/>`: компонент 4.3 сам переводит дерево в KaTeX. Astra задаёт размер и цвет.
+- Формула — `<Formula latex={…}/>`, с `block` — отдельной строкой. Строку KaTeX собирает ядро. Astra задаёт размер и цвет.
 - Слова — только `t('ключ')`. Индексы и греческие буквы — `<RichText value={…}/>`.
 - Имя файла, название варианта, кусок формулы — чужой текст: только как текст.
+
+### 2.6. Что беречь в разметке
+Тесты и клавиши находят части окна по ролям и `data-*`. Теги, классы, порядок и вложенность — свободны. Атрибут переезжает вместе со смыслом: разбили область на две — он остаётся у той, что делает прежнее дело.
+
+| Атрибут | Где стоит | Кто держится |
+|---|---|---|
+| `data-area` | Область клавиш: `scheme`, `properties`, `values`, `tabs`, `settings`, `plot`, `table`, `indicators`, `menu`, `dialog`, прочее — `other` | Раздача клавиш в `App.svelte`: без него команды области молчат |
+| `data-draft` | Поле ввода: есть ли черновик | Ctrl+Z: отменить текст или вариант |
+| `data-part="window"`, `data-part="center"` | Всё окно; столбец вкладок | Окно открылось; вкладкам не меньше 560 |
+| `data-part="tab"` вместе с `data-status` | Тело вкладки и её состояние | Почти все тесты |
+| `data-part="cursor"`, `data-part="notices"`, `data-part="status"` | Строка курсора, уведомления, строка состояния | Клавиатура, Electron |
+| `data-points` | Поле диаграммы: точек после прореживания | 100 000 точек |
+| `data-tab` | Кнопка вкладки | Смена языка |
+| `data-field` | Обёртка поля, внутри — роль `textbox`. Имя — `field.id` | Ввод с клавиатуры |
+| `data-indicator` | Клетка показателя. Имя — `column.id` | Числа UC-05 |
+| `data-kind` | Диалог: вид `DialogModel` | Витрина |
+
+**Роли:** диалог — `dialog`, пункты меню — `menuitem` и `menuitemcheckbox` с подписью, состояние вкладки — `status` внутри тела вкладки, звенья схемы — `button`, имя звена — заголовок «Свойств». Рисунок — один `canvas` внутри `data-area="plot"`. Они нужны и чтению с экрана.
+
+Не хватает атрибута — добавить свой `data-*` и назвать его в сдаче.
 
 ## 3. Чего менять нельзя
 1. **Не считать.** В `app/ui` нет арифметики над результатами, `toFixed`, `toLocaleString`, `parseFloat` полей, своих делений осей и округлений. Разрешены размеры и координаты элементов.
@@ -189,18 +148,49 @@ interface PlotInput {
 8. **Не добавлять зависимость** без просьбы: лицензию проверяет CI, размер идёт в сборку.
 9. **Не писать цвет и размер числом** — только токен.
 
+**Что ловит `npm run lint`.** Импорты чужих слоёв, в том числе `import()`; `toFixed` и родня, `Number`, `parseFloat`, `Intl`, `+строка`, округление; `fetch`, хранилища, `globalThis`, `self`, лишнее из `window`; разметку строкой. В стилях и коде — цвет числом и именем, в том числе `fill` и `stroke` у SVG; размер числом (`px`, `rem`, `ms`…, жирность); токен, которого нет в `tokens.css`; адрес в сети. `eslint-disable` в `app/ui` не действует: правило мешает — просьба в список. Доли `%`, `em`, `fr`, `vh` писать можно.
+
+**Чего линтер не ловит — смотрит ревьюер:**
+- арифметику над данными модели (`cursor.x * 2` как число для показа) и сборку числа из строк;
+- обход через переменную: `const w = window; w.fetch`, `const f = Math; f.round`;
+- размеры в атрибутах SVG и `width`/`height` элементов; числа размеров в `ui/plot`: поля вокруг диаграммы, доли в маркерах, `c.font = '13px …'`, `lineWidth`;
+- размер, собранный из числа: `style="padding: {n}px"`, `node.style.width = n + 'px'`; множитель токена `calc(var(--space-4) * 3.25)`;
+- числа без единиц и доли: `line-height`, `z-index`, `opacity`, `filter`, `font-size: 1.3em`, `width: 22vw`;
+- шрифт именем (`font-family: Inter`) и системные цвета (`AccentColor`);
+- импорт CSS из макетов `docs/design/mockups`: оттуда только переносят;
+- число строкой через шаблон: `${n / 10}`;
+- слова не из `t()` и чужой текст, вставленный как разметка KaTeX;
+- токен не по смыслу: цвет ошибки для украшения, отступ вместо ширины;
+- состояние, различимое только цветом; клавиши и порядок Esc; похожесть на ТАУ-3.
+
 Свободно: раскладка внутри областей, компоненты, анимация (с учётом `prefers-reduced-motion`), стиль кривых и подписей, значки, пустые состояния, подсказки.
 
 ## 4. Начало работы
-Нужны Node и npm. Версия Node закреплена в `app/package.json` и `.nvmrc`; Rust и Electron не нужны.
+Нужны Node и npm. Версия Node закреплена в `app/package.json` и `.nvmrc`; Rust и Electron не нужны. Для дизайн-документов и токенов нужен ещё Python — таблица ниже.
 
 | Команда (в папке `app`) | Что даёт |
 |---|---|
 | `npm ci` | Установка по замку |
-| `npm run ui` | Страница в браузере на образцах `app/contract/samples`: UC-01…UC-09, RU и EN, три темы. Ядро и сеанс — подставные (`app/dev`): правка поля выбирает подходящий образец |
-| `npm run ui:states` | Витрина: каждый компонент во всех состояниях, в том числе ошибка, прервано, устарело, 9 кривых, пустые точки, скачок, 100 000 точек |
+| `npm run ui` | **Один сервер на обе страницы:** `http://localhost:5174/`, оттуда — `ui.html` и `states.html`. Второй в той же папке Vite не запустит |
+| страница `ui.html` | Программа в браузере на образцах `app/contract/samples`: UC-01…UC-09, RU и EN, три темы. Ядро и сеанс — подставные (`app/dev`): правка поля выбирает подходящий образец. Числа образцов согласованы: показатели пересчитываются из тех же кривых тестом |
+| страница `states.html` | Витрина: каждый компонент во всех состояниях, в том числе ошибка, прервано, устарело, 9 кривых, пустые точки, скачок, 100 000 точек |
 | `npm run lint`, `npm run types` | Правила раздела 3 и проверка типов |
-| `npm run test:visual` | Снимки в безоконном Chromium, версия закреплена |
+| `npm run test:visual` | Снимки в безоконном Chromium, версия закреплена. Эталонов ещё нет: первый прогон — с `-- --update-snapshots` |
+
+Установка, адреса страниц и все проверки — [dev-setup.md](dev-setup.md).
+
+**Python 3.13 или новее,** из корня репозитория. Компонентам и стенду он не нужен.
+
+| Что запускают | Пакеты |
+|---|---|
+| `docs/design/tokens/build_tokens.py` — после любой правки `tokens.json`; `contrast.py`, `cvd.py`, `sens.py`, `build.py` в `docs/design/mockups/src`; `tools/check_links.py`, `tools/check_fr_map.py` | Не нужны |
+| `audit.py` и `cdp.py` — аудит макетов в безоконном Chromium | `websockets`; Chromium — `npx playwright install chromium-headless-shell`. Путь к нему скрипт ищет только на Windows |
+| `shots.py` — снимки макетов | `websockets`, `fonttools` |
+| `fonts.py` — подбор и подмножества шрифтов | `fonttools` |
+| `icons.py`, `nums.py` — кривые на значках и в макетах | `numpy`, `scipy` |
+| `report_fig.py` — рисунок отчёта | `numpy` |
+
+Всё сразу: `pip install numpy scipy fonttools websockets`.
 
 **Образцы двух видов,** пометка видна на странице: `recorded` — ответ ядра; `staged` — собран тестом Rust из эталонных чисел в тех же типах, пока расчёт не готов. Для вида разницы нет, руками не правится ни один. Нужен другой случай — просьба в список. Окна на экран пользователя не открывать.
 
@@ -224,6 +214,6 @@ interface PlotInput {
 2. После 4.3 — токены и компоненты в `app/ui`, затем области: диаграмма, вкладки и полосы, показатели, схема и свойства, сообщения, меню.
 3. Срез 4.6 собирается с простым видом и Astra не ждёт. Она заменяет вид, не меняя `view`.
 
-**Ветка** — `feat/<подэтап>-ui-<кратко>`, своя рабочая копия. Коммитит и сливает оркестратор. Ревью — другой агент: ревьюер UX и ревьюер кода ([PROCESS](../PROCESS.md#роли)).
+**Ветка** — `feat/ui-<номер части>-<кратко>` и запрос на слияние в `main`; части — в [задании](../briefs/ui-astra.md). Коммитит в свою ветку Astra, сливает оркестратор. Ревью — другой агент: ревьюер UX и ревьюер кода ([PROCESS](../PROCESS.md#роли)).
 
 **В сдаче:** изменённые файлы; результаты раздела 5; снимки; список просьб к `view`, `contract` и ядру; отступления от 3.2 и 3.4 с причиной.

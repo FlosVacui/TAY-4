@@ -18,6 +18,7 @@ pub mod error;
 pub mod grid;
 pub mod math;
 pub mod nonlin;
+pub mod ode;
 pub mod pade;
 pub mod poly;
 pub mod quality;

@@ -268,7 +268,7 @@ fn same(got: &Poly<Dd>, want: &[RBig]) -> bool {
 #[test]
 fn formula_matches_exact_evaluation() {
     let mut r = Rng(0x5_2015);
-    let (mut good, mut refused, mut range, mut longest) = (0, 0, 0, 0);
+    let (mut good, mut refused, mut range, mut longest, mut unknown) = (0, 0, 0, 0, 0);
     let (a, b) = (scalar(A), scalar(B));
     for i in 0..iterations() {
         let (text, want) = expression(&mut r, 1 + i % 5, 0);
@@ -285,13 +285,20 @@ fn formula_matches_exact_evaluation() {
                 Ok(x)
             }
         });
-        match (Formula::parse(&text).and_then(|x| x.eval(a, b)), want) {
+        let formula = Formula::parse(&text);
+        let exact = formula.as_ref().ok().and_then(|x| x.exact_delay(a, b));
+        match (formula.and_then(|x| x.eval(a, b)), want) {
             // Точные дроби диапазона не знают
             (Err(e), _) if matches!(e.reason, Why::NumberTooLarge | Why::NumberTooSmall) => {
                 range += 1;
             }
             (Ok(v), Ok(x)) => {
                 assert!(same(&v.num, &x.n) && same(&v.den, &x.d), "{text}: {v:?}");
+                // Точное запаздывание: либо то же число, либо честное «нет»
+                match exact {
+                    Some(tau) => assert_eq!(tau, x.tau, "{text}"),
+                    None => unknown += 1,
+                }
                 let tau = if abs(&x.tau) <= eps() { RBig::ZERO } else { x.tau };
                 assert_eq!(v.tau, tau.to_f64().value(), "{text}");
                 good += 1;
@@ -303,8 +310,10 @@ fn formula_matches_exact_evaluation() {
             (got, want) => panic!("{text}: {got:?}, ожидалось {:?}", want.map(|_| ())),
         }
     }
-    println!("верных {good}, отказов {refused}, вне диапазона {range}, длина до {longest}");
-    assert!(range < iterations() / 100);
+    println!(
+        "верных {good}, отказов {refused}, вне диапазона {range}, длина до {longest}, без точного τ {unknown}"
+    );
+    assert!(range < iterations() / 100 && unknown < iterations() / 1000);
     assert!(good > iterations() / 4 && refused > iterations() / 50);
 }
 

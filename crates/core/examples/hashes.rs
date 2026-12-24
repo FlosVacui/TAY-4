@@ -4,11 +4,17 @@
 //! их `crates/core/scripts/compare_hashes.py`.
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
+#[path = "support/ode_systems.rs"]
+mod systems;
+
 use sha2::{Digest, Sha256};
+use systems::{Feedback, Plant, RelayLaw, RelayLoop, SampledRelay, grid};
 use tay4_core::axis::compat::{AxisGrid, finish_axes, str2};
 use tay4_core::axis::{nice_axis, nice_ticks};
 use tay4_core::grid::{Grid, GridNumber};
 use tay4_core::math::{self, ldexp};
+use tay4_core::ode::compat::Rk4;
+use tay4_core::ode::{Dopri5, Options, System, Trajectory, WithIntegrals};
 use tay4_core::pade::{PadeOrder, pade_fraction, phase_error};
 use tay4_core::poly::JwPoly;
 use tay4_core::quality::{
@@ -215,6 +221,41 @@ fn axes(o: &mut Bytes) {
     }
 }
 
+fn trajectory<S: System>(o: &mut Bytes, system: S, y: &[f64], mode: S::Mode, nodes: &[f64]) {
+    let mut out = Trajectory::new();
+    let mut s = Dopri5::new(system, 0.0, y, mode, Options::default()).unwrap();
+    if let Err(e) = s.run(nodes, &(), &mut out) {
+        o.error(e);
+    }
+    s.state().iter().for_each(|&v| o.f(v));
+    (0..4).for_each(|j| out.column(j).for_each(|v| o.f(v)));
+    for e in &out.events {
+        o.f(e.t);
+        e.left.iter().chain(&e.right).for_each(|&v| o.f(v));
+    }
+}
+
+/// Случайные релейные и линейные системы с запаздываниями, интегралы, РК4.
+fn ode(o: &mut Bytes) {
+    let mut r = Rng(6);
+    for i in 0..60 {
+        let mut u = |a, b| r.uniform(a, b);
+        let plant = Plant::new(&[u(0.1, 2.0), u(0.5, 2.0)], &[1.0, u(0.2, 2.0), u(0.5, 3.0)]);
+        let on = u(0.05, 0.4);
+        let law = RelayLaw { on, off: on * u(-1.0, 0.95), b: u(0.5, 2.0) };
+        let (w, h) = (if i % 3 == 0 { 0.0 } else { u(0.05, 0.6) }, u(-0.3, 0.3));
+        let relay = RelayLoop::new(plant.clone(), law, u(-1.0, 1.0), w, h)
+            .with_jump(u(0.5, 6.0), u(-1.0, 1.0));
+        trajectory(o, relay.clone(), &[0.0; 2], (0, 0), &grid(0.0, 10.0, 100));
+        let feedback = WithIntegrals::new(Feedback::new(plant, w));
+        trajectory(o, feedback, &[0.0; 4], (), &grid(0.0, 10.0, 50));
+        let mut out = Trajectory::new();
+        let mut s = Rk4::new(SampledRelay(relay), 0.0, 0.02, &[0.0; 2], 0).unwrap();
+        s.run(&grid(0.0, 10.0, 500), &(), &mut out).unwrap();
+        out.column(0).for_each(|v| o.f(v));
+    }
+}
+
 /// Раус, определители, сетка и D-разбиение.
 fn stability(o: &mut Bytes) {
     let mut r = Rng(6);
@@ -338,7 +379,7 @@ fn hex(data: &[u8]) -> String {
 }
 
 fn main() {
-    let groups: [Group; 9] = [
+    let groups: [Group; 10] = [
         ("math", elementary),
         ("atan2", atan2),
         ("dd", double_double),
@@ -347,6 +388,7 @@ fn main() {
         ("spline", splines),
         ("axis", axes),
         ("routh", stability),
+        ("ode", ode),
         ("quality", quality),
     ];
     let mut all = String::new();

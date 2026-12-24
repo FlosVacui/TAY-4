@@ -46,7 +46,7 @@ pub use random::{DelphiRandom, TooManySteps};
 // Типы ядра, из которых состоят модели.
 pub use response::{ChannelPoint, JwTerms, Response};
 pub use scheme::{BlockOrder, Position};
-pub use signal::{Edge, Side, Signal, Signals};
+pub use signal::{Edge, Side, Signal, Signals, Timeline};
 pub use tay4_core::nonlin::{Memory, Nonlinearity};
 pub use tay4_core::tf::{Tf, Trust};
 pub use value::{EntryError, EntryReason, Letter, NumberText, Scalar, Value};
