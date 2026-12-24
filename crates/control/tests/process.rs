@@ -408,6 +408,35 @@ fn m_f_010_relay_echo_dies_out() {
 }
 
 #[test]
+fn m_f_010_relay_echo_dies_out_with_a_second_history() {
+    // Запаздывание в H добавляет в историю y + z. Выход реле постоянен и тогда
+    let feedback = |tau| (H, 20, [["1", tau]]);
+    for tau in ["0.0005", "0.5"] {
+        let (h, kind, texts) = feedback(tau);
+        let relay = (N, 3, &["1", "0.1"][..]);
+        let cells = [LAG, relay, (G, 20, &["0.5", "0.001"]), (h, kind, &texts[0]), STEP];
+        let r = ok(&model(&cells), &grid("0", "10", 10), &unchecked());
+        let steps = r.process.stats().unwrap().accepted;
+        assert!(steps < 100_000, "{tau}: {steps}");
+    }
+}
+
+#[test]
+fn m_f_010_silent_relay_frees_the_history() {
+    // Выход N — нуль с самого начала. История и тогда держит только τ секунд
+    let options = Options { max_bytes: 1 << 20, ..Options::default() };
+    let settings = Settings { options, ..unchecked() };
+    let silent = [
+        [LAG, (N, 9, &["1", "5"][..]), (G, 20, &["0.5", "0.001"]), STEP],
+        [(W, 21, &["exp(-0.001p)/(p+1)"]), (N, 2, &["1", "5", "5", "0"]), (G, 1, &["0"]), STEP],
+    ];
+    for cells in silent {
+        let r = ok(&model(&cells), &grid("0", "50", 10), &settings);
+        assert!(r.process.stats().unwrap().history < 100, "{:?}", r.process.stats());
+    }
+}
+
+#[test]
 fn m_f_010_large_disturbances_that_cancel() {
     // f = A + 1, z = A, v = sin 9t: разность точна, история обязана быть точной и
     // при редких узлах. Допуск от суммы слагаемых давал ошибку y до 1156 E_тр

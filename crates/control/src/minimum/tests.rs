@@ -2,7 +2,7 @@ use tay4_core::Complex;
 
 use super::plan::given_time;
 use super::search::SearchError;
-use super::table::{caption, number, rows};
+use super::table::{Remark, caption, number, remarks, rows};
 use super::tally::{Record, Tally};
 use super::variant::Marks;
 use super::*;
@@ -152,7 +152,7 @@ fn m_g_005_horizon() {
 }
 
 fn done(values: [f64; 3], error: f64) -> Record {
-    let scores = Scores { values, errors: [error, error, 0.0] };
+    let scores = Scores { values, errors: [error, error, 0.0], horizon: 5.0 };
     Record { letters: [values[0], 0.0], outcome: Ok(scores), marks: Marks::default() }
 }
 
@@ -274,7 +274,8 @@ fn m_g_010_captions() {
 #[test]
 fn m_g_011_rows() {
     let one = |i1: f64, criteria| {
-        let scores = Scores { values: [i1, 0.498_012_857_046_210_7, 3.0], errors: [0.0; 3] };
+        let scores =
+            Scores { values: [i1, 0.498_012_857_046_210_7, 3.0], errors: [0.0; 3], horizon: 5.0 };
         let record = Record { letters: [1.0, 2.0], outcome: Ok(scores), marks: Marks::default() };
         rows(&tally(&[(0, record)]).report([0, 0], criteria, None, true))
     };
@@ -293,6 +294,68 @@ fn errors_name_their_messages() {
     let build = SearchError::Build(crate::BuildError::ZeroOrder);
     let all = [build, SearchError::DelayTooLong, SearchError::Internal];
     assert_eq!(all.map(|e| e.to_string()), ["MSG-010", "MSG-014", "MSG-067"]);
+}
+
+#[test]
+fn m_g_008_two_criteria_have_no_third_best() {
+    let t = tally(&[(0, done([1.0; 3], 0.0)), (1, done([2.0; 3], 0.0))]);
+    let r = t.report([1, 0], 2, None, true);
+    assert_eq!(r.best.map(|b| b.is_some()), [true, true, false]);
+}
+
+#[test]
+fn skipped_by_the_count_or_by_the_variant() {
+    use crate::process::error::Halt;
+    let known = [Skip::Unstable, Skip::DegenerateLoop(LoopReason::NonlinearLoop)];
+    assert!(known.iter().all(|s| !s.is_uncounted()));
+    let unknown = [
+        Skip::OnThreshold,
+        Skip::NoRoots,
+        Skip::NodeOutOfRange,
+        Skip::DelayBelowStep,
+        Skip::Process(Halt::Sliding),
+        Skip::Process(Halt::StepBudget),
+    ];
+    assert!(unknown.iter().all(|s| s.is_uncounted()));
+}
+
+#[test]
+fn m_g_011_remarks() {
+    use crate::process::error::Halt;
+    let report = |records: &[Record], criteria, complete| {
+        let all: Vec<_> = (0_u64..).zip(records.iter().copied()).collect();
+        tally(&all).report([records.len() - 1, 0], criteria, None, complete)
+    };
+    let good = done([1.0; 3], 0.0);
+    let far = |t| {
+        let mut r = good;
+        r.outcome = r.outcome.map(|s| Scores { horizon: t, ..s });
+        r
+    };
+    let nl = skipped(Skip::DegenerateLoop(LoopReason::NonlinearLoop));
+    let bad = skipped(Skip::Unstable);
+    // Всё посчитано или пропущено по делу: лучший доказан
+    let r = report(&[good, bad, nl, bad], 2, true);
+    assert!(!r.only_among_counted());
+    assert_eq!(remarks(&r), [Remark::Skipped { unstable: 2, degenerate: 1, uncounted: 0 }]);
+    assert_eq!(remarks(&report(&[good], 2, true)), []);
+    // Счёт не удался: лучший мог быть там
+    let slides = skipped(Skip::Process(Halt::Sliding));
+    let r = report(&[slides, good, skipped(Skip::OnThreshold), bad], 2, true);
+    assert_eq!((r.uncounted(), r.only_among_counted()), (2, true));
+    let counts = Remark::Skipped { unstable: 1, degenerate: 0, uncounted: 2 };
+    assert_eq!(remarks(&r), [counts, Remark::OnlyAmongCounted, Remark::TryCompat]);
+    // Таблицы нет, а причины и совет — есть
+    let r = report(&[slides, slides], 2, true);
+    let counts = Remark::Skipped { unstable: 0, degenerate: 0, uncounted: 2 };
+    assert_eq!((r.message(), remarks(&r)), ("MSG-015", vec![counts, Remark::TryCompat]));
+    // Прерванный перебор тоже ничего не доказывает
+    assert_eq!(remarks(&report(&[good, good], 2, false)), [Remark::OnlyAmongCounted]);
+    // Отрезки
+    let r = report(&[far(50.0), far(3.0), far(4.0)], 3, true);
+    assert_eq!((r.horizons, remarks(&r)), (Some([3.0, 50.0]), vec![Remark::OwnHorizons]));
+    let r = report(&[far(3.0), far(3.0)], 3, true);
+    assert_eq!(remarks(&r), [Remark::CommonHorizon(3.0)]);
 }
 
 proptest::proptest! {

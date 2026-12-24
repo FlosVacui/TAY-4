@@ -679,11 +679,11 @@ impl Delays<Phase> for Flow {
         }
     }
 
-    fn constant(&self, phase: &Phase) -> bool {
+    fn constant(&self, signal: usize, phase: &Phase) -> bool {
         // Выход N на площадке — одно число. До u он доходит без изменений, если N
         // стоит второй, а если первой — то через статическое R при ступенчатом v.
         let flat = phase.branch.line.is_some_and(|l| l.slope == 0.0);
-        flat && self.shelf && self.signals == [FROM_U]
+        flat && self.shelf && self.signals[signal] == FROM_U
     }
 
     fn terms(&self, at: &Point<'_, Phase>, out: &mut [f64]) {

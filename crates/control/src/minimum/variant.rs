@@ -5,6 +5,7 @@ use tay4_core::ode::{Event, Options, Sink, Trajectory};
 use tay4_core::poly::RBig;
 
 use crate::error::LoopReason;
+use crate::minimum::plan::MAX_CURVE_POINTS;
 use crate::process::curve::Curve;
 use crate::process::error::Halt;
 
@@ -29,6 +30,16 @@ pub enum Skip {
     Process(Halt),
 }
 
+impl Skip {
+    /// Причина — в счёте, а не в варианте: каким он был бы, неизвестно, и лучший мог
+    /// оказаться среди таких. О неустойчивом варианте и о вырождении петли известно
+    /// всё: значения у них нет.
+    #[must_use]
+    pub const fn is_uncounted(self) -> bool {
+        !matches!(self, Self::Unstable | Self::DegenerateLoop(_))
+    }
+}
+
 /// Оценки варианта и границы их ошибок. М-G-007, М-G-008.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scores {
@@ -38,6 +49,9 @@ pub struct Scores {
     /// режим 1.1 — ошибка правых прямоугольников h·TV по отсчётам, без ошибки
     /// траектории РК4: для неё нужен второй счёт.
     pub errors: [f64; 3],
+    /// Отрезок [0; T], на котором посчитаны I₁ и I₂, — T, с. В основном режиме он
+    /// один на весь перебор, в режиме 1.1 — свой у каждого варианта. М-G-005.
+    pub horizon: f64,
 }
 
 /// Предупреждения о варианте, который посчитан.
@@ -63,25 +77,37 @@ pub struct Variant {
     /// Оценки или причина пропуска.
     pub outcome: Result<Scores, Skip>,
     /// Кривая e(t), если заказана и вариант посчитан. Её нет и у посчитанного, если
-    /// скачки не поместились в память. М-G-010.
+    /// вариант не попал в [`crate::minimum::Limits::max_curves`] или точек слишком
+    /// много. М-G-010.
     pub curve: Option<Curve>,
 }
 
 /// Приёмник процесса варианта. Столбцы: e, y.
-pub(crate) struct Trace {
+pub(crate) struct Trace<'a> {
     top_y: f64,
     top_e: f64,
     /// Полные вариации |e| и e² по отсчётам.
     variation: [f64; 2],
     last: Option<f64>,
-    pub(crate) curve: Option<Trajectory>,
+    curve: Option<Trajectory>,
+    /// Конец отрезка и доля пути, о которой пора сообщить.
+    end: f64,
+    next: f64,
+    tell: &'a dyn Fn(f64),
 }
 
-impl Trace {
+impl<'a> Trace<'a> {
     /// `curve` — предел памяти событий кривой, байт; `None` — кривая не нужна.
-    pub(crate) fn new(curve: Option<usize>) -> Self {
+    /// `tell` получает пройденную долю отрезка [0; `end`], не чаще ста раз.
+    pub(crate) fn new(curve: Option<usize>, end: f64, tell: &'a dyn Fn(f64)) -> Self {
         let curve = curve.map(Trajectory::with_log_limit);
-        Self { top_y: 0.0, top_e: 0.0, variation: [0.0; 2], last: None, curve }
+        let variation = [0.0; 2];
+        Self { top_y: 0.0, top_e: 0.0, variation, last: None, curve, end, next: 0.01, tell }
+    }
+
+    /// Кривая e(t); слишком длинной нет.
+    pub(crate) fn curve(self) -> Option<Curve> {
+        self.curve.map(|t| Curve::new(&t, &[0])).filter(|c| c.t.len() <= MAX_CURVE_POINTS)
     }
 
     /// Передать кривой. Не поместилась — вариант остаётся без кривой: на числа она не
@@ -92,19 +118,19 @@ impl Trace {
         }
     }
 
-    /// Границы ошибок I₁ и I₂ на горизонте `t`. М-G-008, ПД-25.
-    pub(crate) fn errors(&self, t: f64, compat_step: Option<f64>) -> [f64; 3] {
+    /// Границы ошибок I₁ и I₂. М-G-008, ПД-25.
+    pub(crate) fn errors(&self, compat_step: Option<f64>) -> [f64; 3] {
         if let Some(h) = compat_step {
             return [h * self.variation[0], h * self.variation[1], 0.0];
         }
         let Options { rtol, atol, .. } = Options::default();
         let trajectory = 100.0 * (rtol * self.top_y + atol);
-        let first = t * trajectory;
+        let first = self.end * trajectory;
         [first, 2.0 * first * self.top_e, 0.0]
     }
 }
 
-impl Sink for Trace {
+impl Sink for Trace<'_> {
     fn begin(&mut self, nodes: usize, width: usize) -> tay4_core::Result<()> {
         self.draw(|c| c.begin(nodes, width));
         Ok(())
@@ -122,6 +148,11 @@ impl Sink for Trace {
             }
         }
         self.draw(|c| c.node(t, row));
+        let share = t / self.end;
+        if share >= self.next {
+            (self.tell)(share);
+            self.next = share + 0.01;
+        }
         Ok(())
     }
 

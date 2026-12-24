@@ -68,6 +68,7 @@ fn run(doc: &Json) -> Json {
                 "i": v.index, "letters": row(&v.letters),
                 "scores": v.outcome.ok().map(|s| row(&s.values)),
                 "errors": v.outcome.ok().map(|s| row(&s.errors)),
+                "T": v.outcome.ok().map(|s| bits(s.horizon)),
                 "skip": v.outcome.err().map(|e| format!("{e:?}")),
                 "curve": v.curve.as_ref().map(|c| [row(&c.t), row(&c.columns[0])]),
             })

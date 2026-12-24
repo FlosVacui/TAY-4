@@ -4,13 +4,15 @@
     python crates/control/scripts/minimum_check.py target/release/examples/minimum_dump [раздел …] [--jobs 4]
 
 Разделы (без имени — все):
+- relay  — частое реле: поиск считает то же, что окно процесса;
 - delphi — режим 1.1 против окна `min` в fixtures: сетка, число критериев, пропуски, tрег, T, Count, лучшие, I₁ и I₂.
            Delphi не доходит до T один-пять шагов (Q-006), поэтому наша сумма берётся по тем же шагам. Расхождение
-           допустимо, только если у варианта есть причуда из §6 `f_process.md`; наши I₁ и I₂ у всех узлов сверяются
-           с моделью метода `tools/process_model.py`, режим `spec`;
+           допустимо, только если у варианта есть причуда из §6 `f_process.md` и числа Delphi в этом узле дала
+           модель метода с причудами, `tools/process_model.py`, режим `delphi`. Наши I₁ и I₂ у всех узлов сверяются
+           с той же моделью без причуд, режим `spec`;
 - spec   — режим 1.1 против той же модели: случайные схемы с буквами, N всех типов, запаздывания;
-- exact  — основной режим против точного счёта (mpmath): tрег по корням, пропуски, I₁ и I₂ по участкам между нулями e,
-           лучший вариант — своим перебором.
+- exact  — основной режим против точного счёта (mpmath): tрег по корням, пропуски, общий отрезок [0; T], I₁ и I₂ по
+           участкам между нулями e, лучший вариант — своим перебором.
 Код 1 — есть необъяснённое расхождение.
 """
 from __future__ import annotations
@@ -51,6 +53,7 @@ def dump(exe, cases, jobs):
             for v in r.get('variants', []):
                 for k in ('letters', 'scores', 'errors'):
                     v[k] = v[k] and [num(x) for x in v[k]]
+                v['T'] = v['T'] and (v['T'] if isinstance(v['T'], float) else num(v['T']))
             out[r['id']] = r
     return out
 
@@ -78,6 +81,14 @@ def model_sums(job):
         gaps = [float(abs(mp.mpf(g) - r)) / (t + extra * f + 2 * n * U * float(abs(r)) + 5e-324)
                 for g, r, t, f in zip(got, (s1, s2), (t1, t2), (1, 2 * top))]
     return max(gaps)
+
+
+def quirk_gap(job):
+    """Delphi против модели с причудами 1.1 на его же шагах: доля допуска пары Б."""
+    v, letters, hs, n, want = job
+    c, _ = pm.run_as_program(v, pm.from_fraction_exact(hs), n, letters=letters, seed=int(v.get('randseed', 0)))
+    e = [float(sig[1] - sig[0]) for sig in c.sig]
+    return close_enough(want, e, float(hs), n)[0]
 
 
 # ---------------------------------------------------------------- режим 1.1 против Delphi
@@ -114,7 +125,7 @@ def check_delphi(exe, jobs):
         cases.append({'id': vid, 'variant': v, 'mode': 'compat', 'grid': v.get('grid', {}), 'treg': v.get('treg', ''),
                       'step': v['step'], 'curves': True})
     out = dump(exe, cases, jobs)
-    bad, nodes, same, quirky, later, best_same, near = 0, 0, 0, {}, [], 0, []
+    bad, nodes, same, quirky, later, best_same, near, odd = 0, 0, 0, {}, [], 0, [], []
 
     def fail(vid, text):
         nonlocal bad
@@ -159,6 +170,8 @@ def check_delphi(exe, jobs):
                 rel = abs(part[0] / float(W['I1'][key]) - 1)
                 q = quirky.setdefault(' + '.join(why), [0, 0.0])
                 q[0], q[1] = q[0] + 1, max(q[1], rel)
+                odd.append((vid, key, (v, {b: W[b][key] for b in 'AB'}, W['Hs'][key], n,
+                                       (W['I1'][key], W['I2'][key]))))
             else:
                 fail(vid, f'узел {key}: I₁ и I₂ — {gap:.3g} допуска, {part} ≠ {float(W["I1"][key])}, причуд нет')
             letters = {'A': Fr(x['letters'][0]), 'B': Fr(x['letters'][1])}
@@ -183,10 +196,17 @@ def check_delphi(exe, jobs):
             worst = max(worst, gap)
             if gap > 1:
                 fail(vid, f'узел {key}: против модели метода {gap:.3g} допуска')
+        proof = 0.0
+        for (vid, key, _), gap in zip(odd, ex.map(quirk_gap, [j for *_, j in odd])):
+            proof = max(proof, gap)
+            if gap > 1:
+                fail(vid, f'узел {key}: модель с причудами чисел Delphi не даёт, {gap:.3g} допуска')
     print(f'delphi: вариантов {len(cases)}, узлов {nodes}, посчитано {len(later)}; с Delphi в допуске пары Б — {same}, '
           f'с моделью spec — все, доля допуска до {worst:.2g}' if not bad else f'delphi: расхождений {bad}')
     for why, (n, rel) in sorted(quirky.items()):
-        print(f'  другие I₁, I₂ у вариантов с возможной причудой {why}: {n}, до {rel:.1e} отн.')
+        print(f'  другие I₁, I₂ у вариантов с причудой {why}: {n}, до {rel:.1e} отн.')
+    print(f'  модель с причудами 1.1 даёт числа Delphi в {len(odd)} таких узлах из {len(odd)}, доля допуска до {proof:.2g}'
+          if not bad else '  доказательство причуд неполно')
     print(f'  лучшие совпали: {best_same}; иные: {len(near)}' + ''.join(f'\n    {x}' for x in near))
     return bad
 
@@ -248,7 +268,7 @@ def exact_scheme(r):
     """Линейная схема без запаздывания: A — усиление, B — постоянная времени или нуль."""
     k = lambda lo, hi: pc.dec(r, lo, hi)  # noqa: E731
     f = lambda t: {'type': 21, 'params': [], 'formula': t}  # noqa: E731
-    w = r.choice([f'A/(p+{k(.3, 3)})', f'A/(p*(B*p+1))', f'A/((p+{k(.3, 3)})*(B*p+1))',
+    w = r.choice([f'A/(({k(.2, 2)}p+1)*({k(.2, 2)}p+1)*(B*p+1))', f'A/(p+{k(.3, 3)})', f'A/(p*(B*p+1))', f'A/((p+{k(.3, 3)})*(B*p+1))',
                   f'A*({k(.1, 1)}p+1)/(p*(p+{k(.3, 3)})*(B*p+1))', f'A/(B*p^2+{k(.1, 1)}p+1)',
                   f'A/((p+{k(.3, 2)})^2*(B*p+1))'])
     el = {'W': f(w), 'R': f(r.choice(['1', f'1+{k(.1, 1)}/p', f'({k(.1, 1)}p+1)/({k(.05, .3)}p+1)'])),
@@ -258,33 +278,43 @@ def exact_scheme(r):
     return {'elements': el, 'letters': {}, 'pade': 4, 'order': 'R', 'openpt': 1, 'randseed': 0}
 
 
-def exact_node(job):
-    """Точные tр и причина пропуска, I₁ и I₂ и доля допуска ПД-25 у программы."""
-    v, letters, treg, got = job
+def closed(v, letters):
+    """Многочлены замкнутой системы."""
     import fixtures_check as fc
-    from oracle.integral import integrals
-    mp.mp.dps = 30
     m = fc.build_model(v, letters=letters)
-    n, d = fc.trim(m['P1658']), fc.trim(m['P1584'])
+    return fc.trim(m['P1658']), fc.trim(m['P1584'])
+
+
+def exact_time(job):
+    """Точные tр и T или причина пропуска; третье — вариант у самого порога."""
+    v, letters, treg = job
+    mp.mp.dps = 30
+    d = closed(v, letters)[1]
     roots = mp.polyroots([mp.mpf(c.numerator) / c.denominator for c in d], maxsteps=2000, extraprec=400)
     top = max(z.real for z in roots)
     if treg:
         tr = treg
     elif top > -0.03:
-        return 'Unstable', abs(float(top) + 0.03) < 1e-9, None, None
+        return 'Unstable', None, abs(float(top) + 0.03) < 1e-9
     elif top >= -0.06:
         tr = 50.0
     else:
         x = 30 / abs(top)
         tr = min(50.0, float(mp.nint(x)) / 10 or 0.1)       # половина точно не встречается
         if abs(x - mp.floor(x) - 0.5) < 1e-9:
-            return None, True, None, None
-    if got is None:
-        return None, False, None, None
-    end = 5.0 * float(pm.nice_axis(mp.mpf(0), mp.mpf(tr))[3])
+            return None, None, True
+    return None, (tr, 5.0 * float(pm.nice_axis(mp.mpf(0), mp.mpf(tr))[3])), False
+
+
+def exact_sums(job):
+    """Точные I₁ и I₂ на [0; T]."""
+    v, letters, end = job
+    from oracle.integral import integrals
+    mp.mp.dps = 30
+    n, d = closed(v, letters)
     e = [a - b for a, b in zip(d, [Fr(0)] * (len(d) - len(n)) + n)]
     x = integrals(e, d, centered=False, T=Fr(end), dps=25)
-    return None, False, (tr, float(x['I1']), float(x['I2'])), end
+    return float(x['I1']), float(x['I2'])
 
 
 def check_exact(exe, jobs, count=60):
@@ -297,18 +327,27 @@ def check_exact(exe, jobs, count=60):
         cases.append({'id': len(cases), 'variant': v, 'mode': 'main', 'grid': grid, 'step': '0.025',
                       'treg': r.choice(['', '', '5', '12.34'])})
     out = dump(exe, cases, jobs)
-    jobs_, bad, worst, skipped = [], 0, 0.0, 0
+    jobs_, bad, worst, skipped, unsure = [], 0, 0.0, 0, 0
     for c in cases:
         for x in out[c['id']]['variants']:
             letters = {'A': Fr(x['letters'][0]), 'B': Fr(x['letters'][1])}
-            jobs_.append((c['variant'], letters, float(c['treg'] or 0), x['scores']))
+            jobs_.append((c['variant'], letters, float(c['treg'] or 0)))
     with ProcessPoolExecutor(jobs) as ex:
-        answers = iter(ex.map(exact_node, jobs_, chunksize=2))
+        times, k, common = list(ex.map(exact_time, jobs_, chunksize=2)), 0, []
+        for c in cases:                                      # общий отрезок — наибольший из непропущенных
+            part = times[k:k + len(out[c['id']]['variants'])]
+            k += len(part)
+            common += [max((t[1] for _, t, _ in part if t), default=None)] * len(part)
+            c['sure'] = not any(edge for *_, edge in part)
+        todo = [(v, letters, end) for (v, letters, _), (why, t, edge), end in zip(jobs_, times, common) if t]
+        sums = iter(ex.map(exact_sums, todo, chunksize=2))
+        answers = iter([(why, edge, t and (t[0], *next(sums)), end) for (why, t, edge), end in zip(times, common)])
         for c in cases:
             r_, table = out[c['id']], []
             for m, x in enumerate(r_['variants']):
-                why, edge, ref, _ = next(answers)
-                if edge:
+                why, edge, ref, end = next(answers)
+                if edge or not c['sure']:                    # T зависит от всех вариантов
+                    unsure += 1
                     continue
                 if (x['skip'] == 'Unstable') != (why == 'Unstable') or (x['skip'] and not why):
                     bad += 1
@@ -317,9 +356,9 @@ def check_exact(exe, jobs, count=60):
                 if why:
                     skipped += 1
                     continue
-                if abs(ref[0] - x['scores'][2]) > 1e-12:
+                if abs(ref[0] - x['scores'][2]) > 1e-12 or abs(end - x['T']) > 1e-12:
                     bad += 1
-                    print(f'  схема {c["id"]}, {x["letters"]}: tр {x["scores"][2]} ≠ {ref[0]}')
+                    print(f'  схема {c["id"]}, {x["letters"]}: tр {x["scores"][2]} ≠ {ref[0]} или T {x["T"]} ≠ {end}')
                     continue
                 gap = max(abs(a - b) / t for a, b, t in zip(x['scores'][:2], ref[1:], x['errors'][:2]))
                 worst = max(worst, gap)
@@ -331,7 +370,7 @@ def check_exact(exe, jobs, count=60):
             done = [x for x in r_['variants'] if x['scores']]
             if len(table) != len(done):
                 continue
-            for k, value in ((0, 1), (1, 2), (2, 0)):
+            for k, value in ((0, 1), (1, 2), (2, 0))[:r_['criteria']]:
                 if not table:
                     break
                 want = min(table, key=lambda q: (q[1][value], q[0]))
@@ -342,12 +381,27 @@ def check_exact(exe, jobs, count=60):
             if r_['count'] != len(done):
                 bad += 1
                 print(f'  схема {c["id"]}: Count {r_["count"]} ≠ {len(done)}')
-    print(f'exact: {count} схем, {len(jobs_)} узлов, неустойчивых {skipped}, расхождений {bad}; I₁ и I₂ — до {worst:.2g} '
-          'допуска ПД-25')
+    print(f'exact: {count} схем, {len(jobs_)} узлов, неустойчивых {skipped}, у порога {unsure}, расхождений {bad}; '
+          f'I₁ и I₂ на общем отрезке — до {worst:.2g} допуска ПД-25')
     return bad
 
 
-SECTIONS = {'delphi': check_delphi, 'spec': check_spec, 'exact': check_exact}
+# ---------------------------------------------------------------- пределы поиска — как у окна процесса
+
+def check_relay(exe, _jobs):
+    """Частое реле, больше 20 тысяч переключений на вариант: окно считает все восемь, и поиск тоже (R-5.7-2)."""
+    v = {'elements': {'W': {'type': 21, 'params': [], 'formula': 'A/(p+1)*exp(-0.0005p)'},
+                      'N': {'type': 3, 'params': ['1', '0.001']}, 'f': {'type': 1, 'params': ['1']}}}
+    r = dump(exe, [{'id': 0, 'variant': v, 'mode': 'main', 'grid': {'A': ['1', '8', '1']}, 'treg': '50',
+                    'step': '0.1'}], 1)[0]
+    best = r['best'][0]
+    a, i1 = num(best['letters'][0]), num(best['scores'][0])
+    bad = int(r['count'] != 8 or a != 7 or abs(i1 - 0.1916) > 5e-5)
+    print(f'relay: посчитано {r["count"]} из 8, лучший A = {a:g}, I₁ = {i1:.4f}')
+    return bad
+
+
+SECTIONS = {'relay': check_relay, 'delphi': check_delphi, 'spec': check_spec, 'exact': check_exact}
 
 
 def main():

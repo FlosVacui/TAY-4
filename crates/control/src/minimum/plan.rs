@@ -41,7 +41,7 @@ fn exact(text: &NumberText) -> GridNumber {
     parsed.unwrap_or_default()
 }
 
-/// Пределы работы и памяти на один вариант.
+/// Пределы работы и памяти: на один вариант и на кривые.
 ///
 /// Они заданы числом шагов и байтов, а не временем и не долей общей памяти: иначе
 /// ответ зависел бы от машины и числа потоков. Память всего перебора — не больше
@@ -54,12 +54,20 @@ pub struct Limits {
     pub max_switches: u32,
     /// Байтов истории запаздывания; столько же — скачкам кривой. М-F-010.
     pub max_bytes: usize,
+    /// Кривых e(t) на весь перебор. В сетке больше этого кривая есть у каждого k-го
+    /// по обходу варианта, k — наименьшее подходящее. М-G-010.
+    pub max_curves: u32,
 }
 
+/// Наибольшее число точек кривой: с ним и [`Limits::max_curves`] память всех кривых
+/// ограничена — 80 МБ при пределах по умолчанию, обычно 16 МБ.
+pub(crate) const MAX_CURVE_POINTS: usize = 10_000;
+
 impl Default for Limits {
-    /// 10⁷ шагов, 20 000 переключений, 32 МБ.
+    /// 10⁷ шагов и 500 000 переключений, как в окне процесса; 32 МБ; 500 кривых.
     fn default() -> Self {
-        Self { max_steps: Options::default().max_steps, max_switches: 20_000, max_bytes: 32 << 20 }
+        let Options { max_steps, max_switches, .. } = Options::default();
+        Self { max_steps, max_switches, max_bytes: 32 << 20, max_curves: 500 }
     }
 }
 
@@ -78,9 +86,10 @@ pub struct Request<'a> {
     pub b: &'a Range,
     /// Поле «tрег»: пусто или 0 — не задано.
     pub settling: &'a NumberText,
-    /// Отдавать кривую e(t) каждого варианта. На числа не влияет. М-G-010.
+    /// Отдавать кривые e(t), не больше [`Limits::max_curves`]. На числа не влияет.
+    /// М-G-010.
     pub curves: bool,
-    /// Пределы на вариант.
+    /// Пределы.
     pub limits: Limits,
 }
 

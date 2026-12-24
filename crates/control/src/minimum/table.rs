@@ -3,8 +3,63 @@
 //! М-I-014): точка, без обрезки, ноль — «0».
 
 use crate::minimum::tally::Report;
+use crate::minimum::variant::Skip;
+use crate::process::error::Halt;
 use crate::slider::rounded;
 use crate::value::Letter;
+
+/// Строка рядом с таблицей; тексты — М-G-011.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Remark {
+    /// «Пропущено …»: сколько неустойчивых, с вырождением петли и не посчитанных.
+    /// Причины по отдельности — [`Report::skipped`].
+    Skipped {
+        /// Неустойчивы.
+        unstable: u64,
+        /// Вырождение петли.
+        degenerate: u64,
+        /// Не посчитаны: [`Skip::is_uncounted`].
+        uncounted: u64,
+    },
+    /// «Лучшие — среди посчитанных».
+    OnlyAmongCounted,
+    /// «Скользящий режим»: такие варианты считает режим совместимости 1.1.
+    TryCompat,
+    /// I₁ и I₂ всех вариантов посчитаны на одном отрезке [0; T].
+    CommonHorizon(f64),
+    /// Режим 1.1: у каждого варианта свой отрезок, сравнивать I₁ и I₂ строго нельзя.
+    OwnHorizons,
+}
+
+/// Строки рядом с таблицей — в порядке вывода. Если не посчитан ни один вариант, те
+/// же строки объясняют MSG-015. М-G-011.
+#[must_use]
+pub fn remarks(report: &Report) -> Vec<Remark> {
+    let mut out = Vec::new();
+    let count = |f: fn(&Skip) -> bool| {
+        report.skipped.iter().filter(|s| f(&s.reason)).map(|s| s.count).sum::<u64>()
+    };
+    if !report.skipped.is_empty() {
+        out.push(Remark::Skipped {
+            unstable: count(|r| *r == Skip::Unstable),
+            degenerate: count(|r| matches!(r, Skip::DegenerateLoop(_))),
+            uncounted: report.uncounted(),
+        });
+    }
+    if report.count > 0 && report.only_among_counted() {
+        out.push(Remark::OnlyAmongCounted);
+    }
+    if count(|r| *r == Skip::Process(Halt::Sliding)) > 0 {
+        out.push(Remark::TryCompat);
+    }
+    // При заданном tрег отрезок один, и говорить о нём незачем
+    match report.horizons.filter(|_| report.criteria == 3) {
+        Some([a, b]) if a == b => out.push(Remark::CommonHorizon(a)),
+        Some(_) => out.push(Remark::OwnHorizons),
+        None => {}
+    }
+    out
+}
 
 /// Наименьшая ширина столбца. М-I-014, шаг 3.
 const WIDTH: usize = 12;

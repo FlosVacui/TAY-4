@@ -59,10 +59,27 @@ impl core::error::Error for SearchError {}
 
 /// Кто следит за перебором: получает каждый вариант сразу после счёта.
 ///
-/// Вызов приходит из потока, который считал, в порядке завершения: он — ход
-/// счёта, а не ответ. Если перебор прервёт ошибка сборки, варианты с номером
-/// больше её номера в итог не войдут.
+/// Вызовы приходят из потоков, которые считают, в порядке событий: это ход счёта,
+/// а не ответ. Если перебор прервёт ошибка сборки, варианты с номером больше её
+/// номера в итог не войдут.
 pub trait Watch: Sync {
+    /// Первый проход основного режима: у скольких вариантов уже найдено T. Кривых и
+    /// оценок ещё нет. М-G-005.
+    fn prepared(&self, done: u64) {
+        let _ = done;
+    }
+
+    /// Поток взялся за вариант. Конец — [`Watch::variant`] или отмена.
+    fn started(&self, number: u64) {
+        let _ = number;
+    }
+
+    /// Доля отрезка [0; T], пройденная внутри варианта: растёт до 1, приходит не чаще
+    /// ста раз. По ней видно, что долгий вариант движется.
+    fn progress(&self, number: u64, share: f64) {
+        let _ = (number, share);
+    }
+
     /// Вариант готов; `done` — сколько вариантов уже перебрано вместе с ним.
     fn variant(&self, variant: Evaluated, done: u64);
 }
@@ -110,30 +127,75 @@ struct Task {
     limits: Limits,
 }
 
-/// Что сделано.
-#[derive(Clone, Debug, Default)]
-struct State {
+/// Очередь вариантов одного прохода: каждый номер отдаётся и складывается один раз.
+#[derive(Clone, Debug)]
+struct Queue<R> {
     /// Сложены варианты с номерами меньше `folded` — подряд, без пропусков.
-    tally: Tally,
     folded: u64,
     /// Посчитанные раньше своей очереди.
-    ahead: BTreeMap<u64, Record>,
+    ahead: BTreeMap<u64, R>,
     /// Первый номер, который ещё никому не отдан.
     next: u64,
     /// Отданные, но прерванные отменой.
     retry: BTreeSet<u64>,
+}
+
+impl<R> Default for Queue<R> {
+    fn default() -> Self {
+        Self { folded: 0, ahead: BTreeMap::new(), next: 0, retry: BTreeSet::new() }
+    }
+}
+
+impl<R> Queue<R> {
+    /// Следующий номер меньше `end`.
+    fn take(&mut self, end: u64) -> Next {
+        if let Some(number) = self.retry.first().copied().filter(|n| *n < end) {
+            self.retry.remove(&number);
+            return Next::Number(number);
+        }
+        if self.next >= end {
+            return Next::Nothing;
+        }
+        if self.next >= self.folded + AHEAD {
+            return Next::Wait;
+        }
+        self.next += 1;
+        Next::Number(self.next - 1)
+    }
+
+    /// Записать ответ; `fold` получает их по порядку номеров. Ответ — сколько готово.
+    fn add(&mut self, number: u64, record: R, mut fold: impl FnMut(u64, R)) -> u64 {
+        self.ahead.insert(number, record);
+        while let Some(record) = self.ahead.remove(&self.folded) {
+            fold(self.folded, record);
+            self.folded += 1;
+        }
+        self.folded + self.ahead.len() as u64
+    }
+}
+
+/// Что сделано.
+#[derive(Clone, Debug, Default)]
+struct State {
+    /// Первый проход: T каждого варианта, у пропущенных — ноль.
+    horizons: Queue<f64>,
+    /// Наибольшее из сложенных T.
+    longest: f64,
+    /// Второй проход.
+    variants: Queue<Record>,
+    tally: Tally,
+    /// Ошибка с наименьшим номером из любого прохода.
     failure: Option<(u64, SearchError)>,
 }
 
 impl State {
     /// Записать вариант; ответ — сколько перебрано.
     fn add(&mut self, number: u64, record: Record) -> u64 {
-        self.ahead.insert(number, record);
-        while let Some(record) = self.ahead.remove(&self.folded) {
-            self.tally.add(self.folded, record);
-            self.folded += 1;
-        }
-        self.folded + self.ahead.len() as u64
+        self.variants.add(number, record, |m, r| self.tally.add(m, r))
+    }
+
+    fn add_horizon(&mut self, number: u64, t: f64) -> u64 {
+        self.horizons.add(number, t, |_, t| self.longest = self.longest.max(t))
     }
 
     /// Ошибка у варианта: остаётся та, что раньше по обходу.
@@ -142,6 +204,20 @@ impl State {
             self.failure = Some((number, error));
         }
     }
+
+    /// Дальше этого номера считать незачем.
+    fn end(&self, total: u64) -> u64 {
+        self.failure.as_ref().map_or(total, |f| f.0)
+    }
+}
+
+/// Проход перебора.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pass {
+    /// Только T по корням.
+    Horizons,
+    /// Варианты: общий T или, если его нет, свой у каждого.
+    Variants(Option<f64>),
 }
 
 /// Почему вариант не дал записи.
@@ -197,10 +273,24 @@ impl Search {
     /// повторный вызов досчитает его и остальные, и итог будет тот же до бита, что
     /// без отмены.
     pub fn run(&mut self, cancel: &dyn Cancel, watch: &dyn Watch) -> bool {
+        let mut common = None;
+        if self.task.shares_horizon() {
+            self.pass(Pass::Horizons, cancel, watch);
+            if self.state.horizons.folded < self.state.end(self.total()) {
+                return false;
+            }
+            common = Some(self.state.longest);
+        }
+        self.pass(Pass::Variants(common), cancel, watch);
+        self.is_finished()
+    }
+
+    fn pass(&mut self, pass: Pass, cancel: &dyn Cancel, watch: &dyn Watch) {
         let shared = Shared {
             task: &self.task,
+            pass,
             total: total(self.task.last_index()),
-            failed: AtomicU64::new(self.state.failure.as_ref().map_or(u64::MAX, |f| f.0)),
+            failed: AtomicU64::new(self.state.end(u64::MAX)),
             state: Mutex::new(core::mem::take(&mut self.state)),
             stopped: AtomicBool::new(false),
             cancel,
@@ -208,26 +298,23 @@ impl Search {
         };
         everywhere(|| shared.work());
         self.state = shared.state.into_inner().unwrap_or_else(PoisonError::into_inner);
-        self.is_finished()
     }
 
     /// Перебрана вся сетка или всё, что до ошибки.
     fn is_finished(&self) -> bool {
-        let end = self.state.failure.as_ref().map_or(self.total(), |f| f.0);
-        self.state.folded >= end
+        self.state.variants.folded >= self.state.end(self.total())
     }
 
     /// Итог по тому, что посчитано. М-G-008, М-G-009.
     #[must_use]
     pub fn report(&self) -> Report {
-        let State { tally, folded, ahead, failure, .. } = &self.state;
-        let end = failure.as_ref().map_or(u64::MAX, |f| f.0);
+        let State { tally, variants, failure, .. } = &self.state;
         let mut tally = tally.clone();
-        for (number, record) in ahead.range(..end) {
+        for (number, record) in variants.ahead.range(..self.state.end(u64::MAX)) {
             tally.add(*number, *record);
         }
         let criteria = if self.task.settling.is_none() { 3 } else { 2 };
-        let complete = *folded == self.total();
+        let complete = variants.folded == self.total();
         tally.report(self.task.last_index(), criteria, failure.clone(), complete)
     }
 }
@@ -252,6 +339,7 @@ fn everywhere(work: impl Fn() + Sync) {
 /// Общее для потоков одного вызова.
 struct Shared<'a> {
     task: &'a Task,
+    pass: Pass,
     total: u64,
     state: Mutex<State>,
     /// Наименьший номер варианта с ошибкой: дальше него считать незачем.
@@ -306,15 +394,30 @@ impl Shared<'_> {
                 }
                 Next::Nothing => return,
             };
-            match self.task.evaluate(number, &Guard { shared: self, number }) {
-                Ok((variant, marks)) => {
-                    let record =
-                        Record { letters: variant.letters, outcome: variant.outcome, marks };
-                    let done = self.lock().add(number, record);
-                    self.watch.variant(variant, done);
+            let guard = Guard { shared: self, number };
+            let end = match self.pass {
+                Pass::Horizons => self.task.horizon(number, &guard).map(|t| {
+                    let done = self.lock().add_horizon(number, t);
+                    self.watch.prepared(done);
+                }),
+                Pass::Variants(common) => {
+                    self.watch.started(number);
+                    let tell = |share| self.watch.progress(number, share);
+                    self.task.evaluate(number, common, &guard, &tell).map(|(variant, marks)| {
+                        let Evaluated { letters, outcome, .. } = variant;
+                        let done = self.lock().add(number, Record { letters, outcome, marks });
+                        self.watch.variant(variant, done);
+                    })
                 }
+            };
+            match end {
+                Ok(()) => {}
                 Err(Stop::Cancelled) => {
-                    self.lock().retry.insert(number);
+                    let state = &mut *self.lock();
+                    match self.pass {
+                        Pass::Horizons => state.horizons.retry.insert(number),
+                        Pass::Variants(_) => state.variants.retry.insert(number),
+                    };
                 }
                 Err(Stop::Failed(error)) => {
                     self.failed.fetch_min(number, Ordering::Relaxed);
@@ -325,20 +428,12 @@ impl Shared<'_> {
     }
 
     fn take(&self) -> Next {
-        let mut state = self.lock();
-        let end = state.failure.as_ref().map_or(self.total, |f| f.0);
-        if let Some(number) = state.retry.first().copied().filter(|n| *n < end) {
-            state.retry.remove(&number);
-            return Next::Number(number);
+        let state = &mut *self.lock();
+        let end = state.end(self.total);
+        match self.pass {
+            Pass::Horizons => state.horizons.take(end),
+            Pass::Variants(_) => state.variants.take(end),
         }
-        if state.next >= end {
-            return Next::Nothing;
-        }
-        if state.next >= state.folded + AHEAD {
-            return Next::Wait;
-        }
-        state.next += 1;
-        Next::Number(state.next - 1)
     }
 }
 
@@ -347,36 +442,77 @@ impl Task {
         [self.nodes[0].last(), self.nodes[1].last()]
     }
 
+    /// Нужен ли один отрезок на все варианты: в основном режиме, когда tрег у каждого
+    /// своё. М-G-005.
+    fn shares_horizon(&self) -> bool {
+        self.settling.is_none() && self.mode == Mode::Main
+    }
+
+    /// Кривая — у каждого варианта или у каждого k-го, чтобы их было не больше
+    /// предела. Выбор — по номеру: от потоков он не зависит.
+    fn draws(&self, number: u64) -> bool {
+        let every = total(self.last_index()).div_ceil(u64::from(self.limits.max_curves).max(1));
+        self.curves && self.limits.max_curves > 0 && number.is_multiple_of(every)
+    }
+
+    /// Номера узлов и значения букв; узла вне f64 — `None`.
+    fn node(&self, number: u64) -> ([usize; 2], [Option<f64>; 2]) {
+        let index = place(number, self.last_index()[0]);
+        (index, [0, 1].map(|q: usize| self.nodes[q].node(index[q]).ok()))
+    }
+
+    fn model(&self, letters: [Option<f64>; 2]) -> Result<ProcessModel, Refused> {
+        let [Some(a), Some(b)] = letters else {
+            return Err(Refused::Skip(Skip::NodeOutOfRange));
+        };
+        let letters = LetterValues { a: Scalar::finite(a), b: Scalar::finite(b), ..self.letters };
+        Ok(ProcessModel::build(&self.variant, &letters, self.order)?)
+    }
+
+    /// T варианта по корням; у пропущенного — ноль. М-G-005.
+    fn horizon(&self, number: u64, cancel: &impl Cancel) -> Result<f64, Stop> {
+        let find = || {
+            let model = self.model(self.node(number).1)?;
+            let found = poles(&model, self.pade, self.mode, cancel)?;
+            let settling = settling_time(found.as_deref().unwrap_or(&[]))?;
+            horizon(settling).map_err(|_| Refused::internal())
+        };
+        match find() {
+            Ok(t) => Ok(t),
+            Err(Refused::Skip(_)) => Ok(0.0),
+            Err(Refused::Stop(stop)) => Err(stop),
+        }
+    }
+
     /// Вариант с номером обхода `number`. Всё — с начала: ни состояния, ни
     /// генератора от соседних вариантов. М-G-006.
-    fn evaluate(&self, number: u64, cancel: &impl Cancel) -> Result<(Evaluated, Marks), Stop> {
-        let index = place(number, self.last_index()[0]);
-        let node = |q: usize| self.nodes[q].node(index[q]).ok();
-        let letters = [node(0), node(1)];
-        let mut marks = Marks::default();
-        let mut curve = None;
-        let outcome = match letters {
-            [Some(a), Some(b)] => self.scores([a, b], cancel, &mut marks, &mut curve),
-            _ => Err(Refused::Skip(Skip::NodeOutOfRange)),
-        };
-        let outcome = match outcome {
-            Ok(scores) => Ok(scores),
-            Err(Refused::Skip(reason)) => Err(reason),
-            Err(Refused::Stop(stop)) => return Err(stop),
-        };
+    fn evaluate(
+        &self,
+        number: u64,
+        common: Option<f64>,
+        cancel: &impl Cancel,
+        tell: &dyn Fn(f64),
+    ) -> Result<(Evaluated, Marks), Stop> {
+        let (index, letters) = self.node(number);
+        let (outcome, marks, curve) =
+            match self.scores(letters, common, self.draws(number), cancel, tell) {
+                Ok((scores, marks, curve)) => (Ok(scores), marks, curve),
+                Err(Refused::Skip(reason)) => (Err(reason), Marks::default(), None),
+                Err(Refused::Stop(stop)) => return Err(stop),
+            };
         let letters = letters.map(|x| x.unwrap_or(f64::NAN));
         Ok((Evaluated { number, index, letters, outcome, curve }, marks))
     }
 
     fn scores(
         &self,
-        [a, b]: [f64; 2],
+        letters: [Option<f64>; 2],
+        common: Option<f64>,
+        draw: bool,
         cancel: &impl Cancel,
-        marks: &mut Marks,
-        curve: &mut Option<Curve>,
-    ) -> Result<Scores, Refused> {
-        let letters = LetterValues { a: Scalar::finite(a), b: Scalar::finite(b), ..self.letters };
-        let model = ProcessModel::build(&self.variant, &letters, self.order)?;
+        tell: &dyn Fn(f64),
+    ) -> Result<(Scores, Marks, Option<Curve>), Refused> {
+        let model = self.model(letters)?;
         let compat = self.mode == Mode::Compat11;
         let delayed = model.delays().iter().any(|t| *t != RBig::ZERO);
         // Корни нужны для tрег, а в режиме 1.1 — ещё для проверки шага РК4.
@@ -388,9 +524,9 @@ impl Task {
         };
         let settling = match self.settling {
             Some(t) => t,
-            None => settling_time(found.as_deref().unwrap_or(&[])).map_err(Refused::Skip)?,
+            None => settling_time(found.as_deref().unwrap_or(&[]))?,
         };
-        let end = horizon(settling).map_err(|_| Refused::internal())?;
+        let end = common.map_or_else(|| horizon(settling), Ok).map_err(|_| Refused::internal())?;
         let to = RBig::try_from(end).map_err(|_| Refused::internal())?;
         let grid = Grid::new(&RBig::ZERO, &to, self.intervals)?;
         let settings = Settings {
@@ -408,22 +544,24 @@ impl Task {
             ..Settings::default()
         };
         let mut process = Process::new(&model, &grid, &settings)?;
-        let mut trace = Trace::new(self.curves.then_some(self.limits.max_bytes));
+        let mut trace = Trace::new(draw.then_some(self.limits.max_bytes), end, tell);
         process.run(cancel, &mut trace)?;
         // Интегралы заказаны, поэтому есть всегда.
         let (first, second) = process.integrals()?.ok_or_else(Refused::internal)?;
+        // Запасная проверка: переполнение отказывает уже в процессе. Нечисловая оценка
+        // испортила бы выбор лучшего.
         if !(first.is_finite() && second.is_finite()) {
             return Err(Refused::Skip(Skip::Process(Halt::Overflow)));
         }
-        *marks = Marks {
+        let marks = Marks {
             step_unchecked: process.step_check() == StepCheck::NoPoles,
             short_pulse: !process.short_pulses().is_empty(),
             rounding: process.rounding_error().is_some(),
         };
         let step = compat.then(|| grid.step().to_f64().value());
-        let errors = trace.errors(end, step);
-        *curve = trace.curve.map(|t| Curve::new(&t, &[0]));
-        Ok(Scores { values: [first, second, settling], errors })
+        let errors = trace.errors(step);
+        let scores = Scores { values: [first, second, settling], errors, horizon: end };
+        Ok((scores, marks, trace.curve()))
     }
 }
 
@@ -436,6 +574,12 @@ enum Refused {
 impl Refused {
     fn internal() -> Self {
         Self::Stop(Stop::Failed(SearchError::Internal))
+    }
+}
+
+impl From<Skip> for Refused {
+    fn from(reason: Skip) -> Self {
+        Self::Skip(reason)
     }
 }
 
@@ -487,7 +631,7 @@ mod tests {
     }
 
     fn record(x: f64) -> Record {
-        let scores = Scores { values: [x; 3], errors: [0.0; 3] };
+        let scores = Scores { values: [x; 3], errors: [0.0; 3], horizon: 1.0 };
         Record { letters: [x, 0.0], outcome: Ok(scores), marks: Marks::default() }
     }
 
@@ -517,6 +661,7 @@ mod tests {
         s.state.fail(3, SearchError::Internal);
         let shared = Shared {
             task: &s.task,
+            pass: Pass::Variants(None),
             total: 10,
             state: Mutex::new(State::default()),
             failed: AtomicU64::new(3),
@@ -528,6 +673,36 @@ mod tests {
         assert_eq!([2, 3, 4].map(cancelled), [false, false, true]);
         // Раньше ошибки остались 0, 1, 2: они досчитываются, дальше — нет
         assert!(s.run(&(), &()));
-        assert_eq!((s.report().count, s.state.next), (3, 3));
+        assert_eq!((s.report().count, s.state.variants.next), (3, 3));
+    }
+    #[test]
+    fn a_cancelled_variant_after_the_failure_is_dropped() {
+        // Вариант 5 отменён, потом ошибка у варианта 1: пятый не возвращается
+        let retry = BTreeSet::from([0, 5]);
+        let mut queue = Queue::<f64> { next: 6, retry, ..Queue::default() };
+        assert!(matches!(queue.take(1), Next::Number(0)));
+        assert!(matches!(queue.take(1), Next::Nothing));
+        assert!(matches!(queue.take(10), Next::Number(5)));
+        // Очередь далеко ушла вперёд от незаконченного нуля
+        queue.next = AHEAD;
+        assert!(matches!(queue.take(u64::MAX), Next::Wait));
+        queue.add(0, 1.0, |_, _| {});
+        assert!(matches!(queue.take(u64::MAX), Next::Number(AHEAD)));
+        // То же целиком: перебор кончается, а не ходит по кругу
+        let mut s = search();
+        s.state.variants.next = 6;
+        s.state.variants.retry = BTreeSet::from([0, 1, 2, 3, 4, 5]);
+        s.state.fail(2, SearchError::Internal);
+        assert!(s.run(&(), &()));
+        assert_eq!(s.report().count, 2);
+    }
+
+    #[test]
+    fn horizons_after_the_failure_do_not_count() {
+        let mut s = State::default();
+        s.add_horizon(2, 50.0);
+        s.fail(1, SearchError::Internal);
+        s.add_horizon(0, 3.0);
+        assert_eq!((s.horizons.folded, s.longest, s.end(9)), (1, 3.0, 1));
     }
 }

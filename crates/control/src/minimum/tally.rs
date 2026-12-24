@@ -84,11 +84,15 @@ pub struct Report {
     pub count: u64,
     /// Критериев: 2 или 3. М-G-003.
     pub criteria: usize,
-    /// Лучшие по I₁, I₂ и tрег. При двух критериях третий — вариант с наименьшим
-    /// номером обхода.
+    /// Лучшие по I₁, I₂ и tрег; при двух критериях третьего нет. Они — среди
+    /// посчитанных: см. [`Report::only_among_counted`].
     pub best: [Option<Best>; 3],
     /// Пропуски по причинам, по порядку первого появления.
     pub skipped: Vec<SkipCount>,
+    /// Наименьший и наибольший отрезок T среди посчитанных вариантов, с. Разные
+    /// бывают только в режиме 1.1 при трёх критериях: тогда I₁ и I₂ вариантов
+    /// посчитаны на разных отрезках. М-G-005.
+    pub horizons: Option<[f64; 2]>,
     /// Замечания о посчитанных вариантах.
     pub notes: Notes,
     /// Ошибка, которая прервала перебор, и номер её варианта. Варианты после него
@@ -120,6 +124,20 @@ impl Report {
         }
     }
 
+    /// Сколько вариантов пропущено не потому, что они плохи, а потому, что счёт не
+    /// удался: [`Skip::is_uncounted`].
+    #[must_use]
+    pub fn uncounted(&self) -> u64 {
+        self.skipped.iter().filter(|s| s.reason.is_uncounted()).map(|s| s.count).sum()
+    }
+
+    /// Лучшие — только среди посчитанных: среди остальных может быть лучший вариант.
+    /// Так бывает, если часть вариантов посчитать не удалось или перебор не закончен.
+    #[must_use]
+    pub fn only_among_counted(&self) -> bool {
+        !self.complete || self.uncounted() > 0
+    }
+
     /// Причина для MSG-011: первая по обходу.
     #[must_use]
     pub fn loop_reason(&self) -> Option<LoopReason> {
@@ -138,6 +156,7 @@ pub(crate) struct Tally {
     /// По критерию — лучший и второй.
     top: [[Option<(u64, Record, Scores)>; 2]; 3],
     skipped: Vec<SkipCount>,
+    horizons: Option<[f64; 2]>,
     notes: Notes,
     last: Option<u64>,
 }
@@ -153,6 +172,8 @@ impl Tally {
         };
         self.count += 1;
         self.last = self.last.max(Some(number));
+        let t = scores.horizon;
+        self.horizons = Some(self.horizons.map_or([t; 2], |[a, b]| [a.min(t), b.max(t)]));
         self.notes.step_unchecked += u64::from(record.marks.step_unchecked);
         self.notes.short_pulses += u64::from(record.marks.short_pulse);
         self.notes.rounding += u64::from(record.marks.rounding);
@@ -190,7 +211,7 @@ impl Tally {
         self.skipped.sort_by_key(|s| s.first);
         let place = |number| place(number, last_index[0]);
         let best = |k: usize| {
-            let [first, second] = &self.top[k];
+            let [first, second] = self.top[..criteria].get(k)?;
             let (number, record, scores) = (*first)?;
             let index = place(number);
             let rival = second.map(|(number, _, other)| {
@@ -211,6 +232,7 @@ impl Tally {
             criteria,
             best: [best(0), best(1), best(2)],
             skipped: self.skipped.clone(),
+            horizons: self.horizons,
             notes: self.notes,
             failure,
             last_done: self.last.map(place),

@@ -586,9 +586,9 @@ impl<S: System> Dopri5<S> {
         Ok(())
     }
 
-    /// Постоянны ли в текущем режиме все сигналы истории.
-    fn is_steady(&self) -> bool {
-        self.system.delays().is_some_and(|d| d.constant(&self.mode))
+    /// Постоянен ли в текущем режиме сигнал истории.
+    fn is_steady(&self, signal: usize) -> bool {
+        self.system.delays().is_some_and(|d| d.constant(signal, &self.mode))
     }
 
     /// Одна дискретная транзакция: левая сторона, смена режима, правая сторона,
@@ -599,7 +599,11 @@ impl<S: System> Dopri5<S> {
         crossed: Option<usize>,
         out: &mut impl Sink,
     ) -> Result<()> {
-        let steady = self.is_steady();
+        // Начало истории отмечается всегда: до первой отметки читатель стоит на
+        // месте, и пройденные участки не освобождаются.
+        let after_start = !matches!(cause, Cause::Start { .. });
+        let steady: Vec<bool> =
+            (0..self.buf.signals.len()).map(|i| after_start && self.is_steady(i)).collect();
         // Запаздывания слева: приход разрыва сдвигает чтение истории вправо.
         let mut before = vec![0.0; self.readers.len()];
         read_all(&self.history, &self.readers, self.t, &mut before);
@@ -635,11 +639,11 @@ impl<S: System> Dopri5<S> {
         self.fresh = false;
         self.unverified = true;
         let right_signals = self.signals()?;
-        let steady = steady && self.is_steady();
         for (i, level) in levels.into_iter().enumerate() {
             let jumped = left_signals[i] != right_signals[i];
-            if steady && !jumped {
-                // Постоянный сигнал остался тем же: разрыва нет ни в одной производной.
+            if !jumped && steady[i] && self.is_steady(i) {
+                // Сигнал постоянен до и после и остался тем же: разрыва нет ни в одной
+                // производной.
                 // Записанный, он возвращался бы через каждое запаздывание, и у частого
                 // реле их число росло бы с каждым переключением.
                 continue;
@@ -1095,7 +1099,7 @@ impl<S: System> Dopri5<S> {
             delayed: &mut self.buf.delayed,
         };
         let mut bad = None;
-        if delays.constant(&self.mode) {
+        if (0..signals).all(|s| delays.constant(s, &self.mode)) {
             stack.clear();
             delays.record(&point.at(0.0), &mut row);
             bad = not_finite(&row);

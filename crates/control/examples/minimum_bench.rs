@@ -23,7 +23,7 @@ use tay4_control::{BlockOrder, CalcParams, Mode, NumberText};
 const PLANT: &str = "A/((p+1)(0.5p+1)(0.25p+1)(0.125p+1)(2p+1)(0.75p+1))*exp(-p)";
 
 /// Перебор и время, через которое он вернулся после просьбы об отмене.
-fn run(relay: bool, mode: Mode, stop_after: Option<Duration>) -> (Report, f64, f64) {
+fn run(relay: bool, mode: Mode, settling: &str, stop: Option<Duration>) -> (Report, f64, f64) {
     let mut elements = json!({
         "W": {"type": 21, "params": [], "formula": PLANT},
         "f": {"type": 1, "params": ["1"]},
@@ -43,23 +43,23 @@ fn run(relay: bool, mode: Mode, stop_after: Option<Duration>) -> (Report, f64, f
         order: BlockOrder::RN,
         a: &range("0.1", "2", "0.1"),
         b: &range("0.1", "2", "0.1"),
-        settling: &text("50"),
+        settling: &text(settling),
         curves: false,
         limits: Limits::default(),
     })
     .unwrap();
     assert_eq!(search.total(), 400);
-    let (stop, asked) = (&AtomicBool::new(false), &Mutex::new(None));
+    let (flag, asked) = (&AtomicBool::new(false), &Mutex::new(None));
     let start = Instant::now();
     std::thread::scope(|s| {
-        if let Some(after) = stop_after {
+        if let Some(after) = stop {
             s.spawn(move || {
                 std::thread::sleep(after);
                 *asked.lock().unwrap() = Some(Instant::now());
-                stop.store(true, Ordering::Relaxed);
+                flag.store(true, Ordering::Relaxed);
             });
         }
-        search.run(stop, &());
+        search.run(flag, &());
         let late = asked.lock().unwrap().map_or(0.0, |t| t.elapsed().as_secs_f64() * 1e3);
         (search.report(), start.elapsed().as_secs_f64(), late)
     })
@@ -74,14 +74,16 @@ fn main() {
     let threads: Vec<usize> = std::env::args().skip(1).map(|t| t.parse().unwrap()).collect();
     let threads = if threads.is_empty() { vec![1, 4, 8] } else { threads };
     println!("{:<34} {:>7} {:>9} {:>12}", "400 вариантов", "потоков", "с", "мс/вариант");
-    for (name, relay, mode) in [
-        ("ЭС-1 с реле, основной режим", true, Mode::Main),
-        ("ЭС-1 с реле, режим 1.1", true, Mode::Compat11),
-        ("ЭС-1 линейная, основной режим", false, Mode::Main),
+    for (name, relay, mode, settling) in [
+        ("ЭС-1 с реле, основной режим", true, Mode::Main, "50"),
+        ("ЭС-1 с реле, режим 1.1", true, Mode::Compat11, "50"),
+        ("ЭС-1 линейная, основной режим", false, Mode::Main, "50"),
+        ("ЭС-1 линейная, tрег по корням", false, Mode::Main, ""),
     ] {
         let mut first = None;
         for &n in &threads {
-            let all: Vec<_> = (0..3).map(|_| pool(n, || run(relay, mode, None))).collect();
+            let all: Vec<_> =
+                (0..3).map(|_| pool(n, || run(relay, mode, settling, None))).collect();
             let best = all.iter().map(|r| r.1).fold(f64::INFINITY, f64::min);
             println!("{name:<34} {n:>7} {best:>9.3} {:>12.3}", best * 1e3 / 400.0);
             let report = all.into_iter().next().unwrap().0;
@@ -91,8 +93,9 @@ fn main() {
         println!("    посчитано {}, пропуски {:?}", r.count, r.skipped);
     }
     for &n in &threads {
-        let late = (0..20)
-            .map(|k| pool(n, || run(true, Mode::Main, Some(Duration::from_millis(40 + 7 * k)))).2);
+        let late = (0..20).map(|k| {
+            pool(n, || run(true, Mode::Main, "50", Some(Duration::from_millis(40 + 7 * k)))).2
+        });
         println!("отмена, потоков {n}: ответ не позже {:.2} мс", late.fold(0.0, f64::max));
     }
 }

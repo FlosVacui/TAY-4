@@ -198,9 +198,8 @@ fn m_g_003_criteria() {
     assert_eq!(case(&relay, ONE, NONE, "").try_search().err(), Some(Refusal::NoSettlingTime));
     let r = case(&relay, ["1", "3", "1"], NONE, "10").report();
     assert_eq!((r.criteria, r.count), (2, 3));
-    // tрег у всех одно: третий «лучший» — первый по обходу
-    let third = r.best[2].unwrap();
-    assert_eq!((third.number, third.scores.values[2]), (0, 10.0));
+    // tрег у всех одно: третьего «лучшего» нет
+    assert_eq!((r.best[0].unwrap().scores.values[2], r.best[2]), (10.0, None));
     let plain = [(W, 21, &["1/(p+1)"][..]), STEP];
     assert_eq!(case(&plain, ONE, ONE, "").try_search().err(), Some(Refusal::NoLetters));
     let negative = case(&relay, ONE, NONE, "-1").try_search().err();
@@ -377,6 +376,169 @@ fn report_agrees_with_the_list_of_variants() {
     }
 }
 
+/// Три инерции: установившаяся ошибка не ноль, и I₁, I₂ растут с T.
+fn static_plant() -> Case {
+    let w = "A/((0.51p+1)(0.21p+1)(B*p+1))";
+    case(&[(W, 21, &[w]), STEP], ["0.4", "5.6", "0.4"], ["0.3", "1.9", "0.4"], "")
+}
+
+#[test]
+fn m_g_005_one_horizon_for_the_main_mode() {
+    let c = static_plant().step("0.1");
+    let (r, all) = variants(&c);
+    let own = |v: &Variant| horizon(v.outcome.unwrap().values[2]).unwrap();
+    let longest = all.iter().map(own).fold(0.0, f64::max);
+    assert_eq!((r.count, r.criteria, r.horizons), (70, 3, Some([longest; 2])));
+    assert!(all.iter().any(|v| own(v) < longest / 2.0));
+    assert_eq!(table::remarks(&r), [table::Remark::CommonHorizon(longest)]);
+    // Те же числа, что при заданном tрег = T: отрезок у всех один
+    let mut given = static_plant().step("0.1");
+    given.settling = number(&longest.to_string());
+    let (same, list) = variants(&given);
+    for (a, b) in all.iter().zip(&list) {
+        assert_eq!(a.outcome.unwrap().values[..2], b.outcome.unwrap().values[..2]);
+    }
+    for k in 0..2 {
+        assert_eq!(r.best[k].unwrap().number, same.best[k].unwrap().number);
+    }
+    // Режим 1.1: у каждого свой отрезок, и лучший по I₂ другой — причуда Q-033
+    let (old, list) = variants(&c.compat());
+    assert!(list.iter().all(|v| v.outcome.unwrap().horizon == own(v)));
+    assert_eq!(table::remarks(&old), [table::Remark::OwnHorizons]);
+    let best = |r: &Report| r.best[1].unwrap().letters[0];
+    assert!(best(&old) < best(&r), "{} {}", best(&old), best(&r));
+}
+
+/// Отмена на одном опросе, дальше — нет.
+struct Once(usize, AtomicUsize);
+
+impl Cancel for Once {
+    fn is_cancelled(&self) -> bool {
+        self.1.fetch_add(1, Ordering::Relaxed) + 1 == self.0
+    }
+}
+
+#[test]
+fn m_g_005_stop_while_looking_for_the_horizon() {
+    // Остановка в первом проходе: пока T известен не для всех, вариантов не считают
+    let mut c = static_plant().step("0.1");
+    c.a = Range { from: number("0.4"), to: number("5.6"), step: number("2.6") };
+    let want = c.report();
+    for k in [1, 2, 5, 20] {
+        let (mut s, course) = (c.search(), Course::default());
+        assert!(!s.run(&Once(k, AtomicUsize::new(0)), &course));
+        assert!(course.prepared.into_inner() < 15 && s.report().count == 0);
+        assert!(course.started.into_inner().unwrap().is_empty());
+        assert!(s.run(&(), &()));
+        assert_eq!(s.report(), want, "{k}");
+    }
+}
+
+#[test]
+fn m_g_005_skipped_variants_do_not_set_the_horizon() {
+    // A = 1/16 и 1/8 — вещественные корни, A = 1/400 — корень −0,0025: пропуск
+    let c = case(&[(W, 21, &["A/(p(p+1))"]), STEP], ["0.0025", "2.0025", "1"], NONE, "");
+    let r = c.report();
+    assert_eq!((r.count, r.skipped[0].reason), (2, Skip::Unstable));
+    assert_eq!(r.horizons, Some([6.0, 6.0]));
+    // Все пропущены
+    let r = case(&[(W, 21, &["A/(p(p+1))"]), STEP], ["-2", "-1", "1"], NONE, "").report();
+    assert_eq!((r.count, r.horizons, r.complete), (0, None, true));
+    // Ошибка сборки видна уже по первому проходу; отрезок — по вариантам до неё
+    let bad = [(W, 21, &["1/(p+1)"][..]), (InF, 8, &["1", "A"])];
+    let r = case(&bad, ["2", "-3", "-1"], NONE, "").report();
+    assert_eq!((r.count, r.failure.unwrap().0, r.horizons), (2, 2, Some([1.5; 2])));
+}
+
+#[test]
+fn best_among_counted_is_said_aloud() {
+    // Квантователь в скольжении: основной режим считает не все узлы. Лучший по 1.1
+    // среди пропущенных
+    let cells = [(W, 21, &["A/(0.5p+1)"][..]), (N, 10, &["0.25"]), STEP];
+    let c = case(&cells, ["0.5", "5", "0.5"], NONE, "8");
+    let r = c.report();
+    assert_eq!((r.count, r.uncounted(), r.message()), (5, 5, "MSG-016"));
+    let counts = table::Remark::Skipped { unstable: 0, degenerate: 0, uncounted: 5 };
+    let want = [counts, table::Remark::OnlyAmongCounted, table::Remark::TryCompat];
+    assert_eq!(table::remarks(&r), want);
+    assert_eq!(r.best[0].unwrap().letters[0], 3.5);
+    let old = c.compat().report();
+    assert_eq!((old.count, old.only_among_counted()), (10, false));
+    assert_eq!(old.best[0].unwrap().letters[0], 5.0);
+}
+
+/// Записывает ход счёта.
+#[derive(Default)]
+struct Course {
+    prepared: AtomicUsize,
+    started: Mutex<Vec<u64>>,
+    shares: Mutex<Vec<(u64, f64)>>,
+}
+
+impl Watch for Course {
+    fn prepared(&self, done: u64) {
+        self.prepared.fetch_max(done as usize, Ordering::Relaxed);
+    }
+    fn started(&self, number: u64) {
+        self.started.lock().unwrap().push(number);
+    }
+    fn progress(&self, number: u64, share: f64) {
+        self.shares.lock().unwrap().push((number, share));
+    }
+    fn variant(&self, variant: Variant, _: u64) {
+        assert!(self.started.lock().unwrap().contains(&variant.number));
+    }
+}
+
+#[test]
+fn course_of_a_long_variant_is_visible() {
+    for compat in [false, true] {
+        let mut c = case(&[(W, 21, &["A/(p+1)"]), STEP], ["1", "2", "1"], NONE, "");
+        if compat {
+            c = c.compat();
+        }
+        let course = Course::default();
+        assert!(c.search().run(&(), &course));
+        let prepared = course.prepared.into_inner();
+        assert_eq!(prepared, if compat { 0 } else { 2 });
+        let mut started = course.started.into_inner().unwrap();
+        started.sort_unstable();
+        assert_eq!(started, [0, 1]);
+        let shares = course.shares.into_inner().unwrap();
+        for number in [0, 1] {
+            let one = shares.iter().filter(|s| s.0 == number).map(|s| s.1);
+            let one: Vec<f64> = one.collect();
+            assert!((90..=100).contains(&one.len()), "{}", one.len());
+            assert!(one.windows(2).all(|w| w[0] < w[1]) && one[0] < 0.02);
+            assert!(*one.last().unwrap() > 0.98 && *one.last().unwrap() <= 1.0);
+        }
+    }
+}
+
+#[test]
+fn m_g_010_curves_are_limited() {
+    let mut c = case(&[(W, 21, &["A/(p+1)"]), STEP], ["1", "10", "1"], NONE, "1").step("0.1");
+    c.curves = true;
+    let drawn = |c: &Case| {
+        let with = variants(c).1;
+        with.iter().filter(|v| v.curve.is_some()).map(|v| v.number).collect::<Vec<_>>()
+    };
+    assert_eq!(drawn(&c).len(), 10);
+    c.limits.max_curves = 9;
+    assert_eq!(drawn(&c), [0, 2, 4, 6, 8]);
+    c.limits.max_curves = 3;
+    assert_eq!(drawn(&c), [0, 4, 8]);
+    c.limits.max_curves = 0;
+    assert_eq!(drawn(&c), [0; 0]);
+    // Частый меандр: у e по скачку на фронт, точек больше предела. Кривой нет, вариант
+    // есть
+    let cells = [(W, 21, &["A/(p+1)"][..]), (InF, 8, &["1", "0.001"])];
+    let mut c = case(&cells, ONE, NONE, "20").step("0.1");
+    c.curves = true;
+    let (r, all) = variants(&c);
+    assert!(r.count == 1 && all[0].curve.is_none());
+}
+
 #[test]
 fn m_g_010_curve_of_the_error() {
     let mut c = case(&[(W, 21, &["A/p"]), (InF, 6, &["1", "0.1234"])], ONE, NONE, "1");
@@ -423,9 +585,15 @@ fn limits_belong_to_one_variant() {
         NONE,
         "10",
     );
+    // Предел — как в окне процесса
+    let process = tay4_core::ode::Options::default();
+    let same = [c.limits.max_steps, c.limits.max_switches.into()];
+    assert_eq!(same, [process.max_steps, process.max_switches.into()]);
+    let mut c = c;
+    c.limits.max_switches = 1000;
     let (r, all) = variants(&c);
     assert_eq!(all[0].outcome, Err(Skip::Process(Halt::Event)), "{all:?}");
-    assert_eq!((r.count, r.complete), (2, true));
+    assert_eq!((r.count, r.complete, r.only_among_counted()), (2, true, true));
     // Шаги и память — тоже по полям запроса
     let mut c = case(&[(W, 21, &["1/(p+1)*exp(-A*p)"]), STEP], ["0.1", "0.1", "0"], NONE, "10");
     assert_eq!(c.report().count, 1);
@@ -467,12 +635,15 @@ mod threads {
     fn failure_does_not_depend_on_threads() {
         // Ошибка у номера 3; следующие варианты другие потоки успевают посчитать
         let bad = [(W, 21, &["1/(p+1)"][..]), (InF, 8, &["1", "A"])];
-        let c = case(&bad, ["0.3", "-3", "-0.1"], ["0", "0", "0"], "5");
-        let want = pool(1).install(|| c.report());
-        assert_eq!((want.count, want.failure.as_ref().unwrap().0), (3, 3));
-        for n in [2, 4, 8] {
-            for _ in 0..5 {
-                assert_eq!(pool(n).install(|| c.report()), want);
+        // Без tрег ошибку находит уже первый проход
+        for settling in ["5", ""] {
+            let c = case(&bad, ["0.3", "-3", "-0.1"], ["0", "0", "0"], settling);
+            let want = pool(1).install(|| c.report());
+            assert_eq!((want.count, want.failure.as_ref().unwrap().0), (3, 3));
+            for n in [2, 4, 8] {
+                for _ in 0..5 {
+                    assert_eq!(pool(n).install(|| c.report()), want);
+                }
             }
         }
     }
