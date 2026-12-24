@@ -12,6 +12,7 @@ use tay4_core::freq::{
     crossings, frequency_table, margins, peak,
 };
 use tay4_core::pade::PadeOrder;
+use tay4_core::roots;
 use tay4_core::tf::Trust;
 
 fn variant(doc: &Json) -> Variant {
@@ -73,7 +74,7 @@ fn all_cuts(phase: &Phase<'_>) -> Json {
         let t = frequency_table(phase, Range::new(from, to).unwrap(), &()).unwrap();
         list.push(outcome(&t.cut, cut));
         match t.cut.value() {
-            Some(c) if list.len() < 60 && c.omega * (1.0 + 1e-14) < to => {
+            Some(c) if list.len() < 4000 && c.omega * (1.0 + 1e-14) < to => {
                 from = c.omega * (1.0 + 1e-14);
             }
             _ => return list.into(),
@@ -83,6 +84,12 @@ fn all_cuts(phase: &Phase<'_>) -> Json {
 
 fn channel(ch: &FreqChannel, omegas: &[f64]) -> Json {
     let phase = Phase::track(ch, 1e4, &()).unwrap();
+    // путь по корням: у суммы с разными задержками его нет
+    let ratio = ch.ratio().unwrap().map(|(num, den)| {
+        let find = |p| roots::find(p, &()).unwrap();
+        Phase::from_roots(ch, &find(&num), &find(&den))
+    });
+    let by_roots = ratio.as_ref().and_then(Option::as_ref);
     let points: Vec<Json> = omegas
         .iter()
         .map(|&w| {
@@ -97,6 +104,7 @@ fn channel(ch: &FreqChannel, omegas: &[f64]) -> Json {
                 "a": number(p.modulus()),
                 "l": number(p.level()),
                 "phi": number(f.degrees),
+                "phi_roots": by_roots.map(|r| number(r.at(&p).degrees)),
                 "sure": f.trust == Trust::Reliable && p.modulus_trust() == Trust::Reliable,
             })
         })
@@ -107,6 +115,7 @@ fn channel(ch: &FreqChannel, omegas: &[f64]) -> Json {
     let axis_points: Vec<Json> =
         phase.axis_points().iter().map(|a| json!([bits(a.omega), a.zeros, a.poles])).collect();
     json!({
+        "roots": ratio.as_ref().map(Option::is_some),
         "start": phase.start(),
         "shift": phase.panel_shift(),
         "gap": phase.gap(1e4).map(|g| gaps(&[g])),

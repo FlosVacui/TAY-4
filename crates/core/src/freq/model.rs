@@ -434,15 +434,15 @@ impl Side {
     /// нуля нет, `None` — сумма ниже шума, а кратность не видна. §8.
     pub(super) fn zero_order(&self, omega: f64, quick: &Local) -> Option<usize> {
         let a = quick.z.abs(0);
-        // корень ближе 2⁻⁴⁹ь·ω оставляет от мажоранты не больше n·2⁻⁴⁸
+        // корень ближе 2⁻⁴⁹·ω оставляет от мажоранты не больше n·2⁻⁴⁸
         if a > quick.z.m[0] * ldexp(self.degree as f64 + 1.0 + self.max_rel() * omega, -40) {
             return Some(0);
         }
         let lost =
             a <= 2.0 * quick.noise[0] || (self.groups.len() > 1 && a <= EPS_ZERO * quick.terms);
-        // За 2⁻⁴⁹ω задержка поворачивает заметно: младшие члены ряда о корне в
-        // этой зоне не говорят. Таков ωτ > 2⁴⁶
-        if EPS_ZERO * omega * self.max_rel() > 0.125 {
+        // При ωτ > 2²⁹ зона 2⁻⁴⁹ω — это заметный поворот задержки: корень в ней
+        // ещё не значит, что значение неотличимо от нуля
+        if EPS_ZERO * omega * self.max_rel() > ldexp(1.0, -20) {
             return if lost { None } else { Some(0) };
         }
         let s = exponent(omega).unwrap_or(0).min(-exponent(self.max_rel()).unwrap_or(-2000) - 1);
@@ -571,6 +571,18 @@ impl Channel {
     #[must_use]
     pub fn is_rational(&self) -> bool {
         self.num.groups.len() == 1 && self.den.groups.len() == 1
+    }
+
+    /// Числитель и знаменатель F одним многочленом каждый — вход поиска корней
+    /// для [`Phase::from_roots`](super::Phase::from_roots). `None` — у канала
+    /// разные запаздывания.
+    ///
+    /// # Errors
+    /// [`Error::RangeHigh`], [`Error::RangeLow`] — произведение вне диапазона.
+    pub fn ratio(&self) -> Result<Option<(Bounded, Bounded)>> {
+        let ([n], [d]) = (&self.num.groups[..], &self.den.groups[..]) else { return Ok(None) };
+        let whole = |g: &Group| Bounded::product(&g.factors.iter().collect::<Vec<_>>());
+        Ok(Some((whole(n)?, whole(d)?)))
     }
 
     /// Порядок в нуле q: F ~ c·p^q при p → 0; у интегратора q < 0. М-E-005.

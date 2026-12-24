@@ -36,7 +36,7 @@ pub use events::{
     PeakPlace, Range, bandwidth, crossings, frequency_table, margins, peak,
 };
 pub use model::{Channel, MAX_ORDER, Term};
-pub use phase::{MAX_STEPS, Phase, RootZ};
+pub use phase::{MAX_STEPS, Phase};
 
 use crate::complex::{Complex, ComplexDd};
 use crate::math::{LN_10, log1p};

@@ -7,6 +7,7 @@ use super::*;
 use crate::math::{exp10, ldexp};
 use crate::pade::PadeOrder;
 use crate::poly::RBig;
+use crate::roots::{self, Group};
 use crate::{Bounded, Dd, Error, Poly, Tf};
 
 /// Коэффициенты по убыванию степеней.
@@ -271,9 +272,19 @@ fn m_e_005_branch_of_the_phase() {
     }
 }
 
-fn root(re: f64, im: f64) -> RootZ {
-    let radius = if re == 0.0 { 0.0 } else { 1e-15 };
-    RootZ { z: Complex::new(re, im), order: 1, radius }
+fn circle(re: f64, im: f64, radius: f64) -> Group {
+    Group {
+        center: Complex::new(re, im),
+        center_error: radius,
+        radius,
+        multiplicity: 1,
+        sensitivity: radius,
+        doubtful: false,
+    }
+}
+
+fn root(re: f64, im: f64) -> Group {
+    circle(re, im, if re == 0.0 { 0.0 } else { 1e-15 })
 }
 
 #[test]
@@ -289,7 +300,7 @@ fn m_e_005_roots_and_track_agree() {
     let zeros = [pair(-0.2, 4.0), vec![root(-3.0, 0.0)]].concat();
     let axis = vec![root(0.0, 3.0), root(0.0, -3.0), root(0.0, 0.0)];
     let poles = [axis, pair(0.1, 1.0), vec![root(5.0, 0.0)]].concat();
-    let by_roots = Phase::from_roots(&c, &zeros, &poles).unwrap();
+    let by_roots = Phase::from_groups(&c, &zeros, &poles).unwrap();
     let by_track = track(&c, 100.0);
     assert_eq!(by_roots.start(), by_track.start());
     for i in 0..400 {
@@ -300,13 +311,13 @@ fn m_e_005_roots_and_track_agree() {
     let ends: Vec<f64> = by_roots.axis_points().iter().map(|a| a.omega).collect();
     assert_eq!(ends, [3.0]);
     // Не тот счёт корней; сторона оси неизвестна; разные задержки
-    assert!(Phase::from_roots(&c, &zeros[1..], &poles).is_none());
+    assert!(Phase::from_groups(&c, &zeros[1..], &poles).is_none());
     let vague = [root(1e-16, 2.0), root(1e-16, -2.0), root(-3.0, 0.0)];
-    assert!(Phase::from_roots(&c, &vague, &poles).is_none());
-    assert!(Phase::from_roots(&sum(&[(1.0, 0.0), (1.0, 1.0)]), &[], &[]).is_none());
+    assert!(Phase::from_groups(&c, &vague, &poles).is_none());
+    assert!(Phase::from_groups(&sum(&[(1.0, 0.0), (1.0, 1.0)]), &[], &[]).is_none());
     // Неверный корень: сумма углов не сходится со значением — пометка
     let wrong = [pair(-0.2, 4.0), vec![root(-2.0, 0.0)]].concat();
-    let f = Phase::from_roots(&c, &wrong, &poles).unwrap();
+    let f = Phase::from_groups(&c, &wrong, &poles).unwrap();
     assert_eq!(f.at(&c.at(3.5).unwrap()).trust, Trust::Unreliable);
 }
 
@@ -1034,6 +1045,41 @@ fn cluster_beside_the_axis_is_not_a_pole() {
     assert!(t.value().is_some() && !t.is_complete(), "{t:?}");
 }
 
+/// Порог касания 2⁻⁴⁶ω. Канал (ap)ⁿ/(p² + ap + 1)ⁿ, a = 1/8, раскрыт без
+/// округления и касается единицы ровно при ω = 1. Зона, где |M| − 1 тонет в
+/// ошибке счёта, при n = 4 — 5·10⁻¹⁴, при n = 5 — 2·10⁻¹³ (2⁻⁴²): в ней могла бы
+/// стоять и пара срезов.
+#[test]
+fn touch_threshold() {
+    for n in 1..8 {
+        let num = whole(&power(&[0.125, 0.0], n));
+        let den = whole(&power(&[1.0, 0.125, 1.0], n));
+        let cut = table(&Channel::from_ratio(&num, &den).unwrap()).cut;
+        if n <= 3 {
+            assert_eq!(cut.value().map(|c| (c.omega, c.touch)), Some((1.0, true)), "{n}");
+            assert!(cut.is_complete());
+        } else {
+            assert_eq!(cut.found, Found::None(Absence::NotFound), "{n}");
+            let known = |g: &Gap| g.from < 1.0 && g.to > 1.0 && g.to - g.from < 1e-11;
+            assert!(cut.gaps.len() == 1 && known(&cut.gaps[0]), "{n} {:?}", cut.gaps);
+        }
+    }
+}
+
+/// Корень в широкой зоне уточняется прямым счётом, а не берётся из середины:
+/// ошибка счёта много меньше своей границы.
+#[test]
+fn root_in_a_wide_zone_is_refined() {
+    for n in 12..17 {
+        let top = crate::math::pow(0.009_975, n as f64 / 2.0);
+        let m = panel(&blurred(2.0 * top, n));
+        // |D|² = (1 − ω²)² + 0,01ω² = 0,009975·4^(1/n)
+        let d2 = 0.009_975 * crate::math::pow(4.0, 1.0 / n as f64);
+        let w = (0.995 + (d2 - 0.009_975).sqrt()).sqrt();
+        near(m.cut.value().unwrap().omega, w, 2e-15);
+    }
+}
+
 /// R-5.5-5: срез ближе 2⁻⁴⁹ω к полюсу не определяется, поиск возвращает участок.
 #[test]
 fn cut_beside_a_pole_is_a_gap() {
@@ -1101,22 +1147,117 @@ fn m_e_011_critical_stops_with_the_phase() {
     assert_eq!(r.gaps.last().unwrap().to, 10.0);
 }
 
-/// Радиус корня: далёкий корень с большим радиусом номеру оборота не мешает,
-/// близкий — мешает.
+/// Радиус корня: круги вместе не должны сдвигать сумму углов на пол-оборота.
 #[test]
 fn m_e_005_radius_of_a_root() {
     let far = ratio(&[1.0], &[1.0, 1000.0]);
-    let root = |re: f64, im: f64, radius: f64| RootZ { z: Complex::new(re, im), order: 1, radius };
-    let f = Phase::from_roots(&far, &[], &[root(-1000.0, 0.0, 1.0)]).unwrap();
+    let f = Phase::from_groups(&far, &[], &[circle(-1000.0, 0.0, 1.0)]).unwrap();
     assert_eq!(f.at(&far.at(50.0).unwrap()).trust, Trust::Reliable);
     let near_axis = ratio(&[1.0], &[1.0, 0.002, 1.0]);
     let im = (1.0 - 1e-6f64).sqrt();
-    let pair = |r| [root(-1e-3, im, r), root(-1e-3, -im, r)];
-    for (radius, omega, trust) in
-        [(9e-4, 1.0, Trust::Unreliable), (9e-4, 1.5, Trust::Reliable), (1e-9, 1.0, Trust::Reliable)]
-    {
-        let f = Phase::from_roots(&near_axis, &[], &pair(radius)).unwrap();
-        assert_eq!(f.at(&near_axis.at(omega).unwrap()).trust, trust, "{radius} {omega}");
+    let pair = |r, multiplicity| {
+        let one = Group { multiplicity, ..circle(-1e-3, im, r) };
+        [one, Group { center: one.center.conj(), ..one }]
+    };
+    for radius in [9.9e-4, 1e-9] {
+        let f = Phase::from_groups(&near_axis, &[], &pair(radius, 1)).unwrap();
+        for omega in [0.999, 1.0, 1.5] {
+            let q = near_axis.at(omega).unwrap();
+            assert_eq!(
+                (f.at(&q), f.at(&q).trust),
+                (track(&near_axis, 2.0).at(&q), Trust::Reliable)
+            );
+        }
+    }
+    // четыре корня в каждом круге: до 4·2·asin(0,5) = 4,2 рад
+    let c = factored(vec![p(&[1.0])], power(&[1.0, 0.002, 1.0], 4));
+    assert!(Phase::from_groups(&c, &[], &pair(5e-4, 4)).is_none());
+    assert!(Phase::from_groups(&c, &[], &pair(3e-4, 4)).is_some());
+}
+
+/// Фаза по корням `core::roots`: тот же оборот, что у продолжения. Круг,
+/// задевающий ось, не берётся.
+#[test]
+fn m_e_005_roots_of_the_core() {
+    let by_roots = |c: &Channel| {
+        let (n, d) = c.ratio().unwrap().unwrap();
+        let find = |q: &Bounded| roots::find(q, &()).unwrap();
+        Phase::from_roots(c, &find(&n), &find(&d)).map(|f| {
+            let t = track(c, 100.0);
+            assert_eq!((f.start(), f.panel_shift()), (t.start(), t.panel_shift()));
+            for i in 0..400 {
+                let q = c.at(exp10(-2.0 + 0.01 * f64::from(i))).unwrap();
+                assert_eq!(
+                    (f.at(&q), f.at(&q).trust),
+                    (t.at(&q), Trust::Reliable),
+                    "{}",
+                    q.omega()
+                );
+            }
+        })
+    };
+    // нуль в начале, правые корни, кратные полюсы, вынесенная задержка
+    let num = vec![p(&[1.0, -0.2, 4.0]), p(&[1.0, 3.0])];
+    let mut den = vec![p(&[1.0, 0.0]), p(&[1.0, 0.1, 1.0]), p(&[1.0, -5.0])];
+    den.extend(power(&[1.0, 0.7], 4));
+    let c = Channel::new(&[term(num, 0.7)], &[term(den, 0.2)]).unwrap();
+    assert!(by_roots(&c).is_some());
+    // группа из 20 корней
+    assert!(by_roots(&factored(vec![p(&[1000.0])], power(&[1.0, 1.0], 20))).is_some());
+    // пара на оси и пара в 10⁻¹⁷ от неё: сторона по корням неизвестна
+    for a in [0.0, 1e-17, -1e-17] {
+        assert!(by_roots(&ratio(&[1.0], &[1.0, a, 9.0])).is_none(), "{a:e}");
+    }
+    assert!(by_roots(&ratio(&[1.0], &[1.0, 1e-6, 9.0])).is_some());
+    assert!(sum(&[(1.0, 0.0), (1.0, 1.0)]).ratio().unwrap().is_none());
+    // корень на оси с радиусом — не «точно на оси»
+    let c = ratio(&[1.0], &[1.0, 0.0, 9.0]);
+    let pair = |r| [circle(0.0, 3.0, r), circle(0.0, -3.0, r)];
+    assert!(Phase::from_groups(&c, &[], &pair(0.0)).is_some());
+    assert!(Phase::from_groups(&c, &[], &pair(1e-15)).is_none());
+    // один корень с кругом поверх оси: сумма углов мала, но сторона неизвестна
+    for (a, z, r) in [(1.0, -1.0, 1.5), (0.0, 0.0, 1e-15)] {
+        assert!(Phase::from_groups(&ratio(&[1.0], &[1.0, a]), &[], &[circle(z, 0.0, r)]).is_none());
+    }
+    // корни не разделены: круги есть, но они не доказаны
+    let den = whole(&(1..=20).map(|k| p(&[1.0, f64::from(k)])).collect::<Vec<_>>());
+    let c = Channel::from_ratio(&p(&[1.0]), &den).unwrap();
+    let one = roots::find(&p(&[1.0]), &()).unwrap();
+    let vague = roots::compat::find(&den, &()).unwrap();
+    assert_ne!(vague.status(), roots::Status::Ready);
+    assert!(Phase::from_roots(&c, &one, &vague).is_none());
+}
+
+/// Участки сливаются, только если соприкасаются и причина одна.
+#[test]
+fn merged_gaps_keep_their_cause() {
+    let gap = |from: f64, to: f64, cause: Cause| Gap { from, to, cause };
+    let (a, b) = (Cause::Unresolved, Cause::Untrusted);
+    let r = merged(vec![gap(5.0, 6.0, a), gap(1.0, 4.0, a), gap(2.0, 3.0, a), gap(4.0, 4.5, a)]);
+    assert_eq!(r, [gap(1.0, 4.5, a), gap(5.0, 6.0, a)]);
+    let r = merged(vec![gap(2.0, 9.0, b), gap(1.0, 3.0, a)]);
+    assert_eq!(r, [gap(1.0, 3.0, a), gap(2.0, 9.0, b)]);
+}
+
+/// R-5.5-12: при ωτ от 2²⁹ точка с обычным модулем — не полюс.
+#[test]
+fn huge_delay_makes_no_false_pole() {
+    // 1/(1 + e^(−τp)) рядом с полюсом: точно |M| = 9,08 (mpmath)
+    let c = |tau: f64| {
+        let den = [term(vec![p(&[1.0])], 0.0), term(vec![p(&[1.0])], tau)];
+        Channel::new(&[term(vec![p(&[1.0])], 0.0)], &den).unwrap()
+    };
+    let q = c(69_717_537_127_823.34).at(0.974_641_622_230_142_3).unwrap();
+    let m = q.modulus().unwrap();
+    assert!((m - 9.08).abs() < 0.005, "{m}");
+    // ближайшее к полюсу f64 при ωτ ≈ 2ᵏ; полюс — только при |M| > 10⁶
+    for k in 25..50 {
+        let odd = 2.0 * (ldexp(1.0, k) / (2.0 * PI)).floor() + 1.0;
+        let q = c(ldexp(1.0, k)).at(odd * PI / ldexp(1.0, k)).unwrap();
+        match q.modulus() {
+            Ok(m) => assert!(m >= 0.5 && q.error() < 1e-9, "{k} {m}"),
+            Err(code) => assert!(code == PointCode::Pole && k <= 29, "{k} {code:?}"),
+        }
     }
 }
 

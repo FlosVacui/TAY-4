@@ -12,6 +12,7 @@ use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::math::{atan2, exponent, ldexp};
 use crate::poly::Bounded;
+use crate::roots::{self, Roots, Status};
 use crate::tf::Trust;
 
 /// Бюджет продолжения фазы одной стороны и одного поиска: 50 000 подшагов.
@@ -22,17 +23,6 @@ pub const MAX_STEPS: usize = 50_000;
 const DEGREES: Dd = Dd::raw(57.295_779_513_082_32, -1.987_849_567_057_628_3e-15);
 const PI: f64 = core::f64::consts::PI;
 const TAU: f64 = core::f64::consts::TAU;
-
-/// Корень многочлена с радиусом ошибки: вход фазы по корням. М-E-005.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RootZ {
-    /// Корень.
-    pub z: Complex,
-    /// Кратность.
-    pub order: u32,
-    /// Граница ошибки корня.
-    pub radius: f64,
-}
 
 /// Участок, где направление вектора Z однозначно: образ не охватывает начало.
 #[derive(Clone, Debug)]
@@ -310,8 +300,8 @@ fn nearest_turn(angle: f64, principal: f64) -> i64 {
 }
 
 /// Непрерывное приращение аргумента множителя jω − r от 0 до ω. М-E-005.
-fn root_turn(r: &RootZ, omega: f64) -> f64 {
-    let (a, b) = (r.z.re, r.z.im);
+fn root_turn(r: &roots::Group, omega: f64) -> f64 {
+    let (a, b) = (r.center.re, r.center.im);
     let one = if a != 0.0 {
         atan2(-a * omega, a * a + b * (b - omega))
     } else if b > 0.0 && omega > b {
@@ -320,14 +310,24 @@ fn root_turn(r: &RootZ, omega: f64) -> f64 {
     } else {
         0.0
     };
-    one * f64::from(r.order)
+    one * r.multiplicity as f64
+}
+
+/// Насколько корни в круге группы отклоняют сумму углов от угла центра, если
+/// центр на расстоянии `d` от точки: μ·asin(r/d).
+fn root_blur(r: &roots::Group, d: f64) -> f64 {
+    if r.radius == 0.0 {
+        return 0.0;
+    }
+    let x = r.radius / d;
+    r.multiplicity as f64 * atan2(x, (1.0 - x * x).max(0.0).sqrt())
 }
 
 /// Откуда берётся номер оборота.
 #[derive(Clone, Debug)]
 enum Source {
     Tracks { num: Track, den: Track },
-    Roots { num: Vec<RootZ>, den: Vec<RootZ> },
+    Roots { num: Vec<roots::Group>, den: Vec<roots::Group> },
 }
 
 /// Развёрнутая фаза канала. М-E-005, М-E-006.
@@ -379,20 +379,36 @@ impl<'a> Phase<'a> {
 
     /// Фаза по корням числителя и знаменателя. М-E-005.
     ///
-    /// `None` — по корням номер оборота не определён, нужен
-    /// [`Phase::track`]: у канала разные запаздывания, корней не столько, или
-    /// круг ошибки корня задевает мнимую ось (сторона оси неизвестна). Корень
-    /// с Re = 0 считается лежащим на оси.
+    /// Корни — от [`roots::find`] для многочленов самого канала, см.
+    /// [`Channel::ratio`]. `None` — по корням номер оборота не определён, нужен
+    /// [`Phase::track`]: у канала разные запаздывания, корни не разделены или их
+    /// не столько, или круг ошибки корня задевает мнимую ось. То же, если
+    /// круги вместе могут сдвинуть сумму углов на пол-оборота: таковы группы
+    /// высокой кратности. Корень точно на
+    /// оси годится, только если его радиус — ноль: таков корень p = 0.
     #[must_use]
-    pub fn from_roots(channel: &'a Channel, num: &[RootZ], den: &[RootZ]) -> Option<Self> {
-        let count = |r: &[RootZ]| r.iter().map(|r| i64::from(r.order)).sum::<i64>();
+    pub fn from_roots(channel: &'a Channel, num: &Roots, den: &Roots) -> Option<Self> {
+        let ready = num.status() == Status::Ready && den.status() == Status::Ready;
+        ready.then(|| Self::from_groups(channel, num.groups(), den.groups()))?
+    }
+
+    pub(super) fn from_groups(
+        channel: &'a Channel,
+        num: &[roots::Group],
+        den: &[roots::Group],
+    ) -> Option<Self> {
+        let count = |r: &[roots::Group]| r.iter().map(|r| r.multiplicity).sum::<usize>() as i64;
         let degree = channel.num.degree() as i64 - channel.den.degree() as i64;
-        let sided = |r: &RootZ| {
-            r.z.is_finite() && (r.z.re.abs() > r.radius || (r.z.re == 0.0 && r.radius >= 0.0))
+        let sided = |r: &roots::Group| {
+            let exact = r.center.re == 0.0 && r.radius == 0.0;
+            r.center.is_finite() && (r.side() != roots::Side::Axis || exact)
         };
+        // круг ближе всего к точке оси напротив центра
+        let blur = |r: &roots::Group| root_blur(r, r.center.re.abs());
         let usable = channel.is_rational()
             && count(num) - count(den) == degree
-            && num.iter().chain(den).all(sided);
+            && num.iter().chain(den).all(sided)
+            && num.iter().chain(den).map(blur).sum::<f64>() < 3.0;
         usable.then(|| Self::new(channel, Source::Roots { num: num.to_vec(), den: den.to_vec() }))
     }
 
@@ -525,9 +541,9 @@ impl<'a> Phase<'a> {
                 den.zeros.iter().for_each(|z| add(z.0.to_f64(), 0, z.1));
             }
             Source::Roots { num, den } => {
-                let axis = |z: &&RootZ| z.z.re == 0.0 && z.z.im > 0.0;
-                num.iter().filter(axis).for_each(|z| add(z.z.im, z.order as usize, 0));
-                den.iter().filter(axis).for_each(|z| add(z.z.im, 0, z.order as usize));
+                let axis = |z: &&roots::Group| z.center.re == 0.0 && z.center.im > 0.0;
+                num.iter().filter(axis).for_each(|z| add(z.center.im, z.multiplicity, 0));
+                den.iter().filter(axis).for_each(|z| add(z.center.im, 0, z.multiplicity));
             }
         }
         r.retain(|p| p.zeros != p.poles);
@@ -575,14 +591,13 @@ impl<'a> Phase<'a> {
                 (a, 1e-6, known)
             }
             Source::Roots { num, den } => {
-                let sum = |r: &[RootZ]| r.iter().map(|r| root_turn(r, omega)).sum::<f64>();
-                let blur = |r: &RootZ| {
-                    let d = Complex::new(r.z.re, r.z.im - omega).abs();
-                    2.0 * f64::from(r.order) * r.radius / d
+                let sum = |r: &[roots::Group]| r.iter().map(|r| root_turn(r, omega)).sum::<f64>();
+                let blur = |r: &roots::Group| {
+                    root_blur(r, Complex::new(r.center.re, r.center.im - omega).abs())
                 };
                 let slack = num.iter().chain(den).map(blur).sum::<f64>();
                 let start = f64::from(self.start.0) * PI / 2.0 - self.shift;
-                (start + sum(num) - sum(den), 1e-6 + slack, slack < 1.0)
+                (start + sum(num) - sum(den), 1e-6 + slack, true)
             }
         };
         let turns = (angle + self.shift - principal.to_f64()) / TAU;

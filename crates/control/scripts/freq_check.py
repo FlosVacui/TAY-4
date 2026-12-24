@@ -6,6 +6,7 @@
 * точки: U, V, ωV, |M|, L — прямая подстановка в mpmath (60 знаков);
 * фаза без приведения по модулю 360° (ПД-11): сумма углов по корням mpmath, а у
   сумм с разными задержками — `python -m oracle freq` со строгим шагом;
+* фаза по корням `core::roots` и продолжением — одно число до бита (М-E-005);
 * полнота поиска. Рациональный канал: срезы и пересечения оси Re — вещественные
   корни точных многочленов от ω², их число даёт последовательность Штурма.
   Остальные: 60 000 узлов по lg ω в numpy, у каждой смены знака должна стоять
@@ -496,6 +497,21 @@ def hidden(t, s, gaps, what):
     return out
 
 
+def check_roots(t, s, got, what):
+    """М-E-005 на корнях ядра: та же фаза, что у продолжения, до бита. Отказ
+    верен, если рядом с осью стоит корень или группа близких корней."""
+    if got["roots"] is None or s.rational is None:
+        return
+    if got["roots"]:
+        for p in got["points"]:
+            t.same("фаза по корням и продолжением", p["phi_roots"], p["phi"], f"{what} ω={f64(p['w'])}")
+        return
+    roots = [(r, m) for side in s.roots() for r, m in side if r != 0]
+    near = any(abs(r.real) < abs(r) * mp.mpf(10)**-12 for r, _ in roots)
+    several = lambda r: sum(m for q, m in roots if abs(q - r) < abs(r) * 0.3)  # noqa: E731
+    t.same("отказ пути по корням объясним", near or any(several(r) > 1 for r, _ in roots), True, what)
+
+
 def check_events(t, s, got, what):
     cuts = [found(c) for c in got["cuts"] if found(c)]
     omegas = [f64(c["w"]) for c in cuts]
@@ -890,6 +906,7 @@ def check(job):
                 continue        # без запаздывания это та же система
             if stuck(t, s, got):
                 continue
+            check_roots(t, s, got, what)
             check_points(t, s, got, what)
             check_events(t, s, got, what)
     if known and v["id"] not in ("X031", "X032"):

@@ -16,6 +16,8 @@ use tay4_control::{
 use tay4_core::freq::{Channel as FreqChannel, Phase, Point, Range, margins};
 use tay4_core::math::exp10;
 use tay4_core::pade::PadeOrder;
+use tay4_core::roots;
+use tay4_core::tf::Trust;
 use tay4_core::{U, U_DD};
 
 /// Единица округления Extended.
@@ -164,13 +166,60 @@ fn window(x: &Fixture, t: &mut Tally, win: &str, grid: &str, c: &Checked<'_>) {
     }
 }
 
-#[test]
-fn frequency_windows() {
+fn paths() -> Vec<PathBuf> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/delphi");
     let mut paths: Vec<_> = fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).collect();
     paths.sort();
+    paths
+}
+
+/// М-E-005 на корнях `core::roots`: у каждого канала набора, где путь по корням
+/// есть, фаза та же до бита, что у продолжения. Отказ — только с причиной.
+#[test]
+fn phase_by_roots_is_the_same() {
+    let (mut used, mut refused, mut points) = (0, 0, 0);
+    for path in paths() {
+        let x = load(&fs::read_to_string(path).unwrap());
+        let letters = LetterValues::from(&x.variant.letters);
+        let Ok(m) = LinearModel::build(&x.variant, &letters, x.pade) else { continue };
+        let channels = [Channel::Open(x.opening), Channel::Closed]
+            .into_iter()
+            .flat_map(|c| [m.frequency(c), m.frequency_pade(c)]);
+        for (i, ch) in channels.enumerate() {
+            let Ok(ch) = ch else { continue };
+            let Some((num, den)) = ch.ratio().unwrap() else { continue };
+            let what = format!("{} канал {i}", x.id);
+            let (num, den) = (roots::find(&num, &()).unwrap(), roots::find(&den, &()).unwrap());
+            let track = Phase::track(&ch, 1e4, &()).unwrap();
+            let Some(f) = Phase::from_roots(&ch, &num, &den) else {
+                let mut groups = num.groups().iter().chain(den.groups());
+                let cause = groups.any(|g| g.radius >= 0.05 * g.center.re.abs());
+                assert!(cause, "{what}: отказ без причины");
+                refused += 1;
+                continue;
+            };
+            assert_eq!(
+                (f.start(), f.panel_shift()),
+                (track.start(), track.panel_shift()),
+                "{what}"
+            );
+            used += 1;
+            for k in 0..=400 {
+                let p = ch.at(exp10(0.02 * f64::from(k) - 4.0)).unwrap();
+                let (a, b) = (f.at(&p), track.at(&p));
+                assert_eq!(a, b, "{what} ω = {}", p.omega());
+                points += usize::from(a.trust == Trust::Reliable);
+            }
+        }
+    }
+    println!("по корням {used} каналов, {points} точек; отказов {refused}");
+    assert!(used > 900 && points > 300_000, "{used} {points}");
+}
+
+#[test]
+fn frequency_windows() {
     let mut t = Tally { checked: 0, worst: 0.0 };
-    for path in paths {
+    for path in paths() {
         let x = load(&fs::read_to_string(path).unwrap());
         // C и D в линейной сборке: у Delphi своя система (DISCREPANCIES.md)
         if matches!(x.id.as_str(), "X031" | "X032") {

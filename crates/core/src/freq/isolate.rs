@@ -279,6 +279,24 @@ mod tests {
         assert!((z[0].sup - 1.1).abs() < 1e-15, "{z:?}");
     }
 
+    /// Граница модуля в зоне корня — по обоим концам, в объединённой зоне — по
+    /// всем кускам, и обещания одного корня у неё больше нет.
+    #[test]
+    fn bounds_of_a_zone() {
+        // знак известен при |h| > 0,25; слева модуль втрое больше
+        let value = |h: f64| if h.abs() <= 0.25 { 0.0 } else { h };
+        let range = |h: f64| (if h < 0.0 { 3.0 * h.abs() } else { h }, 0.0);
+        let layer = Layer { value: &value, range: &range };
+        let z = layer.descend(&[], 1.0, 1.0).unwrap();
+        assert!(z.len() == 1 && z[0].single && z[0].lo < -0.25 && z[0].hi > 0.25, "{z:?}");
+        assert_eq!(z[0].sup, 3.0 * z[0].lo.abs());
+        // зона производной накрывает ноль: корень внутри может быть не один
+        let above = [Zone { lo: -0.1, hi: 0.5, at: 0.0, sup: 0.5, single: true }];
+        let z = layer.descend(&above, 2.0, 1.0).unwrap();
+        assert!(z.len() == 1 && !z[0].single && z[0].lo < -0.25 && z[0].hi == 0.5, "{z:?}");
+        assert!((z[0].sup - (3.0 * z[0].lo.abs() + 0.6)).abs() < 1e-15, "{z:?}");
+    }
+
     /// Корень перед местом, где знак снова тонет в ошибке, не теряется.
     #[test]
     fn root_before_a_lost_sign_is_kept() {

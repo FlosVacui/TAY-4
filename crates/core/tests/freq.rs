@@ -3,12 +3,13 @@
 
 use proptest::prelude::*;
 use tay4_core::freq::{
-    AxisLine, Channel, Field, Found, Gap, Phase, Range, RootZ, Term, bandwidth, bode, crossings,
+    AxisLine, Channel, Field, Found, Gap, Phase, Range, Term, bandwidth, bode, crossings,
     frequency_table, margins, nyquist, peak,
 };
 use tay4_core::math::{exp10, ldexp};
+use tay4_core::roots::{self, Roots, Side, Status};
 use tay4_core::tf::Trust;
-use tay4_core::{Bounded, Complex, Dd, Poly};
+use tay4_core::{Bounded, Dd, Poly};
 
 fn p(c: &[f64]) -> Bounded {
     Bounded::from(&Poly::new(c.to_vec()).unwrap())
@@ -18,47 +19,27 @@ fn term(factors: Vec<Bounded>, tau: f64) -> Term {
     Term::new(factors, Dd::from(tau)).unwrap()
 }
 
-/// Корень или пара: многочлен и его корни.
-fn factor() -> impl Strategy<Value = (Bounded, Vec<RootZ>)> {
-    let root = |re: f64, im: f64| RootZ {
-        z: Complex::new(re, im),
-        order: 1,
-        radius: if re == 0.0 { 0.0 } else { 1e-13 * Complex::new(re, im).abs() },
-    };
+/// Корень или пара.
+fn factor() -> impl Strategy<Value = Bounded> {
     let size = (-2.0..2.0f64).prop_map(exp10);
     prop_oneof![
         // (p + a), справа и слева
-        (size.clone(), any::<bool>()).prop_map(move |(a, left)| {
-            let a = if left { a } else { -a };
-            (p(&[1.0, a]), vec![root(-a, 0.0)])
-        }),
+        (size.clone(), any::<bool>()).prop_map(|(a, left)| p(&[1.0, if left { a } else { -a }])),
         // p² + 2ζωp + ω²
-        (size.clone(), -0.9..0.9f64).prop_map(move |(w, zeta)| {
-            let (a, b) = (2.0 * zeta * w, w * w);
-            let d = (b - a * a / 4.0).sqrt();
-            (p(&[1.0, a, b]), vec![root(-a / 2.0, d), root(-a / 2.0, -d)])
-        }),
+        (size.clone(), -0.9..0.9f64).prop_map(|(w, zeta)| p(&[1.0, 2.0 * zeta * w, w * w])),
         // пара на оси
-        size.prop_map(move |w| (p(&[1.0, 0.0, w * w]), vec![root(0.0, w), root(0.0, -w)])),
-        Just((p(&[1.0, 0.0]), vec![root(0.0, 0.0)])),
+        size.prop_map(|w| p(&[1.0, 0.0, w * w])),
+        Just(p(&[1.0, 0.0])),
     ]
 }
 
-type Rational = (Channel, Vec<RootZ>, Vec<RootZ>);
-
-fn rational(top: usize) -> impl Strategy<Value = Rational> {
+fn rational(top: usize) -> impl Strategy<Value = Channel> {
     let side = |n| prop::collection::vec(factor(), 0..n);
     (side(top / 2), side(top), -3.0..3.0f64, any::<bool>(), 0.0..3.0f64).prop_map(
-        |(num, den, k, minus, tau)| {
-            let k = if minus { -exp10(k) } else { exp10(k) };
-            let split = |v: Vec<(Bounded, Vec<RootZ>)>| {
-                let (f, r): (Vec<_>, Vec<_>) = v.into_iter().unzip();
-                (f, r.concat())
-            };
-            let ((mut n, zeros), (d, poles)) = (split(num), split(den));
-            n.push(p(&[k]));
+        |(mut n, d, k, minus, tau)| {
+            n.push(p(&[if minus { -exp10(k) } else { exp10(k) }]));
             let tau = if tau < 1.0 { 0.0 } else { tau };
-            (Channel::new(&[term(n, tau)], &[term(d, 0.0)]).unwrap(), zeros, poles)
+            Channel::new(&[term(n, tau)], &[term(d, 0.0)]).unwrap()
         },
     )
 }
@@ -415,24 +396,36 @@ proptest! {
 
     /// М-E-005 и М-E-006: корни и продолжение дают один номер оборота.
     #[test]
-    fn roots_and_track_agree((ch, zeros, poles) in rational(9)) {
+    fn roots_and_track_agree(ch in rational(9)) {
         let track = Phase::track(&ch, 1e2, &()).unwrap();
         prop_assert!(track.gap(1e2).is_none());
-        // после сокращения общего множителя счёт корней тот же: они в паре
-        if let Some(roots) = Phase::from_roots(&ch, &zeros, &poles) {
+        let (num, den) = ch.ratio().unwrap().unwrap();
+        let (num, den) = (roots::find(&num, &()).unwrap(), roots::find(&den, &()).unwrap());
+        let touches = |r: &Roots| {
+            r.groups().iter().any(|g| g.side() == Side::Axis && (g.center.re, g.radius) != (0.0, 0.0))
+        };
+        let ready = num.status() == Status::Ready && den.status() == Status::Ready;
+        let by_roots = Phase::from_roots(&ch, &num, &den);
+        // отказ — только из-за неразделённых корней, круга на оси или кругов,
+        // которые вместе сдвигают угол больше чем на 3 рад
+        let blur: f64 = num.groups().iter().chain(den.groups()).map(|g| {
+            if g.radius == 0.0 { 0.0 } else { g.multiplicity as f64 * (g.radius / g.center.re.abs()) }
+        }).sum();
+        prop_assert!(by_roots.is_none() || (ready && !touches(&num) && !touches(&den)));
+        prop_assert!(by_roots.is_some() || !ready || touches(&num) || touches(&den) || blur > 1.5);
+        if let Some(roots) = by_roots {
+            prop_assert_eq!(roots.start(), track.start());
             for w in grid(60) {
                 let q = ch.at(w).unwrap();
                 let (a, b) = (track.at(&q), roots.at(&q));
-                if a.trust == Trust::Reliable && b.trust == Trust::Reliable {
-                    prop_assert_eq!(a, b, "{}", w);
-                }
+                prop_assert_eq!(a, b, "{}", w);
             }
         }
     }
 
     /// М-E-010: поиск среза не теряет корней.
     #[test]
-    fn rational_cuts_are_complete((ch, ..) in rational(7)) {
+    fn rational_cuts_are_complete(ch in rational(7)) {
         cuts_match(&ch)?;
     }
 
