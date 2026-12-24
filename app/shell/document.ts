@@ -78,13 +78,15 @@ export class Document {
   readonly #core: SyncCore;
   readonly #hooks: Hooks | undefined;
   /** Имя занято другим окном. */
-  readonly #taken: (path: string) => boolean;
+  readonly #taken: (path: string) => Promise<boolean>;
   #path: string | null = null;
   #format: FileFormat = 'v3';
   /** Последнее известное содержимое; `null` — файл ещё не создан. */
   #known: Uint8Array | null = null;
   /** Это содержимое записало окно, а не только прочитало. */
   #written = false;
+  /** SHA-256 всего, что окно записало: прочитав такое снова, оно узнаёт свою работу. */
+  readonly #mine = new Set<string>();
   /** Имя выбрала программа: занятое меняется на следующее. */
   #numbered = false;
   /** Содержимое, у которого копия `.bak` уже есть. */
@@ -93,7 +95,7 @@ export class Document {
   #lossesSaid = false;
   #queue: Promise<unknown> = Promise.resolve();
 
-  constructor(core: SyncCore, taken: (path: string) => boolean, hooks?: Hooks) {
+  constructor(core: SyncCore, taken: (path: string) => Promise<boolean>, hooks?: Hooks) {
     this.#core = core;
     this.#taken = taken;
     this.#hooks = hooks;
@@ -105,7 +107,7 @@ export class Document {
 
   /** Файл прочитан: он становится текущим. */
   opened({ path, format, data }: ReadFile): void {
-    this.#become(path, format, data, false);
+    this.#become(path, format, data, this.#mine.has(digestOf(data)));
   }
 
   /** «Новый вариант»: имя выбрано, файла ещё нет. `null` — «без имени». */
@@ -119,6 +121,7 @@ export class Document {
     this.#format = format;
     this.#known = known;
     this.#written = written;
+    if (written && known) this.#mine.add(digestOf(known));
     this.#numbered = false;
     this.#lossesSaid = false;
   }
@@ -165,6 +168,7 @@ export class Document {
         this.#format = plan.format;
         this.#known = data;
         this.#written = true;
+        this.#mine.add(digestOf(data));
         this.#lossesSaid ||= losses.length > 0;
         return { t: 'saved', path, moved: false, losses, notes: [] };
       } catch (error) {
@@ -203,6 +207,7 @@ export class Document {
         } else if (own) {
           this.#known = data;
           this.#written = true;
+          this.#mine.add(digestOf(data));
         }
         return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes };
       } catch (error) {
@@ -302,7 +307,7 @@ export class Document {
   /** Первое свободное имя из списка: чужой файл не затирается. */
   async #fresh(names: Iterable<string>, data: Uint8Array): Promise<string> {
     for (const name of names) {
-      if (!this.#taken(name) && (await this.#create(name, data))) return name;
+      if (!(await this.#taken(name)) && (await this.#create(name, data))) return name;
     }
     throw new DiskError('file_busy');
   }

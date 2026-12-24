@@ -2,15 +2,16 @@
 // версия, которую заменила программа, — либо в файле, либо рядом, либо
 // пользователь сам от неё отказался. Файл, который окно только прочитало, своей
 // правкой не считается: его сменила чужая программа, окну терять нечего.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { Key } from '../../i18n';
 import { Dictionary, entry } from '../../i18n';
 import type { Session } from '../../session';
 import { AUTOSAVE, SessionHost } from '../../session';
 import { Documents } from '../../shell/documents';
+import { linkTo, minds, shortPath } from './paths';
 import { EXAMPLES } from './schemas';
 import { FakeClock } from './tools';
 import { loadWasm } from './wasm';
@@ -35,10 +36,27 @@ function random(seed: number): (n: number) => number {
 /** Правка сделана в этом окне: значения правок начинаются с тройки. */
 const edited = (value: string | null): value is string => value !== null && value.startsWith('3.');
 
+/**
+ * Записи одного пути: короткое имя папки, ссылка на неё и — если папка регистра не
+ * различает — имя другими буквами. Программа обязана узнать файл в любой.
+ */
+function speller(root: string): (rnd: (n: number) => number, seed: number, name: string) => string {
+  const link = linkTo(root, `${root}-ссылка`);
+  const roots = [root, link, shortPath(root) ?? root];
+  const exact = minds(root);
+  return (rnd, seed, name) => {
+    const spelled = !exact && rnd(3) === 0 ? name.toUpperCase() : name;
+    return join(roots[rnd(roots.length)] ?? root, String(seed), spelled);
+  };
+}
+type Spell = ReturnType<typeof speller>;
+
 /** Прогнать цепочку. Возвращает, что потеряно; `null` — ничего. */
-async function chain(seed: number, folder: string, seen: Map<string, number>): Promise<string | null> {
+async function chain(seed: number, folder: string, spell: Spell, seen: Map<string, number>): Promise<string | null> {
   const rnd = random(seed);
   const at = (name: string) => join(folder, name);
+  /** Тот же файл, записанный как попало: так его называет диалог. */
+  const any = (path: string) => spell(rnd, seed, basename(path));
   const files = () => readdirSync(folder).map((name) => readFileSync(at(name), 'utf8'));
   const story: string[] = [];
   const note = (what: string) => {
@@ -48,7 +66,7 @@ async function chain(seed: number, folder: string, seen: Map<string, number>): P
   };
 
   const clock = new FakeClock();
-  const host = new SessionHost(core, (path) => path.toLowerCase());
+  const host = new SessionHost(core);
   const session = host.open() as Session;
   const { id } = session;
   let count = 0;
@@ -73,11 +91,11 @@ async function chain(seed: number, folder: string, seen: Map<string, number>): P
     note(`чужая 9${count}.5`);
   };
   const screen = {
-    pickOpen: () => Promise.resolve(rnd(4) === 0 ? null : at(rnd(2) === 0 ? 'b.json' : 'a.json')),
+    pickOpen: () => Promise.resolve(rnd(4) === 0 ? null : any(rnd(2) === 0 ? 'b.json' : 'a.json')),
     pickSave: () => {
       const picked = [null, current, at(`н${(count += 1)}.json`)][rnd(3)] ?? null;
       note(picked === null ? 'диалог закрыт' : picked === current ? 'под тем же именем' : 'под новым именем');
-      return Promise.resolve(picked);
+      return Promise.resolve(picked && any(picked));
     },
     ask: (_: number, reason: { msg?: keyof typeof import('../../i18n/catalog.json') }) => {
       const code = reason.msg ?? 'MSG-067';
@@ -103,7 +121,7 @@ async function chain(seed: number, folder: string, seen: Map<string, number>): P
   documents.attach(id);
   writeFileSync(at('a.json'), base);
   writeFileSync(at('b.json'), base.replace(/"A": "[^"]*"/, '"A": "0.125"'));
-  await documents.openPath(id, at('a.json'), 'same');
+  await documents.openPath(id, any('a.json'), 'same');
   own = letter() ?? null;
 
   const lost = (): string | null => {
@@ -169,8 +187,56 @@ async function chain(seed: number, folder: string, seen: Map<string, number>): P
   return check();
 }
 
-it(`${CHAINS} случайных цепочек: ни одна версия не теряется`, async () => {
+/** Два окна одной программы: один файл не достаётся обоим, как его ни назови. */
+async function pair(seed: number, folder: string, spell: Spell): Promise<string | null> {
+  const rnd = random(seed + 1_000_000);
+  const any = (name: string) => spell(rnd, seed, name);
+  const story: string[] = [];
+  const pick = () => {
+    const path = any(['a.json', 'b.json', 'в.json', 'Вариант 1.json', 'Вариант 2.json'][rnd(5)] ?? 'a.json');
+    story.push(path.slice(-40));
+    return Promise.resolve(path);
+  };
+  const host = new SessionHost(core);
+  const screen = {
+    pickOpen: pick,
+    pickSave: pick,
+    ask: (_: number, reason: { msg?: string }) =>
+      Promise.resolve(reason.msg === 'MSG-062' ? 'dlg.dontSave' : reason.msg === 'MSG-068' ? 'dlg.replace' : null),
+    notify: () => undefined,
+    open: () => undefined,
+    activate: () => undefined,
+    words: () => new Dictionary('ru'),
+    caught: (error: unknown) => {
+      throw error;
+    },
+    log: () => undefined,
+  };
+  const documents = new Documents(host, core, new FakeClock(), screen as never, dirname(any('x')));
+  const windows = [host.open(), host.open()] as Session[];
+  for (const { id } of windows) documents.attach(id);
+  for (const name of ['a.json', 'b.json']) writeFileSync(join(folder, name), base);
+  const act = async ({ id }: Session) => {
+    const t = (['file.open', 'file.saveAs', 'file.new', 'file.save'] as const)[rnd(4)] ?? 'file.save';
+    story.push(`окно ${id} ${t}`);
+    host.run(id, { t: 'letters.set', letter: 'A', text: `3.${story.length}` });
+    await documents.run(id, t === 'file.open' ? { t, window: 'same' } : { t });
+  };
+  for (let step = 0; step < STEPS; step += 1) {
+    // Оба сразу: пока одно окно спрашивает диск, другое не ждёт
+    await Promise.all(windows.map(act));
+    const [a, b] = windows.map((w) => w.snapshot.file.path);
+    if (a === undefined || b === undefined) continue;
+    const id = (path: string) => (existsSync(path) ? statSync(path, { bigint: true }).ino : null);
+    const twins = a === b || (id(a) === null ? await documents.ownerOf(a, 1) : id(a) === id(b) ? 2 : 1) !== 1;
+    if (twins) return `пара ${seed}: ${a} и ${b}: ${story.join(' → ')}`;
+  }
+  return null;
+}
+
+it(`${CHAINS} случайных цепочек: ни одна версия не теряется, файл не достаётся двум окнам`, async () => {
   const root = mkdtempSync(join(tmpdir(), 'tay4-chains-'));
+  const spell = speller(root);
   const seen = new Map<string, number>();
   const failed: string[] = [];
   let next = 1;
@@ -179,17 +245,25 @@ it(`${CHAINS} случайных цепочек: ни одна версия не
       const seed = next++;
       const folder = join(root, String(seed));
       mkdirSync(folder);
-      const what = await chain(seed, folder, seen);
+      const what = await chain(seed, folder, spell, seen);
       if (what !== null) failed.push(what);
+      // Пара окон медленнее, а случаев у неё меньше: хватает каждой третьей
+      if (seed % 3 === 0) {
+        rmSync(folder, { recursive: true, force: true });
+        mkdirSync(folder);
+        const both = await pair(seed, folder, spell);
+        if (both !== null) failed.push(both);
+      }
       rmSync(folder, { recursive: true, force: true });
     }
   };
   try {
     await Promise.all(Array.from({ length: 12 }, worker));
   } finally {
+    rmSync(`${root}-ссылка`, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
   if (process.env.TAY4_CHAINS) console.log(seen);
   expect(failed.slice(0, 3)).toEqual([]);
   expect(seen.get('правка') ?? 0).toBeGreaterThan(CHAINS);
-}, 100 * CHAINS + 60_000);
+}, 200 * CHAINS + 60_000);
