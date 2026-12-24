@@ -12,6 +12,7 @@ import signal
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -41,9 +42,109 @@ def test_variant_from_code_equals_file():
     assert tay4.Variant.loads(v.dumps()).dumps() == v.dumps() and json.loads(v.dumps())["title"] == v.title
     assert v.get("W") == (5, ["A", "0", "0.73", "0.37"], "") and v.letters["A"] == "2.037"
     assert (v.order, v.seed, repr(v)) == ("R", 0, "<tay4.Variant W5 R10 H1 G1 N1 f1 g1 v1 z1>")
-    old = tay4.Variant.loads(v.dumps("vrt"), "x.vrt")
-    assert old.get("W") == v.get("W") and old.letters["A"] == ""
-    assert json.loads(v.dumps("control2"))["format"] == "CONTROL 2 variant"
+
+
+def test_losses_of_old_formats():
+    """Старый формат хранит не всё: об этом говорят до записи и при ней."""
+    plain = tay4.Variant()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert uc05().losses("v3") == [] and uc05().dumps()
+        assert plain.losses("vrt") == plain.losses("control2") == [] and plain.dumps("vrt") and plain.dumps("control2")
+    v = uc05()
+    v.title, v.seed = "Реле", 7
+    want = ["название варианта", "порядок блоков R и N", "значения букв: A = 2.037", "зерно случайного воздействия 7"]
+    for name, file in (("vrt", "x.vrt"), ("control2", "x.json")):
+        assert v.losses(name) == want
+        with pytest.warns(UserWarning, match="MSG-059. .*Не сохранится: название варианта; .*A = 2.037; ") as seen:
+            old = tay4.Variant.loads(v.dumps(name), file)
+        assert len(seen) == 1 and seen[0].filename == __file__
+        assert old.get("W") == v.get("W") and old.letters["A"] == ""
+    with pytest.raises(ValueError, match="v4"):
+        v.losses("v4")
+    v.set("H", 1, ["1.23456789"])
+    with pytest.raises(tay4.Error, match="MSG-029"):
+        v.losses("vrt")
+
+
+def test_floats_are_taken_as_they_are():
+    """Для счёта годится любое число, для записи в вариант — до 16 знаков."""
+    v = uc05()
+    with pytest.raises(ValueError, match=r"round\(x, 10\)"):
+        v.set_letter("A", 1 / 3)
+    v.set_letter("A", round(1 / 3, 10))
+    v = tay4.Variant()
+    v.set("R", 1, [1])
+    v.set("W", 3, ["A", 1])
+    for a in [1 / 3, 0.1 + 0.2, math.pi, 1e-9 / 7, *(i * 0.1 for i in range(1, 31))]:
+        assert tay4.System(v, letters={"A": a}).nyquist([1e-30])["re"][0] == a
+    assert v.letters["A"] == ""                                                 # вариант прежний
+    # Строка — точная дробь, как у ключа командной строки; буквы варианта действуют, если их не заменили
+    v.set_letter("A", 5)
+    v.set("H", 1, ["B"])
+    s = tay4.System(v, letters={"B": "0.1"})
+    assert list(s.characteristic) == [1, 1.5]
+    p = s.step(tmax=math.pi, tpoints=10)
+    assert p["t"][-1] == math.pi and p["t"][5] == math.pi / 2
+    assert s.quality(tmax=40 / 3)["y_inf"] == pytest.approx(5 / 1.5)
+    for bad in ({"A": math.nan}, {"A": math.inf}, {"A": "B"}, {"A": "x"}, {"E": 1}):
+        with pytest.raises(ValueError):
+            tay4.System(v, letters=bad)
+
+
+def test_limits_are_errors_not_crashes():
+    """Большие числа точек и списки: исключение, а не конец всего процесса."""
+    s = tay4.System(uc05())
+    for call in (s.bode, s.nyquist, s.ach):
+        for n in (1, 0, -1, 1_000_001, 10**10, 2**63, 2**100):
+            with pytest.raises(ValueError, match="points = .*нужно от 2 до 1000000"):
+                call(points=n)
+        with pytest.raises(MemoryError):
+            call(range(1, 2**62))
+        with pytest.raises(MemoryError):
+            call(range(1, 10**14))
+    for call in (s.step, s.quality):
+        for n in (9, 2_000_001, 2**63):
+            with pytest.raises(ValueError, match="tpoints = .*нужно от 10 до 2000000"):
+                call(tpoints=n)
+        for t in (0, -1, math.nan, math.inf, "0", "x"):
+            with pytest.raises(ValueError):
+                call(tmax=t)
+    with pytest.raises(ValueError, match="параметров больше 20"):
+        tay4.Variant().set("W", 21, range(2**62))
+    # Длина своего списка частот не ограничена
+    assert len(s.nyquist(range(1, 1_100_001))["re"]) == 1_100_000
+    assert len(s.nyquist(points=1_000_000)["re"]) == 1_000_000
+
+
+def test_quality_without_a_process():
+    """Процесс не начался: частотные показатели и корни есть, причина — в missing."""
+    v = tay4.Variant()
+    v.set("R", 1, [1])
+    v.set_formula("W", "2*exp(-1000p)/(p+1)")
+    s = tay4.System(v)
+    with pytest.raises(tay4.Error, match="MSG-014"):
+        s.step(tmax=0.001, tpoints=10)
+    q = s.quality(tmax=0.001, tpoints=10, wmax=10)
+    assert q["wc"] == pytest.approx(3**0.5) and q["eta"] is not None
+    assert q["sigma"] is q["t_settle"] is None and q["missing"]["sigma"].startswith("MSG-014.")
+
+
+def test_own_exception_of_a_signal_handler():
+    class Stop(Exception):
+        pass
+
+    def handler(*_):
+        raise Stop("свой")
+    old = signal.signal(signal.SIGINT, handler)
+    timer = threading.Timer(0.2, signal.raise_signal, (signal.SIGINT,))
+    try:
+        timer.start()
+        with pytest.raises(Stop, match="свой"):
+            tay4.System(uc05()).step(tpoints=2_000_000)
+    finally:
+        timer.join()
+        signal.signal(signal.SIGINT, old)
 
 
 def test_uc_05_numbers():
@@ -143,7 +244,7 @@ def test_ctrl_c_stops_the_count_and_other_threads_run():
     thread.start()
     try:
         with pytest.raises(KeyboardInterrupt):
-            tay4.System(v).nyquist(points=20_000_000)
+            tay4.System(v).step(tpoints=2_000_000)
     finally:
         done.set()
         thread.join()

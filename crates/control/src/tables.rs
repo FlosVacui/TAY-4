@@ -22,4 +22,4 @@ pub use series::{
     BodeRow, FrequencyQuality, MagnitudeRow, Nodes, NyquistRow, PointNote, Quality, RootSet,
     Session, Setup, Step, StepIndicators, StepNote, StepPlan, TableError,
 };
-pub use sheet::{Encoding, Unencodable, block, clean, encode};
+pub use sheet::{Encoding, Unencodable, block, clean, encode, is_sheet};

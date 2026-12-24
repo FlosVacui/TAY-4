@@ -15,8 +15,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use tay4_control::files::{
-    Format, MAX_UNKNOWN_SIZE, Reason, SaveTarget, autosave_target, needs_backup, read, to_control2,
-    to_v3, to_vrt,
+    Format, MAX_UNKNOWN_SIZE, Reason, SaveTarget, autosave_target, is_variant, needs_backup, read,
+    to_control2, to_v3, to_vrt,
 };
 use tay4_control::variant::UnknownField;
 use tay4_control::{BlockOrder, Letter, NumberText, Position, Record, Value, Variant};
@@ -100,6 +100,7 @@ fn check(data: &[u8]) -> usize {
                 accepted += 1;
                 round_trips(&got.variant);
                 assert_eq!(needs_backup(data, name, got.format), got.is_partial());
+                assert!(is_variant(data));
                 let target = autosave_target(got.format, name, &got.variant);
                 if target == SaveTarget::Same(Format::Vrt) {
                     assert!(to_vrt(&got.variant).is_ok());

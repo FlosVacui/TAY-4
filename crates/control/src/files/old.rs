@@ -115,6 +115,11 @@ fn vrt_record(number: usize, line: &[u8]) -> core::result::Result<Draft, (Record
     })
 }
 
+/// Есть ли хоть одна запись `.vrt`.
+pub(super) fn has_vrt_record(data: &[u8]) -> bool {
+    lines(data).any(|l| vrt_record(1, &l.text[..l.text.len().min(VRT_MAX_LINE)]).is_ok())
+}
+
 /// Чтение `.vrt`: `data` — без метки UTF-8, `had_bom` — была ли она. Всё, чего
 /// программа не прочла, названо в предупреждениях. М-V-009.
 pub(super) fn read_vrt(data: &[u8], had_bom: bool) -> Result<Loaded> {

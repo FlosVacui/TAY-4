@@ -287,24 +287,23 @@ fn root_section(q: &Result<RootQuality, TableError>) -> Section {
     s
 }
 
-/// Файл `/quality` и предупреждения журнала: какие разделы не посчитаны.
+/// Файл `/quality` и для журнала — что не посчитано и почему.
 pub(crate) fn quality(
     session: &Session,
     q: &Quality,
     range: Range,
     band: f64,
-) -> (String, Vec<TableError>) {
+) -> (String, Vec<(&'static str, TableError)>) {
     let sections = [frequency_section(q, range), step_section(q, band), root_section(&q.roots)];
     let refused = [
-        q.frequency.margins.as_ref().err(),
-        q.frequency.peak.as_ref().err(),
-        q.step.as_ref().err(),
-        q.roots.as_ref().err(),
+        ("частота среза и запасы", q.frequency.margins.as_ref().err()),
+        ("АЧХ замкнутой системы", q.frequency.peak.as_ref().err()),
+        ("переходная характеристика", q.step.as_ref().err()),
+        ("корни", q.roots.as_ref().err()),
     ];
-    let mut warnings: Vec<TableError> = refused.into_iter().flatten().cloned().collect();
-    warnings.dedup();
+    let refused = refused.into_iter().filter_map(|(name, e)| Some((name, e?.clone()))).collect();
     let head = linear_only(session).map_or_else(String::new, |s| s + "\n\n");
-    (head + &sections.map(|s| s.0).join("\n"), warnings)
+    (head + &sections.map(|s| s.0).join("\n"), refused)
 }
 
 /// Счёт формул короткий: его события не нужны.
@@ -442,8 +441,9 @@ pub(crate) const HELP: &str = "\
   -tmax Х          длина процесса, с (по корням; 10 у нелинейной системы)
   -tpoints N       число шагов выдачи процесса, 10…2000000 (2000)
   -band Х          полоса времени регулирования, % (5)
-  -force           заменять существующие файлы; без ключа это отказ
-  -append          дописать таблицы в конец файла -tab
+  -force           заменять существующие файлы; без ключа это отказ. Файл
+                   варианта не заменяется никогда
+  -append          дописать таблицы в конец файла -tab; другой файл — отказ
   -dos             буквы таблиц -tab в кодировке CP866
   -date ТЕКСТ      дата в файле -tab: 2026-12-31 23:59:59 (местное время)
   -help, -h, -?    эта справка
@@ -452,6 +452,12 @@ CSV: разделитель «;», десятичная точка, UTF-8 без
 читаются обратно без потери. Пустое поле — значения нет, причина — в столбце
 code: pole, zeroModulus, undetermined, overflow. Коды phaseUnreliable и
 modulusUnreliable стоят у чисел, которым нельзя верить.
+
+Excel: «Данные» → «Из текста/CSV», десятичный разделитель — точка. Иначе русский
+Excel может принять 1.5 за дату.
+
+PowerShell: значение — через пробел (-A 2.5), а не через «=». Захват вывода:
+[Console]::OutputEncoding = [Text.Encoding]::UTF8. Для скриптов — ключ -log.
 
 Коды возврата: 0 — готово; 1 — неверные аргументы; 2 — вариант не прочитан;
 3 — система не собирается или расчёт не удался; 4 — файл не записан. Ошибок

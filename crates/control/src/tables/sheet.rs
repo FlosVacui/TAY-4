@@ -9,6 +9,9 @@ use crate::files::to_cp1251;
 /// Линия из 72 знаков «-».
 const RULE: &str = "------------------------------------------------------------------------";
 
+/// Знаков в дате `YYYY-MM-DD HH:MM:SS`.
+const DATE_LEN: usize = 19;
+
 /// Кодировка строк таблицы. FR-OUT-004.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Encoding {
@@ -75,6 +78,21 @@ pub fn block(date: &str, lines: &[String], encoding: Encoding) -> Result<Vec<u8>
     Ok(out)
 }
 
+/// Это файл таблиц: он начинается так, как пишет [`block`], — дата и линия из 72
+/// «-». Дописывать блок можно только в такой файл и в пустой. FR-CLI-016.
+#[must_use]
+pub fn is_sheet(data: &[u8]) -> bool {
+    let digits = |(i, b): (usize, &u8)| match i {
+        4 | 7 => *b == b'-',
+        10 => *b == b' ',
+        13 | 16 => *b == b':',
+        _ => b.is_ascii_digit(),
+    };
+    let Some((date, rest)) = data.split_at_checked(DATE_LEN) else { return false };
+    let rest = rest.strip_prefix(b"\r\n").and_then(|r| r.strip_prefix(RULE.as_bytes()));
+    date.iter().enumerate().all(digits) && rest.is_some_and(|r| r.starts_with(b"\r\n"))
+}
+
 /// Байты строки. М-I-006, М-I-009.
 ///
 /// # Errors
@@ -137,6 +155,18 @@ mod tests {
         let text = String::from_utf8(got).unwrap();
         assert_eq!(text, format!("2026-12-24 01:02:03\r\n{RULE}\r\n 1.0 \r\n-\r\n{RULE}\r\n"));
         assert_eq!(RULE.len(), 72);
+        assert!(is_sheet(text.as_bytes()));
+        for bad in [
+            "",
+            "w;A;code\n0.01;1;\n",
+            "2026-12-24 01:02:03\r\n",
+            &text.replace("2026", "202x"),
+            &text.replace(' ', "T"),
+            &text.replacen("-\r\n", "\r\n", 1),
+            &text[1..],
+        ] {
+            assert!(!is_sheet(bad.as_bytes()), "{bad}");
+        }
         let empty = block("d", &["".into(), "".into()], Encoding::Dos).unwrap();
         assert_eq!(empty.iter().filter(|&&b| b == b'\n').count(), 3);
         let bad = block("d", &["a".into(), "λ".into()], Encoding::Dos);

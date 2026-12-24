@@ -181,7 +181,13 @@ fn date(value: &str) -> Result<String> {
         13 | 16 => b == b':',
         _ => b.is_ascii_digit(),
     };
-    if value.len() == 19 && value.bytes().enumerate().all(mask) {
+    let shaped = value.len() == 19 && value.bytes().enumerate().all(mask);
+    // chrono допускает и 60-ю секунду
+    let exists = || {
+        chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").is_ok()
+            && !value.ends_with(":60")
+    };
+    if shaped && exists() {
         Ok(value.to_owned())
     } else {
         Err(format!("Ключ /date: нужна дата вида 2026-12-31 23:59:59, получено {value}"))
@@ -194,13 +200,56 @@ pub(crate) fn parse(args: &[OsString], windows: bool) -> (Options, Result<()>) {
     let mut options = Options::default();
     let done = fill(args, windows, &mut options);
     options.outputs.sort_by_key(|(o, _)| Output::ALL.iter().position(|x| x == o));
-    let done = done.and_then(|()| check(&options));
-    if done.is_err() {
-        // Журнал пишется и сейчас, но какой из файлов — вариант, могло остаться
-        // неизвестным: ничего существующего не заменяем
-        options.force = false;
-    }
+    let done = done.and_then(|()| check(&options)).map_err(|why| {
+        if rescue(args, windows, &mut options) {
+            why
+        } else {
+            why + ". Журнал не записан: /log и /calc указывают на один файл"
+        }
+    });
     (options, done)
+}
+
+/// Ключ без «-» и строчными буквами и его значение после «=». `None` — это не
+/// ключ.
+fn split(arg: &OsStr, windows: bool) -> Option<(String, Option<&str>)> {
+    let text = arg.to_str().filter(|a| is_key(a, windows))?;
+    let body = text.strip_prefix("--").unwrap_or(&text[1..]);
+    let (name, value) = match body.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (body, None),
+    };
+    Some((name.to_lowercase(), value))
+}
+
+fn is_known(name: &str) -> bool {
+    FLAGS.contains(&name) || VALUES.contains(&name) || Output::ALL.iter().any(|o| o.key() == name)
+}
+
+/// Значение ключа отдельным аргументом. Известный ключ — это пропущенное
+/// значение, а не имя файла `-force`; такое имя задают через «=» или `./-force`.
+fn next_value(next: Option<&OsString>, windows: bool) -> Option<&OsStr> {
+    let next = next?.as_os_str();
+    let key = split(next, windows).is_some_and(|(name, _)| is_known(&name));
+    (!key).then_some(next)
+}
+
+/// Разбор не удался, но журнал нужен и сейчас (FR-CLI-014): `/log` и `/force`
+/// ищутся во всей строке. `false` — файл назван ещё и в `/calc`: журнала не будет,
+/// ведь файл может быть испорчен так, что вариант в нём не узнать.
+fn rescue(args: &[OsString], windows: bool, o: &mut Options) -> bool {
+    let find = |key: &str| {
+        args.iter().enumerate().find_map(|(i, arg)| {
+            let (_, joined) = split(arg, windows).filter(|(name, _)| name == key)?;
+            let value = joined.map(OsStr::new).or_else(|| next_value(args.get(i + 1), windows))?;
+            Some(PathBuf::from(value)).filter(|p| !p.to_string_lossy().trim().is_empty())
+        })
+    };
+    o.log = o.log.take().or_else(|| find("log"));
+    let calc = o.calc.take().or_else(|| find("calc"));
+    o.force = args.iter().any(|a| split(a, windows).is_some_and(|(name, _)| name == "force"));
+    let same = |log: &mut PathBuf| calc.as_ref().is_some_and(|c| crate::disk::is_same(c, log));
+    o.log.take_if(same).is_none()
 }
 
 fn fill(args: &[OsString], windows: bool, o: &mut Options) -> Result<()> {
@@ -208,19 +257,12 @@ fn fill(args: &[OsString], windows: bool, o: &mut Options) -> Result<()> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let shown = arg.to_string_lossy();
-        let text = arg.to_str().filter(|a| is_key(a, windows));
-        let Some(text) = text else {
+        let Some((name, joined)) = split(arg, windows) else {
             return Err(format!("Лишний аргумент: {shown}"));
         };
-        let body = text.strip_prefix("--").unwrap_or(&text[1..]);
-        let (name, joined) = match body.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (body, None),
-        };
-        let name = name.to_lowercase();
         let output = Output::ALL.into_iter().find(|x| x.key() == name);
         let is_flag = FLAGS.contains(&name.as_str());
-        if !is_flag && output.is_none() && !VALUES.contains(&name.as_str()) {
+        if !is_known(&name) {
             return Err(format!("Неизвестный ключ: {shown}"));
         }
         if seen.contains(&name) {
@@ -241,7 +283,8 @@ fn fill(args: &[OsString], windows: bool, o: &mut Options) -> Result<()> {
         }
         let value: &OsStr = match joined {
             Some(v) => v.as_ref(),
-            None => args.next().ok_or_else(|| format!("У ключа {shown} нет значения"))?,
+            None => next_value(args.next(), windows)
+                .ok_or_else(|| format!("У ключа {shown} нет значения"))?,
         };
         let file = || {
             // Пробелы вокруг имени — часть имени, но имя из одних пробелов — нет

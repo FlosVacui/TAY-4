@@ -207,6 +207,14 @@ mod tests {
         );
         let p = Problem::new(MsgCode::M007).text("blocks", "W, R");
         assert_eq!(line(&p), "MSG-007. Неверно задан элемент системы. Звено: W, R.");
+        // Номер параметра человек считает с единицы
+        let at = Place {
+            position: Some(crate::problem::Position::W),
+            kind: Some(5),
+            param: Some(2),
+            ..Place::default()
+        };
+        assert!(line(&p.at(at)).ends_with("Звено: W, R. W, тип 5, параметр 3."));
         let p = crate::translate::interrupted();
         assert_eq!(line(&p), "MSG-034. Расчёт не удался. Счёт прерван.");
     }

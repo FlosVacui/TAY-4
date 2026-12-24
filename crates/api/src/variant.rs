@@ -381,7 +381,7 @@ pub(crate) fn warning(w: &Warning) -> Problem {
     }
 }
 
-fn loss(l: &Loss) -> Problem {
+pub(crate) fn loss(l: &Loss) -> Problem {
     use ReasonCode as R;
     match l {
         Loss::Title => warn(R::LossTitle),

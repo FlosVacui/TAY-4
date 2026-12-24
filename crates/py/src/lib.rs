@@ -9,24 +9,29 @@
 
 mod quality;
 
+use core::ffi::CStr;
+use core::ops::RangeInclusive;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use pyo3::exceptions::{PyKeyboardInterrupt, PyValueError};
+use pyo3::exceptions::{PyKeyboardInterrupt, PyMemoryError, PyUserWarning, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyComplex, PyDict, PyList};
 use tay4_api::problem::{MsgCode, Problem, ReasonCode};
 use tay4_api::{text, translate};
 use tay4_control::files;
 use tay4_control::tables::number::shortest;
-use tay4_control::tables::{
-    Nodes, PointNote, Session, Setup, Step, StepNote, StepPlan, TableError,
-};
+use tay4_control::tables::{Nodes, PointNote, Session, Setup, StepNote, StepPlan, TableError};
 use tay4_control::value::MAX_VALUE_LEN;
-use tay4_control::{BlockOrder, Letter, Mode, NumberText, Opening, Position, Value};
+use tay4_control::variant::MAX_PARAMS;
+use tay4_control::{
+    BlockOrder, Letter, LetterValues, Mode, NumberText, Opening, Position, Scalar, Value,
+};
 use tay4_core::cancel::Cancel;
 use tay4_core::freq::Range;
 use tay4_core::pade::PadeOrder;
+use tay4_core::poly::RBig;
 use tay4_core::quality::Band;
 use tay4_core::roots::Roots;
 
@@ -49,12 +54,7 @@ fn raise(py: Python<'_>, problem: &Problem) -> PyErr {
 }
 
 fn refuse(py: Python<'_>, e: &TableError) -> PyErr {
-    if e.is_cancelled() {
-        // Ctrl+C: исключение, которого ждёт Python
-        PyKeyboardInterrupt::new_err(())
-    } else {
-        raise(py, &translate::table(e))
-    }
+    raise(py, &translate::table(e))
 }
 
 /// Отмена по Ctrl+C. Python спрашивают не на каждом шаге: вопрос дороже шага.
@@ -62,6 +62,9 @@ fn refuse(py: Python<'_>, e: &TableError) -> PyErr {
 struct Signals {
     stopped: AtomicBool,
     asked: AtomicU32,
+    /// Исключение обработчика сигнала: обычно `KeyboardInterrupt`, но обработчик
+    /// может бросить и своё.
+    raised: Mutex<Option<PyErr>>,
 }
 
 impl Cancel for Signals {
@@ -73,7 +76,11 @@ impl Cancel for Signals {
             return false;
         }
         // В чужих потоках ответ всегда «нет»: сигнал увидит главный
-        let stopped = Python::attach(|py| py.check_signals().is_err());
+        let raised = Python::attach(|py| py.check_signals().err());
+        let stopped = raised.is_some();
+        if let (Some(e), Ok(mut place)) = (raised, self.raised.lock()) {
+            *place = Some(e);
+        }
         self.stopped.fetch_or(stopped, Ordering::Relaxed) || stopped
     }
 }
@@ -83,7 +90,17 @@ fn detached<T: Send>(
     py: Python<'_>,
     work: impl FnOnce(&Signals) -> Result<T, TableError> + Send,
 ) -> PyResult<T> {
-    py.detach(|| work(&Signals::default())).map_err(|e| refuse(py, &e))
+    let signals = Signals::default();
+    let done = py.detach(|| work(&signals));
+    // Сигнал уже принят: Python о нём больше не напомнит, даже если счёт успел
+    if let Some(e) = signals.raised.into_inner().unwrap_or_default() {
+        return Err(e);
+    }
+    done.map_err(
+        |e| {
+            if e.is_cancelled() { PyKeyboardInterrupt::new_err(()) } else { refuse(py, &e) }
+        },
+    )
 }
 
 /// Ряд чисел — `array.array('d')`; `nan` там, где значения нет.
@@ -104,8 +121,8 @@ fn codes<'py>(
     PyList::new(py, all)
 }
 
-/// Текст значения: строка — как есть, число — кратчайшая запись. Больше 16
-/// знаков — отказ: обрезанное число было бы другим.
+/// Текст значения варианта: строка — как есть, число — кратчайшая запись. Больше
+/// 16 знаков — отказ: поле варианта короче, а обрезанное число было бы другим.
 fn value_text(x: &Bound<'_, PyAny>) -> PyResult<String> {
     if let Ok(s) = x.extract::<String>() {
         return Ok(s);
@@ -113,8 +130,51 @@ fn value_text(x: &Bound<'_, PyAny>) -> PyResult<String> {
     let x: f64 = x.extract()?;
     let text = shortest(x).filter(|t| t.len() <= MAX_VALUE_LEN);
     text.ok_or_else(|| {
-        PyValueError::new_err(format!("{x}: число не помещается в {MAX_VALUE_LEN} знаков"))
+        let what = if x.is_finite() {
+            format!("число не помещается в {MAX_VALUE_LEN} знаков, округлите: round(x, 10)")
+        } else {
+            "нужно конечное число".to_owned()
+        };
+        PyValueError::new_err(format!("{x}: {what}"))
     })
+}
+
+/// Число для счёта: float — как есть, до бита; строка — точная десятичная дробь.
+fn scalar(name: &str, x: &Bound<'_, PyAny>) -> PyResult<Scalar> {
+    let bad = |what: String| PyValueError::new_err(format!("{name} = {what}: нужно число"));
+    if let Ok(s) = x.extract::<String>() {
+        return Ok(NumberText::parse(&s).map_err(|_| bad(format!("{s:?}")))?.number());
+    }
+    let x: f64 = x.extract()?;
+    Scalar::try_from(x).map_err(|_| bad(x.to_string()))
+}
+
+/// Число точек или шагов: пределы — как у ключей командной строки. Больше не
+/// поместилось бы в память, и Python завершился бы вместе с программой.
+fn count(name: &str, n: i128, limits: RangeInclusive<usize>) -> PyResult<usize> {
+    usize::try_from(n).ok().filter(|n| limits.contains(n)).ok_or_else(|| {
+        let (from, to) = limits.into_inner();
+        PyValueError::new_err(format!("{name} = {n}: нужно от {from} до {to}"))
+    })
+}
+
+/// Список частот любой длины, для которой хватает памяти.
+fn frequencies(omega: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    /// Байт на частоту вместе с рядами ответа, с запасом.
+    const ROOM: usize = 256;
+    let no_memory = || PyMemoryError::new_err("omega: список не помещается в память");
+    let length = omega.len()?;
+    let room = length.checked_mul(ROOM).ok_or_else(no_memory)?;
+    Vec::<u8>::new().try_reserve_exact(room).map_err(|_| no_memory())?;
+    let mut all = Vec::new();
+    all.try_reserve_exact(length).map_err(|_| no_memory())?;
+    for x in omega.try_iter()? {
+        if all.len() % 65536 == 0 {
+            omega.py().check_signals()?;
+        }
+        all.push(x?.extract()?);
+    }
+    Ok(all)
 }
 
 fn position(name: &str) -> PyResult<Position> {
@@ -185,33 +245,38 @@ impl Variant {
 
     /// Байты файла: format — 'v3', 'control2' или 'vrt'.
     ///
-    /// Что в старый формат не вошло, говорит исключение, если вариант не
-    /// помещается вовсе; иначе — losses().
+    /// Старые форматы хранят не всё: названия, порядка, букв и зерна в них нет.
+    /// Есть что терять — предупреждение UserWarning; заранее скажет losses().
+    /// Вариант не помещается вовсе — исключение.
     #[pyo3(signature = (format = "v3"))]
     fn dumps<'py>(&self, py: Python<'py>, format: &str) -> PyResult<Bound<'py, PyBytes>> {
-        let data = match format {
-            "v3" => {
-                files::to_v3(&self.inner).map_err(|e| PyValueError::new_err(e.reason.code()))?
-            }
-            "control2" => files::to_control2(&self.inner).data,
-            "vrt" => {
-                files::to_vrt(&self.inner)
-                    .map_err(|_| raise(py, &Problem::new(MsgCode::M029)))?
-                    .data
-            }
-            _ => {
-                let why = format!("формат {format:?}: нужно 'v3', 'control2' или 'vrt'");
-                return Err(PyValueError::new_err(why));
-            }
-        };
+        let (data, losses) = self.export(py, format)?;
+        if !losses.is_empty() {
+            let title = text::line(&Problem::new(MsgCode::M059));
+            let words = format!("{title} Не сохранится: {}.\0", losses.join("; "));
+            let words = CStr::from_bytes_until_nul(words.as_bytes()).unwrap_or(c"MSG-059");
+            PyErr::warn(py, &py.get_type::<PyUserWarning>(), words, 1)?;
+        }
         Ok(PyBytes::new(py, &data))
+    }
+
+    /// Что потеряется при записи в этот формат: список строк, пустой — ничего.
+    fn losses(&self, py: Python<'_>, format: &str) -> PyResult<Vec<String>> {
+        Ok(self.export(py, format)?.1)
     }
 
     /// Выбрать тип звена и задать его параметры: строки ('A', '0.73') или числа.
     /// Незаданные параметры — пустые, то есть 0.
-    #[pyo3(signature = (position, kind, params = Vec::new()))]
-    fn set(&mut self, position: &str, kind: u8, params: Vec<Bound<'_, PyAny>>) -> PyResult<()> {
+    #[pyo3(signature = (position, kind, params = None))]
+    fn set(&mut self, position: &str, kind: u8, params: Option<Bound<'_, PyAny>>) -> PyResult<()> {
         let p = self::position(position)?;
+        let params = match params {
+            Some(x) if x.len()? > MAX_PARAMS => {
+                return Err(PyValueError::new_err(format!("параметров больше {MAX_PARAMS}")));
+            }
+            Some(x) => x.extract::<Vec<Bound<'_, PyAny>>>()?,
+            None => Vec::new(),
+        };
         let read = |x: &Bound<'_, PyAny>| {
             let t = value_text(x)?;
             Value::parse(&t).map_err(|_| PyValueError::new_err(format!("параметр {t:?} не число")))
@@ -253,7 +318,8 @@ impl Variant {
         Ok((r.kind(), params, r.formula().to_owned()))
     }
 
-    /// Значение буквы A–D: строка или число.
+    /// Значение буквы A–D: строка или число до 16 знаков, как в файле. Для
+    /// перебора чисел вроде 1/3 — System(v, letters={"A": 1/3}).
     fn set_letter(&mut self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let letter = letter(name)?;
         let t = value_text(value)?;
@@ -313,9 +379,33 @@ impl Variant {
     }
 }
 
+impl Variant {
+    /// Байты файла и чего в нём не будет.
+    fn export(&self, py: Python<'_>, format: &str) -> PyResult<(Vec<u8>, Vec<String>)> {
+        let old = match format {
+            "v3" => {
+                let data = files::to_v3(&self.inner);
+                let data = data.map_err(|e| PyValueError::new_err(e.reason.code()))?;
+                return Ok((data, Vec::new()));
+            }
+            "control2" => files::to_control2(&self.inner),
+            "vrt" => {
+                files::to_vrt(&self.inner).map_err(|_| raise(py, &Problem::new(MsgCode::M029)))?
+            }
+            _ => {
+                let why = format!("формат {format:?}: нужно 'v3', 'control2' или 'vrt'");
+                return Err(PyValueError::new_err(why));
+            }
+        };
+        let words = |l| text::line(&translate::file_loss(l)).trim_end_matches('.').to_owned();
+        Ok((old.data, old.losses.iter().map(words).collect()))
+    }
+}
+
 /// Собранная система: вариант, порядок Паде, точка размыкания, режим.
 ///
-/// Поздние правки варианта на неё не влияют.
+/// letters — значения букв для этого расчёта вместо значений варианта: число
+/// берётся до бита и без предела в 16 знаков, строка — точной дробью. Поздние правки варианта на неё не влияют.
 #[pyclass(module = "tay4", frozen)]
 struct System {
     session: Session,
@@ -324,13 +414,13 @@ struct System {
 /// Частоты: список ω или равномерный по lg ω ряд, как у командной строки.
 fn nodes(
     py: Python<'_>,
-    omega: Option<Vec<f64>>,
+    omega: Option<Bound<'_, PyAny>>,
     (from, to): (f64, f64),
-    points: usize,
+    points: i128,
 ) -> PyResult<Nodes> {
     match omega {
-        Some(list) => Nodes::list(&list),
-        None => Nodes::new(from, to, points),
+        Some(list) => Nodes::list(&frequencies(&list)?),
+        None => Nodes::new(from, to, count("points", points, 2..=1_000_000)?),
     }
     .map_err(|e| refuse(py, &e.into()))
 }
@@ -343,13 +433,14 @@ fn complex<'py>(py: Python<'py>, roots: &Roots) -> PyResult<Bound<'py, PyList>> 
 #[pymethods]
 impl System {
     #[new]
-    #[pyo3(signature = (variant, *, openpt = "h", pade = 4, mode = "main"))]
+    #[pyo3(signature = (variant, *, openpt = "h", pade = 4, mode = "main", letters = None))]
     fn new(
         py: Python<'_>,
         variant: PyRef<'_, Variant>,
         openpt: &str,
         pade: u32,
         mode: &str,
+        letters: Option<Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let bad = |what: String| PyValueError::new_err(what);
         let opening = match openpt {
@@ -366,7 +457,19 @@ impl System {
             .ok()
             .filter(|p| mode.pade_orders().contains(p))
             .ok_or_else(|| bad(format!("порядок Паде {pade}: такого в этом режиме нет")))?;
-        let session = Session::build(&variant.inner, Setup { mode, pade, opening })
+        let mut values = LetterValues::from(&variant.inner.letters);
+        for (name, x) in letters.iter().flatten() {
+            let name: String = name.extract()?;
+            let x = scalar(&name, &x)?;
+            match letter(&name)? {
+                Letter::A => values.a = x,
+                Letter::B => values.b = x,
+                Letter::C => values.c = x,
+                Letter::D => values.d = x,
+            }
+        }
+        let setup = Setup { mode, pade, opening };
+        let session = Session::with_letters(&variant.inner, &values, setup)
             .map_err(|e| raise(py, &translate::build(&e)))?;
         Ok(Self { session })
     }
@@ -406,10 +509,10 @@ impl System {
     fn bode<'py>(
         &self,
         py: Python<'py>,
-        omega: Option<Vec<f64>>,
+        omega: Option<Bound<'py, PyAny>>,
         wmin: f64,
         wmax: f64,
-        points: usize,
+        points: i128,
     ) -> PyResult<Bound<'py, PyDict>> {
         let nodes = nodes(py, omega, (wmin, wmax), points)?;
         let rows = detached(py, |stop| self.session.bode(&nodes, stop))?;
@@ -427,10 +530,10 @@ impl System {
     fn nyquist<'py>(
         &self,
         py: Python<'py>,
-        omega: Option<Vec<f64>>,
+        omega: Option<Bound<'py, PyAny>>,
         wmin: f64,
         wmax: f64,
-        points: usize,
+        points: i128,
     ) -> PyResult<Bound<'py, PyDict>> {
         let nodes = nodes(py, omega, (wmin, wmax), points)?;
         let rows = detached(py, |stop| self.session.nyquist(&nodes, stop))?;
@@ -443,14 +546,18 @@ impl System {
     }
 
     /// АЧХ замкнутой системы: ряды w, A и коды точек code.
+    ///
+    /// Счёт идёт в нескольких потоках, а Ctrl+C видит только главный: он
+    /// сработает после счёта. При 10⁶ точек это доли секунды, у очень длинного
+    /// списка omega — дольше.
     #[pyo3(signature = (omega = None, *, wmin = 0.01, wmax = 100.0, points = 400))]
     fn ach<'py>(
         &self,
         py: Python<'py>,
-        omega: Option<Vec<f64>>,
+        omega: Option<Bound<'py, PyAny>>,
         wmin: f64,
         wmax: f64,
-        points: usize,
+        points: i128,
     ) -> PyResult<Bound<'py, PyDict>> {
         let nodes = nodes(py, omega, (wmin, wmax), points)?;
         let rows = detached(py, |stop| self.session.magnitude(&nodes, stop))?;
@@ -464,15 +571,17 @@ impl System {
     /// Процесс от нулевого состояния: ряды t, y, dy_dt; stop — почему счёт
     /// остановился раньше конца окна (Error) или None; notes — оговорки.
     ///
-    /// tmax — число или строка; без него длина окна — как в программе.
+    /// tmax — число, до бита, или строка; без него длина окна — как в программе.
+    /// tpoints — от 10 до 2 000 000.
     #[pyo3(signature = (tmax = None, tpoints = 2000))]
     fn step<'py>(
         &self,
         py: Python<'py>,
         tmax: Option<Bound<'py, PyAny>>,
-        tpoints: usize,
+        tpoints: i128,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let s = self.process(py, tmax, tpoints)?;
+        let plan = plan(tmax, tpoints)?;
+        let s = detached(py, |stop| self.session.step(&plan, stop))?;
         let d = PyDict::new(py);
         for (name, column) in [("t", &s.t), ("y", &s.y), ("dy_dt", &s.rate)] {
             d.set_item(name, array(py, column.iter().map(|&x| Some(x)))?)?;
@@ -493,37 +602,32 @@ impl System {
         wmin: f64,
         wmax: f64,
         tmax: Option<Bound<'py, PyAny>>,
-        tpoints: usize,
+        tpoints: i128,
     ) -> PyResult<Bound<'py, PyDict>> {
         if !(band > 0.0 && band < 100.0) {
             return Err(PyValueError::new_err("band: процент от 0 до 100"));
         }
         let range = Range::new(wmin, wmax).map_err(|e| refuse(py, &e.into()))?;
-        let step = self.process(py, tmax, tpoints)?;
+        let plan = plan(tmax, tpoints)?;
         let band = Band::new(band / 100.0);
-        let q = detached(py, |stop| self.session.quality(Ok(&step), range, band, stop))?;
+        let q = detached(py, |stop| {
+            // Процесс не начался — частоты и корни всё равно есть
+            let step = self.session.step(&plan, stop);
+            match step {
+                Err(e) if e.is_cancelled() => Err(e),
+                _ => self.session.quality(step.as_ref().map_err(Clone::clone), range, band, stop),
+            }
+        })?;
         quality::dict(py, &q)
     }
 }
 
-impl System {
-    fn process(
-        &self,
-        py: Python<'_>,
-        tmax: Option<Bound<'_, PyAny>>,
-        tpoints: usize,
-    ) -> PyResult<Step> {
-        let to = tmax
-            .map(|x| {
-                let t = value_text(&x)?;
-                let number = NumberText::parse(&t).ok().filter(|n| n.number().value() > 0.0);
-                let bad = || PyValueError::new_err(format!("tmax {t:?}: нужно число больше нуля"));
-                Ok::<_, PyErr>(number.ok_or_else(bad)?.number().exact())
-            })
-            .transpose()?;
-        let plan = StepPlan { to, intervals: tpoints };
-        detached(py, |stop| self.session.step(&plan, stop))
+fn plan(tmax: Option<Bound<'_, PyAny>>, tpoints: i128) -> PyResult<StepPlan> {
+    let to = tmax.map(|x| scalar("tmax", &x)).transpose()?.map(|x| x.exact());
+    if to.as_ref().is_some_and(|t| *t <= RBig::ZERO) {
+        return Err(PyValueError::new_err("tmax: нужно число больше нуля"));
     }
+    Ok(StepPlan { to, intervals: count("tpoints", tpoints, 10..=2_000_000)? })
 }
 
 /// Оговорка к процессу: код и числа.

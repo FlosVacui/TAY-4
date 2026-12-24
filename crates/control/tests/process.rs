@@ -101,8 +101,8 @@ fn m_f_002_grid() {
     let close = q("49") + RBig::ONE / RBig::from(10).pow(14);
     assert_eq!(Grid::new(&q("49"), &close, 10).unwrap_err().halt(), Some(Halt::StepAccuracy));
     // Предел один и тот же, как бы сетку ни задали
-    assert_eq!(bad("0", "50", 1_000_001).halt(), Some(Halt::StepBudget));
-    assert_eq!(grid("0", "50", 1_000_000).intervals(), 1_000_000);
+    assert_eq!(bad("0", "50", 2_000_001).halt(), Some(Halt::StepBudget));
+    assert_eq!(grid("0", "50", 2_000_000).intervals(), 2_000_000);
     let fine = Grid::with_step(&q("0"), &q("50"), &q("1e-9")).unwrap_err();
     assert_eq!((fine.halt(), fine.message()), (Some(Halt::StepBudget), Some("MSG-065")));
     // «Продолжить» и «Повторить»

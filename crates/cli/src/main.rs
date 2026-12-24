@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use args::{Options, Output};
-use disk::Rule;
+use disk::{Refusal, Rule};
 use tay4_api::problem::{MsgCode, Problem, ReasonCode};
 use tay4_api::{text, translate};
 use tay4_control::files;
@@ -124,13 +124,16 @@ fn with_bom(text: &str) -> Vec<u8> {
 /// Причина отказа диска словами каталога.
 fn disk_reason(e: &std::io::Error) -> String {
     use std::io::ErrorKind as K;
+    if e.kind() == K::InvalidFilename {
+        // Windows отвечает так на запретный знак, другие ОС — на длину
+        return "Недопустимое имя файла.".to_owned();
+    }
     let reason = match e.kind() {
         K::NotFound => ReasonCode::FileNotFound,
         K::PermissionDenied => ReasonCode::FileNoAccess,
         K::StorageFull | K::QuotaExceeded => ReasonCode::FileNoSpace,
         K::ResourceBusy | K::ExecutableFileBusy => ReasonCode::FileBusy,
         K::IsADirectory | K::NotADirectory => ReasonCode::FileNotRegular,
-        K::InvalidFilename => ReasonCode::FileNameTooLong,
         K::ReadOnlyFilesystem => ReasonCode::FileReadOnly,
         _ => ReasonCode::IoError,
     };
@@ -138,14 +141,17 @@ fn disk_reason(e: &std::io::Error) -> String {
     text::line(&Problem::field(reason).text("code", format!("{:?}", e.kind())))
 }
 
-/// Записать файл результата. Существующий без `/force` не заменяется.
+/// Записать файл результата. Существующий без `/force` не заменяется, вариант —
+/// никогда.
 fn write(path: &Path, data: &[u8], options: &Options, rule: Rule) -> Result<(), String> {
     let rule = if options.force && rule == Rule::New { Rule::Replace } else { rule };
     disk::write(path, data, rule).map_err(|e| {
-        let why = if e.kind() == std::io::ErrorKind::AlreadyExists {
-            "Файл уже есть; для замены нужен ключ -force.".to_owned()
-        } else {
-            disk_reason(&e)
+        let why = match e {
+            Refusal::Occupied => "Файл уже есть; для замены нужен ключ -force.".to_owned(),
+            Refusal::Variant => "Это файл варианта, результаты в него не пишутся.".to_owned(),
+            Refusal::NotSheet => "Это не файл таблиц, дописать в него нельзя.".to_owned(),
+            Refusal::NotFolder(p) => format!("На месте папки {} стоит файл.", p.display()),
+            Refusal::System(e) => disk_reason(&e),
         };
         format!("не удалось записать файл {}: {why}", path.display())
     })
@@ -258,6 +264,16 @@ enum Note {
     Failure(String),
 }
 
+/// Части результата нет. Нет числителя — свойство схемы (H = 0), а не сбой:
+/// предупреждение и код 0. FR-CLI-012.
+fn lost(e: &TableError, words: impl FnOnce(String) -> String) -> Note {
+    let line = words(text::line(&translate::table(e)));
+    match e {
+        TableError::Build(BuildError::ZeroNumerator(_)) => Note::Warning(line),
+        _ => Note::Failure(line),
+    }
+}
+
 /// Процесс для `/step` и `/quality`: считается один раз.
 fn step<'s>(
     session: &Session,
@@ -342,15 +358,7 @@ fn make(
             let band = Band::new(options.band / 100.0);
             let q = session.quality(s.map_err(Clone::clone), range, band, stop).map_err(refuse)?;
             let (text, refused) = report::quality(session, &q, range, options.band);
-            notes.extend(refused.iter().map(|e| {
-                let line = text::line(&translate::table(e));
-                match e {
-                    // Нет числителя — свойство схемы (H = 0), а не сбой: раздел
-                    // называет причину (FR-CLI-012)
-                    TableError::Build(BuildError::ZeroNumerator(_)) => Note::Warning(line),
-                    _ => Note::Failure(line),
-                }
-            }));
+            notes.extend(refused.iter().map(|(name, e)| lost(e, |why| format!("{name}: {why}"))));
             with_bom(&text)
         }
         Output::Functions => with_bom(&report::functions(session, stop)?),
@@ -421,13 +429,27 @@ fn sheet(
 ) -> Result<Vec<u8>, Problem> {
     let refuse = |e: TableError| translate::table(&e);
     let digits = tay4_control::CalcParams::default().digits().into();
-    let mut blocks = Vec::new();
-    for of in [RootsOf::Closed, RootsOf::Open] {
-        blocks.push(tables::layout::roots(session, of, digits, stop).map_err(refuse)?);
+    let roots = |of| tables::layout::roots(session, of, digits, stop).map(Some);
+    let tables = [
+        ("корни замкнутой системы", roots(RootsOf::Closed)),
+        ("корни разомкнутой системы", roots(RootsOf::Open)),
+        ("частоты", tables::layout::frequencies(session, stop)),
+    ];
+    let (mut blocks, mut refused) = (Vec::new(), None);
+    for (name, table) in tables {
+        match table {
+            Ok(Some(lines)) => blocks.push(lines),
+            Ok(None) => notes.push(Note::Warning(text::line(&Problem::new(MsgCode::M017)))),
+            Err(e) if e.is_cancelled() => return Err(refuse(e)),
+            Err(e) => {
+                notes.push(lost(&e, |why| format!("нет таблицы «{name}»: {why}")));
+                refused = Some(e);
+            }
+        }
     }
-    match tables::layout::frequencies(session, stop).map_err(refuse)? {
-        Some(lines) => blocks.push(lines),
-        None => notes.push(Note::Warning(text::line(&Problem::new(MsgCode::M017)))),
+    // Писать нечего: файла нет
+    if let (true, Some(e)) = (blocks.is_empty(), refused) {
+        return Err(refuse(e));
     }
     let date = options.date.clone().unwrap_or_else(disk::now);
     let encoding = if options.dos { Encoding::Dos } else { Encoding::Windows1251 };
@@ -454,7 +476,7 @@ mod tests {
             (K::StorageFull, "На диске нет места."),
             (K::ResourceBusy, "Файл занят другой программой."),
             (K::IsADirectory, "Это не файл."),
-            (K::InvalidFilename, "Имя файла слишком длинное."),
+            (K::InvalidFilename, "Недопустимое имя файла."),
             (K::ReadOnlyFilesystem, "Файл только для чтения."),
             (K::BrokenPipe, "Ошибка системы BrokenPipe."),
         ] {

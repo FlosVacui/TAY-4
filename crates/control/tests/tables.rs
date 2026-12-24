@@ -5,7 +5,10 @@
 use tay4_control::tables::{
     Nodes, PointNote, RootsOf, Session, Setup, StepNote, StepPlan, TableError, layout,
 };
-use tay4_control::{BuildError, Mode, Opening, Position, ProcessError, Value, Variant};
+use tay4_control::{
+    BuildError, Letter, LetterValues, Mode, NumberText, Opening, Position, ProcessError, Value,
+    Variant,
+};
 use tay4_core::Error;
 use tay4_core::freq::Range;
 use tay4_core::pade::PadeOrder;
@@ -35,6 +38,67 @@ fn with_formula(formula: &str) -> Session {
     Session::build(&v, Setup::default()).unwrap()
 }
 
+/// Числовые значения букв не режутся до 16 знаков, вариант при этом прежний.
+#[test]
+fn letters_as_numbers() {
+    let v = variant(&[(Position::W, 3, &["A", "1"])]);
+    let letters = LetterValues { a: (1.0 / 3.0).try_into().unwrap(), ..LetterValues::default() };
+    let s = Session::with_letters(&v, &letters, Setup::default()).unwrap();
+    let nodes = Nodes::list(&[1e-9]).unwrap();
+    assert_eq!(s.nyquist(&nodes, &()).unwrap()[0].at.unwrap().0, 1.0 / 3.0);
+    // Процесс видит то же число: h(∞) = K/(1 + K) = 1/4
+    let step = s.step(&StepPlan { to: Some(RBig::from(60)), intervals: 10 }, &()).unwrap();
+    assert!((step.y[10] - 0.25).abs() < 1e-9, "{}", step.y[10]);
+    assert_eq!(s.variant(), &v);
+}
+
+/// Длинные A и B доходят до пометки о точности и не затираются ею. М-I-014.
+#[test]
+fn long_letters_and_the_accuracy_mark() {
+    let mut v = variant(&[]);
+    v.select(Position::R, 6).unwrap();
+    for (i, t) in ["A", "B"].into_iter().enumerate() {
+        v.set_param(Position::R, 6, i, Value::parse(t).unwrap()).unwrap();
+    }
+    v.set_formula(Position::W, "1/((p+1)^9)").unwrap();
+    v.select(Position::W, 21).unwrap();
+    for (l, t) in [(Letter::A, "1.00000000000001"), (Letter::B, "2.00000000000002")] {
+        v.letters.set(l, NumberText::parse(t).unwrap());
+    }
+    let s = Session::build(&v, Setup::default()).unwrap();
+    let line = layout::roots(&s, RootsOf::Open, 6, &()).unwrap().swap_remove(1);
+    let want = "        A = 1.00000000000001  B = 2.00000000000002 ? - точность корня снижена ";
+    assert_eq!(line, want);
+}
+
+/// В заголовке — только те из A и B, что есть в звеньях. М-I-014.
+#[test]
+fn letters_in_the_header() {
+    let header = |params: &[&str]| {
+        let mut v = variant(&[(Position::W, 3, params)]);
+        v.letters.set(Letter::A, NumberText::parse("2").unwrap());
+        v.letters.set(Letter::B, NumberText::parse("0.5").unwrap());
+        let s = Session::build(&v, Setup::default()).unwrap();
+        layout::roots(&s, RootsOf::Open, 6, &()).unwrap().swap_remove(1)
+    };
+    assert_eq!(header(&["1", "1"]), "");
+    assert_eq!(header(&["A", "1"]), "        A = 2");
+    assert_eq!(header(&["1", "B"]), "          B = 0.5");
+    assert_eq!(header(&["A", "B"]), "        A = 2  B = 0.5");
+}
+
+/// Мнимая часть больше 10⁻¹⁰ видна, даже если клетка — ноль. FR-ROO-010.
+#[test]
+fn small_imaginary_part() {
+    let row = |formula: &str| {
+        let s = with_formula(formula);
+        layout::roots(&s, RootsOf::Open, 6, &()).unwrap()[7].clone()
+    };
+    // ±10⁻⁸·j и ±10⁻¹¹·j
+    assert_eq!(&row("1/(p^2+1e-16)")[33..45], "           0");
+    assert_eq!(&row("1/(p^2+1e-22)")[33..45], "            ");
+}
+
 const X: Setup = Setup { mode: Mode::Main, pade: PadeOrder::P4, opening: Opening::X };
 
 /// Система 7 М-B-036: общий корень −1 не сокращается.
@@ -46,33 +110,33 @@ fn m_c_040_both_halves() {
     };
     let closed = [
         "  Коэффициенты и корни передаточной функции",
-        "                 Знаменатель",
-        "              замкнутой системы",
-        "        Коэфф.                 Корни",
-        "  0      1.000000      Re            Im",
-        "  1      6.000000     -1.000000              ",
-        "  2      5.000000     -5.000000              ",
-        "                  Числитель",
-        "              замкнутой системы",
-        "        Коэфф.                 Корни",
-        "  0      5.000000      Re            Im",
-        "  1      5.000000     -1.000000              ",
+        "                 Знаменатель ",
+        "              замкнутой системы ",
+        "        Коэфф.                 Корни ",
+        "  0      1.000000      Re            Im ",
+        "  1      6.000000     -1.000000               ",
+        "  2      5.000000     -5.000000               ",
+        "                  Числитель ",
+        "              замкнутой системы ",
+        "        Коэфф.                 Корни ",
+        "  0      5.000000      Re            Im ",
+        "  1      5.000000     -1.000000               ",
     ];
     assert_eq!(filled(RootsOf::Closed), closed);
     let open = filled(RootsOf::Open);
-    assert_eq!(open[2], "             разомкнутой системы");
+    assert_eq!(open[2], "             разомкнутой системы ");
     assert_eq!(
         open[5..7],
         [
-            "  1      1.000000             0              ",
-            "  2             0     -1.000000              ",
+            "  1      1.000000             0               ",
+            "  2             0     -1.000000               ",
         ]
     );
     assert_eq!(
         open[10..],
         [
-            "  0      5.000000      Re            Im",
-            "  1      5.000000     -1.000000              ",
+            "  0      5.000000      Re            Im ",
+            "  1      5.000000     -1.000000               ",
         ]
     );
     // Макет 1.1: 50 строк буфера при порядке до 20
@@ -88,10 +152,10 @@ fn m_i_014_wide_column_moves_the_rest() {
     let row = |n: &str| lines.iter().find(|l| l.starts_with(n)).unwrap().clone();
     assert_eq!(&row(" 15")[5..21], "155117520.000000");
     assert_eq!(&row(" 15")[23..35], "   -1.000000");
-    assert!(row(" 15").ends_with('?'), "кратный корень помечен");
+    assert!(row(" 15").ends_with("? "), "кратный корень помечен");
     assert_eq!(row("  0").find("     Re"), Some(18 + 4));
     assert_eq!(row("  0").find("     Im"), Some(32 + 4));
-    assert!(lines[1].ends_with("? - точность корня снижена") && lines[1].find('?') == Some(49));
+    assert!(lines[1].ends_with("? - точность корня снижена ") && lines[1].find('?') == Some(49));
     assert!(lines.len() <= 130);
 }
 
@@ -114,9 +178,9 @@ fn m_e_011_frequency_table() {
         " Критическая  частота, частота среза",
         "",
         &rule,
-        "критич. част.   20 ln|M|    частота среза       фаза",
+        "критич. част.   20 ln|M|    частота среза       фаза ",
         &rule,
-        "         2.68       -13.979          1.00      -106.093",
+        "         2.68       -13.979          1.00      -106.093 ",
     ];
     assert_eq!(layout::frequencies(&s, &()).unwrap().unwrap(), want);
     // Модуль всюду меньше 1, фаза не доходит до −180°
@@ -162,6 +226,11 @@ fn empty_points_have_a_note() {
     assert_eq!(nyquist[1].note, Some(PointNote::Pole));
     // Нуль модуля — это точка (0; 0), а не пропуск
     assert_eq!(nyquist[2].at, Some((0.0, 0.0)));
+    // ωτ = 5·10¹⁵: оборот фазы на такой частоте уже не известен
+    let far = with_formula("exp(-1000000000000000p)/(p+1)");
+    let row = far.nyquist(&Nodes::list(&[0.3, 5.0]).unwrap(), &()).unwrap();
+    assert_eq!([row[0].note, row[1].note], [None, Some(PointNote::PhaseUnreliable)]);
+    assert!(row[1].at.is_some());
     let codes: std::collections::HashSet<_> = PointNote::ALL.iter().map(|n| n.code()).collect();
     assert_eq!(codes.len(), PointNote::ALL.len());
 }
@@ -202,6 +271,40 @@ fn step_plan_and_notes() {
     let old = session(links, Setup { mode: Mode::Compat11, ..Setup::default() });
     let notes = old.step(&plan, &()).unwrap().notes;
     assert!(notes.iter().all(|n| matches!(n, StepNote::ShortPulses(p) if *p == [Position::InF])));
+}
+
+/// Корни не разделены: длительность запасная, и об этом сказано. М-F-001.
+#[test]
+fn default_duration_is_reported() {
+    let product: Vec<_> = (1..=20).map(|i| format!("(p+{i})")).collect();
+    let formula = format!("1/({})", product.join("*"));
+    let mut v = variant(&[(Position::H, 1, &["0"])]);
+    v.set_formula(Position::W, &formula).unwrap();
+    v.select(Position::W, 21).unwrap();
+    let s = Session::build(&v, Setup { mode: Mode::Compat11, ..Setup::default() }).unwrap();
+    let step = s.step(&StepPlan { to: None, intervals: 100 }, &()).unwrap();
+    assert_eq!(
+        (step.to, step.notes),
+        (10.0, vec![StepNote::DefaultDuration, StepNote::StepUnchecked])
+    );
+    // Длина задана: запасная не нужна
+    let step = s.step(&StepPlan { to: Some(RBig::ONE), intervals: 100 }, &()).unwrap();
+    assert_eq!(step.notes, [StepNote::StepUnchecked]);
+}
+
+/// Наибольшая сетка FR-CLI-010 считается до конца: памяти под плотный вывод хватает.
+/// В отладке — минуты, поэтому только в релизе.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "долго без оптимизации")]
+fn two_million_nodes() {
+    let s = session(&[(Position::W, 3, &["1", "0.5"])], Setup::default());
+    let plan = |intervals| StepPlan { to: Some(RBig::from(3)), intervals };
+    let step = s.step(&plan(2_000_000), &()).unwrap();
+    assert_eq!((step.stop, step.t.len(), step.t[2_000_000]), (None, 2_000_001, 3.0));
+    // h(t) = (1 − e^(−4t))/2, e^(−6) = 0,002478752176666
+    assert!((step.y[1_000_000] - 0.5 * (1.0 - 0.002_478_752_176_666)).abs() < 1e-9);
+    let e = s.step(&plan(2_000_001), &()).unwrap_err();
+    assert!(matches!(e, TableError::Process(ProcessError::Halted { .. })), "{e:?}");
 }
 
 /// Отказ раздела показателей остаётся в нём; недосчитанный процесс показателей

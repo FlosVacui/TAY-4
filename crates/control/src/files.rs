@@ -102,6 +102,28 @@ pub fn read(data: &[u8], name: &str) -> Result<Loaded, FileError> {
     }
 }
 
+/// Похоже ли содержимое на вариант любого формата, в том числе испорченный или
+/// от более новой программы. Нужна тем, кто пишет в файл не вариант: такой файл
+/// они не трогают. FR-CLI-016.
+///
+/// Имени нет намеренно: вариант остаётся вариантом под любым именем. JSON узнаётся
+/// по названию формата, `.vrt` — по любой читаемой записи. Огромному файлу хватает
+/// начала.
+#[must_use]
+pub fn is_variant(data: &[u8]) -> bool {
+    let body = json::without_bom(data);
+    let first = body.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+    if first != Some(&b'{') {
+        return old::has_vrt_record(body);
+    }
+    // Название может быть записано через \u: тогда его узнает только разбор
+    if read(data, "").is_ok() {
+        return true;
+    }
+    let has = |name: &str| body.windows(name.len()).any(|w| w == name.as_bytes());
+    has(FORMAT_V3) || has(FORMAT_CONTROL2)
+}
+
 /// Нужна ли копия `.bak`, прежде чем записать формат `target` поверх файла с
 /// содержимым `existing`: да, если там другой формат, файл не читается или
 /// прочитано не всё ([`Loaded::is_partial`]). `variant-v3.md`, раздел 6.

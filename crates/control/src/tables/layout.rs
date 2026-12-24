@@ -34,11 +34,17 @@ pub enum RootsOf {
     Open,
 }
 
-/// Вписать `text` в строку с позиции `at` (с единицы).
+/// Вписать `text` в строку с позиции `at` (с единицы). Короткая строка
+/// дополняется до конца `text` и ещё одним пробелом, как `PutAt` в CONTROL 1.1:
+/// поэтому строки файла кончаются пробелом. М-I-014, `i_output.md`, раздел 9.
 fn put(line: &mut String, text: &str, at: usize) {
-    let used = line.chars().count();
-    line.extend(core::iter::repeat_n(' ', (at - 1).saturating_sub(used)));
-    line.push_str(text);
+    let mut out: Vec<char> = line.chars().collect();
+    let end = at - 1 + text.chars().count();
+    if out.len() < end {
+        out.resize(end + 1, ' ');
+    }
+    out.splice(at - 1..end, text.chars());
+    *line = out.into_iter().collect();
 }
 
 fn number(x: f64, decimals: usize) -> Result<String> {
@@ -147,7 +153,9 @@ pub fn roots(
     };
     let mut second = letters(session);
     if both().flat_map(|h| &h.roots).any(|r| r.2) {
-        put(&mut second, "? - точность корня снижена", 50);
+        // Длинные A и B доходят до 50-й позиции: пометка их не затирает
+        let at = 50.max(second.chars().count() + 2);
+        put(&mut second, "? - точность корня снижена", at);
     }
     let mut lines = vec!["  Коэффициенты и корни передаточной функции".to_owned(), second];
     for (half, name, at) in [(&den, "Знаменатель", 18), (&num, "Числитель", 19)]

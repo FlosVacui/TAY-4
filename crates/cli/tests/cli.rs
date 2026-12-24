@@ -130,7 +130,7 @@ fn uc_01_frequency_points() {
         let args = ["-force", "-points", "2", "-wmin", &omega, "-wmax", "100"];
         calc(&dir, &v, &[&args[..], &["-bode", "b.csv", "-nyquist", "n.csv"]].concat());
         let (b, n) = (table(&dir.join("b.csv")), table(&dir.join("n.csv")));
-        assert_eq!(b["w"][0], omega.parse().unwrap());
+        assert_eq!(b["w"][0], omega.parse::<f64>().unwrap());
         let near = |x: f64, want: f64, t: f64| assert!((x - want).abs() <= t, "{x} {want}");
         // Период в таблице — с пятью цифрами: у резонанса это видно в пятой цифре фазы
         near(b["phi_deg"][0], phi, 0.02);
@@ -352,6 +352,15 @@ fn bad_arguments_give_code_1() {
         (&["-calc", v, "-force=1"], "У ключа /force значения не бывает"),
         (&["-calc", v, "-append"], "Ключ /append действует только вместе с /tab"),
         (&["-calc", v, "-tab", "t", "-date", "24.12.2026"], "Ключ /date: нужна дата вида"),
+        (&["-calc", v, "-tab", "t", "-date", "2026-02-29 00:00:00"], "Ключ /date: нужна дата вида"),
+        (&["-calc", v, "-tab", "t", "-date", "2026-13-01 00:00:00"], "Ключ /date: нужна дата вида"),
+        (&["-calc", v, "-tab", "t", "-date", "2026-12-31 24:00:00"], "Ключ /date: нужна дата вида"),
+        (&["-calc", v, "-tab", "t", "-date", "2026-12-31 23:60:00"], "Ключ /date: нужна дата вида"),
+        (&["-calc", v, "-tab", "t", "-date", "2026-12-31 23:59:60"], "Ключ /date: нужна дата вида"),
+        // Известный ключ вместо значения — значение забыли
+        (&["-calc", v, "-bode", "-force"], "У ключа -bode нет значения"),
+        (&["-calc", v, "-log", "-force"], "У ключа -log нет значения"),
+        (&["-calc", v, "-A", "-b=2"], "У ключа -A нет значения"),
         (&["-calc", v, "-bode", "x", "-step", "./X"], "/bode и /step указывают на один файл"),
         (&["-calc", v, "-force", "-log", "./V.json"], "/calc и /log указывают на один файл"),
         // Отказ раньше проверки имён: журнал всё равно не должен затереть вариант
@@ -367,10 +376,185 @@ fn bad_arguments_give_code_1() {
     }
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     assert_eq!(fs::read(dir.join(v)).unwrap(), whole);
+    // Файл с именем ключа — через «=» или с «./»; минус числа — не ключ
+    let r = calc(&dir, Path::new(v), &["-roots=-force", "-tf", "./-help", "-A", "-1e-3"]);
+    assert!(r.out.contains("A = -1e-3"), "{}", r.out);
+    assert!(dir.join("-force").exists() && dir.join("-help").exists());
+    calc(&dir, Path::new(v), &["-tab", "t", "-date", "2024-02-29 23:59:59"]);
     // Вариант назван после ошибки: программа о нём ещё не знает
     let args = ["-log", v, "-force", "-points", "x", "-calc", v];
     let r: Run = program().current_dir(&dir).args(args).output().unwrap().into();
     assert_eq!((r.code, fs::read(dir.join(v)).unwrap()), (1, whole));
+}
+
+/// Неверные ключи: журнал всё равно о них говорит. FR-CLI-014.
+#[test]
+fn journal_of_bad_arguments() {
+    let dir = folder("badlog");
+    fs::copy(example("uc-05.json"), dir.join("v.json")).unwrap();
+    let start =
+        |args: &[&str]| -> Run { program().current_dir(&dir).args(args).output().unwrap().into() };
+    // Ключ -log стоит после неверного
+    let r = start(&["-foo", "-log", "l.txt"]);
+    let first = text(&dir.join("l.txt"));
+    assert_eq!(r.code, 1);
+    assert!(
+        first.contains("Неизвестный ключ: -foo") && first.ends_with("возврата: 1\n"),
+        "{first}"
+    );
+    // Старый журнал без -force цел, с ним — заменён
+    let r = start(&["-calc", "v.json", "-log", "l.txt", "-pade", "5"]);
+    assert_eq!((r.code, text(&dir.join("l.txt"))), (1, first));
+    assert!(r.err.contains("Журнал: не удалось записать файл l.txt: Файл уже есть"), "{}", r.err);
+    assert_eq!(start(&["-pade", "5", "-LOG=l.txt", "-force"]).code, 1);
+    assert!(text(&dir.join("l.txt")).contains("Ключ /pade: 2, 4, 6, 8 или 10"));
+    // Испорченный вариант не узнать, но он назван в -calc
+    fs::write(dir.join("bad.json"), "испорчен").unwrap();
+    let r = start(&["-x", "-log", "./bad.json", "-force", "-calc", "bad.json"]);
+    assert_eq!(r.code, 1);
+    let want = "ключ: -x. Журнал не записан: /log и /calc указывают на один файл";
+    assert!(r.err.contains(want), "{}", r.err);
+    assert_eq!(text(&dir.join("bad.json")), "испорчен");
+}
+
+/// Вариант не заменяется и не дописывается никогда: ни под другим именем того же
+/// файла, ни чужой, ни с -force. FR-CLI-016.
+#[test]
+fn variant_is_never_overwritten() {
+    let dir = folder("alias");
+    let v = dir.join("v.json");
+    let whole = fs::read(example("uc-05.json")).unwrap();
+    fs::write(&v, &whole).unwrap();
+    fs::hard_link(&v, dir.join("link.csv")).unwrap();
+    let newer = String::from_utf8(whole.clone()).unwrap();
+    let newer = newer.replacen("\"version\": 3", "\"version\": 4", 1);
+    fs::write(dir.join("newer.txt"), &newer).unwrap();
+    fs::write(dir.join("old.tab"), b"*W 1\r\n*R 1\r\n").unwrap();
+    let mut targets = vec!["link.csv".into(), "newer.txt".into(), "old.tab".into()];
+    // Сетевой путь к тому же файлу; скрытая папка диска есть не у всех
+    #[cfg(windows)]
+    {
+        let full = fs::canonicalize(&v).unwrap();
+        let full = full.to_str().unwrap().trim_start_matches(r"\\?\").replacen(':', "$", 1);
+        let network = format!(r"\\localhost\{full}");
+        if fs::read(&network).is_ok_and(|data| data == whole) {
+            targets.push(network);
+        } else {
+            eprintln!("сетевой путь {network} недоступен: не проверен");
+        }
+    }
+    for target in &targets {
+        let before = fs::read(dir.join(target)).unwrap();
+        for args in [
+            &["-bode", target, "-force"][..],
+            &["-tab", target, "-append"],
+            &["-tab", target, "-append", "-force"],
+            &["-log", target, "-force"],
+            &["-log", target, "-force", "лишний"],
+        ] {
+            let r: Run = program()
+                .current_dir(&dir)
+                .args(["-calc", "v.json"])
+                .args(args)
+                .output()
+                .unwrap()
+                .into();
+            assert_eq!(
+                r.code,
+                if args.len() == 4 && args[3] == "лишний" { 1 } else { 4 },
+                "{args:?}"
+            );
+            assert!(r.err.contains(&format!("{target}: Это файл варианта")), "{args:?} {}", r.err);
+            assert_eq!(fs::read(dir.join(target)).unwrap(), before, "{args:?}");
+            assert_eq!(fs::read(&v).unwrap(), whole, "{args:?}");
+        }
+    }
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+}
+
+/// Дописать можно только в файл таблиц и в пустой. FR-CLI-016.
+#[test]
+fn tables_are_appended_only_to_tables() {
+    let dir = folder("append");
+    let v = example("uc-05.json");
+    let date = ["-date", "2026-12-24 01:02:03"];
+    let put = |name: &str, more: &[&str]| -> Run {
+        let args = [&["-tab", name], &date[..], more].concat();
+        program().current_dir(&dir).arg("-calc").arg(&v).args(args).output().unwrap().into()
+    };
+    fs::write(dir.join("o.csv"), "t;y\n0;1\n").unwrap();
+    for more in [&["-append"][..], &["-append", "-force"]] {
+        let r = put("o.csv", more);
+        assert_eq!(r.code, 4, "{}", r.err);
+        assert!(r.err.contains("Это не файл таблиц, дописать в него нельзя."), "{}", r.err);
+        assert_eq!(fs::read(dir.join("o.csv")).unwrap(), b"t;y\n0;1\n");
+    }
+    fs::write(dir.join("t.tab"), "").unwrap();
+    // -force при этом не превращает «дописать» в «заменить»
+    for (n, more) in [&["-append"][..], &["-append"], &["-append", "-force"]].iter().enumerate() {
+        assert_eq!(put("t.tab", more).code, 0);
+        let data = fs::read(dir.join("t.tab")).unwrap();
+        let blocks = data.windows(19).filter(|w| *w == date[1].as_bytes()).count();
+        assert_eq!(blocks, 3 * (n + 1), "{more:?}");
+    }
+    assert_eq!(put("t.tab", &["-force"]).code, 0);
+    assert_eq!(put("t.tab", &[]).code, 4);
+    assert_eq!(put("new.tab", &["-append"]).code, 0);
+    assert_eq!(fs::read(dir.join("t.tab")).unwrap(), fs::read(dir.join("new.tab")).unwrap());
+}
+
+/// Замена — новым файлом на место прежнего, а не записью поверх: второе имя
+/// прежнего файла хранит прежнее. Ссылка остаётся ссылкой.
+#[test]
+fn replacement_is_a_new_file_and_links_stay() {
+    let dir = folder("replace");
+    let v = example("uc-05.json");
+    fs::write(dir.join("a.csv"), "старое").unwrap();
+    fs::hard_link(dir.join("a.csv"), dir.join("second.csv")).unwrap();
+    calc(&dir, &v, &["-roots", "a.csv", "-force"]);
+    assert_eq!(text(&dir.join("second.csv")), "старое");
+    assert!(text(&dir.join("a.csv")).starts_with("type;n;re;im\n"));
+    let link = dir.join("link.csv");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("second.csv", &link).unwrap();
+    #[cfg(windows)]
+    if let Err(e) = std::os::windows::fs::symlink_file("second.csv", &link) {
+        eprintln!("ссылки без прав не создать, не проверено: {e}");
+        return;
+    }
+    calc(&dir, &v, &["-roots", "link.csv", "-force"]);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(text(&dir.join("second.csv")), text(&dir.join("a.csv")));
+}
+
+/// Причина отказа диска названа верно.
+#[test]
+fn wrong_paths_are_named() {
+    let dir = folder("paths");
+    let v = example("uc-05.json");
+    fs::write(dir.join("a.csv"), "мой файл").unwrap();
+    fs::create_dir(dir.join("папка")).unwrap();
+    let mut cases =
+        vec![("a.csv/x/b.csv", "На месте папки a.csv стоит файл."), ("папка", "Это не файл.")];
+    if cfg!(windows) {
+        cases.push(("a<b.csv", "Недопустимое имя файла."));
+    }
+    for (name, want) in cases {
+        for more in [&[][..], &["-force"]] {
+            let r: Run = program()
+                .current_dir(&dir)
+                .arg("-calc")
+                .arg(&v)
+                .args(["-roots", name])
+                .args(more)
+                .output()
+                .unwrap()
+                .into();
+            assert_eq!(r.code, 4, "{name}");
+            assert!(r.err.contains(&format!("{name}: {want}")), "{}", r.err);
+        }
+    }
+    assert_eq!(text(&dir.join("a.csv")), "мой файл");
 }
 
 /// «/» — ключ на Windows и начало пути в других ОС. FR-CLI-001, FR-CLI-002.
@@ -531,6 +715,87 @@ fn frequency_table_has_exact_ends_and_reasons() {
     assert!(text(&dir.join("a.csv")).starts_with("w;A;code\n0.01;"));
     assert!(r.err.contains("точек с кодом pole: 1, первая при w = 1"), "{}", r.err);
     assert!(!b.contains('\r') && b.ends_with('\n'));
+}
+
+/// Наибольшее число шагов выдачи и на один больше. FR-CLI-010.
+#[test]
+fn step_count_limit() {
+    let dir = folder("limit");
+    let v = example("uc-05.json");
+    // Сам процесс такой длины считает тест two_million_nodes
+    calc(&dir, &v, &["-tpoints", "2000000", "-roots", "r.csv"]);
+    let args = ["-tpoints", "2000001", "-step", "s2.csv"];
+    let r: Run =
+        program().current_dir(&dir).arg("-calc").arg(&v).args(args).output().unwrap().into();
+    assert_eq!(r.code, 1);
+    assert!(r.err.contains("Ключ /tpoints: от 10 до 2000000"), "{}", r.err);
+}
+
+/// Полоса и диапазон доходят до показателей. FR-CLI-006, FR-CLI-012.
+#[test]
+fn quality_follows_band_and_range() {
+    let dir = folder("band");
+    let v = example("uc-05.json");
+    let common = ["-A", "2.037", "-tmax", "40"];
+    calc(&dir, &v, &[&common[..], &["-tpoints", "20000", "-step", "s.csv"]].concat());
+    let s = table(&dir.join("s.csv"));
+    let end = 2.037 / 3.037;
+    for band in ["2", "5", "10"] {
+        // Последний выход из полосы — по кривой, независимо от программы
+        let half = band.parse::<f64>().unwrap() / 100.0 * end;
+        let last = s["y"].iter().rposition(|y| (y - end).abs() > half).unwrap();
+        let q = quality(&dir, &v, &[&common[..], &["-band", band]].concat());
+        let got = q[&format!("Время регулирования tр (±{band} %)")];
+        assert!((s["t"][last]..=s["t"][last + 1] + 1e-3).contains(&got), "{band}: {got}");
+    }
+    let q = quality(&dir, &v, &common);
+    assert!(q.contains_key("Частота среза ωс") && q.contains_key("Критическая частота ω180"));
+    // Пять значащих цифр
+    let all = text(&dir.join("q.txt"));
+    assert!(all.contains("ω от 0.0001 до 10000"), "{all}");
+    assert!(all.contains("\nПоказатель колебательности M = 1.3248\n"), "{all}");
+    // Срез — около 1, ω180 — около 2,68
+    let q = quality(&dir, &v, &[&common[..], &["-wmin", "2", "-wmax", "10"]].concat());
+    assert!(text(&dir.join("q.txt")).contains("ω от 2 до 10"));
+    assert!(!q.contains_key("Частота среза ωс") && q.contains_key("Критическая частота ω180"));
+    let q = quality(&dir, &v, &[&common[..], &["-wmax", "2"]].concat());
+    assert!(q.contains_key("Частота среза ωс") && !q.contains_key("Критическая частота ω180"));
+}
+
+/// Канал без числителя — свойство схемы: пишется всё, что есть, а о пропущенном —
+/// предупреждение. FR-CLI-012.
+#[test]
+fn channel_without_numerator() {
+    let dir = folder("zero");
+    // H = 0: нет разомкнутой системы, замкнутая есть
+    let r =
+        calc(&dir, &example("uc-02.json"), &["-tab", "t.tab", "-roots", "r.csv", "-quality", "q"]);
+    for want in [
+        "Таблицы Control.tab: нет таблицы «частоты»: MSG-013.",
+        "Показатели качества: частота среза и запасы: MSG-013.",
+    ] {
+        assert!(r.err.contains(&format!("Предупреждение: {want}")), "{want}: {}", r.err);
+    }
+    let tab = fs::read(dir.join("t.tab")).unwrap();
+    assert_eq!(tab.windows(72).filter(|w| w.iter().all(|b| *b == b'-')).count(), 4);
+    assert_eq!(table(&dir.join("r.csv"))["re"].len(), 4);
+    let r = [&["-nyquist", "n.csv"][..], &["-bode", "b.csv"]].map(|args| -> Run {
+        let v = example("uc-02.json");
+        program().current_dir(&dir).arg("-calc").arg(&v).args(args).output().unwrap().into()
+    });
+    assert_eq!(r.map(|r| r.code), [3, 3]);
+    // R = 0: нет и замкнутой. У /quality остаются корни и процесс, у /tab — корни
+    let zero = fs::read_to_string(example("uc-05.json")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&zero).unwrap();
+    for e in doc["elements"].as_array_mut().unwrap() {
+        if e["position"] == "R" {
+            (e["type"], e["params"]) = (1.into(), vec!["0"].into());
+        }
+    }
+    let v = dir.join("r0.json");
+    fs::write(&v, doc.to_string()).unwrap();
+    let r = calc(&dir, &v, &["-quality", "q0"]);
+    assert!(r.err.contains("Показатели качества: АЧХ замкнутой системы: MSG-013."), "{}", r.err);
 }
 
 /// Процесс остановился раньше: готовая часть в файле, код возврата 3.

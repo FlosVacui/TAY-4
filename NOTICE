@@ -50,8 +50,9 @@ Copyright 2026 авторы проекта TAY-4
 Командная строка (crates/cli) и модуль Python (crates/py) — ещё и с такими, все
 под MIT, Apache-2.0 или обеими сразу:
 
-- ctrlc; nix и cfg_aliases (MIT) на Linux и macOS; dispatch2, block2, objc2 (MIT)
-  на macOS; windows-sys, windows-link на Windows — остановка счёта по Ctrl+C.
+- ctrlc; nix и cfg_aliases (MIT), bitflags на Linux и macOS; dispatch2, block2,
+  objc2 и objc2-encode (MIT) на macOS; windows-sys, windows-link на Windows —
+  остановка счёта по Ctrl+C.
 - chrono, num-traits, iana-time-zone, core-foundation-sys — местное время в
   строке даты Control.tab.
 - pyo3, pyo3-ffi, pyo3-macros, once_cell, portable-atomic, libc — модуль Python.

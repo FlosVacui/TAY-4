@@ -6,7 +6,7 @@ use tay4_core::freq::{
     self, Channel as FreqChannel, Margins, Outcome, Peak, Phase, PointCode, Range,
 };
 use tay4_core::math::{exp10, log10};
-use tay4_core::ode::Trajectory;
+use tay4_core::ode::{Options, Trajectory};
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::RBig;
 use tay4_core::quality::{
@@ -360,9 +360,21 @@ impl Session {
     /// # Errors
     /// MSG-007…MSG-012, MSG-042.
     pub fn build(variant: &Variant, setup: Setup) -> core::result::Result<Self, BuildError> {
-        let letters = LetterValues::from(&variant.letters);
-        let linear = LinearModel::build(variant, &letters, setup.pade)?;
-        let process = ProcessModel::build(variant, &letters, BlockOrder::RN);
+        Self::with_letters(variant, &LetterValues::from(&variant.letters), setup)
+    }
+
+    /// То же, но значения букв — числа: у них нет предела в 16 знаков, как у
+    /// текста варианта.
+    ///
+    /// # Errors
+    /// Как у [`Session::build`].
+    pub fn with_letters(
+        variant: &Variant,
+        letters: &LetterValues,
+        setup: Setup,
+    ) -> core::result::Result<Self, BuildError> {
+        let linear = LinearModel::build(variant, letters, setup.pade)?;
+        let process = ProcessModel::build(variant, letters, BlockOrder::RN);
         Ok(Self { variant: variant.clone(), setup, linear, process })
     }
 
@@ -508,11 +520,16 @@ impl Session {
             to
         });
         let grid = Grid::new(&RBig::ZERO, &to, plan.intervals)?;
+        // Шагов не меньше, чем узлов, а плотный вывод хранит каждый: обычной
+        // памяти хватает на 1,2 миллиона
+        let mut options = Options::default();
+        options.max_bytes *= plan.intervals.div_ceil(1_000_000).clamp(1, 2);
         let settings = Settings {
             mode: self.setup.mode,
             outputs: vec![Quantity::Y, Quantity::Rate],
             dense: true,
             poles,
+            options,
             ..Settings::default()
         };
         let mut process = Process::new(model, &grid, &settings)?;

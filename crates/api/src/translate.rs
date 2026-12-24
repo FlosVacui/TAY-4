@@ -1,7 +1,7 @@
 //! Отказы модели и таблиц — сообщениями каталога. Нужны программам без окна:
 //! командной строке и модулю Python (ADR-0004, раздел 7).
 
-use tay4_control::files::{FileError, Warning};
+use tay4_control::files::{FileError, Loss, Warning};
 use tay4_control::process::{Halt, ProcessError};
 use tay4_control::tables::TableError;
 use tay4_control::{BuildError, FormulaError};
@@ -31,6 +31,12 @@ pub fn file(error: &FileError) -> Problem {
 #[must_use]
 pub fn file_warning(warning: &Warning) -> Problem {
     variant::warning(warning)
+}
+
+/// Что не войдёт в файл старого формата. `variant-v3.md`, раздел 10.2.
+#[must_use]
+pub fn file_loss(loss: &Loss) -> Problem {
+    variant::loss(loss)
 }
 
 /// Отказ или остановка процесса. FR-PRC-018, М-F-013. У остановки в

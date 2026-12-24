@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use serde_json::Value as Json;
 use tay4_control::files::{
     Export, FieldName, FileError, Format, Loaded, Loss, MAX_FILE_SIZE, MAX_UNKNOWN_SIZE, Place,
-    Reason, RecordReason, SaveTarget, Warning, autosave_target, needs_backup, read, to_control2,
-    to_v3, to_vrt,
+    Reason, RecordReason, SaveTarget, Warning, autosave_target, is_variant, needs_backup, read,
+    to_control2, to_v3, to_vrt,
 };
 use tay4_control::variant::UnknownField;
 use tay4_control::{BlockOrder, Letter, NumberText, Position, Record, Value, Variant};
@@ -606,6 +606,40 @@ fn backup_is_needed_for_another_format_or_unreadable_file() {
     assert!(!need("", "x.json", Format::V3));
     assert!(!need("", "x.vrt", Format::Vrt));
     assert!(need("\n", "x.vrt", Format::Vrt));
+}
+
+/// Вариант узнаётся без имени, в том числе новее программы, оборванный и
+/// испорченный; файлы результатов и чужие — нет.
+#[test]
+fn variant_is_recognised_by_content() {
+    let (v3, c2, old) = (text(&base()), control2(&base()), vrt(&base()));
+    let is = |data: &str| is_variant(data.as_bytes());
+    for data in [
+        &v3,
+        &c2,
+        &old,
+        &format!("\u{FEFF}{v3}"),
+        &format!("\u{FEFF}{old}"),
+        &swap(&v3, "\"version\": 3", "\"version\": 4"),
+        &swap(&v3, "TAU-4 CONTROL", "TAU-4\\u0020CONTROL"),
+        &v3[..v3.len() / 2],
+        &c2[..c2.len() - 9],
+        &old.replacen('*', "?", 1),
+        &format!("{old}мусор в конце"),
+    ] {
+        assert!(is(data), "{data}");
+    }
+    for data in [
+        "",
+        "\r\n \r\n",
+        "w;A;code\n0.01;1;\n",
+        "Передаточные функции, размыкание в точке h, порядок системы 3\n",
+        "{\"name\": \"package\", \"version\": 3}",
+        "[1, 2]",
+        "2026-12-24 01:02:03\r\n--------\r\n  0      1.000000      Re            Im \r\n",
+    ] {
+        assert!(!is(data), "{data}");
+    }
 }
 
 /// Файл, предупреждения о нём и нужна ли копия, если писать тот же формат.
