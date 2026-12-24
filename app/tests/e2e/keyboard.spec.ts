@@ -12,7 +12,7 @@ test('UC-05: значения A подряд с клавиатуры, показ
   const margin = indicator(page, 'phaseMargin');
   const before = await margin.textContent();
   await a.focus();
-  await page.keyboard.press('Control+A');
+  await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type('4,07396');
   await page.keyboard.press('Enter');
   await expect(a).toBeFocused();
@@ -28,7 +28,7 @@ test('UC-05: значения A подряд с клавиатуры, показ
 test('ошибка в поле: знак выделен, первый Esc возвращает значение', async ({ page }) => {
   const k = input(page, 'W.5.2');
   await k.focus();
-  await page.keyboard.press('Control+A');
+  await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.type('12ABC');
   await expect(k).toHaveAttribute('aria-invalid', 'true');
   await page.keyboard.press('Enter');
