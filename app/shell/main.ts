@@ -1,0 +1,39 @@
+// Вход главного процесса. Здесь только перехват сбоев: он обязан встать раньше
+// всех остальных модулей, иначе Electron покажет своё окно с английским текстом.
+import { writeSync } from 'node:fs';
+import { app, dialog } from 'electron';
+
+/** Проверки без экрана: ни одного окна, и окон с ошибкой тоже. */
+const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
+if (hidden) {
+  dialog.showErrorBox = (title, content) => say(`${title}: ${content}`);
+}
+
+/** Сразу в поток: обычная запись не успела бы до выхода. */
+function say(text: string): void {
+  try {
+    writeSync(2, `${text}\n`);
+  } catch {
+    // Потока нет: программу запустили без консоли
+  }
+}
+
+function stop(error: unknown): void {
+  const name = error instanceof Error ? error.name : 'unknown';
+  if (hidden) say(`сбой запуска: ${error instanceof Error ? (error.stack ?? name) : name}`);
+  // Словари могли не загрузиться: текст — на двух языках и здесь
+  else dialog.showErrorBox('ТАУ-4: CONTROL', `Программа не запустилась (${name}).\nThe program failed to start.`);
+  app.exit(1);
+}
+process.on('uncaughtException', stop);
+process.on('unhandledRejection', stop);
+
+// Ожидание держит событие ready: схему app: program успевает объявить до него
+try {
+  const { takeOver } = await import('./program');
+  process.off('uncaughtException', stop);
+  process.off('unhandledRejection', stop);
+  takeOver();
+} catch (error) {
+  stop(error);
+}

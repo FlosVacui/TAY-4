@@ -1,0 +1,411 @@
+{
+  "messages": {
+    "MSG-001": {
+      "title": "Quit",
+      "text": "The program will close.",
+      "todo": ""
+    },
+    "MSG-002": {
+      "title": "Previous variant",
+      "text": "Open the variant {name} from the last run?",
+      "todo": ""
+    },
+    "MSG-003": {
+      "title": "Order of R and N",
+      "text": "Swap the blocks R and N on the diagram?",
+      "todo": ""
+    },
+    "MSG-004": {
+      "title": "Variant file is damaged",
+      "text": "{name} was not read; the file is intact and unchanged.",
+      "todo": "Open another file or repair this one."
+    },
+    "MSG-005": {
+      "title": "Plots will be closed",
+      "text": "Editing parameters closes the plots.",
+      "todo": ""
+    },
+    "MSG-006": {
+      "title": "No symbolic parameters",
+      "text": "There is nothing to sweep.",
+      "todo": "Set A or B in block parameters."
+    },
+    "MSG-007": {
+      "title": "Block is not valid",
+      "text": "Block: {blocks}.",
+      "todo": "Check the parameters of the named blocks."
+    },
+    "MSG-008": {
+      "title": "Remove the delay from R",
+      "text": "A delay in the controller is not supported.",
+      "todo": "Move it to W, H or G."
+    },
+    "MSG-009": {
+      "title": "System order exceeds {limit}",
+      "text": "",
+      "todo": "Reduce the order of the blocks or of the Padé fraction."
+    },
+    "MSG-010": {
+      "title": "Check the parameters",
+      "text": "The system order is 0.",
+      "todo": "Set the block parameters."
+    },
+    "MSG-011": {
+      "title": "Invalid combination of R and G gains",
+      "text": "1 + R·G at infinite frequency is zero.",
+      "todo": "Change the gains of R or G."
+    },
+    "MSG-012": {
+      "title": "Formula {position} was not parsed",
+      "text": "",
+      "todo": "Correct the marked character."
+    },
+    "MSG-013": {
+      "title": "The transfer function has no numerator",
+      "text": "The selected channel is identically zero.",
+      "todo": "Check the numerator and the loop opening point."
+    },
+    "MSG-014": {
+      "title": "The delay is too long for this scale",
+      "text": "It does not fit in the response memory.",
+      "todo": "Increase the step or reduce the delay or the time."
+    },
+    "MSG-015": {
+      "title": "No variant was calculated",
+      "text": "",
+      "todo": "Change the ranges of A and B."
+    },
+    "MSG-016": {
+      "title": "Calculation finished",
+      "text": "Variants: {count}.",
+      "todo": ""
+    },
+    "MSG-017": {
+      "title": "No critical or crossover frequencies",
+      "text": "",
+      "todo": "Change the system parameters."
+    },
+    "MSG-018": {
+      "title": "Value applied",
+      "text": "{values}",
+      "todo": ""
+    },
+    "MSG-019": {
+      "title": "Table saved",
+      "text": "File {name}.",
+      "todo": ""
+    },
+    "MSG-020": {
+      "title": "Table was not saved",
+      "text": "File {name}.",
+      "todo": "Choose another folder."
+    },
+    "MSG-021": {
+      "title": "Picture saved",
+      "text": "File {name}.",
+      "todo": ""
+    },
+    "MSG-022": {
+      "title": "Shot saved",
+      "text": "File {name}.",
+      "todo": ""
+    },
+    "MSG-023": {
+      "title": "Invalid size",
+      "text": "The picture does not fit the page or is too small.",
+      "todo": "Set the width or height, allowing for margins."
+    },
+    "MSG-024": {
+      "title": "Is the printer ready?",
+      "text": "",
+      "todo": ""
+    },
+    "MSG-025": {
+      "title": "Picture was not saved",
+      "text": "File {name}.",
+      "todo": "Choose another folder."
+    },
+    "MSG-026": {
+      "title": "Cannot print",
+      "text": "There is no printer, or the job was interrupted.",
+      "todo": "Install a printer and retry."
+    },
+    "MSG-027": {
+      "title": "Could not open the variant",
+      "text": "File {name}. The previous variant stays.",
+      "todo": "Choose another file."
+    },
+    "MSG-028": {
+      "title": "File not found",
+      "text": "{name}",
+      "todo": "The entry was removed from the recent list."
+    },
+    "MSG-029": {
+      "title": "Variant saved as JSON",
+      "text": "Long values and formulas do not fit the old format. File {name}.",
+      "todo": ""
+    },
+    "MSG-030": {
+      "title": "The sweep uses the letter A",
+      "text": "",
+      "todo": "Set A in block parameters."
+    },
+    "MSG-031": {
+      "title": "Invalid values of A",
+      "text": "",
+      "todo": "Correct “from”, “to” and “step”."
+    },
+    "MSG-032": {
+      "title": "No more than {limit} curves in a sweep",
+      "text": "",
+      "todo": "Increase the step."
+    },
+    "MSG-033": {
+      "title": "Curves not calculated yet",
+      "text": "",
+      "todo": "Wait for the calculation."
+    },
+    "MSG-034": {
+      "title": "Calculation failed",
+      "text": "",
+      "todo": "Remove the cause and retry."
+    },
+    "MSG-035": {
+      "title": "The nonlinearity N is off, or N(a) is not defined for it",
+      "text": "",
+      "todo": "Choose another nonlinearity type."
+    },
+    "MSG-036": {
+      "title": "D-decomposition uses the letters A and B",
+      "text": "",
+      "todo": "Set them in W, R, H or G."
+    },
+    "MSG-037": {
+      "title": "Invalid ranges",
+      "text": "“To” must exceed “from”; the number of nodes is limited.",
+      "todo": "Correct the ranges."
+    },
+    "MSG-038": {
+      "title": "The system cannot be assembled at any grid value",
+      "text": "",
+      "todo": "Change the diagram or the ranges."
+    },
+    "MSG-039": {
+      "title": "Recalculation failed",
+      "text": "The previous value was restored.",
+      "todo": ""
+    },
+    "MSG-040": {
+      "title": "The limits must be two different numbers",
+      "text": "",
+      "todo": "Set different limits."
+    },
+    "MSG-041": {
+      "title": "Invalid operation",
+      "text": "",
+      "todo": ""
+    },
+    "MSG-042": {
+      "title": "Numbers out of range",
+      "text": "",
+      "todo": "Check the magnitudes of the parameters."
+    },
+    "MSG-043": {
+      "title": "Size limit exceeded",
+      "text": "",
+      "todo": "Reduce the delay or increase the step."
+    },
+    "MSG-044": {
+      "title": "Command line error",
+      "text": "{text}",
+      "todo": ""
+    },
+    "MSG-045": {
+      "title": "No roots found",
+      "text": "",
+      "todo": "Change the diagram."
+    },
+    "MSG-046": {
+      "title": "No valid points of W(jω)",
+      "text": "",
+      "todo": "Check the diagram and the loop opening point."
+    },
+    "MSG-047": {
+      "title": "No valid points of Φ(jω)",
+      "text": "",
+      "todo": "Check the diagram."
+    },
+    "MSG-048": {
+      "title": "The response was not calculated",
+      "text": "",
+      "todo": "Remove the cause."
+    },
+    "MSG-049": {
+      "title": "The input f is not set",
+      "text": "",
+      "todo": "Choose the input f on the diagram."
+    },
+    "MSG-050": {
+      "title": "Invalid calculation interval",
+      "text": "",
+      "todo": "Set a positive interval and step."
+    },
+    "MSG-051": {
+      "title": "The delay is too long for this interval",
+      "text": "",
+      "todo": "Increase the interval or reduce the delay."
+    },
+    "MSG-052": {
+      "title": "This block has no numeric parameters",
+      "text": "",
+      "todo": "Choose another block."
+    },
+    "MSG-053": {
+      "title": "The system cannot be assembled now",
+      "text": "",
+      "todo": "Correct the diagram."
+    },
+    "MSG-054": {
+      "title": "The diagram changed; the parameter was chosen again",
+      "text": "",
+      "todo": ""
+    },
+    "MSG-055": {
+      "title": "The current value is outside the limits",
+      "text": "The first move takes it to the edge.",
+      "todo": ""
+    },
+    "MSG-056": {
+      "title": "Initial value restored",
+      "text": "{value}",
+      "todo": ""
+    },
+    "MSG-057": {
+      "title": "Value {value} is not allowed",
+      "text": "The diagram keeps {old}.",
+      "todo": "Choose another position."
+    },
+    "MSG-058": {
+      "title": "No free picture number",
+      "text": "All names page01…page99 are taken.",
+      "todo": "Enter another name or choose another folder."
+    },
+    "MSG-059": {
+      "title": "This format does not keep everything",
+      "text": "Will be lost: {items}.",
+      "todo": ""
+    },
+    "MSG-060": {
+      "title": "Could not save the variant",
+      "text": "File {name}. The changes stay in the program.",
+      "todo": ""
+    },
+    "MSG-061": {
+      "title": "The variant was made by a newer program",
+      "text": "{name}: the file is intact and unchanged.",
+      "todo": "Update the program or open another variant."
+    },
+    "MSG-062": {
+      "title": "Variant not saved",
+      "text": "{name}",
+      "todo": ""
+    },
+    "MSG-063": {
+      "title": "The calculation stopped",
+      "text": "The variant is intact.",
+      "todo": "Retry; if it stops again, change the parameters."
+    },
+    "MSG-064": {
+      "title": "The calculation core did not start",
+      "text": "The variant can be edited and saved.",
+      "todo": "Unpack the program again into your own folder."
+    },
+    "MSG-065": {
+      "title": "The response is not complete",
+      "text": "The finished part is shown.",
+      "todo": "Reduce the interval, change the step or the parameters."
+    },
+    "MSG-066": {
+      "title": "Settings were not saved",
+      "text": "",
+      "todo": "Check the folder permissions."
+    },
+    "MSG-067": {
+      "title": "Internal error",
+      "text": "Work continues, the variant is intact.",
+      "todo": "Save the log and tell the developer."
+    },
+    "MSG-068": {
+      "title": "The file was changed by another program",
+      "text": "{name}: autosave is stopped.",
+      "todo": "Choose which version is right."
+    },
+    "MSG-069": {
+      "title": "Window restored",
+      "text": "Held curves are lost; the variant and undo history are intact.",
+      "todo": ""
+    },
+    "MSG-070": {
+      "title": "Unsaved work found",
+      "text": "Each draft opens in its own window.",
+      "todo": "Open it and save under a name."
+    },
+    "MSG-071": {
+      "title": "This file is open in another window",
+      "text": "{name}",
+      "todo": ""
+    },
+    "MSG-072": {
+      "title": "The delay in G is no more than half a step",
+      "text": "",
+      "todo": "Reduce the calculation step or switch to the main mode."
+    }
+  },
+  "reasons": {
+    "overflow": "The number is too large.",
+    "coefficientRange": "Coefficients are out of range.",
+    "divisionByZero": "Division by zero.",
+    "notANumber": "Not a number.",
+    "degreeTooHigh": "The polynomial degree is too high.",
+    "padeOrder": "The Padé order must be 2, 4, 6, 8 or 10.",
+    "badStep": "The step must be positive.",
+    "axisTooNarrow": "The area is too narrow.",
+    "outOfDomain": "The argument is out of domain.",
+    "unexpectedChar": "This character is not allowed here.",
+    "incomplete": "The entry is incomplete.",
+    "letterNotAllowed": "A letter is not allowed here.",
+    "notPositive": "A positive number is required.",
+    "negative": "A negative value is not allowed.",
+    "notInteger": "An integer is required.",
+    "outOfRange": "The number is out of range.",
+    "emptyRange": "“To” is less than “from”.",
+    "noGainCrossover": "No gain crossover: the modulus never equals 1.",
+    "noPhaseCrossover": "The phase never reaches −180°.",
+    "noResonance": "No resonance: the largest modulus is at zero frequency.",
+    "notSettled": "The response did not settle within the window.",
+    "noOvershoot": "There is no overshoot.",
+    "noCriticalValue": "No stability boundary in this range.",
+    "notDefined": "Not defined for this system.",
+    "pole": "There is a pole at this frequency.",
+    "zeroModulus": "The modulus is zero, so there is no phase.",
+    "noConvergence": "The iterations did not converge.",
+    "notAssembled": "The system cannot be assembled at these values.",
+    "stepLimit": "The step limit was reached.",
+    "memoryLimit": "The memory limit was reached.",
+    "stepAccuracy": "The step accuracy was not reached.",
+    "tooManySwitches": "Switching is too frequent.",
+    "unstableStep": "The step is too large: the calculation is unstable.",
+    "padeUsed": "The delay is replaced by a Padé fraction.",
+    "interrupted": "The calculation was interrupted.",
+    "coreStopped": "The calculation process was restarted.",
+    "coreDisabled": "Three stops in a minute: restarting is off.",
+    "startTimeout": "The process did not answer in 30 seconds.",
+    "contractMismatch": "The program files are from different versions.",
+    "notReady": "This calculation is not available yet.",
+    "badRequest": "The request was not understood.",
+    "fileError": "File error.",
+    "locked": "The variant is locked.",
+    "typeChanged": "The block type has already changed.",
+    "unstable": "The system is unstable: there is no steady state."
+  }
+}

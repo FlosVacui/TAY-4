@@ -2,7 +2,7 @@
 //! (М-B-010…М-B-015, М-B-020, М-B-030, М-B-032…М-B-034).
 
 use tay4_core::pade::PadeOrder;
-use tay4_core::poly::is_negligible;
+use tay4_core::poly::{RBig, is_negligible};
 use tay4_core::{Dd, ETA, Error, Poly, Tf};
 
 use crate::MAX_ORDER;
@@ -284,6 +284,27 @@ fn check(
         return Err(Failure::formula(record, error));
     }
     Ok(())
+}
+
+/// Запаздывание готового звена `tf` точно: по десятичной записи параметра, буквы
+/// или формулы. Ноль — если его нет или оно меньше η (М-B-020). М-F-012.
+pub(crate) fn exact_delay(
+    record: &Record,
+    letters: &LetterValues,
+    mode: Substitution,
+    tf: &Tf,
+) -> RBig {
+    if tf.delay() == 0.0 {
+        return RBig::ZERO;
+    }
+    let exact = if record.kind() == FORMULA_TYPE {
+        let formula = Formula::parse(record.formula()).ok();
+        formula.and_then(|f| f.exact_delay(letters.a, letters.b))
+    } else {
+        delay_param(record.kind()).map(|i| params(record, letters, mode)[i].number.exact())
+    };
+    // Формула, у которой точного значения нет: ближайшее f64.
+    exact.unwrap_or_else(|| RBig::try_from(tf.delay()).unwrap_or(RBig::ZERO))
 }
 
 /// Номер параметра τ. М-B-010.

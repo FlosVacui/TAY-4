@@ -1,0 +1,3 @@
+export const APP: string;
+export function missing(folder?: string, needed?: string[]): string[];
+export function requireShell(folder?: string, needed?: string[]): void;

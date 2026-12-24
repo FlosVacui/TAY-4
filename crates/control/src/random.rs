@@ -136,7 +136,7 @@ impl RandomSteps {
     }
 
     /// Доводит все каналы до момента позже `t`.
-    fn extend(&mut self, t: f64) -> Result<(), TooManySteps> {
+    pub(crate) fn extend(&mut self, t: f64) -> Result<(), TooManySteps> {
         loop {
             let mut next: Option<(Position, &mut Track)> = None;
             for (position, track) in Position::SIGNALS.into_iter().zip(&mut self.tracks) {
@@ -165,9 +165,15 @@ impl RandomSteps {
         before: bool,
     ) -> Result<f64, TooManySteps> {
         self.extend(t)?;
-        let Some(Some(track)) = self.tracks.get(input) else { return Ok(0.0) };
+        Ok(self.drawn_level(input, t, before).unwrap_or(0.0))
+    }
+
+    /// Уровень по уже разыгранным ступеням; `None` — вход не типа 5 или календарь
+    /// до `t` не доведён.
+    pub(crate) fn drawn_level(&self, input: usize, t: f64, before: bool) -> Option<f64> {
+        let track = self.tracks.get(input)?.as_ref()?;
         let i = track.ends.partition_point(|&end| if before { end < t } else { end <= t });
-        Ok(track.levels.get(i).copied().unwrap_or(0.0))
+        track.levels.get(i).copied()
     }
 
     /// Первый момент смены уровня после `t`.
@@ -176,6 +182,12 @@ impl RandomSteps {
         let Some(Some(track)) = self.tracks.get(input) else { return Ok(None) };
         let i = track.ends.partition_point(|&end| end <= t);
         Ok(track.totals.get(i).map(|&total| track.moment(total)))
+    }
+
+    /// То же по уже разыгранным ступеням, в f64.
+    pub(crate) fn drawn_end(&self, input: usize, t: f64) -> Option<f64> {
+        let track = self.tracks.get(input)?.as_ref()?;
+        track.ends.get(track.ends.partition_point(|&end| end <= t)).copied()
     }
 }
 

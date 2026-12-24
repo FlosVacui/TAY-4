@@ -1,0 +1,353 @@
+// Витрина: каждая вкладка и каждый диалог во всех состояниях. Состояния
+// получаются настоящим путём — диспетчер, сеанс и вид те же, что в программе.
+import type { MsgCode } from '../contract';
+import { problem } from '../contract';
+import { entry } from '../i18n';
+import catalog from '../i18n/catalog.json';
+import type { TabId, TabModel } from '../view';
+import { TAB_IDS } from '../view';
+import { FORM_NAMES, sampleDialog } from './dialogs';
+import { NORMAL } from './fake-core';
+import type { Stand, StandOptions } from './stand';
+import { stress } from './stress';
+
+export interface StateSpec {
+  id: string;
+  group: string;
+  title: string;
+  options: StandOptions;
+  /** Довести стенд до состояния. `pause` ждёт заданное время. */
+  prepare?(stand: Stand, pause: (ms: number) => Promise<void>): Promise<void> | void;
+}
+
+const NAMES: Record<TabModel['status'], string> = {
+  empty: 'пусто',
+  computing: 'идёт счёт',
+  ready: 'готово',
+  stale: 'устарело',
+  partial: 'прервано',
+  error: 'ошибка',
+};
+export const STATUSES = Object.keys(NAMES) as TabModel['status'][];
+
+const nudge = (stand: Stand) => {
+  // Любая правка, от которой меняется запрос
+  stand.session.run({ t: 'edit.seed', seed: stand.session.snapshot.variant.randomSeed + 1 });
+};
+
+const reach: Record<TabModel['status'], NonNullable<StateSpec['prepare']>> = {
+  // Автопересчёт первый показ не держит, поэтому «пусто» — ядро, которое ещё молчит
+  empty: ({ view }) => {
+    view.stopAll();
+  },
+  computing: async (stand, pause) => {
+    await pause(150);
+    stand.engine.behaviour = { ...NORMAL, delay: 40, parts: 10, pauseAt: 4 };
+    stand.view.recalc();
+    await pause(400);
+  },
+  ready: async ({ view }, pause) => {
+    view.recalc();
+    await pause(150);
+  },
+  stale: async (stand, pause) => {
+    stand.view.recalc();
+    await pause(150);
+    stand.view.run('calc.auto');
+    nudge(stand);
+  },
+  partial: async (stand, pause) => {
+    await reach.computing(stand, pause);
+    stand.view.run('calc.stop');
+    await pause(50);
+  },
+  error: async (stand, pause) => {
+    stand.view.recalc();
+    await pause(150);
+    stand.engine.behaviour = {
+      ...NORMAL,
+      failure: problem('MSG-007', undefined, { at: { position: 'W', type: 5 }, args: { blocks: 'W' } }),
+    };
+    nudge(stand);
+    // Долгий расчёт сам не запускается
+    stand.view.recalc();
+    await pause(150);
+  },
+};
+
+const tabStates: StateSpec[] = TAB_IDS.flatMap((tab) =>
+  STATUSES.map((status) => ({
+    id: `${tab}-${status}`,
+    group: `Вкладка ${tab}`,
+    title: NAMES[status],
+    options: { scenario: 'uc-05', tab },
+    prepare: reach[status],
+  })),
+);
+
+const viewStates: StateSpec[] = (
+  [
+    ['uc-04', 'freq', 'nyquist'],
+    ['uc-04', 'freq', 'bode'],
+    ['uc-05', 'freq', 'magnitude'],
+    ['uc-04', 'freq', 'freqTable'],
+    ['uc-03a', 'roots', 'rootLocus'],
+    ['uc-03a', 'roots', 'rootTable'],
+    ['uc-03a', 'routh', 'routhGrid'],
+    ['uc-03a', 'routh', 'hurwitz'],
+    ['uc-02', 'process', 'process'],
+    ['uc-06', 'process', 'process'],
+    ['uc-07', 'process', 'process'],
+    ['uc-05', 'minimum', 'minimum'],
+    ['uc-05', 'minimum', 'minimumTable'],
+    ...(['poleZero', 'nichols', 'phasePortrait', 'closedBode', 'sensitivity', 'weight', 'stepByRoots'] as const).map(
+      (view) => ['uc-05', 'analysis', view] as const,
+    ),
+    ['uc-08', 'analysis', 'harmonic'],
+    ['uc-08', 'analysis', 'describingFunction'],
+    ['uc-05', 'analysis', 'rootLocusK'],
+  ] as const
+).map(([scenario, tab, view]) => ({
+  id: `view-${scenario}-${view}`,
+  group: 'Виды',
+  title: `${scenario}: ${view}`,
+  options: { scenario, tab },
+  prepare: async (stand, pause) => {
+    stand.view.selectView(tab, view);
+    stand.view.recalc();
+    await pause(200);
+  },
+}));
+
+const special = (
+  id: string,
+  title: string,
+  tab: TabId,
+  prepare: NonNullable<StateSpec['prepare']> = () => undefined,
+): StateSpec => ({
+  id: `special-${id}`,
+  group: 'Особые случаи',
+  title,
+  options: { scenario: 'special', tab },
+  prepare: async (stand, pause) => {
+    await prepare(stand, pause);
+    stand.view.recalc();
+    await pause(200);
+  },
+});
+
+const specials: StateSpec[] = [
+  special('holes', 'пустая точка и ненадёжная фаза', 'freq', ({ view }) => view.selectView('freq', 'bode')),
+  special('jumps', 'скачки второй кривой', 'process'),
+  special('nine', 'девять кривых', 'analysis', ({ view }) => view.selectView('analysis', 'stepByRoots')),
+  special('stress', '100 000 точек', 'process', ({ engine }) => {
+    engine.scenario = { ...engine.scenario, answers: [stress(), ...engine.scenario.answers] };
+    engine.scenario.answers = engine.scenario.answers.filter(
+      (a, i) => i === 0 || a.study.kind !== 'process',
+    );
+  }),
+  special('scheme', 'ошибки сборки, NL и NG', 'system'),
+  {
+    id: 'special-uc02-h1',
+    group: 'Особые случаи',
+    title: 'UC-02, шаги 4–6: H = 1, отметки частот на АФХ',
+    options: { scenario: 'uc-02', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'edit.param', position: 'H', type: 1, index: 0, text: '1' });
+      view.selectView('freq', 'nyquist');
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-unstable',
+    group: 'Особые случаи',
+    title: 'неустойчивая система: показатели с причиной (UC-04)',
+    options: { scenario: 'uc-04', tab: 'process' },
+    prepare: async ({ session }, pause) => {
+      session.run({ t: 'letters.set', letter: 'A', text: '0.702' });
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-stale-summary',
+    group: 'Особые случаи',
+    title: 'строка состояния: устойчивость прежней системы',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: async (stand, pause) => {
+      await pause(150);
+      stand.session.run({ t: 'letters.set', letter: 'A', text: '4.07396' });
+      stand.crash();
+      await pause(100);
+    },
+  },
+  {
+    id: 'special-held',
+    group: 'Особые случаи',
+    title: 'пять закреплённых кривых (UC-04)',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      await pause(150);
+      for (const text of ['0.1755', '0.351', '0.5265', '0.702']) {
+        view.run('curves.hold');
+        session.run({ t: 'letters.set', letter: 'A', text });
+        await pause(200);
+      }
+    },
+  },
+  {
+    id: 'special-kept',
+    group: 'Особые случаи',
+    title: 'показатели трёх вкладок «на виду» (UC-05)',
+    options: { scenario: 'uc-05', tab: 'roots' },
+    prepare: async ({ view }, pause) => {
+      view.selectView('roots', 'rootTable');
+      view.run('show.keep');
+      view.selectTab('process');
+      view.run('show.keep');
+      view.selectTab('freq');
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-slider',
+    group: 'Особые случаи',
+    title: 'ползунок: значение считает ядро после 5.2',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: async ({ view }, pause) => {
+      await pause(150);
+      let slider: { toggle(): void } | undefined;
+      view.values.subscribe((v) => (slider = v.letters[0]?.slider))();
+      slider?.toggle();
+    },
+  },
+  {
+    id: 'special-locked',
+    group: 'Особые случаи',
+    title: 'защита от правки',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: ({ view }) => view.run('scheme.lock'),
+  },
+  {
+    id: 'special-crash',
+    group: 'Особые случаи',
+    title: 'ядро остановилось посреди счёта (MSG-063)',
+    options: { scenario: 'uc-05', tab: 'process' },
+    prepare: async (stand, pause) => {
+      await reach.computing(stand, pause);
+      stand.engine.behaviour = NORMAL;
+      stand.crash();
+      await pause(100);
+    },
+  },
+  {
+    id: 'special-dead',
+    group: 'Особые случаи',
+    title: 'расчёты остановлены',
+    options: { scenario: 'uc-05', tab: 'process' },
+    prepare: async ({ view, client }, pause) => {
+      await pause(150);
+      const reason = problem('MSG-063', 'coreDisabled');
+      client.lose(reason, true);
+      view.setCore({ t: 'lost', problem: reason });
+      view.recalc();
+    },
+  },
+  {
+    id: 'special-notices',
+    group: 'Особые случаи',
+    title: 'уведомления четырёх видов',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: ({ view }) => {
+      const args = { name: 'page07.png', count: 49, value: '2,5' };
+      view.notify(problem('MSG-021', undefined, { args }), 'ok');
+      view.notify(problem('MSG-016', undefined, { args }), 'info');
+      view.notify(problem('MSG-066', 'fileError'), 'warn');
+      view.notify(problem('MSG-067'), 'error');
+    },
+  },
+  {
+    id: 'special-type12',
+    group: 'Особые случаи',
+    title: 'двадцать параметров (тип 12)',
+    options: { scenario: 'uc-01', tab: 'freq' },
+  },
+  {
+    id: 'special-formula',
+    group: 'Особые случаи',
+    title: 'звено-формула (тип 21)',
+    options: { scenario: 'uc-05', tab: 'system' },
+    prepare: ({ session }) => {
+      session.run({ t: 'edit.type', position: 'W', type: 21 });
+      session.run({ t: 'edit.formula', position: 'W', text: 'A/((0.73p+1)(0.37p+1))' });
+    },
+  },
+  {
+    id: 'special-start',
+    group: 'Особые случаи',
+    title: 'стартовый экран',
+    options: { scenario: 'uc-05', tab: 'freq', start: true },
+  },
+];
+
+const dialogs: StateSpec[] = [
+  ...(['calc', 'family', 'limits', 'about', 'keys'] as const).map((name) => ({
+    id: `dialog-${name}`,
+    group: 'Диалоги',
+    title: name,
+    options: { scenario: 'uc-05', tab: 'freq' as const },
+    prepare: async ({ view }: Stand, pause: (ms: number) => Promise<void>) => {
+      await pause(200);
+      view.open(name);
+    },
+  })),
+  {
+    id: 'dialog-family-refused',
+    group: 'Диалоги',
+    title: 'family, отказ',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: async ({ view }, pause) => {
+      await pause(200);
+      view.open('family');
+      view.dialog.subscribe((d) => {
+        if (d?.kind === 'form' && !d.problem) queueMicrotask(d.ok);
+      })();
+    },
+  },
+  ...FORM_NAMES.flatMap((name) =>
+    [false, true].map((refused) => ({
+      id: `dialog-${name}${refused ? '-refused' : ''}`,
+      group: 'Диалоги',
+      title: `${name}${refused ? ', отказ' : ''} (данные стенда)`,
+      options: { scenario: 'uc-05', tab: 'freq' as const },
+      prepare: ({ view }: Stand) => view.show(sampleDialog(name, view, refused)),
+    })),
+  ),
+];
+
+/** Подстановки, похожие на настоящие; имя файла нарочно с разметкой. */
+const ARGS: Record<string, string | number> = {
+  name: '<b>ЛР3</b>_запаздывание.json',
+  blocks: 'W, R',
+  position: 'W',
+  limit: 60,
+  count: 121,
+  values: 'A = 2,5; B = 1',
+  value: '0,5',
+  old: '2',
+  text: '/pade: 2 или 4',
+  items: 'значения букв, порядок блоков',
+};
+const messages: StateSpec[] = (Object.keys(catalog) as MsgCode[])
+  .filter((code) => entry(code).kind === 'window')
+  .map((code) => ({
+    id: `message-${code}`,
+    group: 'Сообщения окном',
+    title: code,
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: ({ view }) => {
+      const args = Object.fromEntries(entry(code).args.map((name) => [name, ARGS[name] ?? '?']));
+      view.ask(problem(code, undefined, { args }), {});
+    },
+  }));
+
+export const STATES: StateSpec[] = [...tabStates, ...viewStates, ...specials, ...dialogs, ...messages];

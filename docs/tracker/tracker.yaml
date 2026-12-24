@@ -269,7 +269,7 @@ items:
     owner: "Sonnet medium"
     review: "Sonnet high"
     plan: {start: 2026-12-17, end: 2026-12-30}
-    fact: {8: "В работе"}
+    fact: {8: "Выполнено"}
     comment: "Ворота 1.8 (12.12.2026): план 30.11–08.12 → 17.12–30.12; ждёт Р-2 (CI набросков 2.4 ждёт согласия на push); срез 4.6 — после праздников."
   - id: "4.4"
     title: "Полный CI: Windows, Linux, macOS; ночные установщики"
@@ -838,6 +838,20 @@ history:
     rounds: 2
     tokens: 1104087
     link: "docs/reviews/RV-5.3-1.md"
+  - date: 2026-12-24
+    item: "4.3"
+    what: "Каркас приложения и стенд приняты; задание для Astra 6.3"
+    who: "Субагенты Opus high, оркестратор Opus 5.6"
+    rounds: 3
+    tokens: 2185152
+    link: "docs/reviews/RV-4.3-2.md"
+  - date: 2026-12-24
+    item: "5.6"
+    what: "Интеграторы ядра (5.6а) приняты"
+    who: "Субагенты Opus high, оркестратор Opus 5.6"
+    rounds: 3
+    tokens: 1861782
+    link: "docs/reviews/RV-5.6a-2.md"
 
 reviews:
   - id: "R-0.2-1"

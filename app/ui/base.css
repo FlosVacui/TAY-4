@@ -1,0 +1,99 @@
+/* Простой вид каркаса 4.3: только токены 3.4. Дальше — Astra 6.3. */
+@import '../../docs/design/tokens/tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: var(--typo-body);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  color: inherit;
+  font: inherit;
+}
+
+button,
+select,
+input,
+textarea {
+  background: var(--color-surface);
+  border: var(--border-hairline) solid var(--color-border-control);
+  border-radius: var(--radius-sm);
+  min-height: var(--size-control);
+}
+
+button {
+  cursor: pointer;
+  padding: 0 var(--space-4);
+}
+
+button:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+button:disabled {
+  border-color: var(--color-border);
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
+button.main {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+button.plain {
+  background: none;
+  border-color: transparent;
+}
+
+:focus-visible {
+  outline: var(--border-focus) solid var(--color-focus);
+  outline-offset: var(--border-hairline);
+}
+
+h2 {
+  font: var(--typo-heading);
+  margin: 0;
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.negative {
+  color: var(--color-negative);
+}
+
+/* Прокручиваемая область с заголовком: Схема, Свойства, Значения, Показатели */
+.area {
+  background: var(--color-surface);
+  border-bottom: var(--border-hairline) solid var(--color-border);
+  padding: var(--space-3) var(--space-4);
+}
+
+.area > h2 {
+  margin-bottom: var(--space-3);
+}
+
+#app {
+  height: 100%;
+}

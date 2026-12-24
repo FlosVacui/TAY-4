@@ -120,3 +120,46 @@ fn block_order_and_seed() {
     assert!(m.nonlinearity().is_linear());
     assert_eq!(m.links()[usize::from(H.letter() == 'H') * 2].order(), 0);
 }
+
+#[test]
+fn m_f_012_exact_delays() {
+    use tay4_core::ode::compat::delay_steps;
+    use tay4_core::poly::RBig;
+    let ratio = |a: u32, b: u32| RBig::from(a) / RBig::from(b);
+    let h = ratio(5, 1000);
+    // 0,0125/0,005 = 2,5 → 2; в f64 частное больше половины
+    let rounded = RBig::try_from(0.0125).unwrap();
+    assert_eq!(delay_steps(&rounded, &h), Ok(3));
+    let links: [Cell<'_>; 4] = [
+        (W, 5, &["1", "0.0125", "1", "1"]),
+        (H, 20, &["1", "0.0125"]),
+        (G, 21, &["0.5exp(-0.0125p)"]),
+        (R, 1, &["1"]),
+    ];
+    let m = process(&links).unwrap();
+    assert_eq!(
+        *m.delays(),
+        [ratio(125, 10_000), RBig::ZERO, ratio(125, 10_000), ratio(125, 10_000)]
+    );
+    for i in [0, 2, 3] {
+        assert_eq!(delay_steps(&m.delays()[i], &h), Ok(2));
+        assert_eq!(m.links()[i].delay(), 0.0125);
+    }
+    // Половины k + 1/2 у десятичных τ: всегда к чётному
+    for k in 0..200_u32 {
+        let text = format!("{}e-4", 50 * k + 25);
+        let m = process(&[LAG, (G, 20, &["1", &text]), (N, 1, &[])]).unwrap();
+        assert_eq!(delay_steps(&m.delays()[3], &h), Ok(k.next_multiple_of(2) as usize), "{text}");
+    }
+    // |τ| < η — без запаздывания; остальные типы — тоже
+    let m = process(&[LAG, (G, 20, &["1", "9e-11"]), (H, 3, &["1", "7"])]).unwrap();
+    assert_eq!(*m.delays(), [RBig::ZERO, RBig::ZERO, RBig::ZERO, RBig::ZERO]);
+    // Буква
+    let mut v = variant(&[LAG]);
+    v.select(G, 20).unwrap();
+    v.set_param(G, 20, 0, crate::Letter::A.into()).unwrap();
+    v.set_param(G, 20, 1, crate::Letter::D.into()).unwrap();
+    let x = letters(["1", "0", "0", "0.0125"]);
+    let m = ProcessModel::build(&v, &x, BlockOrder::RN).unwrap();
+    assert_eq!(m.delays()[3], ratio(125, 10_000));
+}

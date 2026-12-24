@@ -1,0 +1,34 @@
+[package]
+name = "tay4-wasm"
+description = "Обёртка WASM: быстрые функции и расчёты (ADR-0003)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tay4-api = { path = "../api" }
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+# float_roundtrip: число из запроса обязано читаться в ближайшее f64, иначе
+# последняя цифра на экране разойдётся с ядром.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+# Свои правила вместо общих: `#[unsafe(no_mangle)]` нужен для экспорта
+# (ADR-0003, раздел 2). Рукописных блоков `unsafe` здесь нет.
+[lints.rust]
+unsafe_code = "allow"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+disallowed_methods = "deny"
+disallowed_types = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+undocumented_unsafe_blocks = "deny"
