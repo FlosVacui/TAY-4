@@ -14,7 +14,8 @@
 //!    [`LinearModel::build`] и [`ProcessModel::build`]: ответ «принять ли
 //!    значение» не расходится с настоящим счётом.
 //! 6. [`slider`] — ползунок: значение по положению и его запись.
-//! 7. [`files`] — чтение и запись вариантов: байты v3, `.vrt` и JSON CONTROL 2.
+//! 7. [`minimum`] — поиск минимума: перебор A × B по I₁, I₂ и tрег.
+//! 8. [`files`] — чтение и запись вариантов: байты v3, `.vrt` и JSON CONTROL 2.
 //!
 //! Формулы — `docs/math/b_scheme.md`, `f_process.md`, `k_input_vrt.md`. Каждая
 //! публичная функция ссылается на свой блок М-x. Сборка — чистая функция входов
@@ -28,6 +29,7 @@ pub mod formula;
 mod freq;
 pub mod linear;
 pub mod link;
+pub mod minimum;
 pub mod process;
 pub mod quality;
 pub mod random;

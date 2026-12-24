@@ -396,6 +396,18 @@ fn m_f_010_relay_before_a_changing_u() {
 }
 
 #[test]
+fn m_f_010_relay_echo_dies_out() {
+    // Реле с малым запаздыванием в G дребезжит: 3640 переключений за 10 с. Выход реле
+    // постоянен, и его прошлые переключения новых разрывов не дают. Прежде каждое
+    // возвращалось через τ_G всегда, и счёт кончался отказом «ресурс шагов»
+    let m = model(&[LAG, (N, 3, &["1", "0.1"]), (G, 20, &["0.5", "0.001"]), STEP]);
+    let r = ok(&m, &grid("0", "10", 10), &unchecked());
+    let steps = r.process.stats().unwrap().accepted;
+    let switches = r.out.events.iter().filter(|e| e.counted).count() as u64;
+    assert!(switches > 3000 && steps < 20 * switches, "{steps} {switches}");
+}
+
+#[test]
 fn m_f_010_large_disturbances_that_cancel() {
     // f = A + 1, z = A, v = sin 9t: разность точна, история обязана быть точной и
     // при редких узлах. Допуск от суммы слагаемых давал ошибку y до 1156 E_тр

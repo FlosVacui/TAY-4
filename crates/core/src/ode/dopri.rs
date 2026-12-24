@@ -586,6 +586,11 @@ impl<S: System> Dopri5<S> {
         Ok(())
     }
 
+    /// Постоянны ли в текущем режиме все сигналы истории.
+    fn is_steady(&self) -> bool {
+        self.system.delays().is_some_and(|d| d.constant(&self.mode))
+    }
+
     /// Одна дискретная транзакция: левая сторона, смена режима, правая сторона,
     /// разрывы истории, журнал. `crossed` — номер пересечённой поверхности.
     fn transition(
@@ -594,6 +599,7 @@ impl<S: System> Dopri5<S> {
         crossed: Option<usize>,
         out: &mut impl Sink,
     ) -> Result<()> {
+        let steady = self.is_steady();
         // Запаздывания слева: приход разрыва сдвигает чтение истории вправо.
         let mut before = vec![0.0; self.readers.len()];
         read_all(&self.history, &self.readers, self.t, &mut before);
@@ -629,8 +635,15 @@ impl<S: System> Dopri5<S> {
         self.fresh = false;
         self.unverified = true;
         let right_signals = self.signals()?;
+        let steady = steady && self.is_steady();
         for (i, level) in levels.into_iter().enumerate() {
             let jumped = left_signals[i] != right_signals[i];
+            if steady && !jumped {
+                // Постоянный сигнал остался тем же: разрыва нет ни в одной производной.
+                // Записанный, он возвращался бы через каждое запаздывание, и у частого
+                // реле их число росло бы с каждым переключением.
+                continue;
+            }
             self.history.push_break(i, self.t, if jumped { 0 } else { level.max(1) })?;
         }
         if call {
