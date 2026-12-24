@@ -422,6 +422,24 @@ fn m_f_010_relay_echo_dies_out_with_a_second_history() {
 }
 
 #[test]
+fn m_f_010_relay_echo_dies_out_behind_a_smooth_link() {
+    // Порядок N → R: u между переключениями не постоянно. R без прямого коэффициента
+    // сглаживает пришедший разрыв, и после пятого возврата он шага уже не делит
+    let echo = |r: &str| {
+        let relay = (N, 3, &["1", "0.1"][..]);
+        let m = model_nr(&[LAG, (R, 21, &[r]), relay, (G, 20, &["0.5", "0.001"]), STEP]);
+        let options = Options { max_steps: 200_000, ..Options::default() };
+        run(&m, &grid("0", "10", 10), &Settings { options, ..unchecked() })
+    };
+    let r = echo("1/(0.01p+1)");
+    assert_eq!(r.end, Ok(()));
+    let steps = r.process.stats().unwrap().accepted;
+    assert!((10_000..50_000).contains(&steps), "{steps}");
+    // С прямым коэффициентом разрыв приходит в u как есть: известное ограничение
+    assert_eq!(halted(&echo("(0.02p+1)/(0.01p+1)").end), Some(Halt::StepBudget));
+}
+
+#[test]
 fn m_f_010_silent_relay_frees_the_history() {
     // Выход N — нуль с самого начала. История и тогда держит только τ секунд
     let options = Options { max_bytes: 1 << 20, ..Options::default() };

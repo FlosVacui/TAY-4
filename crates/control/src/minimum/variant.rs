@@ -5,7 +5,6 @@ use tay4_core::ode::{Event, Options, Sink, Trajectory};
 use tay4_core::poly::RBig;
 
 use crate::error::LoopReason;
-use crate::minimum::plan::MAX_CURVE_POINTS;
 use crate::process::curve::Curve;
 use crate::process::error::Halt;
 
@@ -31,12 +30,25 @@ pub enum Skip {
 }
 
 impl Skip {
+    /// Вариант неустойчив: есть корень правее порога или процесс расходится до
+    /// переполнения. Лучшим такой быть не может.
+    #[must_use]
+    pub const fn is_unstable(self) -> bool {
+        matches!(self, Self::Unstable | Self::Process(Halt::Overflow))
+    }
+
+    /// Системы в узле нет: 1 + K = 0. Мгновенная петля через N сюда не входит:
+    /// система есть, но счёт её не разрешает.
+    #[must_use]
+    pub const fn is_degenerate(self) -> bool {
+        matches!(self, Self::DegenerateLoop(reason) if !matches!(reason, LoopReason::NonlinearLoop))
+    }
+
     /// Причина — в счёте, а не в варианте: каким он был бы, неизвестно, и лучший мог
-    /// оказаться среди таких. О неустойчивом варианте и о вырождении петли известно
-    /// всё: значения у них нет.
+    /// оказаться среди таких.
     #[must_use]
     pub const fn is_uncounted(self) -> bool {
-        !matches!(self, Self::Unstable | Self::DegenerateLoop(_))
+        !self.is_unstable() && !self.is_degenerate()
     }
 }
 
@@ -78,7 +90,7 @@ pub struct Variant {
     pub outcome: Result<Scores, Skip>,
     /// Кривая e(t), если заказана и вариант посчитан. Её нет и у посчитанного, если
     /// вариант не попал в [`crate::minimum::Limits::max_curves`] или точек слишком
-    /// много. М-G-010.
+    /// много: тогда её даёт [`crate::minimum::Search::curve`]. М-G-010.
     pub curve: Option<Curve>,
 }
 
@@ -105,9 +117,9 @@ impl<'a> Trace<'a> {
         Self { top_y: 0.0, top_e: 0.0, variation, last: None, curve, end, next: 0.01, tell }
     }
 
-    /// Кривая e(t); слишком длинной нет.
+    /// Кривая e(t).
     pub(crate) fn curve(self) -> Option<Curve> {
-        self.curve.map(|t| Curve::new(&t, &[0])).filter(|c| c.t.len() <= MAX_CURVE_POINTS)
+        self.curve.map(|t| Curve::new(&t, &[0]))
     }
 
     /// Передать кривой. Не поместилась — вариант остаётся без кривой: на числа она не

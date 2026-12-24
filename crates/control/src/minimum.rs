@@ -8,6 +8,7 @@
 //! | Готовый вариант по ходу счёта | [`Watch`], [`Variant`] |
 //! | Итог: число, лучшие, пропуски, сообщение | [`Report`], [`Best`], [`Skip`] |
 //! | Лучший доказан или только среди посчитанных | [`Report::only_among_counted`] |
+//! | Кривые e(t): лучших и любого варианта | [`Search::best_curves`], [`Search::curve`] |
 //! | tрег по корням, горизонт | [`settling_time`], [`horizon`] |
 //! | Подпись и строки таблицы | [`table`] |
 //!
@@ -30,6 +31,6 @@ mod variant;
 mod tests;
 
 pub use plan::{Limits, Range, Refusal, Request, horizon, settling_time};
-pub use search::{Search, SearchError, Watch};
-pub use tally::{Best, End, Notes, Report, Rival, SkipCount};
+pub use search::{CurveError, Search, SearchError, Watch};
+pub use tally::{Best, Curves, End, Notes, Report, Rival, SkipCount, Slowest};
 pub use variant::{Scores, Skip, Variant};

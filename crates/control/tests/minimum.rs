@@ -390,11 +390,17 @@ fn m_g_005_one_horizon_for_the_main_mode() {
     let longest = all.iter().map(own).fold(0.0, f64::max);
     assert_eq!((r.count, r.criteria, r.horizons), (70, 3, Some([longest; 2])));
     assert!(all.iter().any(|v| own(v) < longest / 2.0));
-    assert_eq!(table::remarks(&r), [table::Remark::CommonHorizon(longest)]);
+    // Отрезок задал первый по обходу из самых медленных
+    let first = all.iter().find(|v| own(v) == longest).unwrap();
+    let slowest = r.slowest.unwrap();
+    assert_eq!((slowest.number, slowest.index), (first.number, first.index));
+    assert_eq!((slowest.letters, slowest.horizon), (first.letters, longest));
+    assert_eq!(table::remarks(&r), [table::Remark::CommonHorizon(slowest)]);
     // Те же числа, что при заданном tрег = T: отрезок у всех один
     let mut given = static_plant().step("0.1");
     given.settling = number(&longest.to_string());
     let (same, list) = variants(&given);
+    assert!(same.slowest.is_none() && table::remarks(&same).is_empty());
     for (a, b) in all.iter().zip(&list) {
         assert_eq!(a.outcome.unwrap().values[..2], b.outcome.unwrap().values[..2]);
     }
@@ -404,7 +410,7 @@ fn m_g_005_one_horizon_for_the_main_mode() {
     // Режим 1.1: у каждого свой отрезок, и лучший по I₂ другой — причуда Q-033
     let (old, list) = variants(&c.compat());
     assert!(list.iter().all(|v| v.outcome.unwrap().horizon == own(v)));
-    assert_eq!(table::remarks(&old), [table::Remark::OwnHorizons]);
+    assert_eq!((old.slowest, table::remarks(&old)), (None, vec![table::Remark::OwnHorizons]));
     let best = |r: &Report| r.best[1].unwrap().letters[0];
     assert!(best(&old) < best(&r), "{} {}", best(&old), best(&r));
 }
@@ -428,6 +434,8 @@ fn m_g_005_stop_while_looking_for_the_horizon() {
         let (mut s, course) = (c.search(), Course::default());
         assert!(!s.run(&Once(k, AtomicUsize::new(0)), &course));
         assert!(course.prepared.into_inner() < 15 && s.report().count == 0);
+        // Отрезок ещё не известен: ни его, ни кривых
+        assert_eq!((s.report().slowest, s.curve(0, &())), (None, Err(CurveError::NotReady)));
         assert!(course.started.into_inner().unwrap().is_empty());
         assert!(s.run(&(), &()));
         assert_eq!(s.report(), want, "{k}");
@@ -465,6 +473,22 @@ fn best_among_counted_is_said_aloud() {
     let old = c.compat().report();
     assert_eq!((old.count, old.only_among_counted()), (10, false));
     assert_eq!(old.best[0].unwrap().letters[0], 5.0);
+}
+
+#[test]
+fn skipped_variants_that_say_nothing_about_the_best() {
+    // Полюс справа: при A = −30 и −14 процесс расходится до переполнения. Это
+    // неустойчивые варианты, лучший доказан
+    let c = case(&[(W, 21, &["A/(p-1)"]), STEP], ["-30", "2", "16"], NONE, "50").step("0.1");
+    let r = c.report();
+    let overflow = SkipCount { reason: Skip::Process(Halt::Overflow), count: 2, first: 0 };
+    assert_eq!((r.count, &r.skipped[..]), (1, &[overflow][..]));
+    let counts = table::Remark::Skipped { unstable: 2, degenerate: 0, uncounted: 0 };
+    assert_eq!((r.only_among_counted(), table::remarks(&r)), (false, vec![counts]));
+    // Мгновенная петля через N: система есть, но её не посчитали
+    let relay = [(W, 21, &["1/(p+1)"][..]), (N, 3, &["1", "0.1"]), (G, 1, &["A"]), STEP];
+    let r = case(&relay, ["0", "1", "0.5"], NONE, "3").step("0.1").report();
+    assert_eq!((r.count, r.uncounted(), r.only_among_counted()), (1, 2, true));
 }
 
 /// Записывает ход счёта.
@@ -524,19 +548,89 @@ fn m_g_010_curves_are_limited() {
         with.iter().filter(|v| v.curve.is_some()).map(|v| v.number).collect::<Vec<_>>()
     };
     assert_eq!(drawn(&c).len(), 10);
+    assert_eq!(c.report().curves, Some(Curves { given: 10, every: 1 }));
     c.limits.max_curves = 9;
+    assert_eq!(c.report().curves, Some(Curves { given: 5, every: 2 }));
     assert_eq!(drawn(&c), [0, 2, 4, 6, 8]);
     c.limits.max_curves = 3;
     assert_eq!(drawn(&c), [0, 4, 8]);
     c.limits.max_curves = 0;
     assert_eq!(drawn(&c), [0; 0]);
+    assert_eq!(c.report().curves, Some(Curves { given: 0, every: 0 }));
     // Частый меандр: у e по скачку на фронт, точек больше предела. Кривой нет, вариант
     // есть
     let cells = [(W, 21, &["A/(p+1)"][..]), (InF, 8, &["1", "0.001"])];
     let mut c = case(&cells, ONE, NONE, "20").step("0.1");
     c.curves = true;
-    let (r, all) = variants(&c);
-    assert!(r.count == 1 && all[0].curve.is_none());
+    let (mut s, seen) = (c.search(), Seen::default());
+    assert!(s.run(&(), &seen));
+    assert!(seen.0.into_inner().unwrap()[0].curve.is_none());
+    assert_eq!(s.report().curves, Some(Curves { given: 0, every: 1 }));
+    // А у лучшего она есть и такой длины
+    let points = s.best_curves()[0].unwrap().t.len();
+    assert!(points > 40_000, "{points}");
+}
+
+#[test]
+fn m_g_010_best_curves_are_always_there() {
+    for compat in [false, true] {
+        let mut c = static_plant().step("0.1");
+        if compat {
+            c = c.compat();
+        }
+        c.a.step = number("1.3");
+        c.curves = true;
+        let (full, all) = variants(&c);
+        assert!(all.len() == 25 && all.iter().all(|v| v.curve.is_some()));
+        for most in [500, 7, 1, 0] {
+            c.limits.max_curves = most;
+            let mut s = c.search();
+            assert!(s.run(&(), &()));
+            assert_eq!(s.report().best, full.best);
+            // Кривая каждого лучшего — та же до бита, что без прореживания
+            for (curve, best) in s.best_curves().into_iter().zip(full.best) {
+                let want = &all[usize::try_from(best.unwrap().number).unwrap()];
+                assert_eq!(curve, want.curve.as_ref());
+            }
+            // И любого другого — пересчётом
+            for v in &all {
+                assert_eq!(s.curve(v.number, &()).as_ref(), Ok(v));
+            }
+        }
+        let s = c.search();
+        let stopped = s.curve(0, &AtomicBool::new(true));
+        let early = if compat { CurveError::Cancelled } else { CurveError::NotReady };
+        assert_eq!((stopped, s.curve(25, &())), (Err(early), Err(CurveError::NotReady)));
+        // Не заказаны — нет и лучших
+        c.curves = false;
+        let mut s = c.search();
+        assert!(s.run(&(), &()));
+        assert_eq!((s.best_curves(), s.report().curves), ([None; 3], None));
+    }
+}
+
+#[test]
+fn m_g_010_best_curves_of_a_stopped_search() {
+    // Остановка посреди перебора: кривые — у лучших среди посчитанных
+    let mut c = static_plant().step("0.1");
+    c.curves = true;
+    c.limits.max_curves = 0;
+    let mut s = c.search();
+    let mut quota = 3000;
+    let mut seen = 0;
+    while !s.run(&Every(quota, AtomicUsize::new(0)), &()) {
+        let r = s.report();
+        for (curve, best) in s.best_curves().into_iter().zip(r.best) {
+            assert_eq!(curve.is_some(), best.is_some());
+            if let Some(best) = best {
+                let again = s.curve(best.number, &()).unwrap();
+                assert_eq!(curve, again.curve.as_ref());
+                seen += 1;
+            }
+        }
+        quota += 1000;
+    }
+    assert!(seen > 3, "{seen}");
 }
 
 #[test]
@@ -545,7 +639,7 @@ fn m_g_010_curve_of_the_error() {
     let plain = c.report();
     c.curves = true;
     let (r, all) = variants(&c);
-    assert_eq!(r, plain);
+    assert_eq!(Report { curves: None, ..r }, plain);
     let curve = all[0].curve.as_ref().unwrap();
     // 2001 узел и пара точек в моменте скачка
     assert_eq!((curve.t.len(), curve.columns.len(), curve.jumps.len()), (2003, 1, 1));
@@ -554,10 +648,17 @@ fn m_g_010_curve_of_the_error() {
     assert_eq!((curve.columns[0][at], curve.columns[0][at + 1]), (0.0, 1.0));
     assert_eq!((curve.t[0], curve.t[2002]), (0.0, 1.0));
     assert!(variants(&mixed(false)).1.iter().all(|v| v.curve.is_none()));
-    // Скачку негде лечь: кривой нет, числа те же
+    // Скачку негде лечь: кривой нет, числа те же. У лучшего она есть и тогда
     c.limits.max_bytes = 8;
-    let (r, all) = variants(&c);
-    assert!(r == plain && all[0].curve.is_none());
+    let (mut s, seen) = (c.search(), Seen::default());
+    assert!(s.run(&(), &seen));
+    assert!(seen.0.into_inner().unwrap()[0].curve.is_none());
+    assert_eq!(Report { curves: None, ..s.report() }, plain);
+    assert_eq!(s.best_curves(), [Some(curve), Some(curve), None]);
+    // Лучший по обоим критериям один, и пересчитан он один раз
+    let course = Course::default();
+    assert!(c.search().run(&(), &course));
+    assert_eq!(course.started.into_inner().unwrap(), [0, 0]);
 }
 
 #[test]
@@ -589,6 +690,8 @@ fn limits_belong_to_one_variant() {
     let process = tay4_core::ode::Options::default();
     let same = [c.limits.max_steps, c.limits.max_switches.into()];
     assert_eq!(same, [process.max_steps, process.max_switches.into()]);
+    // Память истории и число кривых — М-G-006 и М-G-010
+    assert_eq!((c.limits.max_bytes, c.limits.max_curves), (32 << 20, 500));
     let mut c = c;
     c.limits.max_switches = 1000;
     let (r, all) = variants(&c);
@@ -629,6 +732,25 @@ mod threads {
                 assert_eq!(s.report(), want.0);
             }
         }
+    }
+
+    #[test]
+    fn best_curves_do_not_depend_on_threads() {
+        let mut c = static_plant().step("0.1");
+        c.curves = true;
+        c.limits.max_curves = 9;
+        let go = |n| {
+            let mut s = c.search();
+            assert!(pool(n).install(|| s.run(&(), &())));
+            s
+        };
+        let want = go(1);
+        for n in [2, 3, 8] {
+            let s = go(n);
+            assert_eq!((s.report(), s.best_curves()), (want.report(), want.best_curves()));
+        }
+        assert_eq!(want.report().curves, Some(Curves { given: 9, every: 8 }));
+        assert!(want.best_curves().iter().all(Option::is_some));
     }
 
     #[test]

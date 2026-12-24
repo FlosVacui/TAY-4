@@ -153,11 +153,11 @@ fn m_g_005_horizon() {
 
 fn done(values: [f64; 3], error: f64) -> Record {
     let scores = Scores { values, errors: [error, error, 0.0], horizon: 5.0 };
-    Record { letters: [values[0], 0.0], outcome: Ok(scores), marks: Marks::default() }
+    Record { letters: [values[0], 0.0], outcome: Ok(scores), marks: Marks::default(), drawn: false }
 }
 
 fn skipped(reason: Skip) -> Record {
-    Record { letters: [0.0; 2], outcome: Err(reason), marks: Marks::default() }
+    Record { letters: [0.0; 2], outcome: Err(reason), marks: Marks::default(), drawn: false }
 }
 
 fn tally(records: &[(u64, Record)]) -> Tally {
@@ -276,7 +276,12 @@ fn m_g_011_rows() {
     let one = |i1: f64, criteria| {
         let scores =
             Scores { values: [i1, 0.498_012_857_046_210_7, 3.0], errors: [0.0; 3], horizon: 5.0 };
-        let record = Record { letters: [1.0, 2.0], outcome: Ok(scores), marks: Marks::default() };
+        let record = Record {
+            letters: [1.0, 2.0],
+            outcome: Ok(scores),
+            marks: Marks::default(),
+            drawn: false,
+        };
         rows(&tally(&[(0, record)]).report([0, 0], criteria, None, true))
     };
     let r = one(0.949_500_450_098_329_4, 2);
@@ -306,13 +311,17 @@ fn m_g_008_two_criteria_have_no_third_best() {
 #[test]
 fn skipped_by_the_count_or_by_the_variant() {
     use crate::process::error::Halt;
-    let known = [Skip::Unstable, Skip::DegenerateLoop(LoopReason::NonlinearLoop)];
+    let links = Skip::DegenerateLoop(LoopReason::DegenerateLoopLinks);
+    let known = [Skip::Unstable, Skip::Process(Halt::Overflow), links];
     assert!(known.iter().all(|s| !s.is_uncounted()));
+    assert_eq!(known.map(Skip::is_unstable), [true, true, false]);
+    assert_eq!(known.map(Skip::is_degenerate), [false, false, true]);
     let unknown = [
         Skip::OnThreshold,
         Skip::NoRoots,
         Skip::NodeOutOfRange,
         Skip::DelayBelowStep,
+        Skip::DegenerateLoop(LoopReason::NonlinearLoop),
         Skip::Process(Halt::Sliding),
         Skip::Process(Halt::StepBudget),
     ];
@@ -335,7 +344,8 @@ fn m_g_011_remarks() {
     let nl = skipped(Skip::DegenerateLoop(LoopReason::NonlinearLoop));
     let bad = skipped(Skip::Unstable);
     // Всё посчитано или пропущено по делу: лучший доказан
-    let r = report(&[good, bad, nl, bad], 2, true);
+    let links = skipped(Skip::DegenerateLoop(LoopReason::DegenerateLoopLinks));
+    let r = report(&[good, bad, links, bad], 2, true);
     assert!(!r.only_among_counted());
     assert_eq!(remarks(&r), [Remark::Skipped { unstable: 2, degenerate: 1, uncounted: 0 }]);
     assert_eq!(remarks(&report(&[good], 2, true)), []);
@@ -354,8 +364,20 @@ fn m_g_011_remarks() {
     // Отрезки
     let r = report(&[far(50.0), far(3.0), far(4.0)], 3, true);
     assert_eq!((r.horizons, remarks(&r)), (Some([3.0, 50.0]), vec![Remark::OwnHorizons]));
-    let r = report(&[far(3.0), far(3.0)], 3, true);
-    assert_eq!(remarks(&r), [Remark::CommonHorizon(3.0)]);
+    // Режим 1.1, а отрезки случайно одни: предупреждать не о чем
+    let mut r = report(&[far(3.0), far(3.0)], 3, true);
+    assert_eq!(remarks(&r), []);
+    let slowest = Slowest { number: 1, index: [1, 0], letters: [2.0, 0.0], horizon: 3.0 };
+    r.slowest = Some(slowest);
+    assert_eq!(remarks(&r), [Remark::CommonHorizon(slowest)]);
+    // Расходящийся процесс — это неустойчивый вариант, а петля через N — непосчитанный
+    let overflow = skipped(Skip::Process(Halt::Overflow));
+    let r = report(&[overflow, bad, links, good], 2, true);
+    assert!(!r.only_among_counted());
+    assert_eq!(remarks(&r), [Remark::Skipped { unstable: 2, degenerate: 1, uncounted: 0 }]);
+    let r = report(&[nl, good], 2, true);
+    let counts = Remark::Skipped { unstable: 0, degenerate: 0, uncounted: 1 };
+    assert_eq!(remarks(&r), [counts, Remark::OnlyAmongCounted]);
 }
 
 proptest::proptest! {

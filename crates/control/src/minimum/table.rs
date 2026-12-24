@@ -2,7 +2,7 @@
 //! на языке программы пишет интерфейс; здесь — только запись чисел (М-I-013,
 //! М-I-014): точка, без обрезки, ноль — «0».
 
-use crate::minimum::tally::Report;
+use crate::minimum::tally::{Report, Slowest};
 use crate::minimum::variant::Skip;
 use crate::process::error::Halt;
 use crate::slider::rounded;
@@ -14,9 +14,9 @@ pub enum Remark {
     /// «Пропущено …»: сколько неустойчивых, с вырождением петли и не посчитанных.
     /// Причины по отдельности — [`Report::skipped`].
     Skipped {
-        /// Неустойчивы.
+        /// Неустойчивы: [`Skip::is_unstable`].
         unstable: u64,
-        /// Вырождение петли.
+        /// Вырождение петли: [`Skip::is_degenerate`].
         degenerate: u64,
         /// Не посчитаны: [`Skip::is_uncounted`].
         uncounted: u64,
@@ -25,8 +25,9 @@ pub enum Remark {
     OnlyAmongCounted,
     /// «Скользящий режим»: такие варианты считает режим совместимости 1.1.
     TryCompat,
-    /// I₁ и I₂ всех вариантов посчитаны на одном отрезке [0; T].
-    CommonHorizon(f64),
+    /// I₁ и I₂ всех вариантов посчитаны на одном отрезке [0; T]; его задал самый
+    /// медленный вариант.
+    CommonHorizon(Slowest),
     /// Режим 1.1: у каждого варианта свой отрезок, сравнивать I₁ и I₂ строго нельзя.
     OwnHorizons,
 }
@@ -41,8 +42,8 @@ pub fn remarks(report: &Report) -> Vec<Remark> {
     };
     if !report.skipped.is_empty() {
         out.push(Remark::Skipped {
-            unstable: count(|r| *r == Skip::Unstable),
-            degenerate: count(|r| matches!(r, Skip::DegenerateLoop(_))),
+            unstable: count(|r| r.is_unstable()),
+            degenerate: count(|r| r.is_degenerate()),
             uncounted: report.uncounted(),
         });
     }
@@ -53,10 +54,10 @@ pub fn remarks(report: &Report) -> Vec<Remark> {
         out.push(Remark::TryCompat);
     }
     // При заданном tрег отрезок один, и говорить о нём незачем
-    match report.horizons.filter(|_| report.criteria == 3) {
-        Some([a, b]) if a == b => out.push(Remark::CommonHorizon(a)),
-        Some(_) => out.push(Remark::OwnHorizons),
-        None => {}
+    match (report.horizons, report.slowest) {
+        (Some(_), Some(slowest)) => out.push(Remark::CommonHorizon(slowest)),
+        (Some([a, b]), None) if a != b => out.push(Remark::OwnHorizons),
+        _ => {}
     }
     out
 }

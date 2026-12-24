@@ -367,6 +367,12 @@ def check_exact(exe, jobs, count=60):
                     print(f'  схема {c["id"]}, {x["letters"]}: {x["scores"]} ≠ {ref}, {gap:.3g} допуска; '
                           + json.dumps(c['variant'], ensure_ascii=False))
                 table.append((m, ref, x['errors']))
+            if c['sure'] and not c['treg']:                  # кто задал отрезок: первый из самых медленных
+                own = [5.0 * float(pm.nice_axis(mp.mpf(0), mp.mpf(x['scores'][2]))[3]) if x['scores'] else 0.0
+                       for x in r_['variants']]
+                if max(own) and r_['slowest'] != own.index(max(own)):
+                    bad += 1
+                    print(f'  схема {c["id"]}: отрезок задал {r_["slowest"]} ≠ {own.index(max(own))}')
             done = [x for x in r_['variants'] if x['scores']]
             if len(table) != len(done):
                 continue

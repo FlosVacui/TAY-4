@@ -86,7 +86,7 @@ fn run(doc: &Json) -> Json {
         .collect();
     json!({
         "last": report.last_index, "count": report.count, "criteria": report.criteria,
-        "best": best, "variants": variants, "message": report.message(),
+        "best": best, "variants": variants, "slowest": report.slowest.map(|s| s.number), "message": report.message(),
         "failure": report.failure.as_ref().map(|(m, e)| json!([m, e.to_string()])),
         "rows": table::rows(&report),
     })

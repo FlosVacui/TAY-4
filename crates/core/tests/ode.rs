@@ -474,8 +474,9 @@ fn m_f_010_history_is_split_until_it_fits() {
     assert!(s.run(&[0.0, 0.3], &(), &mut ()).is_err());
 }
 
-/// Сигнал истории 1 + k·(t − 1): до события в t = 1 наклон первый, после — второй.
-/// Само событие значения не меняет: биты сигнала слева и справа одни.
+/// Два сигнала истории. Первый постоянен всегда. Второй — 1 + k·(t − 1): до события в
+/// t = 1 наклон первый, после — второй. Само событие значений не меняет: биты
+/// сигналов слева и справа одни.
 ///
 /// Второе запаздывание, 0,07, лишь ограничивает шаг: иначе он сам кончался бы в 1,3.
 struct Kink([Delay; 2], [f64; 2]);
@@ -518,13 +519,13 @@ impl Delays<bool> for Kink {
         &self.0
     }
     fn signals(&self) -> usize {
-        1
+        2
     }
     fn record(&self, at: &Point<'_, bool>, out: &mut [f64]) {
-        out[0] = 1.0 + self.slope(*at.mode) * (at.t - 1.0);
+        out.copy_from_slice(&[1.0, 1.0 + self.slope(*at.mode) * (at.t - 1.0)]);
     }
-    fn constant(&self, _: usize, late: &bool) -> bool {
-        self.slope(*late) == 0.0
+    fn constant(&self, signal: usize, late: &bool) -> bool {
+        signal == 0 || self.slope(*late) == 0.0
     }
 }
 
@@ -547,7 +548,7 @@ impl Sink for Ends {
 #[test]
 fn m_f_010_kink_of_a_constant_signal_is_kept() {
     let arrives = |slopes| {
-        let delays = [0.3, 0.07].map(|tau| Delay { signal: 0, tau, direct: false });
+        let delays = [0.3, 0.07].map(|tau| Delay { signal: 1, tau, direct: false });
         let kink = Kink(delays, slopes);
         let mut ends = Ends(vec![]);
         start(kink, &[0.0], false).run(&[0.0, 3.0], &(), &mut ends).unwrap();

@@ -4,7 +4,7 @@
 use core::fmt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tay4_core::cancel::Cancel;
 use tay4_core::grid::{Grid as Nodes, GridNumber};
@@ -14,8 +14,10 @@ use tay4_core::poly::RBig;
 
 use crate::calc::Mode;
 use crate::error::BuildError;
-use crate::minimum::plan::{Limits, Refusal, Request, given_time, horizon, settling_time};
-use crate::minimum::tally::{Record, Report, Tally, place, total};
+use crate::minimum::plan::{
+    Limits, MAX_CURVE_POINTS, ONE_CURVE_BYTES, Refusal, Request, given_time, horizon, settling_time,
+};
+use crate::minimum::tally::{Curves, Record, Report, Slowest, Tally, place, total};
 use crate::minimum::variant::{Marks, Scores, Skip, Trace, Variant as Evaluated, intervals};
 use crate::process::curve::Curve;
 use crate::process::error::{Halt, ProcessError};
@@ -69,13 +71,16 @@ pub trait Watch: Sync {
         let _ = done;
     }
 
-    /// Поток взялся за вариант. Конец — [`Watch::variant`] или отмена.
+    /// Поток взялся за вариант. Конец — [`Watch::variant`] или отмена. По этому
+    /// вызову окно показывает «вариант №…, считается N с»: вариант, который застрял в
+    /// начале отрезка, о доле пути не сообщает. Номер, который уже был, — пересчёт
+    /// ради кривой лучшего варианта.
     fn started(&self, number: u64) {
         let _ = number;
     }
 
     /// Доля отрезка [0; T], пройденная внутри варианта: растёт до 1, приходит не чаще
-    /// ста раз. По ней видно, что долгий вариант движется.
+    /// ста раз, первый — когда пройден один процент.
     fn progress(&self, number: u64, share: f64) {
         let _ = (number, share);
     }
@@ -174,16 +179,27 @@ impl<R> Queue<R> {
     }
 }
 
+/// Кривая варианта, который пока лучший по одному критерию.
+#[derive(Clone, Debug)]
+struct Kept {
+    number: u64,
+    value: f64,
+    /// `None` — скачки не поместились в память.
+    curve: Option<Arc<Curve>>,
+}
+
 /// Что сделано.
 #[derive(Clone, Debug, Default)]
 struct State {
     /// Первый проход: T каждого варианта, у пропущенных — ноль.
     horizons: Queue<f64>,
-    /// Наибольшее из сложенных T.
-    longest: f64,
+    /// Наибольшее из сложенных T и номер первого варианта с ним.
+    longest: Option<(f64, u64)>,
     /// Второй проход.
     variants: Queue<Record>,
     tally: Tally,
+    /// Кривые лучших среди всех посчитанных, в том числе после ошибки.
+    kept: [Option<Kept>; 3],
     /// Ошибка с наименьшим номером из любого прохода.
     failure: Option<(u64, SearchError)>,
 }
@@ -195,7 +211,27 @@ impl State {
     }
 
     fn add_horizon(&mut self, number: u64, t: f64) -> u64 {
-        self.horizons.add(number, t, |_, t| self.longest = self.longest.max(t))
+        self.horizons.add(number, t, |m, t| {
+            // Ноль — вариант пропущен
+            if t > self.longest.map_or(0.0, |l| l.0) {
+                self.longest = Some((t, m));
+            }
+        })
+    }
+
+    /// Запомнить кривую, если вариант лучше прежних. Порядок вызовов не важен.
+    fn keep(&mut self, number: u64, values: &[f64], curve: Option<&Curve>) {
+        let better = |kept: &Option<Kept>, value: f64| {
+            kept.as_ref().is_none_or(|k| (value, number) < (k.value, k.number))
+        };
+        if self.kept.iter().zip(values).any(|(kept, x)| better(kept, *x)) {
+            let curve = curve.cloned().map(Arc::new);
+            for (kept, &value) in self.kept.iter_mut().zip(values) {
+                if better(kept, value) {
+                    *kept = Some(Kept { number, value, curve: curve.clone() });
+                }
+            }
+        }
     }
 
     /// Ошибка у варианта: остаётся та, что раньше по обходу.
@@ -218,6 +254,16 @@ enum Pass {
     Horizons,
     /// Варианты: общий T или, если его нет, свой у каждого.
     Variants(Option<f64>),
+}
+
+/// Почему кривой варианта нет.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurveError {
+    /// Прервано.
+    Cancelled,
+    /// Такого варианта в переборе нет, он после ошибки или ещё неизвестен общий
+    /// отрезок: первый проход не закончен.
+    NotReady,
 }
 
 /// Почему вариант не дал записи.
@@ -273,16 +319,94 @@ impl Search {
     /// повторный вызов досчитает его и остальные, и итог будет тот же до бита, что
     /// без отмены.
     pub fn run(&mut self, cancel: &dyn Cancel, watch: &dyn Watch) -> bool {
-        let mut common = None;
         if self.task.shares_horizon() {
             self.pass(Pass::Horizons, cancel, watch);
-            if self.state.horizons.folded < self.state.end(self.total()) {
-                return false;
-            }
-            common = Some(self.state.longest);
         }
-        self.pass(Pass::Variants(common), cancel, watch);
-        self.is_finished()
+        let Some(pass) = self.variants() else { return false };
+        self.pass(pass, cancel, watch);
+        self.is_finished() && self.draw_best(cancel, watch)
+    }
+
+    /// Второй проход; `None` — общий отрезок ещё не известен.
+    fn variants(&self) -> Option<Pass> {
+        if !self.task.shares_horizon() {
+            return Some(Pass::Variants(None));
+        }
+        let known = self.state.horizons.folded >= self.state.end(self.total());
+        // Пропущены все — отрезок никому не нужен
+        known.then(|| Pass::Variants(Some(self.state.longest.map_or(0.0, |l| l.0))))
+    }
+
+    /// Кривая и оценки варианта с номером обхода `number` — те же биты, что в
+    /// переборе, на том же отрезке. Годится для любого варианта: и пропущенного при
+    /// прореживании, и со слишком длинной кривой. Счёт занимает столько же, сколько
+    /// этот вариант в переборе. М-G-010.
+    ///
+    /// # Errors
+    /// [`CurveError`].
+    pub fn curve(&self, number: u64, cancel: &dyn Cancel) -> Result<Evaluated, CurveError> {
+        self.recount(number, cancel, &|_| {})
+    }
+
+    fn recount(
+        &self,
+        number: u64,
+        cancel: &dyn Cancel,
+        tell: &dyn Fn(f64),
+    ) -> Result<Evaluated, CurveError> {
+        let common = match self.variants() {
+            Some(Pass::Variants(common)) if number < self.state.end(self.total()) => common,
+            _ => return Err(CurveError::NotReady),
+        };
+        match self.task.evaluate(number, common, Some(ONE_CURVE_BYTES), &Asked(cancel), tell) {
+            Ok((variant, _)) => Ok(variant),
+            Err(Stop::Cancelled) => Err(CurveError::Cancelled),
+            Err(Stop::Failed(_)) => Err(CurveError::NotReady),
+        }
+    }
+
+    /// Кривые лучших вариантов по I₁, I₂ и tрег, если кривые заказаны: какой бы ни
+    /// была сетка и [`Limits::max_curves`]. Есть и у прерванного перебора — по тому,
+    /// что посчитано. М-G-010, FR-MIN-008.
+    #[must_use]
+    pub fn best_curves(&self) -> [Option<&Curve>; 3] {
+        let best = self.report().best;
+        [0, 1, 2].map(|k: usize| {
+            let kept = self.state.kept[k].as_ref()?;
+            let same = best[k].is_some_and(|b| b.number == kept.number);
+            kept.curve.as_deref().filter(|_| same)
+        })
+    }
+
+    /// Досчитать кривые лучших, которых нет: лучший сменился из-за ошибки или скачки
+    /// не поместились в предел одного варианта. `false` — отмена.
+    fn draw_best(&mut self, cancel: &dyn Cancel, watch: &dyn Watch) -> bool {
+        if !self.task.curves {
+            return true;
+        }
+        for (k, best) in self.report().best.iter().enumerate() {
+            let Some(best) = best else { continue };
+            let ready = |x: &Kept| x.number == best.number && x.curve.is_some();
+            if self.state.kept[k].as_ref().is_some_and(ready) {
+                continue;
+            }
+            let shared = self.state.kept.iter().flatten().find(|x| ready(x));
+            let curve = match shared.map(|x| x.curve.clone()) {
+                Some(curve) => curve,
+                None => {
+                    watch.started(best.number);
+                    let tell = |share| watch.progress(best.number, share);
+                    match self.recount(best.number, cancel, &tell) {
+                        Ok(variant) => variant.curve.map(Arc::new),
+                        Err(CurveError::Cancelled) => return false,
+                        Err(CurveError::NotReady) => None,
+                    }
+                }
+            };
+            let value = best.scores.values[k];
+            self.state.kept[k] = Some(Kept { number: best.number, value, curve });
+        }
+        true
     }
 
     fn pass(&mut self, pass: Pass, cancel: &dyn Cancel, watch: &dyn Watch) {
@@ -313,9 +437,19 @@ impl Search {
         for (number, record) in variants.ahead.range(..self.state.end(u64::MAX)) {
             tally.add(*number, *record);
         }
-        let criteria = if self.task.settling.is_none() { 3 } else { 2 };
+        let criteria = self.task.criteria();
         let complete = variants.folded == self.total();
-        tally.report(self.task.last_index(), criteria, failure.clone(), complete)
+        let curves = self.task.every().map(|every| Curves { given: tally.curves, every });
+        let mut report = tally.report(self.task.last_index(), criteria, failure.clone(), complete);
+        report.curves = curves;
+        // Пока первый проход не закончен, отрезок не известен
+        let longest = self.state.longest.filter(|_| self.variants().is_some());
+        report.slowest = longest.map(|(horizon, number)| {
+            let (index, letters) = self.task.node(number);
+            // У непропущенного варианта оба узла есть
+            Slowest { number, index, letters: letters.map(|x| x.unwrap_or(f64::NAN)), horizon }
+        });
+        report
     }
 }
 
@@ -370,6 +504,15 @@ impl Cancel for Guard<'_> {
     }
 }
 
+/// Отмена того, кто просит одну кривую.
+struct Asked<'a>(&'a dyn Cancel);
+
+impl Cancel for Asked<'_> {
+    fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
 impl Shared<'_> {
     fn lock(&self) -> MutexGuard<'_, State> {
         // Паник в ядре нет; если она случится у следящего, итог всё равно цел.
@@ -403,10 +546,10 @@ impl Shared<'_> {
                 Pass::Variants(common) => {
                     self.watch.started(number);
                     let tell = |share| self.watch.progress(number, share);
-                    self.task.evaluate(number, common, &guard, &tell).map(|(variant, marks)| {
-                        let Evaluated { letters, outcome, .. } = variant;
-                        let done = self.lock().add(number, Record { letters, outcome, marks });
-                        self.watch.variant(variant, done);
+                    let draw = self.task.curves.then_some(self.task.limits.max_bytes);
+                    self.task.evaluate(number, common, draw, &guard, &tell).map(|(mut v, marks)| {
+                        let done = self.finish(&mut v, marks);
+                        self.watch.variant(v, done);
                     })
                 }
             };
@@ -425,6 +568,18 @@ impl Shared<'_> {
                 }
             }
         }
+    }
+
+    /// Записать вариант и решить, отдавать ли его кривую; ответ — сколько перебрано.
+    fn finish(&self, variant: &mut Evaluated, marks: Marks) -> u64 {
+        let &mut Evaluated { number, letters, outcome, ref mut curve, .. } = variant;
+        let state = &mut *self.lock();
+        if let (true, Ok(scores)) = (self.task.curves, outcome) {
+            state.keep(number, &scores.values[..self.task.criteria()], curve.as_ref());
+        }
+        let fits = |c: &Curve| self.task.draws(number) && c.t.len() <= MAX_CURVE_POINTS;
+        *curve = curve.take().filter(fits);
+        state.add(number, Record { letters, outcome, marks, drawn: curve.is_some() })
     }
 
     fn take(&self) -> Next {
@@ -448,11 +603,22 @@ impl Task {
         self.settling.is_none() && self.mode == Mode::Main
     }
 
-    /// Кривая — у каждого варианта или у каждого k-го, чтобы их было не больше
-    /// предела. Выбор — по номеру: от потоков он не зависит.
+    /// Критериев: 3, если tрег не задано. М-G-003.
+    fn criteria(&self) -> usize {
+        if self.settling.is_none() { 3 } else { 2 }
+    }
+
+    /// k: кривую по ходу перебора отдаёт каждый k-й вариант, чтобы их было не больше
+    /// предела. Выбор — по номеру: от потоков он не зависит. Ноль — ни один, `None` —
+    /// кривые не заказаны.
+    fn every(&self) -> Option<u64> {
+        let most = u64::from(self.limits.max_curves);
+        let every = if most == 0 { 0 } else { total(self.last_index()).div_ceil(most) };
+        self.curves.then_some(every)
+    }
+
     fn draws(&self, number: u64) -> bool {
-        let every = total(self.last_index()).div_ceil(u64::from(self.limits.max_curves).max(1));
-        self.curves && self.limits.max_curves > 0 && number.is_multiple_of(every)
+        self.every().is_some_and(|k| k > 0 && number.is_multiple_of(k))
     }
 
     /// Номера узлов и значения букв; узла вне f64 — `None`.
@@ -485,21 +651,22 @@ impl Task {
     }
 
     /// Вариант с номером обхода `number`. Всё — с начала: ни состояния, ни
-    /// генератора от соседних вариантов. М-G-006.
+    /// генератора от соседних вариантов. `draw` — предел памяти скачков кривой; `None`
+    /// — кривая не нужна. М-G-006.
     fn evaluate(
         &self,
         number: u64,
         common: Option<f64>,
+        draw: Option<usize>,
         cancel: &impl Cancel,
         tell: &dyn Fn(f64),
     ) -> Result<(Evaluated, Marks), Stop> {
         let (index, letters) = self.node(number);
-        let (outcome, marks, curve) =
-            match self.scores(letters, common, self.draws(number), cancel, tell) {
-                Ok((scores, marks, curve)) => (Ok(scores), marks, curve),
-                Err(Refused::Skip(reason)) => (Err(reason), Marks::default(), None),
-                Err(Refused::Stop(stop)) => return Err(stop),
-            };
+        let (outcome, marks, curve) = match self.scores(letters, common, draw, cancel, tell) {
+            Ok((scores, marks, curve)) => (Ok(scores), marks, curve),
+            Err(Refused::Skip(reason)) => (Err(reason), Marks::default(), None),
+            Err(Refused::Stop(stop)) => return Err(stop),
+        };
         let letters = letters.map(|x| x.unwrap_or(f64::NAN));
         Ok((Evaluated { number, index, letters, outcome, curve }, marks))
     }
@@ -508,7 +675,7 @@ impl Task {
         &self,
         letters: [Option<f64>; 2],
         common: Option<f64>,
-        draw: bool,
+        draw: Option<usize>,
         cancel: &impl Cancel,
         tell: &dyn Fn(f64),
     ) -> Result<(Scores, Marks, Option<Curve>), Refused> {
@@ -544,7 +711,7 @@ impl Task {
             ..Settings::default()
         };
         let mut process = Process::new(&model, &grid, &settings)?;
-        let mut trace = Trace::new(draw.then_some(self.limits.max_bytes), end, tell);
+        let mut trace = Trace::new(draw, end, tell);
         process.run(cancel, &mut trace)?;
         // Интегралы заказаны, поэтому есть всегда.
         let (first, second) = process.integrals()?.ok_or_else(Refused::internal)?;
@@ -632,7 +799,7 @@ mod tests {
 
     fn record(x: f64) -> Record {
         let scores = Scores { values: [x; 3], errors: [0.0; 3], horizon: 1.0 };
-        Record { letters: [x, 0.0], outcome: Ok(scores), marks: Marks::default() }
+        Record { letters: [x, 0.0], outcome: Ok(scores), marks: Marks::default(), drawn: false }
     }
 
     #[test]
@@ -698,11 +865,62 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_curve_of_the_best_is_drawn_again() {
+        let mut s = search();
+        s.task.curves = true;
+        // Вариант 5 был лучшим, но раньше него нашлась ошибка
+        s.state.keep(5, &[0.0; 2], Some(&Curve::default()));
+        s.state.fail(3, SearchError::Internal);
+        assert_eq!(s.best_curves(), [None; 3]);
+        assert!(s.run(&(), &()));
+        let best = s.report().best[0].unwrap().number;
+        let want = s.curve(best, &()).unwrap().curve;
+        assert!(best < 3 && want.is_some());
+        assert_eq!(s.best_curves(), [want.as_ref(), want.as_ref(), None]);
+        assert_eq!(s.curve(3, &()), Err(CurveError::NotReady));
+        // Отмена на этом пересчёте: перебор не закончен, следующий вызов досчитает
+        s.state.kept = [None, None, None];
+        assert!(!s.run(&AtomicBool::new(true), &()));
+        assert_eq!(s.best_curves(), [None; 3]);
+        assert!(s.run(&(), &()));
+        assert_eq!(s.best_curves()[1], want.as_ref());
+    }
+
+    #[test]
+    fn the_slowest_is_the_first_of_equals_and_known_at_the_end() {
+        let mut s = search();
+        s.task.settling = None;
+        for (number, t) in (0..).zip([2.0, 3.0, 0.0, 3.0, 3.0, 1.0, 3.0, 2.0, 3.0]) {
+            s.state.add_horizon(number, t);
+            // Первый проход не закончен: наибольшее ещё может смениться
+            assert_eq!(s.report().slowest, None);
+        }
+        s.state.add_horizon(9, 3.0);
+        let want = Slowest { number: 1, index: [1, 0], letters: [2.0, 0.0], horizon: 3.0 };
+        assert_eq!(s.report().slowest, Some(want));
+    }
+
+    #[test]
+    fn curves_are_kept_in_any_order() {
+        // Равные значения: лучший — с меньшим номером, кто бы ни закончил первым
+        let named = |t: f64| Curve { t: vec![t], ..Curve::default() };
+        for order in [[5, 2, 7], [7, 5, 2], [2, 7, 5]] {
+            let mut s = State::default();
+            for number in order {
+                s.keep(number, &[1.0, number as f64], Some(&named(number as f64)));
+            }
+            s.keep(1, &[2.0, 9.0], Some(&named(1.0)));
+            let kept = s.kept.map(|k| k.map(|k| (k.number, k.curve.unwrap().t[0])));
+            assert_eq!(kept, [Some((2, 2.0)), Some((2, 2.0)), None]);
+        }
+    }
+
+    #[test]
     fn horizons_after_the_failure_do_not_count() {
         let mut s = State::default();
         s.add_horizon(2, 50.0);
         s.fail(1, SearchError::Internal);
         s.add_horizon(0, 3.0);
-        assert_eq!((s.horizons.folded, s.longest, s.end(9)), (1, 3.0, 1));
+        assert_eq!((s.horizons.folded, s.longest, s.end(9)), (1, Some((3.0, 0)), 1));
     }
 }

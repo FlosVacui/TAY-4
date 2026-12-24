@@ -10,6 +10,30 @@ pub(crate) struct Record {
     pub(crate) letters: [f64; 2],
     pub(crate) outcome: Result<Scores, Skip>,
     pub(crate) marks: Marks,
+    /// Кривая отдана следящему.
+    pub(crate) drawn: bool,
+}
+
+/// Кривые, отданные по ходу перебора. М-G-010.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Curves {
+    /// Сколько отдано.
+    pub given: u64,
+    /// Кривая — у каждого `every`-го по обходу варианта; ноль — ни у одного.
+    pub every: u64,
+}
+
+/// Самый медленный вариант: он задал отрезок, на котором посчитаны все. М-G-005.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slowest {
+    /// Номер обхода; при равных отрезках — наименьший.
+    pub number: u64,
+    /// Номера узлов по A и по B.
+    pub index: [usize; 2],
+    /// Значения A и B.
+    pub letters: [f64; 2],
+    /// Отрезок [0; T] — T, с.
+    pub horizon: f64,
 }
 
 /// Край диапазона буквы.
@@ -93,6 +117,11 @@ pub struct Report {
     /// бывают только в режиме 1.1 при трёх критериях: тогда I₁ и I₂ вариантов
     /// посчитаны на разных отрезках. М-G-005.
     pub horizons: Option<[f64; 2]>,
+    /// Вариант, который задал общий отрезок: основной режим, три критерия. Другого
+    /// отрезка можно добиться, задав tрег. М-G-005.
+    pub slowest: Option<Slowest>,
+    /// Кривые по ходу перебора; `None` — не заказаны.
+    pub curves: Option<Curves>,
     /// Замечания о посчитанных вариантах.
     pub notes: Notes,
     /// Ошибка, которая прервала перебор, и номер её варианта. Варианты после него
@@ -159,6 +188,8 @@ pub(crate) struct Tally {
     horizons: Option<[f64; 2]>,
     notes: Notes,
     last: Option<u64>,
+    /// Отдано кривых.
+    pub(crate) curves: u64,
 }
 
 impl Tally {
@@ -174,6 +205,7 @@ impl Tally {
         self.last = self.last.max(Some(number));
         let t = scores.horizon;
         self.horizons = Some(self.horizons.map_or([t; 2], |[a, b]| [a.min(t), b.max(t)]));
+        self.curves += u64::from(record.drawn);
         self.notes.step_unchecked += u64::from(record.marks.step_unchecked);
         self.notes.short_pulses += u64::from(record.marks.short_pulse);
         self.notes.rounding += u64::from(record.marks.rounding);
@@ -233,6 +265,8 @@ impl Tally {
             best: [best(0), best(1), best(2)],
             skipped: self.skipped.clone(),
             horizons: self.horizons,
+            slowest: None,
+            curves: None,
             notes: self.notes,
             failure,
             last_done: self.last.map(place),

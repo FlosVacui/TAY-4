@@ -412,8 +412,11 @@ fn minimum(o: &mut Bytes) {
                         let all = best.scores.values.iter().chain(&best.scores.errors);
                         all.chain(&best.letters).for_each(|&x| o.f(x));
                     }
-                    let Report { count, skipped, failure, last_done, horizons, .. } = &report;
-                    o.text(&format!("{count} {skipped:?} {failure:?} {last_done:?} {horizons:?}"));
+                    let Report { count, skipped, failure, last_done, horizons, slowest, .. } =
+                        &report;
+                    o.text(&format!(
+                        "{count} {skipped:?} {failure:?} {last_done:?} {horizons:?} {slowest:?}"
+                    ));
                 }
             }
         }
