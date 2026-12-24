@@ -410,6 +410,32 @@ def test_harmonic_cycle_at_the_threshold(share, on, off):
     assert near and abs(near[0]["a"] - a) < mpf(10) ** -20, sols
 
 
+@pytest.mark.parametrize("share", ["1e-6", "-3e-11", "4.35e-12", "-2.4e-14", "5e-17"])
+@pytest.mark.parametrize("on, off", [("1.4", "0.9"), ("2.1", "-2.1"), ("0.8", "-0.3")])
+def test_harmonic_cycle_at_the_maximum(share, on, off):
+    """R-5.6b-24: у максимума q(a) обе ветви кончаются между узлами сетки ω, и корень
+    лежит между их концами. Канал строится по заданному решению."""
+    b, on, off = F("1.07"), F(on), F(off)
+    with mp.workdps(60):
+        con, coff = (mpf(x.numerator) / x.denominator for x in (on, off))
+        slope = lambda a: sum((2 * (c / a) ** 2 - 1) / mp.sqrt(1 - (c / a) ** 2)
+                              for c in (con, coff))
+        lo, hi = con * (1 + mpf(10) ** -40), 3 * con
+        for _ in range(190):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if slope(mid) > 0 else (lo, mid)
+        a = lo * (1 + mpf(share))
+        N = NL.Relay(b, on, off).N(a)
+        w = mpf(2) / 3
+        K = -w * (1 - w ** 2) / N.imag
+        c = K * N.real / w ** 2
+        K, c = (F(int(mp.nint(x * mpf(10) ** 55)), 10 ** 55) for x in (K, c))
+    sch = Scheme(Link([K], [1, c, 1, 0], F(0)))
+    sols = NL.harmonic_balance(sch.open_x(), NL.Relay(b, on, off), dps=30)
+    near = [s for s in sols if abs(s["omega"] - w) < mpf(10) ** -12]
+    assert near and abs(near[0]["a"] - a) < mpf(10) ** -9, sols
+
+
 def test_deadzone_amplitudes_at_small_gain():
     """q → 0: большая амплитуда — 4b/(πq), а не деление на ноль. До этого конца
     ветви доходит поиск автоколебаний."""

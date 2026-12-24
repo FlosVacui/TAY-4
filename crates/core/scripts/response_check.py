@@ -1,17 +1,19 @@
 """Сверка `tay4_core::response` с mpmath (М-K-082, М-K-083).
 
-Два эталона, оба по точным f64 коэффициентам:
+Три эталона, все по точным f64 коэффициентам:
 - корни того же многочлена в 80 знаков и вычеты по определению — пока полюсы
   дальше 10⁻³ друг от друга;
 - экспонента сопровождающей матрицы — для кратных, почти кратных и нулевых
-  полюсов (`--multiple`): о корнях она не знает.
+  полюсов (`--multiple`): о корнях она не знает;
+- неполные дроби в 400 знаков и больше по точным множителям — порядок до 60 (`--high`).
+  Здесь отказ CORE-082 — законный ответ: верные цифры double-double кончаются.
 
 Проверяется, что |значение − эталон| не больше заявленной ошибки, сама ошибка не
-раздута без причины, отказов нет, а предел есть только у системы без правых и
+раздута без причины, отказов (кроме `--high`) нет, а предел есть только у системы без правых и
 осевых полюсов.
 
     cargo build --release -p tay4-core --example response_dump
-    python crates/core/scripts/response_check.py target/release/examples/response_dump [--count N] [--seed S] [--multiple]
+    python crates/core/scripts/response_check.py target/release/examples/response_dump [--count N] [--seed S] [--multiple | --high]
 
 Код 0 — расхождений нет.
 """
@@ -118,6 +120,71 @@ def exponential(num, den, times):
     return answer
 
 
+def high(r):
+    """Скопления, пары и интеграторы общего порядка 20…60 — множителями."""
+    order, factors = r.randint(20, 60), []
+    spread = r.choice([0, 1, 2, 4])
+    while sum(len(f) - 1 for f in factors) < order:
+        m = r.choice([1, 2, 3, 4, 5, 6, 8, 10, 12])
+        a = 10 ** r.uniform(-spread / 2, spread / 2) * r.uniform(.5, 2)
+        gap = r.choice([0, 0, 0, 10 ** r.uniform(-16, -1)])
+        z = r.choice([-.05, 0, .01, .1, .5, .9])
+        pair = r.random() < .5
+        for _ in range(m):
+            q = 1 + gap * r.uniform(-1, 1)
+            factors.append([1.0, 2 * z * a * q, a * a * q] if pair else [1.0, a * q])
+    while sum(len(f) - 1 for f in factors) > 60:
+        factors.pop()
+    return [1.0], factors
+
+
+def fractions(factors, times, digits=400):
+    """(h, w) для 1/∏ множителей: разложение на неполные дроби. У близких полюсов и
+    малых t дроби уничтожаются почти целиком: если от разрядности осталось меньше
+    30 знаков, счёт повторяется с удвоенной."""
+    with mp.workdps(digits):
+        poles, lost = {}, False
+        for f in factors:
+            f = [mp.mpf(x) for x in f]
+            if len(f) == 2:
+                roots = [-f[1]]
+            else:
+                d = mp.sqrt(mp.mpc(f[1] ** 2 - 4 * f[2]))
+                roots = [(-f[1] + d) / 2, (-f[1] - d) / 2]
+            for p in map(mp.mpc, roots):
+                poles[p] = poles.get(p, 0) + 1
+
+        def parts(poles):
+            out = []
+            for p, m in poles.items():
+                s = [mp.mpc(1)] + [mp.mpc(0)] * (m - 1)
+                for q, k in poles.items():
+                    if q == p:
+                        continue
+                    # (s + p − q)^(−k) по степеням s
+                    c = [(p - q) ** -k]
+                    for i in range(1, m):
+                        c.append(c[-1] * -(k + i - 1) / i / (p - q))
+                    s = [mp.fsum(s[i] * c[j - i] for i in range(j + 1)) for j in range(m)]
+                out.append((p, [s[m - 1 - k] / mp.factorial(k) for k in range(m)]))
+            return out
+
+        def at(parts, t):
+            terms = [mp.exp(p * t) * mp.polyval(c[::-1], t) for p, c in parts]
+            total = mp.fsum(x.real for x in terms)
+            size = mp.fsum(mp.fsum(abs(x) * t ** k for k, x in enumerate(c)) * abs(mp.exp(p * t))
+                           for p, c in parts)
+            nonlocal lost
+            lost = lost or abs(total) < size * mp.mpf(10) ** (30 - digits)
+            return total
+
+        w = parts(poles)
+        h = parts({**poles, mp.mpc(0): poles.get(mp.mpc(0), 0) + 1})
+        # в нуле — точный ноль: порядок больше единицы
+        out = [(at(h, mp.mpf(t)), at(w, mp.mpf(t))) if t else (mp.mpf(0), mp.mpf(0)) for t in times]
+    return fractions(factors, times, 2 * digits) if lost else out
+
+
 def reference(num, den):
     """Наименьшее относительное расстояние полюсов, Φ(0) и вычеты."""
     n, d = [mp.mpf(x) for x in num], [mp.mpf(x) for x in den]
@@ -136,24 +203,32 @@ def main():
     ap.add_argument("--count", type=int, default=300)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--multiple", action="store_true")
+    ap.add_argument("--high", action="store_true")
     o = ap.parse_args()
     r = random.Random(o.seed)
     cases = []
     for _ in range(o.count):
-        num, den = multiple(r) if o.multiple else system(r)
+        num, den = high(r) if o.high else multiple(r) if o.multiple else system(r)
         t = [0.0] + [10 ** r.uniform(-3, 2) for _ in range(5)]
         cases.append((num, den, t))
-    text = "\n".join(" ".join(map(repr, [len(n), *n, len(d), *d, *t])) for n, d, t in cases) + "\n"
+    def show(p):
+        if isinstance(p[0], list):
+            return [0, len(p), *(x for f in p for x in show(f))]
+        return [len(p), *p]
+
+    text = "\n".join(" ".join(map(repr, [*show(n), *show(d), *t])) for n, d, t in cases) + "\n"
     run = subprocess.run([str(Path(o.program).resolve())], input=text, capture_output=True, text=True, check=True)
     bad, count, worst, loose, wide, refused = 0, 0, 0.0, 0.0, 0, {}
     for (num, den, times), line in zip(cases, run.stdout.splitlines()):
         x = json.loads(line)
         if "error" in x:
             refused[x["error"]] = refused.get(x["error"], 0) + 1
+            if o.high and x["error"].startswith("CORE-082"):
+                continue
             bad += 1
             print("ОТКАЗ", x["error"], num, den)
             continue
-        near, dc, terms = (mp.mpf(0), None, []) if o.multiple else reference(num, den)
+        near, dc, terms = (mp.mpf(0), None, []) if o.multiple or o.high else reference(num, den)
         by_roots = near > 0.999999e-3
         if by_roots:
             # у самой оси программа вправе не обещать предела, но не наоборот
@@ -162,7 +237,7 @@ def main():
                 bad += 1
                 print("ПРЕДЕЛ", den)
         else:
-            exact = exponential(num, den, times)
+            exact = fractions(den, times) if o.high else exponential(num, den, times)
         for i, (t, node) in enumerate(zip(times, x["nodes"])):
             if node is None:
                 continue

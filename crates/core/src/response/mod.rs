@@ -16,7 +16,6 @@ mod contour;
 mod start;
 mod tree;
 
-use core::cell::OnceCell;
 use core::fmt;
 
 use crate::cancel::Cancel;
@@ -28,6 +27,7 @@ use crate::poly::Bounded;
 use crate::roots::{self, Group};
 use crate::{U, U_DD};
 
+use contour::Wheel;
 use tree::Tree;
 
 /// Доля наибольшего |h|, с которой ошибка суммы — отказ. М-K-083.
@@ -90,7 +90,8 @@ impl From<Error> for Refusal {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mode {
     /// Полюс p = α + jβ; у пары — верхний, β > 0. У кратного — общее значение.
-    /// Кратными показаны и полюсы, разница которых в формуле меньше 10⁻¹².
+    /// Одним кратным показаны и близкие полюсы, если такая запись теряет меньше
+    /// цифр, чем запись по одному.
     pub pole: Complex,
     /// Кратность m.
     pub multiplicity: usize,
@@ -98,10 +99,11 @@ pub struct Mode {
     pub step: Vec<Complex>,
     /// То же у весовой; у простого полюса — вычет r = N(p)/D′(p).
     pub residue: Vec<Complex>,
-    /// Полюсы не совпадают, но не разделены: формула с общим значением полюса
-    /// приближённая. Сами h(t) и w(t) от этого не страдают.
+    /// Полюсы не совпадают, а записаны одним: разница больше 10⁻⁹ вклада, то есть
+    /// видна. Сами h(t) и w(t) от этого не страдают.
     pub approximate: bool,
-    /// Метка «?» у корня: известен неточно или чувствителен к данным. М-C-019.
+    /// Метка «?» у корня: известен неточно или чувствителен к данным. У
+    /// доказанно кратного её нет: общее значение известно. М-C-019.
     pub doubtful: bool,
 }
 
@@ -136,6 +138,13 @@ impl Mode {
         self.pair(&self.residue, k)
     }
 
+    fn value(&self, c: &[Complex], t: f64) -> f64 {
+        let turn = Complex::new(cos(self.pole.im * t), sin(self.pole.im * t));
+        let c = c.iter().rev().fold(Complex::ZERO, |v, c| v * t + *c) * turn;
+        let twice = if self.is_pair() { 2.0 } else { 1.0 };
+        twice * c.re * exp(self.pole.re * t)
+    }
+
     fn pair(&self, c: &[Complex], k: usize) -> (f64, f64) {
         let c = c.get(k).copied().unwrap_or(Complex::ZERO);
         if self.is_pair() { (2.0 * c.re, -2.0 * c.im) } else { (c.re, 0.0) }
@@ -164,7 +173,10 @@ impl Simple {
         // сдвиг полюса на δ меняет e^(pt) не больше чем в e^(δt) раз
         let drift = expm1(x.pole_error * t);
         let size = twice * c.abs() * growth;
-        let error = size * (drift + 8.0 * U) + twice * c_error * growth * (1.0 + drift);
+        // множитель ниже 2⁻¹⁰²² — с точностью до младшего бита
+        let error = size * (drift + 8.0 * U)
+            + twice * c_error * growth * (1.0 + drift)
+            + contour::TINY * c.abs();
         (value, error)
     }
 }
@@ -195,6 +207,9 @@ pub struct Deviation {
 pub struct RootResponse {
     constant: f64,
     modes: Vec<Mode>,
+    formula_error: f64,
+    /// Наибольшие |w| и |h| на окне движения.
+    top: [f64; 2],
     settles: bool,
     /// w — вычеты N/D, h — вычеты N/(p·D).
     weight: Tree,
@@ -226,7 +241,7 @@ impl RootResponse {
         let found = roots::find(&d, cancel)?;
         let points = tree::points(found.groups());
         let simples = tree::simples(&n, &d, &points)?;
-        let shared = (&OnceCell::new(), cancel);
+        let shared = (&Wheel::default(), cancel);
         let weight = Tree::weight(&n, &d, &points, &simples, shared);
         let step = Tree::step(&n, &d, &points, &simples, shared);
         // отменённое разложение неполно
@@ -236,37 +251,55 @@ impl RootResponse {
         let (Some(weight), Some(step)) = (weight, step) else {
             return Err(Refusal::RootsNotSeparated);
         };
-        let (modes, constant) = weight.modes(step.constant(), &points)?;
         let settles = weight.settles();
-        let out = Self { constant, modes, settles, weight, step };
-        if out.is_lost() { Err(Refusal::ClosePoles) } else { Ok(out) }
+        let mut out = Self {
+            constant: 0.0,
+            modes: Vec::new(),
+            formula_error: 0.0,
+            top: [0.0; 2],
+            settles,
+            weight,
+            step,
+        };
+        // момент 0 и окно движения
+        let (from, to) = out.weight.window();
+        let ratio = ln(to / from) / f64::from(WINDOW);
+        let nodes = (0..=WINDOW).map(|k| from * exp(ratio * f64::from(k)));
+        let times: Vec<f64> = core::iter::once(0.0).chain(nodes).collect();
+        // кривые в этих узлах: [h, w]
+        let curves: Vec<[(Dd, f64); 2]> =
+            times.iter().map(|&t| [out.step.at(t), out.weight.at(t)]).collect();
+        // потеря цифр — раньше диапазона: у огромного порядка бывает и то и другое
+        if is_lost(&curves) {
+            return Err(Refusal::ClosePoles);
+        }
+        // дальше растущая составляющая вне f64
+        let known = curves.iter().take_while(|c| c.iter().all(|v| v.0.is_finite())).count();
+        let (times, curves) = (&times[..known], &curves[..known]);
+        let top = curves.iter().fold([0.0_f64; 2], |[w, h], c| {
+            [w.max(c[1].0.to_f64().abs()), h.max(c[0].0.to_f64().abs())]
+        });
+        (out.modes, out.constant) = out.weight.modes(out.step.constant(), &points, times, top)?;
+        out.top = top;
+        out.formula_error = out.compare_formula(times, curves);
+        Ok(out)
     }
 
-    /// Скопление полюсов, у которого граница ошибки h или w больше 10⁻⁶ от
-    /// наибольшего |h| или |w| на окне: расстояние между соседними его не выдаёт,
-    /// а вычеты уничтожаются почти целиком. М-K-083. У w скопление быстрых
-    /// полюсов рядом с медленным видно, а в h его закрывает медленный.
-    ///
-    /// Окно — от десятой доли самого быстрого движения до десяти самых
-    /// медленных, у растущих — пока значение помещается в f64.
-    fn is_lost(&self) -> bool {
-        let size = self.modes.iter().map(|m| m.pole.abs()).filter(|&p| p > 0.0);
-        let (slow, fast) = size.fold((f64::INFINITY, 0.0_f64), |(a, b), p| (a.min(p), b.max(p)));
-        // у кратности m наибольшее t^(m−1)·e^(pt) — около (m − 1)/|p|
-        let many = self.modes.iter().map(|m| m.multiplicity).max().unwrap_or(1) as f64;
-        let last = 10.0 + 2.0 * (many - 1.0);
-        // одни интеграторы: масштаба времени нет
-        let (from, to) = if fast > 0.0 { (0.1 / fast, last / slow) } else { (0.1, 10.0) };
-        let ratio = to / from;
-        let node = |k: u32| from * exp(ln(ratio) * f64::from(k) / f64::from(WINDOW));
-        let lost = |at: &dyn Fn(f64) -> Result<Estimate>| {
-            let (mut top, mut error) = (0.0_f64, 0.0_f64);
-            for v in (0..=WINDOW).map_while(|k| at(node(k)).ok()) {
-                (top, error) = (top.max(v.value.abs()), error.max(v.error));
+    /// Наибольшее расхождение показанной формулы с кривыми на окне, в долях
+    /// наибольшего |h| или |w|.
+    fn compare_formula(&self, times: &[f64], curves: &[[(Dd, f64); 2]]) -> f64 {
+        let (mut top, mut far) = ([0.0_f64; 2], [0.0_f64; 2]);
+        for (&t, [h, w]) in times.iter().zip(curves) {
+            let pairs = [(h.0.to_f64(), self.formula(t)), (w.0.to_f64(), self.weight_formula(t))];
+            if pairs.iter().any(|(a, b)| !(a.is_finite() && b.is_finite())) {
+                break;
             }
-            error > LOST * top
-        };
-        lost(&|t| self.step(t)) || lost(&|t| self.weight(t))
+            for (i, (a, b)) in pairs.into_iter().enumerate() {
+                top[i] = top[i].max(a.abs());
+                far[i] = far[i].max((a - b).abs());
+            }
+        }
+        (far[0] / top[0]).max(far[1] / top[1])
     }
 
     /// Составляющие: по убыванию вещественной части полюса. Сумма их вкладов и
@@ -288,12 +321,28 @@ impl RootResponse {
     /// тех числах, которые показаны. При t = 0 должен получиться ноль. FR-ANL-013.
     #[must_use]
     pub fn formula(&self, t: f64) -> f64 {
-        self.modes.iter().fold(self.constant, |s, m| {
-            let turn = Complex::new(cos(m.pole.im * t), sin(m.pole.im * t));
-            let c = m.step.iter().rev().fold(Complex::ZERO, |v, c| v * t + *c) * turn;
-            let twice = if m.is_pair() { 2.0 } else { 1.0 };
-            s + twice * c.re * exp(m.pole.re * t)
-        })
+        self.modes.iter().fold(self.constant, |s, m| s + m.value(&m.step, t))
+    }
+
+    /// То же для w(t).
+    #[must_use]
+    pub fn weight_formula(&self, t: f64) -> f64 {
+        self.modes.iter().map(|m| m.value(&m.residue, t)).sum()
+    }
+
+    /// Наибольшее расхождение формулы с h(t) и w(t) на окне движения и в нуле, в
+    /// долях наибольшего значения. М-K-082.
+    #[must_use]
+    pub fn formula_error(&self) -> f64 {
+        self.formula_error
+    }
+
+    /// Формулу надо пометить «приближённая»: расхождение больше 10⁻⁹. Так бывает у
+    /// близких полюсов, которые ни одним кратным, ни по отдельности в f64 не
+    /// записать. Сами h(t) и w(t) при этом верны.
+    #[must_use]
+    pub fn is_formula_approximate(&self) -> bool {
+        self.formula_error > tree::VISIBLE || self.modes.iter().any(|m| m.approximate)
     }
 
     /// Установившееся значение h(∞) = Φ(0). `None` — предела нет: есть полюс
@@ -307,7 +356,8 @@ impl RootResponse {
     ///
     /// # Errors
     /// [`Error::OutOfDomain`] — t < 0 или не число; [`Error::RangeHigh`] —
-    /// значение не помещается в f64.
+    /// значение не помещается в f64; [`Error::StepAccuracy`] — граница ошибки в этот
+    /// момент больше 10⁻⁶ и от самого значения, и от наибольшего на окне движения.
     pub fn step(&self, t: f64) -> Result<Estimate> {
         self.sum(t, false)
     }
@@ -328,10 +378,14 @@ impl RootResponse {
         let value = sum.to_f64();
         // MIN_POSITIVE: затухшая составляющая ниже диапазона f64 стала нулём
         let error = error + U * value.abs() + if t > 0.0 { f64::MIN_POSITIVE } else { 0.0 };
-        if value.is_finite() && error.is_finite() {
+        let top = self.top[usize::from(!weight)].max(value.abs());
+        if !value.is_finite() {
+            Err(Error::RangeHigh)
+        } else if error <= LOST * top + f64::MIN_POSITIVE {
             Ok(Estimate { value, error })
         } else {
-            Err(Error::RangeHigh)
+            // далеко за окном движения: числа без верных цифр не бывает (R-5.6b-19)
+            Err(Error::StepAccuracy)
         }
     }
 
@@ -361,6 +415,27 @@ impl RootResponse {
     }
 }
 
+/// Скопление полюсов, у которого граница ошибки h или w больше 10⁻⁶ от
+/// наибольшего |h| или |w| на окне: вычеты уничтожаются почти целиком. М-K-083. У w
+/// скопление быстрых полюсов рядом с медленным видно, а в h его закрывает
+/// медленный.
+fn is_lost(curves: &[[(Dd, f64); 2]]) -> bool {
+    (0..2).any(|i| {
+        let (mut top, mut error) = (0.0_f64, 0.0_f64);
+        // дальше растущая составляющая вне f64
+        for (v, e) in curves.iter().map(|c| c[i]).take_while(|c| c.0.is_finite()) {
+            (top, error) = (top.max(v.to_f64().abs()), error.max(e));
+        }
+        error > LOST * top || error.is_nan()
+    })
+}
+
+/// Наименьшая мажоранта: 2⁻⁹⁰⁰. Коэффициент, ушедший при масштабировании ниже
+/// 2⁻¹⁰²², теряет цифры, а мажоранта — вместе с ним, и потеря была бы не видна. С
+/// этим полом ошибка коэффициента — не меньше 2⁻¹⁰⁰⁰, то есть больше любой потери.
+/// R-5.6b-17.
+const FLOOR: f64 = 1.183_052_186_166_774_7e-271;
+
 /// Многочлен в замене p = 2^σ·t: коэффициенты, мажоранта и общий порядок.
 struct Scaled {
     a: Vec<Dd>,
@@ -379,7 +454,8 @@ impl Scaled {
         let top = p.majorant().iter().enumerate().filter_map(order).max().unwrap_or(0);
         let down = |k: usize| shift(k) - top;
         let a = p.poly().coeffs().iter().enumerate().map(|(k, x)| x.ldexp(down(k))).collect();
-        let m = p.majorant().iter().enumerate().map(|(k, x)| ldexp(*x, down(k))).collect();
+        let m = p.majorant().iter().enumerate().map(|(k, x)| ldexp(*x, down(k)).max(FLOOR));
+        let m = m.collect();
         Self { a, m, exponent: top }
     }
 

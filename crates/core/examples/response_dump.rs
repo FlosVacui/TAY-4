@@ -2,7 +2,9 @@
 //! `crates/core/scripts/response_check.py`.
 //!
 //! Строка: число коэффициентов числителя и они сами, то же для знаменателя,
-//! затем моменты времени. Ответ — строка JSON.
+//! затем моменты времени. Вместо числа коэффициентов — ноль и число множителей,
+//! дальше сами множители: порядок 60 одним многочленом в f64 точно не записать.
+//! Ответ — строка JSON.
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use std::io::BufRead as _;
@@ -15,8 +17,21 @@ fn main() {
         let line = line.unwrap();
         let mut s = line.split_whitespace().map(|x| x.parse::<f64>().unwrap());
         let mut poly = || {
-            let n = s.next().unwrap() as usize;
-            Bounded::from(&Poly::new((0..n).map(|_| s.next().unwrap()).collect()).unwrap())
+            let mut next = || s.next().unwrap();
+            let one = |n: f64, next: &mut dyn FnMut() -> f64| {
+                Bounded::from(&Poly::new((0..n as usize).map(|_| next()).collect()).unwrap())
+            };
+            let n = next();
+            if n > 0.0 {
+                return one(n, &mut next);
+            }
+            let parts: Vec<Bounded> = (0..next() as usize)
+                .map(|_| {
+                    let n = next();
+                    one(n, &mut next)
+                })
+                .collect();
+            Bounded::product(&parts.iter().collect::<Vec<_>>()).unwrap()
         };
         let (num, den) = (poly(), poly());
         let r = match RootResponse::new(&num, &den, &()) {

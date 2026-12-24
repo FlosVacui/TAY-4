@@ -5,8 +5,6 @@
 //! ([`Moments`]) и сумма вкладов ветвей. Первое точнее, пока полюсы не успели
 //! разойтись по времени, второе — потом. Оба с доказанной ошибкой.
 
-use core::cell::OnceCell;
-
 use super::contour::{Moments, Place, Wheel};
 use super::start::Start;
 use super::{Error, Mode, Result, Simple, simple};
@@ -25,6 +23,30 @@ pub(super) struct Point {
     z: Complex,
     count: usize,
     group: Group,
+}
+
+/// Окно движения: от десятой доли самого быстрого до десяти самых медленных.
+/// Затухание идёт по |Re p|, а не по |p|: у слабо затухающей пары это в сотни раз
+/// дольше (R-5.6b-19). Если есть растущая составляющая, ждать медленных незачем:
+/// она уже закрыла всё. У кратности m наибольшее t^(m−1)·e^(pt) — около
+/// (m − 1)/|Re p|.
+fn window(poles: &[(Complex, usize)]) -> (f64, f64) {
+    let moving = || poles.iter().filter(|p| p.0 != Complex::ZERO);
+    let fast = moving().map(|p| p.0.abs()).fold(0.0, f64::max);
+    if fast == 0.0 {
+        // одни интеграторы: масштаба времени нет
+        return (0.1, 10.0);
+    }
+    let grows = moving().any(|(z, _)| z.re > 1e-6 * z.abs());
+    let last = |(z, _): &(Complex, usize)| {
+        let size = z.abs();
+        let near = |q: &&(Complex, usize)| (q.0 - *z).abs() < 0.3 * size;
+        let many: usize = poles.iter().filter(near).map(|q| q.1).sum();
+        // у самой оси и правее затухания нет: достаточно нескольких оборотов
+        let rate = if !grows && z.re < -1e-6 * size { -z.re } else { size };
+        (10.0 + 2.0 * many.saturating_sub(1) as f64) / rate
+    };
+    (0.1 / fast, moving().map(last).fold(0.0, f64::max))
 }
 
 /// Точки по группам. Если корни не разделены, приближения не вполне симметричны:
@@ -102,6 +124,8 @@ struct Node {
     kids: Vec<Node>,
     /// Ветви вместе содержат ровно полюсы узла.
     split: bool,
+    /// Где строить своё разложение.
+    place: Place,
 }
 
 /// Круг, внутри которого ровно `count` полюсов.
@@ -173,7 +197,9 @@ impl Node {
             Leaf::None => unknown,
         };
         let own = self.own.as_ref().map_or(unknown, |m| m.at(t));
-        if own.1 < leaf.1 { own } else { leaf }
+        // оба неизвестны: рост за пределы f64 важнее, чем «не посчитано»
+        let grown = leaf.1 == f64::INFINITY && !own.0.is_finite();
+        if own.1 < leaf.1 || grown { own } else { leaf }
     }
 }
 
@@ -188,6 +214,16 @@ pub(super) struct Tree {
 /// Доля наибольшего значения к этому моменту, с которой ошибка суммы ветвей
 /// заставляет считать узел целиком.
 const ROUGH: f64 = 1e-11;
+/// То же против наибольшего на всём окне: около точности самого f64.
+const CLOSE: f64 = 8.0 * crate::U;
+/// Узлов окна, на которых это проверяется.
+const CHECKS: u32 = 24;
+
+/// Ошибка в допуске. Растущая составляющая вышла из f64 —
+/// дальше не проверить.
+fn is_enough((v, e): (Dd, f64), limit: f64) -> bool {
+    e <= limit || !v.is_finite()
+}
 
 /// Что нужно, чтобы построить узел.
 struct Builder<'a> {
@@ -197,7 +233,7 @@ struct Builder<'a> {
     den: Bounded,
     points: Vec<Point>,
     leaves: Vec<Leaf>,
-    wheel: &'a OnceCell<Wheel>,
+    wheel: &'a Wheel,
 }
 
 /// Скопление при сборке: номера точек и вложенные скопления.
@@ -280,35 +316,72 @@ impl Builder<'_> {
             _ => Leaf::None,
         };
         let kids = c.parts.into_iter().filter_map(|p| self.node(p)).collect();
+        let place = Place { center: center.into(), reach, gap, count };
         let (members, pair) = (c.members, im > 0.0);
-        let mut node = Node { members, pair, count, own: None, leaf, kids, split: false };
+        let mut node = Node { members, pair, count, own: None, leaf, kids, split: false, place };
         node.split = node.is_split();
-        // ближе трёх разбросов нескольких окружностей не провести
-        let alone = node.leaf == Leaf::None && gap > 3.0 * reach;
-        if alone && !(node.split && self.is_fine(&node)) && !self.cancel.is_cancelled() {
-            let place = Place { center: center.into(), reach, gap, count };
-            let wheel = self.wheel.get_or_init(Wheel::new);
-            node.own = Moments::new(self.num, &self.den, place, wheel, self.cancel);
-            node.split = node.is_split();
+        // кратный или неразделённый полюс иначе не посчитать
+        if !node.split {
+            self.expand(&mut node);
         }
         Some(node)
     }
 
-    /// Сумма ветвей не теряет цифр ни в один момент окна: своё разложение не нужно.
-    fn is_fine(&self, node: &Node) -> bool {
-        let size = self.points.iter().map(|p| p.z.abs()).filter(|&z| z > 0.0);
-        let (slow, fast) = size.fold((f64::INFINITY, 0.0_f64), |(a, b), z| (a.min(z), b.max(z)));
-        if fast == 0.0 {
-            return false;
+    /// Своё разложение узла по степеням t.
+    fn expand(&self, node: &mut Node) {
+        let Place { reach, gap, .. } = node.place;
+        // ближе трёх разбросов нескольких окружностей не провести
+        if node.leaf == Leaf::None && gap > 3.0 * reach && !self.cancel.is_cancelled() {
+            node.own = Moments::new(self.num, &self.den, node.place, self.wheel, self.cancel);
+            node.split = node.is_split();
         }
-        let ratio = ln(100.0 * fast / slow);
+    }
+
+    /// Моменты окна и допустимая ошибка в каждый из них. Второе — хватает ли
+    /// точности и без своих разложений.
+    fn profile(&self, tree: &Tree) -> (Vec<(f64, f64)>, bool) {
+        let moving = || self.points.iter().map(|p| p.z).filter(|&z| z != Complex::ZERO);
+        let size = moving().map(Complex::abs);
+        let (slow, fast) = size.fold((f64::INFINITY, 0.0_f64), |(a, b), z| (a.min(z), b.max(z)));
+        let ratio = if fast > 0.0 { ln(100.0 * fast / slow) } else { ln(1e3) };
+        let first = if fast > 0.0 { 0.3 / fast } else { 0.1 };
+        let at = |k: u32| {
+            let t = first * exp(ratio * f64::from(k) / f64::from(CHECKS));
+            (t, tree.at(t))
+        };
+        let curve: Vec<_> = (0..=CHECKS).map(at).collect();
+        // без ошибки, то есть снизу
+        let least = |(v, e): (Dd, f64)| v.to_f64().abs() - e;
+        // у растущей начало против конца не видно, хотя смотрят и на него
+        let grows = moving().any(|z| z.re > 1e-6 * z.abs());
+        let whole = curve.iter().map(|c| least(c.1)).fold(0.0, f64::max);
+        let whole = if grows { 0.0 } else { whole };
         let mut top = 0.0_f64;
-        (0..=24).all(|k| {
-            let (v, e) = node.at(0.3 / fast * exp(ratio * f64::from(k) / 24.0), self.weight);
-            top = top.max(v.to_f64().abs());
-            // растущая составляющая вышла из f64 — дальше не проверить
-            !top.is_finite() || e <= ROUGH * top
-        })
+        let mut fine = tree.root.split;
+        let limit = |(t, x): (f64, (Dd, f64))| {
+            top = top.max(least(x));
+            let limit = (ROUGH * top).max(CLOSE * whole);
+            fine &= is_enough(x, limit);
+            (t, limit)
+        };
+        (curve.into_iter().map(limit).collect(), fine)
+    }
+
+    /// Сумма ветвей не теряет цифр ни в один момент окна: своё разложение не нужно.
+    /// Мерой служит вся характеристика: у отдельного скопления при малых t вклад
+    /// мал всегда.
+    fn is_fine(&self, node: &Node, profile: &[(f64, f64)]) -> bool {
+        profile.iter().all(|&(t, limit)| is_enough(node.at(t, self.weight), limit))
+    }
+
+    /// Свои разложения там, где без них теряются цифры.
+    fn enrich(&self, node: &mut Node, profile: &[(f64, f64)]) {
+        for kid in &mut node.kids {
+            self.enrich(kid, profile);
+        }
+        if node.own.is_none() && !(node.split && self.is_fine(node, profile)) {
+            self.expand(node);
+        }
     }
 
     fn build(self) -> Option<Tree> {
@@ -319,7 +392,13 @@ impl Builder<'_> {
             return None;
         }
         let start = Start::new(self.num, &self.den);
-        root.disks().is_some().then_some(Tree { root, start, weight: self.weight })
+        let mut tree = Tree { root, start, weight: self.weight };
+        // у обычной системы на этом всё: сумма по корням и ряд в начале
+        let (profile, fine) = self.profile(&tree);
+        if !fine {
+            self.enrich(&mut tree.root, &profile);
+        }
+        tree.root.disks().is_some().then_some(tree)
     }
 }
 
@@ -330,7 +409,7 @@ impl Tree {
         den: &Bounded,
         points: &[Point],
         simples: &[Option<Simple>],
-        (wheel, cancel): (&OnceCell<Wheel>, &dyn Cancel),
+        (wheel, cancel): (&Wheel, &dyn Cancel),
     ) -> Option<Self> {
         let leaves = simples.iter().map(|s| s.map_or(Leaf::None, Leaf::Simple)).collect();
         let (den, points) = (den.clone(), points.to_vec());
@@ -343,7 +422,7 @@ impl Tree {
         den: &Bounded,
         points: &[Point],
         simples: &[Option<Simple>],
-        (wheel, cancel): (&OnceCell<Wheel>, &dyn Cancel),
+        (wheel, cancel): (&Wheel, &dyn Cancel),
     ) -> Option<Self> {
         let mut leaves: Vec<Leaf> =
             simples.iter().map(|s| s.map_or(Leaf::None, Leaf::Simple)).collect();
@@ -380,6 +459,10 @@ impl Tree {
 
     pub(super) fn at(&self, t: f64) -> (Dd, f64) {
         let first = self.start.as_ref().map_or((Dd::ZERO, f64::INFINITY), |s| s.at(t));
+        // точнее f64: сумма по корням лучше не будет
+        if first.1 <= crate::U * first.0.abs().to_f64() {
+            return first;
+        }
         let later = self.root.at(t, self.weight);
         if first.1 < later.1 { first } else { later }
     }
@@ -395,6 +478,24 @@ impl Tree {
         find(&self.root)
     }
 
+    /// Окно движения по уточнённым полюсам. Приближения поиска корней не годятся: у
+    /// пары на оси их вещественная часть — шум, и он сошёл бы за медленное затухание.
+    pub(super) fn window(&self) -> (f64, f64) {
+        fn poles(n: &Node, out: &mut Vec<(Complex, usize)>) {
+            match (&n.leaf, &n.own) {
+                (Leaf::Simple(s), _) => out.push((s.pole.to_f64(), 1)),
+                (Leaf::None, _) if n.split && !n.kids.is_empty() => {
+                    n.kids.iter().for_each(|k| poles(k, out));
+                }
+                (Leaf::None, Some(m)) => out.push((m.center.to_f64(), m.count)),
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        poles(&self.root, &mut all);
+        window(&all)
+    }
+
     /// Все полюсы левее мнимой оси.
     pub(super) fn settles(&self) -> bool {
         let left = |d: &Disk| d.center.re + d.radius < 0.0;
@@ -408,96 +509,218 @@ impl Tree {
         }
     }
 
-    /// Составляющие для показа и свободный член переходной. `dc` — Φ(0).
-    pub(super) fn modes(&self, dc: Option<Dd>, points: &[Point]) -> Result<(Vec<Mode>, f64)> {
-        let mut out: Vec<Mode> = Vec::new();
-        let mut free = 0.0;
-        collect(&self.root, points, &mut out, &mut free);
+    /// Составляющие для показа и свободный член переходной. `dc` — Φ(0); `times` —
+    /// моменты, в которые сравниваются записи, `top` — наибольшие |w| и |h| в них.
+    pub(super) fn modes(
+        &self,
+        dc: Option<Dd>,
+        points: &[Point],
+        times: &[f64],
+        top: [f64; 2],
+    ) -> Result<(Vec<Mode>, f64)> {
+        let parts = choose(&self.root, points, times, top).parts;
+        // h(0) = 0. Свободный член, неотличимый от нуля, — ноль
+        let free = parts.iter().fold((Dd::ZERO, 0.0), |(v, e), p| {
+            let twice = if p.pair { 2.0 } else { 1.0 };
+            let Some((c, de)) = p.step.first() else { return (v, e) };
+            (v - c.re * twice, e + twice * (de + 8.0 * U_DD * c.abs()))
+        });
+        let free = if free.0.abs().to_f64() <= free.1 { 0.0 } else { free.0.to_f64() };
+        let mut out: Vec<Mode> = parts.into_iter().map(Part::shown).collect();
         let finite = |c: &Complex| c.is_finite();
         if !out.iter().all(|m| m.step.iter().chain(&m.residue).all(finite)) {
             return Err(Error::RangeHigh);
         }
         out.sort_by(|a, b| b.pole.re.total_cmp(&a.pole.re).then(a.pole.im.total_cmp(&b.pole.im)));
-        // h(0) = 0
-        Ok((out, dc.map_or(0.0 - free, Dd::to_f64)))
+        Ok((out, dc.map_or(free, Dd::to_f64)))
     }
 }
 
-/// Доля, меньше которой разница полюсов в формуле для показа не видна.
-const SAME: f64 = 1e-12;
+/// Доля, с которой ошибка записи видна в формуле для показа.
+pub(super) const VISIBLE: f64 = 1e-9;
+/// Коэффициенты при t^k·e^(pt) и их ошибки.
+type Coefficients = Vec<(ComplexDd, f64)>;
 
-/// Насколько видно, что полюсы узла не совпадают: следующие за кратностью степени
-/// t против остальных к моменту 1/|c|. `None` — судить не по чему: центр в нуле.
-fn spread(m: &Moments) -> Option<f64> {
-    let scale = m.center.abs();
-    let size = |k: usize| {
-        let (c, e) = m.coefficient(k);
-        // неотличимое от нуля — ноль
-        if c.abs() <= e { 0.0 } else { (0..k).fold(c.abs(), |c, _| c / scale) }
-    };
-    let top = (0..m.count).map(size).fold(0.0, f64::max);
-    (scale > 0.0 && top > 0.0).then(|| size(m.count).max(size(m.count + 1)) / top)
+/// Одна составляющая формулы.
+struct Part {
+    pole: ComplexDd,
+    count: usize,
+    pair: bool,
+    weight: Coefficients,
+    step: Coefficients,
+    approximate: bool,
+    doubtful: bool,
 }
 
-/// Составляющие формулы: самые мелкие доказанные узлы. Полюсы, разница которых не
-/// видна, — один кратный: иначе вместо t·e^(pt) показывались бы огромные
-/// коэффициенты, которые почти уничтожаются.
-fn collect(node: &Node, points: &[Point], out: &mut Vec<Mode>, free: &mut f64) {
-    let same = node.own.as_ref().and_then(spread).is_some_and(|s| s <= SAME);
-    if node.leaf == Leaf::None && node.split && !same {
-        for kid in &node.kids {
-            collect(kid, points, out, free);
+/// Запись узла: составляющие и ошибка вклада в w и h в каждый из моментов.
+struct Choice {
+    parts: Vec<Part>,
+    loss: Vec<[f64; 2]>,
+}
+
+impl Choice {
+    /// Наибольшая ошибка в долях `top` — наибольших |w| и |h|.
+    fn worst(&self, top: [f64; 2]) -> f64 {
+        let one = |l: &[f64; 2]| (l[0] / top[0]).max(l[1] / top[1]);
+        // NaN: 0/0 или переполнение — судить не по чему
+        self.loss
+            .iter()
+            .map(one)
+            .fold(0.0, |a, b| if b.is_nan() { f64::INFINITY } else { a.max(b) })
+    }
+}
+
+/// Коэффициенты переходной: первообразная Σ a_k·t^k·e^(pt),
+/// p·B_k + (k + 1)·B_(k+1) = a_k; у полюса в нуле — ещё одна степень t.
+fn primitive(pole: ComplexDd, a: &[(ComplexDd, f64)]) -> Coefficients {
+    if pole.abs() == 0.0 {
+        let one = |(k, (a, e)): (usize, &(ComplexDd, f64))| {
+            let by = Dd::from((k + 1) as f64);
+            let value = ComplexDd::new(a.re / by, a.im / by);
+            (value, e / (k + 1) as f64 + 8.0 * U_DD * value.abs())
+        };
+        return core::iter::once((ComplexDd::ZERO, 0.0))
+            .chain(a.iter().enumerate().map(one))
+            .collect();
+    }
+    let mut step = vec![(ComplexDd::ZERO, 0.0); a.len()];
+    let mut last = (ComplexDd::ZERO, 0.0);
+    for k in (0..a.len()).rev() {
+        let (a, e) = a[k];
+        let by = (k + 1) as f64;
+        let value = (a - last.0 * Dd::from(by)) / pole;
+        let error = (e + by * last.1) / pole.abs() + 32.0 * U_DD * value.abs();
+        last = (value, error);
+        step[k] = last;
+    }
+    step
+}
+
+/// Σ|c_k|·t^k·e^(Re p·t).
+fn size(pole: ComplexDd, c: impl DoubleEndedIterator<Item = f64>, t: f64) -> f64 {
+    let sum = c.rev().fold(0.0, |s, c| s * t + c);
+    if sum == 0.0 { 0.0 } else { sum * exp(pole.re.to_f64() * t) }
+}
+
+impl Part {
+    /// Простой полюс.
+    fn simple(s: &Simple, node: &Node, doubtful: bool) -> Self {
+        Self {
+            pole: s.pole,
+            count: 1,
+            pair: node.pair,
+            weight: vec![(s.residue, s.residue_error)],
+            step: vec![(s.step, s.step_error)],
+            approximate: false,
+            doubtful,
         }
-        return;
     }
+
+    /// Узел одним полюсом кратности `node.count` и то, чего эта запись не учла.
+    fn joined(m: &Moments, node: &Node, doubtful: bool) -> (Self, [Coefficients; 2]) {
+        let whole: Vec<_> = (0..m.len()).map(|k| m.coefficient(k)).collect();
+        let known = m.count.min(whole.len());
+        let (weight, rest) = whole.split_at(known);
+        let step = primitive(m.center, weight);
+        let full = primitive(m.center, &whole);
+        let zero = (ComplexDd::ZERO, 0.0);
+        let missed =
+            full.iter().enumerate().map(|(k, (c, _))| (*c - step.get(k).unwrap_or(&zero).0, 0.0));
+        let missed = missed.collect();
+        let rest = core::iter::repeat_n(zero, known).chain(rest.iter().copied()).collect();
+        let part = Self {
+            pole: m.center,
+            count: node.count,
+            pair: node.pair,
+            weight: weight.to_vec(),
+            step,
+            approximate: false,
+            doubtful,
+        };
+        (part, [rest, missed])
+    }
+
+    /// Ошибка записи: округление показанных чисел.
+    fn loss(&self, times: &[f64]) -> Vec<[f64; 2]> {
+        let one = |c: &Coefficients, t: f64| {
+            8.0 * crate::U * size(self.pole, c.iter().map(|c| c.0.abs()), t)
+        };
+        times.iter().map(|&t| [one(&self.weight, t), one(&self.step, t)]).collect()
+    }
+
+    fn shown(self) -> Mode {
+        let list = |v: &Coefficients| -> Vec<Complex> {
+            let one =
+                |(c, e): &(ComplexDd, f64)| if c.abs() <= *e { Complex::ZERO } else { c.to_f64() };
+            v.iter().map(one).collect()
+        };
+        Mode {
+            pole: self.pole.to_f64(),
+            multiplicity: self.count,
+            step: list(&self.step),
+            residue: list(&self.weight),
+            approximate: self.approximate,
+            // у доказанно кратного общее значение известно: чувствителен не центр,
+            // а разброс, которого здесь нет
+            doubtful: self.doubtful && (self.count == 1 || self.approximate),
+        }
+    }
+}
+
+/// Запись узла для формулы: одним кратным полюсом или по ветвям — та, что теряет
+/// меньше цифр. У близких полюсов коэффициенты растут как d^(−(m − 1)) и почти
+/// уничтожаются, а одним полюсом не учесть разницу между ними (R-5.6b-18).
+fn choose(node: &Node, points: &[Point], times: &[f64], top: [f64; 2]) -> Choice {
     let doubtful = node.members.iter().any(|&i| points[i].group.doubtful);
-    let (pole, weight, approximate) = match (&node.leaf, &node.own) {
-        (Leaf::Simple(s), _) => (s.pole, vec![(s.residue, s.residue_error)], false),
-        (_, Some(m)) => {
-            let terms: Vec<_> = (0..m.count).map(|k| m.coefficient(k)).collect();
-            (m.center, terms, spread(m).is_some_and(|s| s > SAME))
-        }
-        _ => return,
-    };
-    let at_zero = pole.abs() == 0.0;
-    // первообразная Σ a_k·t^k·e^(pt): p·A_k + (k + 1)·A_(k+1) = a_k
-    let n = weight.len();
-    let mut step = vec![(ComplexDd::ZERO, 0.0); n + usize::from(at_zero)];
-    if at_zero {
-        for (k, (a, e)) in weight.iter().enumerate() {
-            let by = (k + 1) as f64;
-            let part = |x: Dd| x / Dd::from(by);
-            step[k + 1] = (ComplexDd::new(part(a.re), part(a.im)), e / by);
-        }
-    } else {
-        let mut last = (ComplexDd::ZERO, 0.0);
-        for k in (0..n).rev() {
-            let (a, e) = weight[k];
-            let by = (k + 1) as f64;
-            let value = (a - last.0 * Dd::from(by)) / pole;
-            let error = (e + by * last.1) / pole.abs() + 32.0 * U_DD * value.abs();
-            last = (value, error);
-            step[k] = last;
-        }
-        if let (Leaf::Simple(s), Some(first)) = (&node.leaf, step.first_mut()) {
-            *first = (s.step, s.step_error);
-        }
+    if let Leaf::Simple(s) = &node.leaf {
+        let part = Part::simple(s, node, doubtful);
+        return Choice { loss: part.loss(times), parts: vec![part] };
     }
-    let shown = |v: &[(ComplexDd, f64)]| -> Vec<Complex> {
-        let one =
-            |(c, e): &(ComplexDd, f64)| if c.abs() <= *e { Complex::ZERO } else { c.to_f64() };
-        v.iter().map(one).collect()
-    };
-    let twice = if node.pair { 2.0 } else { 1.0 };
-    *free += twice * step.first().map_or(0.0, |c| c.0.re.to_f64());
-    out.push(Mode {
-        pole: pole.to_f64(),
-        multiplicity: node.count,
-        step: shown(&step),
-        residue: shown(&weight),
-        approximate,
-        doubtful,
+    let apart = node.split.then(|| {
+        let nothing = Choice { parts: Vec::new(), loss: vec![[0.0; 2]; times.len()] };
+        node.kids.iter().map(|k| choose(k, points, times, top)).fold(nothing, |mut all, one| {
+            all.parts.extend(one.parts);
+            for (a, b) in all.loss.iter_mut().zip(one.loss) {
+                *a = [a[0] + b[0], a[1] + b[1]];
+            }
+            all
+        })
     });
+    // скопление вокруг нуля одним полюсом не показывается: при больших t это не
+    // степени t
+    let around_zero = node.kids.len() > 1 && node.place.center.abs() == 0.0;
+    let joined = node.own.as_ref().filter(|_| !around_zero).map(|m| {
+        let (part, missed) = Part::joined(m, node, doubtful);
+        // чего запись одним полюсом не учитывает: полюсы не совпадают
+        let missed = times.iter().map(|&t| {
+            // хвост ряда: у широкого скопления при больших t он не мал, и запись одним
+            // полюсом не годится; его первообразная у полюса в нуле растёт как t
+            let rest = m.tail(t);
+            let speed = part.pole.abs();
+            let slow = if speed > 0.0 { rest / speed } else { rest * t };
+            let far = |c: &Coefficients| size(part.pole, c.iter().map(|c| c.0.abs()), t);
+            [rest + far(&missed[0]), slow + far(&missed[1])]
+        });
+        let mut choice = Choice { loss: missed.collect(), parts: Vec::new() };
+        let approximate = choice.worst(top) > VISIBLE;
+        for (l, own) in choice.loss.iter_mut().zip(part.loss(times)) {
+            *l = [l[0] + own[0], l[1] + own[1]];
+        }
+        choice.parts.push(Part { approximate, ..part });
+        choice
+    });
+    match (joined, apart) {
+        (Some(one), Some(many)) => {
+            if one.worst(top) <= many.worst(top) {
+                one
+            } else {
+                many
+            }
+        }
+        (Some(one), None) => one,
+        (None, Some(many)) => many,
+        (None, None) => Choice { parts: Vec::new(), loss: vec![[f64::INFINITY; 2]; times.len()] },
+    }
 }
 
 #[cfg(test)]
@@ -516,7 +739,7 @@ mod tests {
     fn build(den: &Bounded, points: &[Point]) -> Option<Tree> {
         let one = poly(&[1.0]);
         let simples = simples(&one, den, points).unwrap();
-        Tree::weight(&one, den, points, &simples, (&OnceCell::new(), &()))
+        Tree::weight(&one, den, points, &simples, (&Wheel::default(), &()))
     }
 
     /// Потерянный или лишний корень — нет доказательства, а не тихо неполная сумма.
@@ -549,6 +772,22 @@ mod tests {
         }
     }
 
+    /// Обычной системе хватает простых полюсов и ряда у нуля: контурные интегралы —
+    /// самое дорогое — не считаются (R-5.6b-20).
+    #[test]
+    fn m_k_082_plain_system_needs_no_circles() {
+        fn circles(n: &Node) -> usize {
+            usize::from(n.own.is_some()) + n.kids.iter().map(circles).sum::<usize>()
+        }
+        for n in 1..=6 {
+            let parts: Vec<_> = (1..=n).map(|k| poly(&[0.3 * f64::from(k), 1.0])).collect();
+            let den = Bounded::product(&parts.iter().collect::<Vec<_>>()).unwrap();
+            assert_eq!(circles(&build(&den, &found(&den)).unwrap().root), 0, "{n}");
+        }
+        let den = poly(&[1.0, 2.0, 1.0]);
+        assert_eq!(circles(&build(&den, &found(&den)).unwrap().root), 1);
+    }
+
     /// Ветви считаются разбиением, только если их круги не пересекаются, полюсов в
     /// них сколько надо и все внутри круга узла.
     #[test]
@@ -568,6 +807,7 @@ mod tests {
             }),
             kids: Vec::new(),
             split: false,
+            place: Place { center: ComplexDd::ZERO, reach: 0.0, gap: 1.0, count: 1 },
         };
         let node = |kids: Vec<Node>, count: usize, own: Option<Moments>| Node {
             members: vec![0, 1],
@@ -577,6 +817,7 @@ mod tests {
             leaf: Leaf::None,
             kids,
             split: false,
+            place: Place { center: ComplexDd::ZERO, reach: 0.0, gap: 1.0, count },
         };
         let two = |a: f64, b: f64, error: f64| vec![leaf(a, error), leaf(b, error)];
         assert!(node(two(-1.0, -1.5, 0.1), 2, None).is_split());
@@ -592,7 +833,7 @@ mod tests {
         let den = Bounded::product(&[&poly(&[1.0, 1.0]), &poly(&[1.0, 1.5]), &poly(&[1.0, 9.0])]);
         let place =
             Place { center: Complex::new(-1.25, 0.0).into(), reach: 0.25, gap: 7.75, count: 2 };
-        let own = Moments::new(&poly(&[1.0]), &den.unwrap(), place, &Wheel::new(), &());
+        let own = Moments::new(&poly(&[1.0]), &den.unwrap(), place, &Wheel::default(), &());
         assert!(own.is_some() && node(two(-1.0, -1.5, 0.1), 2, own.clone()).is_split());
         assert!(!node(two(-1.0, -9.0, 0.1), 2, own).is_split());
     }

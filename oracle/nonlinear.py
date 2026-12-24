@@ -252,7 +252,8 @@ def _hb_seeds(L, relay, wmin, wmax, per_decade):
     (BUG-003: цикл на 4·10⁻⁸ выше порога терялся).
 
     Сетка ω плотная (per_decade узлов на декаду), поэтому решение теряется
-    только если на одной ветви в одном шаге сетки два корня g."""
+    только если на одной ветви в одном шаге сетки два корня g или если ветвь
+    внутри одного шага и началась, и кончилась."""
     _smin, _smax, _tmin = _freq_range(L)
     tmax = _freq_range(L, largest_tau=True)
     with mp.workdps(30):
@@ -308,20 +309,30 @@ def _hb_seeds(L, relay, wmin, wmax, per_decade):
             t = x[2] / (x[2] - y[2]) if x[2] != y[2] else mpf(1) / 2
             return x[1] + t * (y[1] - x[1]), x[0] + t * (y[0] - x[0])
 
+        def fold(x, y):
+            """Корень у самого максимума q(a). Обе ветви там кончаются в одной точке,
+            и если на их концах x и y знаки g разные, корень лежит между концами —
+            ни на одной ветви смены знака нет (R-5.6b-24)."""
+            t = x[2] / (x[2] - y[2])
+            return x[1] + t * (y[1] - x[1]), x[0] + t * (y[0] - x[0])
+
         prev, w_prev = {}, None
         for w in ws:
             check_deadline()
             cur = residuals(w)
+            ends = {}
             for br in sorted(set(prev) | set(cur)):
                 x, y = prev.get(br), cur.get(br)
                 if w_prev is None:
                     continue
                 if x is None:
-                    x = end_of(br, y, w_prev)
+                    x = ends[br] = end_of(br, y, w_prev)
                 elif y is None:
-                    y = end_of(br, x, w)
+                    y = ends[br] = end_of(br, x, w)
                 if (x[2] > 0) != (y[2] > 0) or y[2] == 0:
                     seeds.append(refine(br, x, y))
+            if len(ends) == 2 and (ends[0][2] > 0) != (ends[1][2] > 0):
+                seeds.append(fold(ends[0], ends[1]))
             prev, w_prev = cur, w
     return seeds
 
