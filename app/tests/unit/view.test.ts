@@ -6,7 +6,9 @@ import { SCENARIOS } from '../../dev/samples';
 import { createStand } from '../../dev/stand';
 import type { StandOptions } from '../../dev/stand';
 import type { TabId, TabModel } from '../../view';
-import { TAB_IDS, richText } from '../../view';
+import { DirectClient } from '../../session';
+import type { FocusWish } from '../../view';
+import { AppView, TAB_IDS, richText } from '../../view';
 import { FakeClock } from './tools';
 import { loadWasm } from './wasm';
 
@@ -428,13 +430,14 @@ describe('команды', () => {
   it('у каждой есть подпись на двух языках, сочетания не повторяются', async () => {
     const { view, read } = await open();
     const all = read(view.menu).sections.flatMap((s) => s.groups.flat());
-    // Команды вне меню: переход по вкладкам и видам
-    const hidden = ['tab.next', 'tab.prev', 'view.next', 'view.prev'];
+    // Команды вне меню: переход по вкладкам, видам и областям
+    const areas = ['focus.scheme', 'focus.properties', 'focus.values', 'focus.next'];
+    const hidden = ['tab.next', 'tab.prev', 'view.next', 'view.prev', ...areas];
     expect(all.map((c) => c.id).concat(hidden as never[]).sort()).toEqual([...view.commandIds].sort());
-    const keys = all.map((c) => c.key).filter(Boolean);
+    const keys = Object.values(read(view.commands)).map((c) => c.key).filter(Boolean);
     expect(new Set(keys).size).toBe(keys.length);
     view.run('lang.en');
-    const english = read(view.menu).sections.flatMap((s) => s.groups.flat());
+    const english = Object.values(read(view.commands));
     for (const { id, label } of english) {
       if (id !== 'lang.ru') expect(richText(label), id).not.toMatch(/[а-яё]/i);
     }
@@ -477,5 +480,161 @@ describe('все образцы', () => {
       }
     }
     expect(problems.filter((p) => p.msg === 'MSG-067')).toEqual([]);
+  });
+});
+
+describe('годограф UC-04 на стенде', () => {
+  it('два образца: весь путь и крупно; ответ — на ту сетку, которую спросили', async () => {
+    const { view, session, read, live } = await open({ scenario: 'uc-04', tab: 'roots' });
+    const seen = () => read(view.indicators).sections[0]?.rows.map((r) => [richText(r.caption), r.cells[0]?.text]);
+    view.selectView('roots', 'rootLocus');
+    await live();
+    expect(seen()).toEqual([['A = 0', '0,36223'], ['A = 0,702', '0,36223']]);
+    session.run({ t: 'params.set', patch: { locusA: { from: '0.34', to: '0.38', step: '0.002' } } });
+    await live();
+    expect(seen()).toEqual([['A = 0,34', '0,36223'], ['A = 0,38', '0,36223']]);
+  });
+});
+
+describe('команды по имени: действия уведомлений и ошибок', () => {
+  it('подпись, клавиша, доступность и запуск — у любой команды, даже вне меню', async () => {
+    const { view, read, live, tab } = await open();
+    const all = () => read(view.commands);
+    expect(Object.keys(all()).sort()).toEqual([...view.commandIds].sort());
+    const shown = read(view.menu);
+    const inMenu = [...shown.sections.flatMap((s) => s.groups.flat()), ...shown.toolbar.flat()].map((c) => c.id);
+    expect(inMenu).not.toContain('view.next');
+    expect(all()['view.next']).toMatchObject({ key: 'Ctrl+PgDn', enabled: true });
+    expect(richText(all()['view.next'].label)).toBe('Следующий вид');
+    const before = tab().activeView;
+    all()['view.next'].run();
+    expect(tab().activeView).not.toBe(before);
+    // Доступность меняется: хранилище сообщает новую
+    expect(all()['calc.restart'].enabled).toBe(false);
+    view.setCore({ t: 'lost', problem: problem('MSG-063', 'coreDisabled') });
+    expect(all()['calc.restart'].enabled).toBe(true);
+    await live();
+  });
+});
+
+describe('защита от правки (R-ui1-13)', () => {
+  it('поля звена и букв — только для чтения; настройки вкладки правятся', async () => {
+    const { view, session, read, tab } = await open();
+    const fields = () => [
+      ...(read(view.properties)?.params ?? []),
+      ...read(view.values).letters.map((row) => row.field),
+    ];
+    session.run({ t: 'edit.type', position: 'R', type: 21 });
+    read(view.scheme).select('R');
+    expect(fields().map((f) => f.kind)).toContain('formula');
+    expect(fields().every((f) => !f.readonly && !f.disabled)).toBe(true);
+    view.run('scheme.lock');
+    expect(fields().length).toBeGreaterThan(1);
+    // Кто признака не знает, видит `disabled` и правку не пропустит
+    expect(fields().every((f) => f.readonly && f.disabled)).toBe(true);
+    expect(tab().settings.length).toBeGreaterThan(0);
+    expect(tab().settings.every((f) => !f.readonly && !f.disabled)).toBe(true);
+  });
+});
+
+describe('фокус по областям (3.2, раздел 6)', () => {
+  const press = (view: AppView, code: string, area: Parameters<AppView['press']>[1], more = {}) =>
+    view.press({ code, mod: false, shift: false, alt: false, repeat: false, ...more }, area);
+
+  it('Alt+1…3 и Ctrl+F6 — когда есть кому переносить фокус', async () => {
+    const { view, read } = await open();
+    const keys = () => {
+      view.open('keys');
+      const dialog = read(view.dialog);
+      view.show(null);
+      return dialog?.kind === 'keys' ? dialog.list.map((k) => k.key) : [];
+    };
+    // Компонент ещё не подписан: клавиша свободна, в списке F2 её нет
+    expect(press(view, 'Digit3', 'plot', { alt: true })).toBe(false);
+    expect(keys()).not.toContain('Alt+3');
+    expect(read(view.commands)['focus.next'].enabled).toBe(false);
+
+    const wishes: FocusWish[] = [];
+    const off = view.onFocus((wish) => wishes.push(wish));
+    expect(keys()).toEqual(expect.arrayContaining(['Alt+1', 'Alt+2', 'Alt+3', 'Ctrl+F6']));
+    for (const digit of [1, 2, 3]) expect(press(view, `Digit${digit}`, 'plot', { alt: true })).toBe(true);
+    expect(wishes.splice(0)).toEqual(
+      ['scheme', 'properties', 'values'].map((area) => ({ areas: [area], lost: false })),
+    );
+    // По кругу: следующая область — первая, нынешняя — последняя
+    press(view, 'F6', 'values', { mod: true });
+    press(view, 'F6', 'indicators', { mod: true });
+    press(view, 'F6', 'other', { mod: true });
+    const rounds = wishes.splice(0).map((w) => [w.areas[0], w.areas.at(-1), w.areas.length]);
+    expect(rounds).toEqual([
+      ['tabs', 'values', 8],
+      ['scheme', 'indicators', 8],
+      ['scheme', 'indicators', 8],
+    ]);
+    // Из открытого диалога фокус не уходит
+    view.open('about');
+    press(view, 'Digit1', 'dialog', { alt: true });
+    expect(wishes).toEqual([]);
+    view.show(null);
+    off();
+    expect(press(view, 'Digit1', 'plot', { alt: true })).toBe(false);
+  });
+
+  it('вкладку сменили клавишей с диаграммы: фокус просят вернуть в тело новой', async () => {
+    const { view, live } = await open();
+    const wishes: FocusWish[] = [];
+    view.onFocus((wish) => wishes.push(wish));
+    press(view, 'Digit2', 'plot', { mod: true });
+    await live(300);
+    expect(wishes.splice(0)).toContainEqual({ areas: ['plot', 'table', 'tabs'], lost: true });
+    // Вид «Таблица частот» приходит с ответом: просьба повторяется, когда он есть
+    view.selectTab('freq');
+    view.selectView('freq', 'bode');
+    await live(300);
+    expect(wishes).toEqual([]);
+    press(view, 'PageDown', 'plot', { mod: true });
+    const first = wishes.length;
+    while (view.tab.view.show !== 'table') press(view, 'PageDown', 'plot', { mod: true });
+    await live(300);
+    expect(first).toBe(1);
+    expect(view.tab.model.value.table).toBeDefined();
+    expect(wishes.length).toBeGreaterThan(first);
+    // Ответ пришёл: дальше чужой фокус не трогают
+    wishes.length = 0;
+    view.run('calc.recalc');
+    await live(300);
+    expect(wishes).toEqual([]);
+    // Из поля «Значений» вкладку сменили — поле осталось на месте
+    press(view, 'Digit2', 'values', { mod: true });
+    await live(300);
+    expect(wishes).toEqual([]);
+  });
+
+  it('macOS: Ctrl+1 — область, Cmd+1 — вкладка, Ctrl+Tab — следующая вкладка', async () => {
+    const { session, client, clock } = await open();
+    const view = new AppView({
+      session: new DirectClient(session, () => ({ ok: true, version: 1 })),
+      core,
+      client,
+      clock,
+      mac: true,
+      version: '0',
+    });
+    const wishes: FocusWish[] = [];
+    view.onFocus((wish) => wishes.push(wish));
+    const active = () => {
+      let id = '';
+      view.tabs.subscribe((m) => (id = m.active))();
+      return id;
+    };
+    press(view, 'Digit1', 'other', { ctrl: true });
+    expect([wishes.length, active()]).toEqual([1, 'freq']);
+    press(view, 'Digit1', 'other', { mod: true });
+    expect(active()).toBe('system');
+    press(view, 'Tab', 'other', { ctrl: true });
+    expect(active()).toBe('roots');
+    // Прежний App.svelte сливает Ctrl и Cmd в `mod`: Ctrl+Tab работает и с ним
+    press(view, 'Tab', 'other', { mod: true });
+    expect(active()).toBe('routh');
   });
 });

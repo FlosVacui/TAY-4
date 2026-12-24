@@ -317,6 +317,20 @@ fn locus_names_the_refused_node() {
 
 // --------------------------------------------------------------------- UC-04
 
+/// UC-04 на годографе: система теряет устойчивость при τ = 0,36223, ω = 1,6714 — то
+/// же, что запас по запаздыванию при τ = 0. Сетки — как у образцов витрины.
+#[test]
+fn uc04_locus_finds_the_critical_delay() {
+    for grid in [step("0", "0.702", "0.0117"), step("0.34", "0.38", "0.002")] {
+        let r = ask(uc04("0"), Study::RootLocus { a: grid }).unwrap();
+        printed(value(&r, I::CriticalA), 0.36223, "τкр");
+        printed(value(&r, I::CriticalFrequency), 1.6714, "ωкр");
+        let d = &r.meta.diagrams[0];
+        assert_eq!(marks(d, MarkKind::Critical).len(), 2);
+        named(&r, ReasonCode::AxisCrossed);
+    }
+}
+
 #[test]
 fn uc04_margins_follow_the_delay() {
     let table = [

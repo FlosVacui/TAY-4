@@ -9,6 +9,7 @@ import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
 import type { CoreNews, Notice, Question } from '../bridge';
 import { CHANNELS } from '../bridge';
+import { follow } from './core-news';
 import { Latest } from './latest';
 
 declare global {
@@ -112,14 +113,7 @@ async function start(): Promise<void> {
     careful: hello.careful,
   });
   news.offer(hello.core);
-  news.listen(({ state }) => {
-    if (state.t === 'lost') {
-      // MSG-063 «остановился» — его уже поднимают; прочее — до «Перезапустить расчёт»
-      const { msg, reason } = state.problem;
-      client.lose(state.problem, msg !== 'MSG-063' || reason !== 'coreStopped');
-    }
-    opened.setCore(state);
-  });
+  news.listen(({ state }) => follow(state, client, opened));
   if (hello.reopened) opened.notify(problem('MSG-069'));
   opened.outputs.deliver = ({ format, bytes }) => {
     if (format === 'clipboard') opened.send({ t: 'shell.copy', text: new TextDecoder().decode(bytes) });

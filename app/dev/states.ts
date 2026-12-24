@@ -30,6 +30,10 @@ const NAMES: Record<TabModel['status'], string> = {
 };
 export const STATUSES = Object.keys(NAMES) as TabModel['status'][];
 
+/** Длинный путь: на диске студента такие и бывают. */
+const LONG_PATH =
+  'D:\\Занятия\\Теория автоматического управления\\Группа АА-21-05\\Лабораторная работа 3\\Запаздывание и запасы устойчивости\\page07.png';
+
 const nudge = (stand: Stand) => {
   // Любая правка, от которой меняется запрос
   stand.session.run({ t: 'edit.seed', seed: (stand.session.snapshot.variant.randomSeed ?? 0) + 1 });
@@ -91,6 +95,7 @@ const viewStates: StateSpec[] = (
     ['uc-04', 'freq', 'bode'],
     ['uc-05', 'freq', 'magnitude'],
     ['uc-04', 'freq', 'freqTable'],
+    ['uc-04', 'roots', 'rootLocus'],
     ['uc-03a', 'roots', 'rootLocus'],
     ['uc-03a', 'roots', 'rootTable'],
     ['uc-03a', 'routh', 'routhGrid'],
@@ -421,6 +426,44 @@ const specials: StateSpec[] = [
       view.notify(problem('MSG-016', undefined, { args }), 'info');
       view.notify(problem('MSG-066', 'fileError'), 'warn');
       view.notify(problem('MSG-067'), 'error');
+    },
+  },
+  {
+    id: 'special-notice-commands',
+    group: 'Особые случаи',
+    title: 'уведомление с командами: доступной и недоступной, путь длинный',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    // Ядро работает, поэтому «Перезапустить расчёт» недоступна
+    prepare: ({ view }) =>
+      view.notify(problem('MSG-021', undefined, { args: { name: LONG_PATH } }), 'ok', ['file.saveAs', 'calc.restart']),
+  },
+  {
+    id: 'special-notices-five',
+    group: 'Особые случаи',
+    title: 'пять уведомлений сразу: больше не копится',
+    options: { scenario: 'uc-05', tab: 'freq' },
+    prepare: ({ view }) => {
+      const args = { count: 49, value: '2,5' };
+      // Первое из шести вытеснено
+      view.notify(problem('MSG-039'), 'info');
+      view.notify(problem('MSG-016', undefined, { args }), 'info');
+      view.notify(problem('MSG-021', undefined, { args: { name: LONG_PATH } }), 'ok', ['output.picture']);
+      view.notify({ reason: 'unknown_kept', args: { names: 'note, color (3)', more: 2 }, severity: 'info' }, 'info');
+      view.notify(problem('MSG-059', undefined, { args: { items: 'значения букв: A = 3' } }), 'warn', ['file.saveAs']);
+      view.notify(problem('MSG-067'), 'error', ['help.log', 'calc.restart']);
+    },
+  },
+  {
+    id: 'special-locus-critical',
+    group: 'Особые случаи',
+    title: 'годограф у потери устойчивости: τкр = 0,36223 (UC-04)',
+    options: { scenario: 'uc-04', tab: 'roots' },
+    prepare: async ({ view, session }, pause) => {
+      view.selectView('roots', 'rootLocus');
+      session.run({ t: 'params.set', patch: { locusA: { from: '0.34', to: '0.38', step: '0.002' } } });
+      await pause(200);
+      // Путь пары через ось — сотые доли: на всём поле его не видно
+      view.tab.plot.limits({ x: { from: -0.06, to: 0.06 }, y: [{ from: 1.64, to: 1.7 }] });
     },
   },
   {

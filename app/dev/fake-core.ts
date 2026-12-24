@@ -1,4 +1,4 @@
-import type { Chunk, Clock, ElementInput, Envelope, JobRequest, Problem, Study, StudyResult, SyncCore } from '../contract';
+import type { Chunk, Clock, ElementInput, Envelope, JobRequest, Problem, StepGrid, Study, StudyResult, SyncCore } from '../contract';
 import { CONTRACT_HASH, envelope, problem } from '../contract';
 import type { Engine, EngineEvent } from '../core-host';
 import type { SampleAnswer, Scenario } from './samples';
@@ -23,6 +23,12 @@ const notReady = problem('MSG-034', 'notReady');
 
 const ALIEN = 1e6;
 
+/** Сетка по полям: их порядок у образца и у сеанса разный. */
+const gridOf = (grid: unknown): string => {
+  const { from = '', to = '', step = '' } = (grid ?? {}) as Partial<StepGrid>;
+  return [from, to, step].join();
+};
+
 /** Насколько образец подходит запросу; `null` — не о том. */
 function distance(scenario: Scenario, answer: SampleAnswer, request: JobRequest): number | null {
   const [mine, wanted] = [answer.study, request.study] as unknown as Record<string, unknown>[];
@@ -33,6 +39,8 @@ function distance(scenario: Scenario, answer: SampleAnswer, request: JobRequest)
   if (mine.marks && !wanted.marks) return null;
   let far = wanted.marks && !mine.marks ? ALIEN : 0;
   if ((mine.second ?? null) !== (wanted.second ?? null)) far += ALIEN;
+  // Годограф на другой сетке A — другой рисунок: сетку сверяют прежде буквы
+  if (gridOf(mine.a) !== gridOf(wanted.a)) far += 1000;
   // Другое звено важнее другой буквы
   for (const element of request.system.elements) {
     const same = (e: ElementInput) => e.position === element.position;

@@ -97,6 +97,15 @@ export class CoreClient {
     }
   }
 
+  /**
+   * Ядро поднимают снова. Прежний отказ «расчёты выключены» больше не действует:
+   * задачи ждут порта. Новость «ядро готово» и сам порт приходят разными путями, и
+   * порт бывает вторым. Чужая версия ядра — отказ до нового порта: ждать нечего.
+   */
+  expect(): void {
+    if (this.#refusal?.reason !== 'contractMismatch') this.#refusal = null;
+  }
+
   start(options: StartOptions): Ticket {
     const id = this.#next++;
     const { place, part, priority, replace, request } = options;
