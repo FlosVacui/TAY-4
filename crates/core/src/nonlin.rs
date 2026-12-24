@@ -89,6 +89,13 @@ fn sign(x: f64) -> f64 {
     if x.abs() < ETA { 0.0 } else { x.signum() }
 }
 
+/// Знак входа в полосе, основной режим: память хранит модуль, а знак меняется
+/// ровно в нуле. В самом нуле остаётся прежний `kept`. Порог η здесь погасил бы
+/// реле: непрерывный вход проходит |x| < η всегда. М-F-008.
+fn sign_kept(x: f64, kept: f64) -> f64 {
+    if x == 0.0 { kept.signum() } else { x.signum() }
+}
+
 /// Число точек таблицы типа 12: первая пара берётся всегда, затем пары до
 /// первой, у которой x не больше предыдущего. М-F-009.
 fn table_points(p: &[f64; MAX_PARAMS]) -> usize {
@@ -177,14 +184,22 @@ impl Nonlinearity {
     /// [`Nonlinearity::remember`] после принятого шага. М-F-008, М-F-009.
     #[must_use]
     pub fn output(&self, x: f64, memory: &Memory) -> f64 {
-        self.law(x, memory, memory.outside)
+        self.law(x, memory, memory.outside, sign_kept)
+    }
+
+    /// Выход в начале опыта и после скачка входа. Вход встал в |x| < η — знака у
+    /// него нет, и реле с полосой вокруг нуля выключено, как и при выборке 1.1:
+    /// модуль хранит только непрерывный проход через ноль. М-F-008.
+    #[must_use]
+    pub fn output_landed(&self, x: f64, memory: &Memory) -> f64 {
+        self.law(x, memory, memory.outside, |x, _| sign(x))
     }
 
     /// То же по выборке 1.1: «после внешней области» у типа 4 решает вход
     /// предыдущего полного шага. М-F-008.
     #[must_use]
     pub fn output_sampled(&self, x: f64, memory: &Memory) -> f64 {
-        self.law(x, memory, memory.input > self.p[1] + RELAY_BAND)
+        self.law(x, memory, memory.input > self.p[1] + RELAY_BAND, |x, _| sign(x))
     }
 
     /// Память после принятого шага со входом `x` и выходом `y`. Полоса
@@ -232,9 +247,9 @@ impl Nonlinearity {
                 if self.kind != 3 && inner > 0.0 {
                     both(inner);
                 }
-                // Полоса вокруг нуля: в ней знак выхода меняется вместе со входом
+                // Полоса накрывает ноль: знак выхода меняется в нём вместе со входом
                 if !matches!(self.kind, 3 | 4) && inner <= 0.0 && p2 > ETA {
-                    both(ETA);
+                    put(0.0);
                 }
             }
             8 => both(p2 / p1),
@@ -341,10 +356,33 @@ impl Nonlinearity {
         if angle < ETA { 0.0 } else { tan(angle) }
     }
 
-    fn law(&self, x: f64, m: &Memory, was_outside: bool) -> f64 {
+    /// Наибольший наклон закона |dN/dx|; у реле — наклон за порогом, у многочлена
+    /// — при |x| ≤ 1. По нему допуск выхода переносится на вход (М-F-013).
+    #[must_use]
+    pub fn steepness(&self) -> f64 {
+        let [p1, p2, p3, ..] = self.p;
+        match self.kind {
+            2 if self.is_relay() => self.slope(),
+            2 => (p1.abs() / (p3 - p2)).max(self.slope()),
+            3..=6 => 0.0,
+            7 => (1..=5).zip(self.p).fold(0.0, |a, (i, p)| a + f64::from(i) * p.abs()),
+            8 | 9 | 11 => p1.abs(),
+            12 => {
+                let part = |i: usize| {
+                    let [x0, y0, x1, y1] = [0, 1, 2, 3].map(|j| self.p[2 * i + j]);
+                    ((y1 - y0) / (x1 - x0)).abs()
+                };
+                (0..self.points - 1).map(part).fold(0.0, f64::max)
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// `sign_of(x, P)` — знак входа в полосе: он у двух режимов разный.
+    fn law(&self, x: f64, m: &Memory, was_outside: bool, sign_of: fn(f64, f64) -> f64) -> f64 {
         let [p1, p2, p3, p4, p5, ..] = self.p;
         match self.kind {
-            2..=6 => self.relay_law(x, m, was_outside),
+            2..=6 => self.relay_law(x, m, was_outside, sign_of),
             7 => x * (p1 + x * (p2 + x * (p3 + x * (p4 + x * p5)))),
             8 if p1 * x > p2 => p2,
             8 if p1 * x < -p2 => -p2,
@@ -360,13 +398,20 @@ impl Nonlinearity {
     }
 
     /// Типы 2–6. Обозначения — М-F-008.
-    fn relay_law(&self, x: f64, m: &Memory, was_outside: bool) -> f64 {
+    fn relay_law(
+        &self,
+        x: f64,
+        m: &Memory,
+        was_outside: bool,
+        sign_of: fn(f64, f64) -> f64,
+    ) -> f64 {
         let [c, a, b, ..] = self.p;
         let (r, s, level) = (x.abs(), sign(x), c.abs());
         let inner = r < a - RELAY_BAND;
         let beyond = |edge: f64| r > edge + RELAY_BAND;
         // H: в полосе установленная память даёт |c|·sign x
-        let held = || if m.output.abs() > ETA && a > ETA { level * s } else { m.output };
+        let set = m.output.abs() > ETA && a > ETA;
+        let held = || if set { level * sign_of(x, m.output) } else { m.output };
         match self.kind {
             2 if !self.is_relay() => {
                 if r < a {

@@ -394,6 +394,7 @@
     "memoryLimit": "The memory limit was reached.",
     "stepAccuracy": "The step accuracy was not reached.",
     "tooManySwitches": "Switching is too frequent.",
+    "slidingMode": "Sliding mode: this nonlinearity has no hysteresis: it keeps switching at one threshold and time does not advance. The process can be calculated in 1.1 compatibility mode.",
     "unstableStep": "The step is too large: the calculation is unstable.",
     "padeUsed": "The delay is replaced by a Padé fraction of order {order}.",
     "interrupted": "The calculation was interrupted.",

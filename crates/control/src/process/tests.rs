@@ -163,3 +163,93 @@ fn m_f_012_exact_delays() {
     let m = ProcessModel::build(&v, &x, BlockOrder::RN).unwrap();
     assert_eq!(m.delays()[3], ratio(125, 10_000));
 }
+
+/// Останавливает счёт на опросе с заданным номером.
+struct At(usize, std::sync::atomic::AtomicUsize);
+
+impl tay4_core::cancel::Cancel for At {
+    fn is_cancelled(&self) -> bool {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == self.0
+    }
+}
+
+#[test]
+fn m_f_007_too_many_edges() {
+    // «Ресурс шагов» с названием входа; отмена приходит и во время розыгрыша.
+    // Предел здесь меньше настоящего: `random::MAX_STEPS`
+    let g = Grid::new(&RBig::ZERO, &RBig::from(50), 100).unwrap();
+    let modes = [crate::Mode::Main, crate::Mode::Compat11];
+    for (kind, p, param, modes) in
+        [(5, ["1e-4", "1"], 0, &modes[..]), (8, ["1", "1e-4"], 1, &modes[1..])]
+    {
+        let m = process(&[LAG, (InZ, kind, &p)]).unwrap();
+        for &mode in modes {
+            let s = Settings { mode, ..Settings::default() };
+            let mut run = Process::new(&m, &g, &s).unwrap();
+            let stop = At(20, 0.into());
+            assert_eq!(run.run(&stop, &mut ()), Err(ProcessError::Cancelled));
+            assert_eq!(run.time(), 0.0);
+            let e = run.run(&(), &mut ()).unwrap_err();
+            let ProcessError::TooManyEdges(steps) = &e else { panic!("{e:?}") };
+            assert_eq!((steps.element.position, steps.element.param), (InZ, Some(param)));
+            assert_eq!((e.message(), e.halt()), (Some("MSG-065"), Some(Halt::StepBudget)));
+        }
+    }
+}
+
+#[test]
+fn m_f_013_fronts_are_counted_in_the_window() {
+    // MAX_STEPS в этих тестах — 50 000. Меандр: фронт каждые полпериода; ПСП — такт
+    let ends = |kind, period: &str, to: u32| {
+        let m = process(&[LAG, (InG, kind, &["1", period]), (InF, 1, &["1"])]).unwrap();
+        let grid = Grid::new(&RBig::ZERO, &RBig::from(to), 2).unwrap();
+        let mut p = Process::new(&m, &grid, &Settings::default()).unwrap();
+        let first = p.run(&(), &mut ());
+        (first.clone(), first.and_then(|()| p.resume(&m, &(), &mut ())))
+    };
+    // 40 000 фронтов в каждом окне: второе считается от своего начала
+    assert_eq!(ends(8, "0.0001", 2), (Ok(()), Ok(())));
+    assert_eq!(ends(10, "0.00005", 2), (Ok(()), Ok(())));
+    for (kind, period) in [(8, "0.0001"), (10, "0.00005")] {
+        let e = ends(kind, period, 3).0.unwrap_err();
+        assert!(matches!(e, ProcessError::TooManyEdges(_)), "{e:?}");
+    }
+}
+
+#[test]
+fn every_refusal_has_its_message() {
+    use tay4_core::Error;
+    let element = crate::BadElement { position: InF, kind: 5, param: Some(0) };
+    let all = [
+        (ProcessError::from(BuildError::ZeroOrder), Some("MSG-010"), None),
+        (ProcessError::DelayTooLong, Some("MSG-014"), None),
+        (ProcessError::DelayBelowStep, Some("MSG-072"), None),
+        (crate::TooManySteps { element }.into(), Some("MSG-065"), Some(Halt::StepBudget)),
+        (ProcessError::Interval, Some("MSG-050"), None),
+        (ProcessError::Cancelled, None, None),
+        (ProcessError::OtherVariant, None, None),
+        (ProcessError::Misuse, Some("MSG-067"), None),
+    ];
+    for (e, message, halt) in all {
+        assert_eq!((e.message(), e.halt()), (message, halt));
+        assert_eq!(e.to_string(), message.unwrap_or("—"));
+    }
+    for (core, halt) in [
+        (Error::StepBudget, Halt::StepBudget),
+        (Error::HistoryMemory, Halt::Memory),
+        (Error::StepAccuracy, Halt::StepAccuracy),
+        (Error::EventFailure, Halt::Event),
+        (Error::Sliding, Halt::Sliding),
+        (Error::Rk4Unstable, Halt::Rk4Unstable),
+        (Error::RangeHigh, Halt::Overflow),
+        (Error::RangeLow, Halt::Overflow),
+        (Error::NotFinite, Halt::NotFinite),
+    ] {
+        let e = ProcessError::core(core, 1.5);
+        assert_eq!(e, ProcessError::Halted { halt, at: 1.5 });
+        assert_eq!((e.message(), e.halt()), (Some("MSG-065"), Some(halt)));
+    }
+    assert_eq!(ProcessError::core(Error::Cancelled, 0.0), ProcessError::Cancelled);
+    assert_eq!(ProcessError::core(Error::DelayTooLong, 0.0), ProcessError::DelayTooLong);
+    assert_eq!(ProcessError::core(Error::TimeGrid, 0.0), ProcessError::Misuse);
+}
