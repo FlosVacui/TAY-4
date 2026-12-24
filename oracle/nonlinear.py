@@ -125,7 +125,8 @@ def deadzone_amplitudes(q, b, c):
     disc = 1 - 4 * k * k
     if disc < 0:
         return None
-    x2_small = (1 - mp.sqrt(disc)) / 2
+    # не (1 − √)/2: при малом q разность теряет все цифры, и a = ∞
+    x2_small = 2 * k * k / (1 + mp.sqrt(disc))
     x2_big = (1 + mp.sqrt(disc)) / 2
     return c / mp.sqrt(x2_small), c / mp.sqrt(x2_big)
 
@@ -242,7 +243,14 @@ def _hb_seeds(L, relay, wmin, wmax, per_decade):
 
     При данном ω нужное значение N = −1/L(jω). Его Re = q(a) даёт a на
     каждой ветви (_q_branches), а остаток g(ω) = q'(a) − Im(−1/L(jω))
-    — одномерная функция ω. Смена знака g между соседними узлами — затравка.
+    — одномерная функция ω. Смена знака g между соседними узлами — затравка;
+    она уточняется делением пополам вдоль ветви.
+
+    Ветвь может кончиться между узлами: q(a) на пороге реле начинается не с
+    нуля, а в максимуме q обе ветви сходятся. Тогда конец ветви по ω находится
+    делением пополам, и смена знака ищется на отрезке от узла до конца
+    (BUG-003: цикл на 4·10⁻⁸ выше порога терялся).
+
     Сетка ω плотная (per_decade узлов на декаду), поэтому решение теряется
     только если на одной ветви в одном шаге сетки два корня g."""
     _smin, _smax, _tmin = _freq_range(L)
@@ -261,25 +269,60 @@ def _hb_seeds(L, relay, wmin, wmax, per_decade):
                 w_prev = dense[-1]
                 dense += [w_prev + (w - w_prev) * j / k for j in range(1, k + 1)] if k > 1 else [w]
             ws = dense
-        prev = {}
         seeds = []
         cache = {}
+        con, coff, b = frac_to_mp(relay.c_on), frac_to_mp(relay.c_off), frac_to_mp(relay.b)
+
+        def residuals(w):
+            """{ветвь: (ω, a, g)} при данном ω."""
+            Lv = L.value(mpc(0, w))
+            if Lv == 0 or not mp.isfinite(abs(Lv)):
+                return {}
+            Nreq = -1 / Lv
+            # q' — формулой: на самом пороге Relay.N уже ноль
+            return {br: (w, a, -2 * b * (con - coff) / (mp.pi * a ** 2) - Nreq.imag)
+                    for br, a in _q_branches(relay, Nreq.real, cache)}
+
+        def end_of(br, inside, w):
+            """Последняя точка ветви на пути от inside к узлу w, где её нет."""
+            lo, hi = inside[0], w
+            for _ in range(60):
+                m = (lo + hi) / 2
+                x = residuals(m).get(br)
+                if x is None:
+                    hi = m
+                else:
+                    lo, inside = m, x
+            return inside
+
+        def refine(br, x, y):
+            """Корень g между точками x и y одной ветви."""
+            for _ in range(60):
+                m = residuals((x[0] + y[0]) / 2).get(br)
+                if m is None:
+                    break
+                if (m[2] > 0) == (x[2] > 0):
+                    x = m
+                else:
+                    y = m
+            t = x[2] / (x[2] - y[2]) if x[2] != y[2] else mpf(1) / 2
+            return x[1] + t * (y[1] - x[1]), x[0] + t * (y[0] - x[0])
+
+        prev, w_prev = {}, None
         for w in ws:
             check_deadline()
-            Lv = L.value(mpc(0, w))
-            cur = {}
-            if Lv != 0 and mp.isfinite(abs(Lv)):
-                Nreq = -1 / Lv
-                for br, a in _q_branches(relay, Nreq.real, cache):
-                    g = relay.N(a).imag - Nreq.imag
-                    cur[br] = (w, a, g)
-            for br, (w1, a1, g1) in cur.items():
-                if br in prev:
-                    w0_, a0_, g0_ = prev[br]
-                    if (g0_ > 0) != (g1 > 0) or g1 == 0:
-                        t = g0_ / (g0_ - g1) if g0_ != g1 else mpf(1) / 2
-                        seeds.append((a0_ + t * (a1 - a0_), w0_ + t * (w1 - w0_)))
-            prev = cur
+            cur = residuals(w)
+            for br in sorted(set(prev) | set(cur)):
+                x, y = prev.get(br), cur.get(br)
+                if w_prev is None:
+                    continue
+                if x is None:
+                    x = end_of(br, y, w_prev)
+                elif y is None:
+                    y = end_of(br, x, w)
+                if (x[2] > 0) != (y[2] > 0) or y[2] == 0:
+                    seeds.append(refine(br, x, y))
+            prev, w_prev = cur, w
     return seeds
 
 

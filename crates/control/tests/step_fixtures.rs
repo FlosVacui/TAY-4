@@ -64,7 +64,7 @@ fn rk4(r: &RootResponse, step: f64, k: u32) -> [(f64, f64); 2] {
         let growth = one + z * (one + z * (one * 0.5 + z * (one * (1.0 / 6.0) + z * (1.0 / 24.0))));
         let power = (0..k).fold(one, |p, _| p * growth);
         let twice = if m.is_pair() { 2.0 } else { 1.0 };
-        for (o, c) in out.iter_mut().zip([m.step, m.residue]) {
+        for (o, c) in out.iter_mut().zip([m.step[0], m.residue[0]]) {
             let v = c * power * twice;
             *o = (o.0 + v.re, o.1 + c.abs() * power.abs() * twice);
         }
@@ -102,6 +102,12 @@ fn m_k_082_delphi_weight_window() {
                 continue;
             }
         };
+        // у кратного полюса множитель РК4 дифференцируется по p; такие системы
+        // сверяются с процессом в `step_process.rs`
+        if r.modes().iter().any(|m| m.multiplicity > 1 || m.pole == Complex::ZERO) {
+            *refusals.entry("кратные".to_owned()).or_default() += 1;
+            continue;
+        }
         let w = window(&doc);
         let Some(end) = w.get("tend") else { continue };
         let step = end[0].1 / 2000.0;

@@ -1,12 +1,22 @@
 //! Переходная и весовая характеристики по корням знаменателя
 //! (М-K-082…М-K-084).
 //!
-//! На входе — строго правильная дробь N(p)/D(p) без запаздывания с простыми
-//! полюсами. h(t) = Φ(0) + Σ (r_k/p_k)·e^(p_k·t), w(t) = Σ r_k·e^(p_k·t),
-//! r_k = N(p_k)/D′(p_k). У каждого значения есть граница ошибки: у близких
-//! полюсов вычеты велики и почти уничтожаются, и без неё неверные цифры не
-//! отличить от верных.
+//! На входе — строго правильная дробь N(p)/D(p) без запаздывания. У простых
+//! полюсов h(t) = Φ(0) + Σ (r_k/p_k)·e^(p_k·t), w(t) = Σ r_k·e^(p_k·t),
+//! r_k = N(p_k)/D′(p_k); у полюса кратности m — ещё t·e^(pt)…t^(m−1)·e^(pt).
+//! У каждого значения есть граница ошибки.
+//!
+//! У близких полюсов вычеты велики и почти уничтожаются, а при слиянии
+//! бесконечны. Поэтому вклад скопления считается целиком (`contour`): эта сумма
+//! не замечает, слились полюсы или нет, и ответ не прыгает. Из двух
+//! представлений в каждый момент берётся то, у которого доказанная ошибка меньше
+//! (`tree`).
 
+mod contour;
+mod start;
+mod tree;
+
+use core::cell::OnceCell;
 use core::fmt;
 
 use crate::cancel::Cancel;
@@ -15,11 +25,10 @@ use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::math::{cos, exp, expm1, exponent, ldexp, ln, sin};
 use crate::poly::Bounded;
-use crate::roots::{self, Group, Side, Status};
+use crate::roots::{self, Group};
 use crate::{U, U_DD};
 
-/// Полюсы ближе этой доли большего модуля — кратные или близкие. М-K-083.
-pub const CLOSE_POLES: f64 = 1e-3;
+use tree::Tree;
 
 /// Доля наибольшего |h|, с которой ошибка суммы — отказ. М-K-083.
 const LOST: f64 = 1e-6;
@@ -35,12 +44,10 @@ const WINDOW: u32 = 60;
 pub enum Refusal {
     /// Степень числителя не меньше степени знаменателя.
     ImproperFraction,
-    /// Полюс в нуле: Φ(0) не существует.
-    PoleAtZero,
-    /// Полюсы кратные или ближе [`CLOSE_POLES`] большего модуля, либо их
-    /// скопление съедает верные цифры суммы.
+    /// Скопление полюсов съедает верные цифры суммы: доказанная ошибка больше 10⁻⁶
+    /// от наибольшего значения.
     ClosePoles,
-    /// Корни знаменателя не найдены раздельно. М-C-022.
+    /// Полюсы не разделены окружностями: сколько их и где, не доказано.
     RootsNotSeparated,
     /// Отказ счёта: [`Error::ZeroPolynomial`] — D ≡ 0, [`Error::ZeroChannel`] —
     /// N ≡ 0 и h ≡ 0, диапазон, степень, отмена.
@@ -53,7 +60,6 @@ impl Refusal {
     pub const fn code(self) -> &'static str {
         match self {
             Self::ImproperFraction => "CORE-080",
-            Self::PoleAtZero => "CORE-081",
             Self::ClosePoles => "CORE-082",
             Self::RootsNotSeparated => "CORE-083",
             Self::Calc(e) => e.code(),
@@ -75,24 +81,33 @@ impl From<Error> for Refusal {
     }
 }
 
-/// Составляющая характеристики: вещественный полюс или комплексная пара.
-/// М-K-082.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Составляющая характеристик: вещественный полюс или комплексная пара, простые
+/// или кратные. М-K-082.
+///
+/// Вклад в w(t) — `e^(pt)·Σ residue[k]·t^k`, в h(t) — `e^(pt)·Σ step[k]·t^k`; у пары —
+/// удвоенная вещественная часть. Полюс в нуле (интегратор) даёт степени t; его
+/// свободный член — в [`RootResponse::constant`], здесь на его месте ноль.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mode {
-    /// Полюс p = α + jβ; у пары — верхний, β > 0.
+    /// Полюс p = α + jβ; у пары — верхний, β > 0. У кратного — общее значение.
+    /// Кратными показаны и полюсы, разница которых в формуле меньше 10⁻¹².
     pub pole: Complex,
-    /// Коэффициент c = r/p переходной характеристики.
-    pub step: Complex,
-    /// Вычет r = N(p)/D′(p) — коэффициент весовой.
-    pub residue: Complex,
+    /// Кратность m.
+    pub multiplicity: usize,
+    /// Коэффициенты переходной при e^(pt), t·e^(pt), …; ноль — неотличимый от нуля.
+    pub step: Vec<Complex>,
+    /// То же у весовой; у простого полюса — вычет r = N(p)/D′(p).
+    pub residue: Vec<Complex>,
+    /// Полюсы не совпадают, но не разделены: формула с общим значением полюса
+    /// приближённая. Сами h(t) и w(t) от этого не страдают.
+    pub approximate: bool,
     /// Метка «?» у корня: известен неточно или чувствителен к данным. М-C-019.
     pub doubtful: bool,
-    exact: Exact,
 }
 
-/// Составляющая в double-double и границы ошибок.
+/// Простой полюс в double-double и границы ошибок.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Exact {
+struct Simple {
     pole: ComplexDd,
     step: ComplexDd,
     residue: ComplexDd,
@@ -108,19 +123,32 @@ impl Mode {
         self.pole.im != 0.0
     }
 
-    /// A и B в записи e^(αt)(A·cos βt + B·sin βt) переходной характеристики; у
+    /// A и B в записи t^k·e^(αt)(A·cos βt + B·sin βt) переходной характеристики; у
     /// вещественного полюса B = 0. М-K-082, FR-ANL-013.
     #[must_use]
-    pub fn amplitudes(&self) -> (f64, f64) {
-        if self.is_pair() { (2.0 * self.step.re, -2.0 * self.step.im) } else { (self.step.re, 0.0) }
+    pub fn amplitudes(&self, k: usize) -> (f64, f64) {
+        self.pair(&self.step, k)
     }
 
+    /// То же у весовой.
+    #[must_use]
+    pub fn weight_amplitudes(&self, k: usize) -> (f64, f64) {
+        self.pair(&self.residue, k)
+    }
+
+    fn pair(&self, c: &[Complex], k: usize) -> (f64, f64) {
+        let c = c.get(k).copied().unwrap_or(Complex::ZERO);
+        if self.is_pair() { (2.0 * c.re, -2.0 * c.im) } else { (c.re, 0.0) }
+    }
+}
+
+impl Simple {
     /// Вклад c·e^(pt) (у пары — удвоенная вещественная часть) и его ошибка.
     fn at(&self, t: f64, weight: bool) -> (Dd, f64) {
-        let x = &self.exact;
+        let x = self;
         let (c, c_error) =
             if weight { (x.residue, x.residue_error) } else { (x.step, x.step_error) };
-        let twice = if self.is_pair() { 2.0 } else { 1.0 };
+        let twice = if x.pole.im.is_zero() { 1.0 } else { 2.0 };
         if t == 0.0 {
             return (c.re * twice, twice * c_error);
         }
@@ -165,10 +193,12 @@ pub struct Deviation {
 /// Характеристики дроби N/D по корням D. М-K-082.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RootResponse {
-    dc: Dd,
-    dc_error: f64,
+    constant: f64,
     modes: Vec<Mode>,
     settles: bool,
+    /// w — вычеты N/D, h — вычеты N/(p·D).
+    weight: Tree,
+    step: Tree,
 }
 
 impl RootResponse {
@@ -176,8 +206,8 @@ impl RootResponse {
     /// М-K-083.
     ///
     /// # Errors
-    /// [`Refusal`] в порядке проверки: D ≡ 0, N ≡ 0, степень числителя, полюс в
-    /// нуле, кратные или близкие полюсы, корни не найдены раздельно.
+    /// [`Refusal`] в порядке проверки: D ≡ 0, N ≡ 0, степень числителя, полюсы не
+    /// разделены, скопление съедает верные цифры.
     pub fn new(
         num: &Bounded,
         den: &Bounded,
@@ -193,32 +223,22 @@ impl RootResponse {
         if n.degree() >= d.degree() {
             return Err(Refusal::ImproperFraction);
         }
-        let found = roots::find(den, cancel)?;
-        let groups = found.groups();
-        // кратный полюс — тоже причина, поэтому раньше, чем «не найдены»
-        let zero = |g: &Group| g.center.abs() <= g.radius;
-        if groups.iter().any(zero) {
-            return Err(Refusal::PoleAtZero);
+        let found = roots::find(&d, cancel)?;
+        let points = tree::points(found.groups());
+        let simples = tree::simples(&n, &d, &points)?;
+        let shared = (&OnceCell::new(), cancel);
+        let weight = Tree::weight(&n, &d, &points, &simples, shared);
+        let step = Tree::step(&n, &d, &points, &simples, shared);
+        // отменённое разложение неполно
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled.into());
         }
-        if has_close(groups) {
-            return Err(Refusal::ClosePoles);
-        }
-        if found.status() != Status::Ready {
+        let (Some(weight), Some(step)) = (weight, step) else {
             return Err(Refusal::RootsNotSeparated);
-        }
-        let upper = groups.iter().filter(|g| g.center.im >= 0.0);
-        let modes = upper.map(|g| mode(&n, &d, g)).collect::<core::result::Result<Vec<_>, _>>()?;
-        let last = |p: &Bounded| {
-            let k = p.degree();
-            let (a, m) = (p.poly().coeffs()[k], p.majorant()[k]);
-            (a, 8.0 * (k as f64 + 1.0) * U_DD * m)
         };
-        let ((n0, en), (d0, ed)) = (last(&n), last(&d));
-        let dc = n0.checked_div(d0)?;
-        let (size, d0) = (dc.abs().to_f64(), d0.abs().to_f64());
-        let dc_error = (en + size * ed) / d0 + 8.0 * U_DD * size;
-        let settles = groups.iter().all(|g| g.side() == Side::Left);
-        let out = Self { dc, dc_error, modes, settles };
+        let (modes, constant) = weight.modes(step.constant(), &points)?;
+        let settles = weight.settles();
+        let out = Self { constant, modes, settles, weight, step };
         if out.is_lost() { Err(Refusal::ClosePoles) } else { Ok(out) }
     }
 
@@ -230,9 +250,13 @@ impl RootResponse {
     /// Окно — от десятой доли самого быстрого движения до десяти самых
     /// медленных, у растущих — пока значение помещается в f64.
     fn is_lost(&self) -> bool {
-        let size = self.modes.iter().map(|m| m.pole.abs());
+        let size = self.modes.iter().map(|m| m.pole.abs()).filter(|&p| p > 0.0);
         let (slow, fast) = size.fold((f64::INFINITY, 0.0_f64), |(a, b), p| (a.min(p), b.max(p)));
-        let (from, to) = (0.1 / fast, 10.0 / slow);
+        // у кратности m наибольшее t^(m−1)·e^(pt) — около (m − 1)/|p|
+        let many = self.modes.iter().map(|m| m.multiplicity).max().unwrap_or(1) as f64;
+        let last = 10.0 + 2.0 * (many - 1.0);
+        // одни интеграторы: масштаба времени нет
+        let (from, to) = if fast > 0.0 { (0.1 / fast, last / slow) } else { (0.1, 10.0) };
         let ratio = to / from;
         let node = |k: u32| from * exp(ln(ratio) * f64::from(k) / f64::from(WINDOW));
         let lost = |at: &dyn Fn(f64) -> Result<Estimate>| {
@@ -245,27 +269,41 @@ impl RootResponse {
         lost(&|t| self.step(t)) || lost(&|t| self.weight(t))
     }
 
-    /// Составляющие: по убыванию вещественной части полюса.
+    /// Составляющие: по убыванию вещественной части полюса. Сумма их вкладов и
+    /// [`RootResponse::constant`] — формула для показа; h(t) и w(t) по ней не
+    /// считаются.
     #[must_use]
     pub fn modes(&self) -> &[Mode] {
         &self.modes
     }
 
-    /// Φ(0) = N(0)/D(0) — свободный член формулы, а не установившееся значение.
+    /// Свободный член h(t), а не установившееся значение: Φ(0) = N(0)/D(0), если
+    /// полюса в нуле нет.
     #[must_use]
     pub fn constant(&self) -> f64 {
-        self.dc.to_f64()
+        self.constant
+    }
+
+    /// h(t) по формуле из [`RootResponse::constant`] и [`RootResponse::modes`] — в
+    /// тех числах, которые показаны. При t = 0 должен получиться ноль. FR-ANL-013.
+    #[must_use]
+    pub fn formula(&self, t: f64) -> f64 {
+        self.modes.iter().fold(self.constant, |s, m| {
+            let turn = Complex::new(cos(m.pole.im * t), sin(m.pole.im * t));
+            let c = m.step.iter().rev().fold(Complex::ZERO, |v, c| v * t + *c) * turn;
+            let twice = if m.is_pair() { 2.0 } else { 1.0 };
+            s + twice * c.re * exp(m.pole.re * t)
+        })
     }
 
     /// Установившееся значение h(∞) = Φ(0). `None` — предела нет: есть полюс
-    /// справа или на мнимой оси. М-K-082.
+    /// справа, на мнимой оси или в нуле. М-K-082.
     #[must_use]
     pub fn final_value(&self) -> Option<f64> {
         self.settles.then(|| self.constant())
     }
 
-    /// h(t), t ≥ 0. При t = 0 точное значение — ноль, поэтому h(0) проверяет
-    /// само разложение. М-K-082.
+    /// h(t), t ≥ 0. М-K-082.
     ///
     /// # Errors
     /// [`Error::OutOfDomain`] — t < 0 или не число; [`Error::RangeHigh`] —
@@ -286,19 +324,10 @@ impl RootResponse {
         if !(t >= 0.0 && t.is_finite()) {
             return Err(Error::OutOfDomain);
         }
-        let first = if weight { (Dd::ZERO, 0.0) } else { (self.dc, self.dc_error) };
-        let mut size = first.0.abs().to_f64();
-        let (sum, error) = self.modes.iter().fold(first, |(s, e), m| {
-            let (v, dv) = m.at(t, weight);
-            size += v.abs().to_f64();
-            (s + v, e + dv)
-        });
+        let (sum, error) = if weight { self.weight.at(t) } else { self.step.at(t) };
         let value = sum.to_f64();
         // MIN_POSITIVE: затухшая составляющая ниже диапазона f64 стала нулём
-        let error = error
-            + 8.0 * self.modes.len() as f64 * U_DD * size
-            + U * value.abs()
-            + if t > 0.0 { f64::MIN_POSITIVE } else { 0.0 };
+        let error = error + U * value.abs() + if t > 0.0 { f64::MIN_POSITIVE } else { 0.0 };
         if value.is_finite() && error.is_finite() {
             Ok(Estimate { value, error })
         } else {
@@ -330,18 +359,6 @@ impl RootResponse {
         }
         Ok(worst)
     }
-}
-
-/// Кратные или близкие полюсы. М-K-083.
-fn has_close(groups: &[Group]) -> bool {
-    groups.iter().enumerate().any(|(i, a)| {
-        let near = |b: &Group| {
-            let size = a.center.abs().max(b.center.abs());
-            // круги ошибок тоже не должны сходиться
-            (a.center - b.center).abs() - a.radius - b.radius < CLOSE_POLES * size
-        };
-        a.multiplicity > 1 || groups[i + 1..].iter().any(near)
-    })
 }
 
 /// Многочлен в замене p = 2^σ·t: коэффициенты, мажоранта и общий порядок.
@@ -384,8 +401,13 @@ impl Scaled {
     }
 }
 
-/// Составляющая полюса: уточнённый полюс, вычет и их ошибки.
-fn mode(num: &Bounded, den: &Bounded, g: &Group) -> core::result::Result<Mode, Refusal> {
+/// Простой полюс около `g`: уточнённое значение, вычет и их ошибки; `gap` —
+/// расстояние до ближайшего соседа. `None` — сосед так близко, что корень не
+/// отличить: его вклад считается вместе с соседом.
+///
+/// # Errors
+/// [`Error::RangeHigh`] — вычет не помещается в f64.
+fn simple(num: &Bounded, den: &Bounded, g: &Group, gap: f64) -> Result<Option<Simple>> {
     let sigma = exponent(g.center.abs()).map_or(0, |e| e + 1);
     let (n, d) = (Scaled::new(num, sigma), Scaled::new(den, sigma));
     let real = g.center.im == 0.0;
@@ -396,7 +418,7 @@ fn mode(num: &Bounded, den: &Bounded, g: &Group) -> core::result::Result<Mode, R
         let [(z, _), (dz, _), _] = d.at(t);
         let step = z / dz;
         if !step.is_finite() {
-            return Err(Refusal::RootsNotSeparated);
+            return Ok(None);
         }
         t = t - step;
         if real {
@@ -411,16 +433,16 @@ fn mode(num: &Bounded, den: &Bounded, g: &Group) -> core::result::Result<Mode, R
     // в круге радиуса n·|D/D′| есть корень
     let radius = den.degree() as f64 * (z.abs() + ez) / slope;
     let size = t.abs();
-    // соседние корни дальше CLOSE_POLES: корень в круге — тот самый
-    if !(slope > 0.0 && radius < 0.1 * CLOSE_POLES * size) {
-        return Err(Refusal::RootsNotSeparated);
+    let bend = 2.0 * (ddz.abs() + eddz);
+    // до соседей далеко: корень в круге — тот самый, а D′ на нём почти постоянна
+    if !(slope > 0.0 && radius < 1e-4 * ldexp(gap, -sigma) && bend * radius < 1e-3 * slope) {
+        return Ok(None);
     }
     let [(v, ev), (dv, edv), _] = n.at(t);
     let step = v / (t * dz);
     let c = step.abs();
     // сдвиг корня на radius меняет N, D′ и сам множитель p; запас 2 — на
     // вторые порядки
-    let bend = 2.0 * (ddz.abs() + eddz);
     let error = 2.0 * ((dv.abs() + edv) * radius + ev) / (size * slope)
         + 2.0 * c * (radius / size + (bend * radius + edz) / slope)
         + 32.0 * U_DD * c;
@@ -430,17 +452,10 @@ fn mode(num: &Bounded, den: &Bounded, g: &Group) -> core::result::Result<Mode, R
     let (pole, pole_error) = (scale(t, sigma), ldexp(radius, sigma));
     let residue = step * pole;
     let residue_error = step_error * (pole.abs() + pole_error) + step.abs() * pole_error;
-    let exact = Exact { pole, step, residue, pole_error, step_error, residue_error };
-    let mode = Mode {
-        pole: pole.to_f64(),
-        step: step.to_f64(),
-        residue: residue.to_f64(),
-        doubtful: g.doubtful,
-        exact,
-    };
+    let out = Simple { pole, step, residue, pole_error, step_error, residue_error };
     // p·c вне f64 — тот же отказ, что у коэффициентов
-    let finite = mode.step.is_finite() && mode.residue.is_finite() && residue_error.is_finite();
-    if finite { Ok(mode) } else { Err(Error::RangeHigh.into()) }
+    let finite = step.is_finite() && residue.is_finite() && residue_error.is_finite();
+    if finite { Ok(Some(out)) } else { Err(Error::RangeHigh) }
 }
 
 #[cfg(test)]
