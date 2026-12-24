@@ -12,6 +12,7 @@ import { createStand } from '../../dev/stand';
 import { Dictionary } from '../../i18n';
 import type { SessionCommand } from '../../session';
 import { DirectClient, Session, SessionHost, parseCommand } from '../../session';
+import { follow } from '../../shell/renderer/core-news';
 import { Latest } from '../../shell/renderer/latest';
 import { AppView } from '../../view';
 import type { Readable } from '../../view';
@@ -402,6 +403,49 @@ describe('«Перезапустить расчёт»', () => {
     const tab = read(s.view.model('freq'));
     expect([tab.status, tab.problem]).toEqual(['ready', undefined]);
     expect(read(s.view.status).problem).toBeUndefined();
+  });
+
+  /** Порт к новому ядру: приходит своей дорогой, отдельно от новости. */
+  const plug = (s: Awaited<ReturnType<typeof open>>) => {
+    const [near, far] = channel();
+    s.client.connect(near);
+    new Dispatcher(s.engine, s.clock, () => undefined).connect(far);
+  };
+
+  it('слово «готово» обогнало порт: задача ждёт его, а не отвечает «остановился»', async () => {
+    for (const first of ['news', 'port']) {
+      const s = await open();
+      const off = problem('MSG-063', 'coreDisabled');
+      follow({ t: 'lost', problem: off }, s.client, s.view);
+      s.session.run({ t: 'letters.set', letter: 'A', text: '4.07396' });
+      await s.live(100);
+      expect(read(s.view.model('freq')).problem?.problem.reason).toBe('coreDisabled');
+      follow({ t: 'starting' }, s.client, s.view);
+      if (first === 'port') plug(s);
+      follow({ t: 'ready' }, s.client, s.view);
+      await s.live(50);
+      if (first === 'news') plug(s);
+      await s.live(300);
+      const tab = read(s.view.model('freq'));
+      expect([tab.status, tab.problem], first).toEqual(['ready', undefined]);
+      expect(read(s.view.status).problem, first).toBeUndefined();
+    }
+  });
+
+  it('ядро другой версии: слово «готово» отказ не снимает, задачи не ждут вечно', async () => {
+    const s = await open();
+    const port: PortLike<ToCore, FromCore> = {
+      post: () => undefined,
+      listen: (receive) => receive({ t: 'ready', version: { hash: 'чужой', core: '0' } }),
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    s.client.lose(problem('MSG-063', 'coreStopped'));
+    s.client.connect(port);
+    follow({ t: 'ready' }, s.client, s.view);
+    s.session.run({ t: 'letters.set', letter: 'A', text: '4.07396' });
+    await s.live(100);
+    expect(read(s.view.model('freq')).problem?.problem.reason).toBe('contractMismatch');
   });
 
   it('отказ самой задачи остаётся: её повторяет пользователь', async () => {

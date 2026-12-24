@@ -5,6 +5,7 @@ export type { CommandId } from './command-ids';
 export { provideView, t, useTab, useView } from './current';
 export type * from './models';
 export type { OutputFile } from './outputs';
+export type { FocusWish } from './app-view';
 export type { Area, KeyPress } from './registry';
 export type { Readable } from './store';
 export { Store } from './store';

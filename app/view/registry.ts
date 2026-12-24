@@ -1,12 +1,14 @@
 import type { Key } from '../i18n';
 import type { CommandId } from './command-ids';
-import type { CommandModel, MenuModel } from './models';
+import type { CommandModel, CommandsModel, MenuModel } from './models';
 import type { Words } from './words';
 
 /** Нажатие без DOM. `mod` — Ctrl, на macOS — Cmd. */
 export interface KeyPress {
   code: string;
   mod: boolean;
+  /** Ctrl на macOS, где `mod` — Cmd. На других системах не нужен. */
+  ctrl?: boolean;
   shift: boolean;
   alt: boolean;
   repeat: boolean;
@@ -26,6 +28,18 @@ export type Area =
   | 'dialog'
   | 'other';
 
+/** Порядок обхода по Ctrl+F6: сверху вниз, слева направо (3.2, раздел 6). */
+export const AREAS: readonly Area[] = [
+  'scheme',
+  'properties',
+  'values',
+  'tabs',
+  'settings',
+  'plot',
+  'table',
+  'indicators',
+];
+
 export interface CommandSpec {
   id: CommandId;
   label: Key;
@@ -39,7 +53,10 @@ export interface CommandSpec {
   areas?: Area[];
   enabled?: () => boolean;
   checked?: () => boolean;
-  run(): void;
+  /** Команда есть только у вида, который умеет её выполнить: иначе её клавиша свободна. */
+  offered?: () => boolean;
+  /** `area` — область, где нажали клавишу; из меню и кнопкой — `other`. */
+  run(area: Area): void;
 }
 
 const NAMES: Record<string, string> = {
@@ -60,8 +77,8 @@ export function keyName(chord: string, mac: boolean): string {
     .join('+');
 }
 
-const chordOf = ({ code, mod, shift, alt }: KeyPress): string =>
-  [mod && 'Mod', shift && 'Shift', alt && 'Alt', code].filter(Boolean).join('+');
+const chordOf = ({ code, mod, ctrl, shift, alt }: KeyPress): string =>
+  [mod && 'Mod', ctrl && 'Ctrl', shift && 'Shift', alt && 'Alt', code].filter(Boolean).join('+');
 
 /** Меню: имена команд по разделам (3.2, раздел 5). */
 const MENU: [Key, CommandId[][]][] = [
@@ -125,9 +142,9 @@ export class Registry {
     this.#mac = mac;
   }
 
-  run(id: CommandId): void {
+  run(id: CommandId, area: Area = 'other'): void {
     const spec = this.#all.get(id);
-    if (spec && (spec.enabled?.() ?? true)) spec.run();
+    if (spec && (spec.offered?.() ?? true) && (spec.enabled?.() ?? true)) spec.run(area);
   }
 
   /** Обработать нажатие: `true` — клавиша занята программой. */
@@ -136,8 +153,9 @@ export class Registry {
     for (const spec of this.#all.values()) {
       if (!spec.keys?.includes(chord)) continue;
       if (spec.areas && !spec.areas.includes(area)) continue;
+      if (spec.offered && !spec.offered()) continue;
       // F-клавиши — без автоповтора (FR-UI-012)
-      if (!press.repeat || !/^F\d/.test(press.code)) this.run(spec.id);
+      if (!press.repeat || !/^F\d/.test(press.code)) this.run(spec.id, area);
       return true;
     }
     return false;
@@ -145,7 +163,7 @@ export class Registry {
 
   model(id: CommandId, words: Words): CommandModel {
     const spec = this.#all.get(id) as CommandSpec;
-    const { label, args, tail, keys, enabled, checked } = spec;
+    const { label, args, tail, keys, enabled, checked, offered } = spec;
     const more = tail?.() ?? '';
     return {
       id,
@@ -154,14 +172,19 @@ export class Registry {
         ...(more ? [{ text: `: ${more}`, style: 'normal' as const }] : []),
       ],
       key: keys?.[0] ? keyName(keys[0], this.#mac) : '',
-      enabled: enabled?.() ?? true,
+      enabled: (offered?.() ?? true) && (enabled?.() ?? true),
       ...(checked && { checked: checked() }),
       run: () => this.run(id),
     };
   }
 
-  menu(words: Words): MenuModel {
-    const models = (ids: CommandId[]) => ids.map((id) => this.model(id, words));
+  /** Все команды по имени: их берут и меню, и действия сообщений. */
+  commands(words: Words): CommandsModel {
+    return Object.fromEntries(this.ids.map((id) => [id, this.model(id, words)])) as CommandsModel;
+  }
+
+  menu(words: Words, all: CommandsModel): MenuModel {
+    const models = (ids: CommandId[]) => ids.map((id) => all[id]);
     return {
       sections: MENU.map(([title, groups]) => ({ title: words.t(title), groups: groups.map(models) })),
       toolbar: TOOLBAR.map(models),
@@ -170,8 +193,9 @@ export class Registry {
 
   /** Для окна «Клавиши». */
   keys(words: Words) {
-    return [...this.#all.keys()]
-      .map((id) => this.model(id, words))
+    return [...this.#all.values()]
+      .filter((spec) => spec.offered?.() ?? true)
+      .map((spec) => this.model(spec.id, words))
       .filter((command) => command.key !== '')
       .map(({ key, label }) => ({ key, label }));
   }
