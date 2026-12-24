@@ -2,10 +2,13 @@
 //! (М-B-014, М-B-030…М-B-034; М-F-003…М-F-009).
 
 use tay4_core::nonlin::Nonlinearity;
+use tay4_core::poly::RBig;
 use tay4_core::{Dd, ETA, Tf};
 
 use crate::error::{BuildError, LoopReason, Result};
-use crate::link::{Links, Substitution, direct_loop, is_degenerate, params, system_order};
+use crate::link::{
+    Links, Substitution, direct_loop, exact_delay, is_degenerate, params, system_order,
+};
 use crate::scheme::{BlockOrder, Position};
 use crate::signal::{Signal, Signals};
 use crate::value::Scalar;
@@ -19,6 +22,7 @@ pub struct ProcessModel {
     k_loop: Dd,
     nonlinearity: Nonlinearity,
     signals: [Signal; 4],
+    delays: [RBig; 4],
     order: BlockOrder,
     seed: u32,
 }
@@ -73,7 +77,12 @@ impl ProcessModel {
         if !nonlinearity.is_linear() && instant {
             return Err(BuildError::DirectLoop(LoopReason::NonlinearLoop));
         }
+        let delays = [0, 1, 2, 3].map(|i: usize| {
+            let record = variant.selected(Position::LINKS[i]);
+            exact_delay(record, letters, mode, &links[i])
+        });
         Ok(Self {
+            delays,
             links,
             direct,
             k_loop,
@@ -88,6 +97,18 @@ impl ProcessModel {
     #[must_use]
     pub fn links(&self) -> &[Tf; 4] {
         &self.links
+    }
+
+    /// Запаздывания звеньев W, R, H, G точно, с: по десятичному тексту
+    /// параметров и формул; у R — ноль. М-F-012.
+    ///
+    /// Число узлов d = [τ/h] к ближайшему чётному считают по ним:
+    /// `tay4_core::ode::compat::delay_steps(&model.delays()[i], h)`.
+    /// [`Tf::delay`] — уже округлённое f64, и половина τ/h у него теряется:
+    /// 0,0125/0,005 даёт 3 вместо 2.
+    #[must_use]
+    pub fn delays(&self) -> &[RBig; 4] {
+        &self.delays
     }
 
     /// Прямые коэффициенты K∞ звеньев W, R, H, G; у W — ноль. М-B-033.
@@ -128,7 +149,8 @@ impl ProcessModel {
     }
 
     /// Воздействия f, g, v, z от начала опыта: случайные ступени — с исходного
-    /// зерна. М-F-006, М-F-007.
+    /// зерна. Для счёта, который читает их по общей ссылке, —
+    /// [`Signals::timeline`]. М-F-006, М-F-007.
     #[must_use]
     pub fn signals(&self) -> Signals {
         Signals::new(&self.signals, self.seed)

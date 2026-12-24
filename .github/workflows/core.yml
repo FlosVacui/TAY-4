@@ -10,6 +10,9 @@ on:
       - 'crates/**'
       - 'fixtures/**'
       - 'oracle/**'
+      - 'schemas/**'
+      - 'tools/variant_v3.py'
+      - 'tools/tests/variant_bad_cases.py'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'clippy.toml'
@@ -20,6 +23,9 @@ on:
       - 'crates/**'
       - 'fixtures/**'
       - 'oracle/**'
+      - 'schemas/**'
+      - 'tools/variant_v3.py'
+      - 'tools/tests/variant_bad_cases.py'
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'clippy.toml'
@@ -168,10 +174,20 @@ jobs:
         run: cargo test --locked --release -p tay4-control --test fuzz_formula
         env:
           FUZZ_ITER: 1000000
+      - name: Файлы варианта — сверка с эталонным преобразователем, фаззинг (10⁶ входов)
+        run: |
+          cargo build --locked --release --example variant_files
+          python crates/control/scripts/files_check.py target/release/examples/variant_files | tee -a "$GITHUB_STEP_SUMMARY"
+          FUZZ_ITER=250000 cargo test --locked --release -p tay4-control --test fuzz_files
       - name: Раус, определители Гурвица, узлы сеток
         run: |
           cargo build --locked --release --example routh_eval
           python crates/core/scripts/routh_check.py target/release/examples/routh_eval | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Интеграторы — процесс, интегралы, реле
+        run: |
+          cargo run --locked --release --example ode_control > ode.json
+          python crates/core/scripts/ode_check.py ode.json | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo run --locked --release --example ode_sweep | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Ошибка функций не больше 1 ULP (выборка)
         run: |
           python crates/core/scripts/ulp_check.py --points 200000 --other 50000 --hard 10000 --jobs 4 | tee -a "$GITHUB_STEP_SUMMARY"
