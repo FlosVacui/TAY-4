@@ -105,6 +105,7 @@ fn main() -> ExitCode {
                 if let Err(e) = pool {
                     journal.warn(&format!("Ключ /threads не подействовал: {e}"));
                 }
+                journal.say(format!("Потоков счёта: {}", rayon::current_num_threads()));
             }
             calculate(&options, &mut journal, &stop);
         }
@@ -234,7 +235,7 @@ fn find(
     let mut found = match Minimum::new(variant, &letters, options.setup, &options.search) {
         Ok(found) => found,
         Err(e) => {
-            journal.fail(BAD_SYSTEM, format!("{title}: {}", minimum::refusal(&e)));
+            journal.fail(BAD_SYSTEM, format!("{title}: {}", minimum::refusal(&e, &options.search)));
             return None;
         }
     };
@@ -560,6 +561,15 @@ mod tests {
         ];
         let (options, parsed) = args::parse(&args, true);
         parsed.unwrap();
+        // Прерван до первого варианта: так и сказано
+        let variant = files::read(&disk::read(Path::new(example)).unwrap(), "x.json");
+        let variant = variant.unwrap().variant;
+        let letters = LetterValues::from(&variant.letters);
+        let mut none = Minimum::new(&variant, &letters, options.setup, &options.search).unwrap();
+        none.run(&AtomicBool::new(true), &());
+        let empty = minimum::report(&none, &options.search);
+        assert!(empty.contains("\nСчёт прерван до первого посчитанного варианта\n"), "{empty}");
+        assert!(!empty.contains("MSG-015"), "{empty}");
         let stop = Arc::new(AtomicBool::new(false));
         let mut journal = Journal { lines: Vec::new(), unseen: Vec::new(), to_file: true, code: 0 };
         std::thread::scope(|s| {
@@ -574,7 +584,7 @@ mod tests {
         _ = std::fs::remove_dir_all(&dir);
         assert_eq!((journal.code, table.lines().count()), (BAD_SYSTEM, 10_002));
         assert!(table.ends_with(";;;;notCounted\n"));
-        assert!(report.contains("Счёт прерван.") || report.contains("Просчитано вариантов: 0 "));
+        assert!(report.contains("\nСчёт прерван") && !report.contains("MSG-015"), "{report}");
         let last = journal.lines.last().unwrap();
         assert!(last.starts_with("MSG-034.") && last.contains("Счёт прерван"), "{last}");
     }

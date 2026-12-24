@@ -429,7 +429,8 @@ pub(crate) const HELP: &str = "\
   -roots ФАЙЛ      корни: type;n;re;im (closed, open_pole, open_zero)
   -quality ФАЙЛ    показатели: частотные, переходной характеристики, корней
   -tf ФАЙЛ         передаточные функции текстом и в LaTeX
-  -tab ФАЙЛ        таблицы корней и частот в виде Control.tab, Windows-1251
+  -tab ФАЙЛ        таблицы корней и частот в виде Control.tab, Windows-1251;
+                   таблицы поиска минимума в нём нет
   -min ФАЙЛ        поиск минимума, все варианты: n;A;B;I1;I2;treg;T;code
   -minreport ФАЙЛ  его итог: лучшие по каждому критерию, пропуски, отрезок
   -mincurve ФАЙЛ   кривые e(t) лучших вариантов: criterion;n;t;e

@@ -343,6 +343,19 @@ def test_minimum_in_mode_1_1_warns():
         tay4.System(uc05()).minimum(a=(1, 3, 1))
 
 
+def test_minimum_says_what_it_changed():
+    s = tay4.System(uc05())
+    with pytest.warns(UserWarning, match="время регулирования 60 с заменено на 50 с") as seen:
+        m = s.minimum(a=(1, 3, 1), settling=60)
+    assert len(seen) == 1 and seen[0].filename == __file__ and set(m["treg"]) == {50}
+    with pytest.warns(UserWarning, match="шаг не укладывается в диапазон: последнее A — 3.2, а не 3") as seen:
+        m = s.minimum(a=(0.8, 3, 0.4), settling=0.7)
+    assert len(seen) == 1 and m["A"][-1] == 3.2 and set(m["T"]) == {0.7}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s.minimum(a=(0.1, 0.7, 0.2), settling=50)
+
+
 def test_minimum_without_an_answer():
     s = tay4.System(uc05())
     m = s.minimum(a=(20, 30, 5), curves=True)
@@ -356,11 +369,12 @@ def test_minimum_without_an_answer():
     assert m["only_among_counted"] and m["best"]["I1"]["n"] in (0, 1)
     for wrong, text in [
         (dict(), "Не задан диапазон"), (dict(a=(0, 1)), "a: нужно три числа"), (dict(a=(0, 1, 0)), "Диапазон A: шаг"),
-        (dict(a=(1, 0, 1)), "Диапазон A: шаг"), (dict(a=(0, 1, 1e-6)), "больше 10001"), (dict(b=(0, 1, 1)), "буквы B в схеме нет"),
+        (dict(a=(3, 0.5, 0.5)), "Диапазон A: от 3 до 0.5 шаг должен быть отрицательным, -0.5"), (dict(a=(0, 1, 1e-6)), "больше 10001"), (dict(b=(0, 1, 1)), "буквы B в схеме нет"),
         (dict(a=(0, 1, math.nan)), "a = NaN"), (dict(a=(0, 1, "x")), "a = 'x'|a = \"x\""), (dict(a=("", 1, 1)), "пустая строка"),
         (dict(a=(1, 2, 1), settling=0), "settling"), (dict(a=(1, 2, 1), settling=-1), "settling"),
         (dict(a=(1, 2, 1), settling=math.inf), "settling"), (dict(a=(1, 2, 1), threads=0), "threads = 0"),
         (dict(a=(1, 2, 1), threads=10**30), "threads = "), (dict(a=range(2**62)), "a: нужно три числа"),
+        (dict(a="131"), "a: нужно три числа — от, до, шаг"), (dict(a=b"131"), "a: нужно три числа"), (dict(a=(1, 2, 1e-11)), "шаг слишком мал"),
     ]:
         with pytest.raises(ValueError, match=text):
             s.minimum(**wrong)

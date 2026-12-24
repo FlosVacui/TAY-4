@@ -110,7 +110,29 @@ fn with_h(dir: &Path, name: &str, old: &str, new: &str) -> PathBuf {
     path
 }
 
-/// Пример с другим звеном на месте `position`.
+type Link<'a> = (&'a str, u8, &'a [&'a str], Option<&'a str>);
+
+/// Пример с другими звеньями: место, тип, параметры, формула.
+fn with_links(dir: &Path, name: &str, links: &[Link<'_>]) -> PathBuf {
+    let text = fs::read_to_string(example(name)).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut file = String::new();
+    for &(position, kind, params, formula) in links {
+        for e in doc["elements"].as_array_mut().unwrap() {
+            if e["position"] == position {
+                (e["type"], e["params"]) = (kind.into(), params.into());
+                if let Some(f) = formula {
+                    e["formula"] = f.into();
+                }
+            }
+        }
+        file += &format!("{position}{kind}-");
+    }
+    let path = dir.join(file + name);
+    fs::write(&path, doc.to_string()).unwrap();
+    path
+}
+
 fn with_link(
     dir: &Path,
     name: &str,
@@ -119,19 +141,7 @@ fn with_link(
     params: &[&str],
     formula: Option<&str>,
 ) -> PathBuf {
-    let text = fs::read_to_string(example(name)).unwrap();
-    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
-    for e in doc["elements"].as_array_mut().unwrap() {
-        if e["position"] == position {
-            (e["type"], e["params"]) = (kind.into(), params.into());
-            if let Some(f) = formula {
-                e["formula"] = f.into();
-            }
-        }
-    }
-    let path = dir.join(format!("{position}{kind}-{name}"));
-    fs::write(&path, doc.to_string()).unwrap();
-    path
+    with_links(dir, name, &[(position, kind, params, formula)])
 }
 
 // --- Сценарии ---------------------------------------------------------------------------
@@ -1049,6 +1059,41 @@ fn minimum_matches_the_core() {
     assert!(r.err.contains(want) && text(&dir.join("r.txt")).contains(want), "{}", r.err);
 }
 
+/// Поля поняты не буквально — об этом сказано; иначе предупреждений нет.
+#[test]
+fn minimum_field_warnings() {
+    let dir = folder("minimum7");
+    let v = example("uc-05.json");
+    let start = |args: &[&str]| {
+        let r =
+            calc(&dir, &v, &[&["-force", "-min", "m.csv", "-minreport", "r.txt"], args].concat());
+        (r.err, text(&dir.join("r.txt")), table(&dir.join("m.csv")))
+    };
+    let (err, report, m) = start(&["-arange", "0.2:3:0.4", "-treg", "50"]);
+    assert_eq!((err.as_str(), *m["A"].last().unwrap()), ("", 3.0));
+    assert!(!report.contains("заменено") && !report.contains("последнее A"), "{report}");
+    for (range, end) in [("0.1:3:0.4", 2.9), ("0.2:1.3:0.4", 1.4)] {
+        let (err, report, m) = start(&["-arange", range, "-treg", "5"]);
+        let to = range.split(':').nth(1).unwrap();
+        let want = format!("шаг не укладывается в диапазон: последнее A — {end}, а не {to}\n");
+        assert!(err.contains(&format!("Предупреждение: Поиск минимума: {want}")), "{err}");
+        assert!(report.contains(&want), "{report}");
+        assert_eq!(m["A"].last(), Some(&end));
+    }
+    // T — десятичное число без хвоста
+    for (settling, want) in [("0.7", 0.7), ("0.35", 0.35), ("4.52", 4.55)] {
+        let (_, _, m) = start(&["-arange", "1:2:1", "-treg", settling]);
+        assert_eq!(m["T"], [want; 2]);
+    }
+    // Отрицательное значение буквы в строке лучшего и число потоков
+    for threads in ["2", "5"] {
+        let args = ["-force", "-arange", "-0.5:-0.1:0.2", "-treg", "5", "-min", "m.csv"];
+        let r = calc(&dir, &v, &[&args[..], &["-threads", threads]].concat());
+        assert!(r.out.contains(&format!("Потоков счёта: {threads}\n")), "{}", r.out);
+        assert!(r.out.contains("Лучший по I1: n = 2, A = -0.1, I1 = "), "{}", r.out);
+    }
+}
+
 /// Две буквы, буква без диапазона, порядок обхода.
 #[test]
 fn minimum_over_two_letters() {
@@ -1073,16 +1118,9 @@ fn minimum_over_two_letters() {
 #[test]
 fn minimum_with_uncounted_variants() {
     let dir = folder("minimum3");
-    let v = with_link(&dir, "uc-01.json", "W", 21, &[], Some("A/(0.5p+1)"));
     // Квантователь в скольжении: контрольное число М-G-011
-    let doc = fs::read_to_string(&v).unwrap();
-    let mut doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
-    for e in doc["elements"].as_array_mut().unwrap() {
-        if e["position"] == "N" {
-            (e["type"], e["params"]) = (10.into(), ["0.25"][..].into());
-        }
-    }
-    fs::write(&v, doc.to_string()).unwrap();
+    let w = ("W", 21, &[][..], Some("A/(0.5p+1)"));
+    let v = with_links(&dir, "uc-01.json", &[w, ("N", 10, &["0.25"], None)]);
     let args =
         ["-arange", "0.5:5:0.5", "-treg", "8", "-force", "-min", "m.csv", "-minreport", "r.txt"];
     let r = calc(&dir, &v, &args);
@@ -1157,9 +1195,24 @@ fn minimum_refusals() {
         (&["-min", "m.csv", "-arange", "0:1:0.1:2"], "Ключ /arange: нужно ОТ:ДО:ШАГ"),
         (&["-min", "m.csv", "-arange", "0::0.1"], "Неверное число у ключа /arange"),
         (&["-min", "m.csv", "-arange", "0:1:x"], "Неверное число у ключа /arange: x"),
-        (&["-min", "m.csv", "-arange", "0:1:0"], "Диапазон A: шаг равен нулю или ведёт не к концу"),
-        (&["-min", "m.csv", "-brange", "1:0:1"], "Диапазон B: шаг равен нулю или ведёт не к концу"),
+        (&["-min", "m.csv", "-arange", "0:1:0"], "Диапазон A: шаг равен нулю"),
+        (
+            &["-min", "m.csv", "-brange", "1:0:1"],
+            "Диапазон B: от 1 до 0 шаг должен быть отрицательным, -1",
+        ),
         (&["-min", "m.csv", "-arange", "0:1:1e-5"], "Диапазон A: значений больше 10001"),
+        (
+            &["-min", "m.csv", "-arange", "1:2:1e-11"],
+            "Диапазон A: шаг слишком мал, нужно больше 1e-10",
+        ),
+        (
+            &["-min", "m.csv", "-arange", "3:0.5:0.5"],
+            "Диапазон A: от 3 до 0.5 шаг должен быть отрицательным, -0.5",
+        ),
+        (
+            &["-min", "m.csv", "-arange", "0.5:3:-0.5"],
+            "Диапазон A: от 0.5 до 3 шаг должен быть положительным, 0.5",
+        ),
         (
             &["-min", "m.csv", "-arange", "0:1000:1", "-brange", "0:1000:1"],
             "Вариантов 1002001, а можно не больше 1000000",
@@ -1190,6 +1243,18 @@ fn minimum_refusals() {
     assert_eq!(text(&dir.join("c.csv")), "criterion;n;t;e\n");
     let report = text(&dir.join("r.txt"));
     assert!(report.contains("MSG-015") && !report.contains("Лучший"), "{report}");
+    assert!(!report.contains("Счёт прерван"), "{report}");
+    // Все узлы пропущены из-за запаздывания в G: режим 1.1, MSG-072
+    let late = [
+        ("W", 21, &[][..], Some("1/(p+1)")),
+        ("N", 8, &["1", "10"], None),
+        ("G", 20, &["0.5", "A"], None),
+    ];
+    let late = with_links(&dir, "uc-01.json", &late);
+    let args = ["-mode", "1.1", "-treg", "10", "-arange", "0.001:0.002:0.001", "-min", "l.csv"];
+    let r = start(&late, &args, 3, "Поиск минимума: MSG-072.");
+    assert!(!r.err.contains("MSG-015"), "{}", r.err);
+    assert_eq!(text(&dir.join("l.csv")).matches(";;;;delayBelowStep\n").count(), 2);
     // Ошибка на третьем варианте: два первых записаны
     let bad = with_link(&dir, "uc-05.json", "f", 8, &["1", "A"], None);
     let args =

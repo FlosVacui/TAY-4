@@ -663,7 +663,7 @@ impl System {
         threads: Option<i128>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let fields = minimum::fields(a.as_ref(), b.as_ref(), settling.as_ref(), curves)?;
-        minimum::dict(py, &minimum::run(py, &self.session, &fields, threads)?)
+        minimum::dict(py, &minimum::run(py, &self.session, &fields, threads)?, &fields)
     }
 }
 

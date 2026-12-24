@@ -436,7 +436,7 @@ fn check(o: &Options) -> Result<()> {
     if is_search {
         o.search.check().map_err(|e| match e {
             FieldError::NoRange => "Поиску минимума нужен ключ /arange или /brange".into(),
-            e => translate::field_error(&e).1,
+            e => translate::field_error(&e, &o.search).1,
         })?;
     }
     if o.calc.is_none() {

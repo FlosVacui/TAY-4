@@ -27,8 +27,8 @@ pub(crate) enum Word {
 }
 
 /// Почему поиск не начался — строкой.
-pub(crate) fn refusal(e: &FieldError) -> String {
-    let (msg, words) = translate::field_error(e);
+pub(crate) fn refusal(e: &FieldError, fields: &Fields) -> String {
+    let (msg, words) = translate::field_error(e, fields);
     let title = msg.map(|m: MsgCode| text::line(&Problem::new(m)) + " ").unwrap_or_default();
     format!("{title}{words}.")
 }
@@ -143,7 +143,7 @@ fn skip(reason: Skip) -> String {
 pub(crate) fn words(m: &Minimum, fields: &Fields, is_stopped: bool) -> Vec<Word> {
     let report = m.report();
     let mut out = vec![Word::Say(counts(&report))];
-    out.extend(capped(fields).map(Word::Warn));
+    out.extend(translate::field_warnings(m, fields).into_iter().map(Word::Warn));
     let best = report.best.iter().enumerate();
     out.extend(best.filter_map(|(k, b)| Some(Word::Say(best_line(m, b.as_ref()?, k)))));
     if let Some((n, e)) = &report.failure {
@@ -158,12 +158,6 @@ pub(crate) fn words(m: &Minimum, fields: &Fields, is_stopped: bool) -> Vec<Word>
     }));
     out.extend(notes(&report).into_iter().map(Word::Warn));
     out
-}
-
-/// Заданное tрег больше 50 с заменяется на 50. FR-MIN-004.
-fn capped(fields: &Fields) -> Option<String> {
-    let given = fields.settling.number().value();
-    (given > 50.0).then(|| format!("время регулирования {} с заменено на 50 с", plain(given)))
 }
 
 /// Замечания о посчитанных вариантах.
@@ -203,7 +197,6 @@ pub(crate) fn report(m: &Minimum, fields: &Fields) -> String {
     }
     if r.criteria == 2 {
         line(&format!("Время регулирования задано: {} с", fields.settling.text()));
-        capped(fields).iter().for_each(|s| line(s));
     }
     line("");
     line(&counts(&r));
@@ -215,13 +208,20 @@ pub(crate) fn report(m: &Minimum, fields: &Fields) -> String {
         }
     }
     line("Нумерация вариантов от 0, при каждом B — перебор по всем A");
-    if let (Some([i, j]), false) = (r.last_done, r.complete) {
-        line(&format!("Счёт прерван. Последний посчитанный вариант: {i} по A, {j} по B"));
+    translate::field_warnings(m, fields).iter().for_each(|s| line(s));
+    if !r.complete {
+        line(&match r.last_done {
+            Some([i, j]) => {
+                format!("Счёт прерван. Последний посчитанный вариант: {i} по A, {j} по B")
+            }
+            None => "Счёт прерван до первого посчитанного варианта".to_owned(),
+        });
     }
     if let Some((n, e)) = &r.failure {
         line(&format!("Прервал вариант n = {n}: {}", text::line(&translate::search(e))));
     }
-    if let Some(p) = translate::nothing_counted(&r) {
+    // Прервал человек — «ни один не просчитан» сказало бы, что считать было нечего
+    if let Some(p) = translate::nothing_counted(&r).filter(|_| r.complete || r.failure.is_some()) {
         line(&text::line(&p));
     }
     for one in remarks(&r) {
@@ -254,4 +254,35 @@ pub(crate) fn report(m: &Minimum, fields: &Fields) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tay4_control::{Halt, LoopReason};
+
+    /// У каждой причины свои слова, и они не зовут пропущенный вариант
+    /// неустойчивым зря.
+    #[test]
+    fn skip_words() {
+        let all = [
+            Skip::Unstable,
+            Skip::OnThreshold,
+            Skip::NoRoots,
+            Skip::NodeOutOfRange,
+            Skip::DegenerateLoop(LoopReason::DegenerateLoop),
+            Skip::DegenerateLoop(LoopReason::NonlinearLoop),
+            Skip::DelayBelowStep,
+            Skip::Process(Halt::StepBudget),
+            Skip::Process(Halt::Sliding),
+            Skip::Process(Halt::Overflow),
+        ];
+        let words = all.map(skip);
+        let different: std::collections::HashSet<_> = words.iter().collect();
+        assert_eq!(different.len(), all.len());
+        assert_eq!(words[0], "неустойчив");
+        assert!(words[1].starts_with("на пороге устойчивости: "));
+        assert!(words.iter().skip(1).all(|w| !w.contains("неустойчив") && !w.is_empty()));
+        assert_eq!(words[7], "достигнут предел числа шагов");
+    }
 }

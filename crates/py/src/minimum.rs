@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBytes, PyDict, PyString};
 use tay4_api::problem::Problem;
 use tay4_api::{text, translate};
 use tay4_control::NumberText;
@@ -34,7 +34,9 @@ fn field(name: &str, x: &Bound<'_, PyAny>) -> PyResult<NumberText> {
 
 /// Диапазон — три числа: от, до, шаг.
 fn range(name: &str, x: &Bound<'_, PyAny>) -> PyResult<Range> {
-    if x.len()? != 3 {
+    // У строки "131" тоже три части, но это не диапазон
+    let is_text = x.is_instance_of::<PyString>() || x.is_instance_of::<PyBytes>();
+    if is_text || x.len()? != 3 {
         return Err(PyValueError::new_err(format!("{name}: нужно три числа — от, до, шаг")));
     }
     let part = |i: usize| field(name, &x.get_item(i)?);
@@ -59,8 +61,8 @@ pub(crate) fn fields(
     })
 }
 
-fn refuse(py: Python<'_>, e: &FieldError) -> PyErr {
-    match translate::field_error(e) {
+fn refuse(py: Python<'_>, e: &FieldError, fields: &Fields) -> PyErr {
+    match translate::field_error(e, fields) {
         (Some(msg), words) => {
             let problem = Problem::new(msg);
             let line = text::line(&problem);
@@ -78,7 +80,7 @@ pub(crate) fn run(
     fields: &Fields,
     threads: Option<i128>,
 ) -> PyResult<Minimum> {
-    let mut found = session.minimum(fields).map_err(|e| refuse(py, &e))?;
+    let mut found = session.minimum(fields).map_err(|e| refuse(py, &e, fields))?;
     let threads = threads.map(|n| count("threads", n, 1..=256)).transpose()?;
     let pool = threads.map(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build());
     let pool = pool.transpose().map_err(|e| PyValueError::new_err(format!("threads: {e}")))?;
@@ -129,7 +131,11 @@ fn best<'py>(py: Python<'py>, b: &Best) -> PyResult<Bound<'py, PyDict>> {
     Ok(d)
 }
 
-pub(crate) fn dict<'py>(py: Python<'py>, m: &Minimum) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn dict<'py>(
+    py: Python<'py>,
+    m: &Minimum,
+    fields: &Fields,
+) -> PyResult<Bound<'py, PyDict>> {
     let r = m.report();
     let d = PyDict::new(py);
     d.set_item("total", r.total)?;
@@ -184,6 +190,7 @@ pub(crate) fn dict<'py>(py: Python<'py>, m: &Minimum) -> PyResult<Bound<'py, PyD
     let failure = r.failure.as_ref().map(|(_, e)| translate::search(e));
     let stop = failure.or_else(|| translate::nothing_counted(&r));
     d.set_item("stop", stop.map(|p| raise(py, &p).into_value(py)))?;
+    translate::field_warnings(m, fields).iter().try_for_each(|words| warn(py, words))?;
     if remarks(&r).contains(&Remark::OwnHorizons) {
         let why = "режим 1.1: I1 и I2 каждого варианта посчитаны на своём отрезке [0; T], и \
                    сравнивать их нельзя. Чтобы отрезок был один, задайте settling";

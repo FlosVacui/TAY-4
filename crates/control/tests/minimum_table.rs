@@ -203,10 +203,15 @@ fn refusals() {
     let v = two_letters();
     let a = |from, to, step| Fields { a: range(from, to, step), ..Fields::default() };
     let refuse = |f: &Fields| find(&v, Setup::default(), f).unwrap_err();
-    for (from, to, step) in
-        [("0", "1", "0"), ("0", "1", "-0.1"), ("1", "0", "0.1"), ("0", "1", "1e-10")]
-    {
-        assert_eq!(refuse(&a(from, to, step)), FieldError::Step(Letter::A), "{from} {to} {step}");
+    let a_ = Letter::A;
+    for (from, to, step, want) in [
+        ("0", "1", "0", FieldError::ZeroStep(a_)),
+        ("0", "1", "1e-10", FieldError::TinyStep(a_)),
+        ("1", "0", "1e-11", FieldError::TinyStep(a_)),
+        ("0", "1", "-0.1", FieldError::WrongWay(a_)),
+        ("1", "0", "0.1", FieldError::WrongWay(a_)),
+    ] {
+        assert_eq!(refuse(&a(from, to, step)), want, "{from} {to} {step}");
     }
     for (from, to, step, total) in [
         ("0", "1", "1e-4", 10_001),
@@ -225,7 +230,7 @@ fn refusals() {
     assert!(both(range("0", "999", "1")).check().is_ok());
     let too_many = FieldError::TooManyVariants(1_001_000);
     assert_eq!(both(range("0", "1000", "1")).check(), Err(too_many));
-    assert_eq!(both(range("0", "1", "0")).check(), Err(FieldError::Step(Letter::B)));
+    assert_eq!(both(range("0", "1", "0")).check(), Err(FieldError::ZeroStep(Letter::B)));
     assert_eq!(refuse(&Fields::default()), FieldError::NoRange);
     // Чего нет в схеме
     let only_a = variant(&[(W, 21, &["A/(p+1)"]), STEP]);
@@ -238,6 +243,22 @@ fn refusals() {
     let relay = variant(&[(W, 21, &["A/(p+1)"]), (N, 3, &["1", "0.1"]), STEP]);
     let e = find(&relay, Setup::default(), &a("0", "1", "1")).unwrap_err();
     assert_eq!(e, FieldError::Search(Refusal::NoSettlingTime));
+}
+
+/// Последнее значение — не «до»: об этом надо сказать. FR-MIN-003.
+#[test]
+fn step_that_does_not_fit_the_range() {
+    let v = two_letters();
+    let ends = |a: Option<Range>, b| {
+        find(&v, Setup::default(), &Fields { a, b, ..Fields::default() }).unwrap().other_ends()
+    };
+    let b = || range("0", "1", "0.1");
+    assert_eq!(ends(range("0", "3", "0.4"), b()), [Some(3.2), None]);
+    assert_eq!(ends(range("0", "1", "0.4"), b()), [Some(0.8), None]);
+    assert_eq!(ends(range("0", "1", "5"), b()), [Some(0.0), None]);
+    assert_eq!(ends(range("3", "0.5", "-0.5"), range("1", "0", "-0.3")), [None, Some(0.1)]);
+    // Одна точка — это и есть «до»; буква без диапазона конца не имеет
+    assert_eq!(ends(range("2", "2", "1"), None), [None, None]);
 }
 
 #[test]

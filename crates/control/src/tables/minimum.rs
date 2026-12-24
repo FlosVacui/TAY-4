@@ -41,8 +41,12 @@ pub struct Fields {
 pub enum FieldError {
     /// Не задано ни одного диапазона.
     NoRange,
-    /// Шаг — ноль или ведёт прочь от «до»: вместо сетки вышло бы одно значение.
-    Step(Letter),
+    /// Шаг — ноль: вместо сетки вышло бы одно значение.
+    ZeroStep(Letter),
+    /// Шаг не больше 10⁻¹⁰: сетка приняла бы его за ноль. М-G-001.
+    TinyStep(Letter),
+    /// Шаг ведёт прочь от «до».
+    WrongWay(Letter),
     /// Значений больше 10 001: сетка молча кончилась бы раньше «до». М-G-001.
     TooManyValues(Letter),
     /// Вариантов больше [`MAX_VARIANTS`].
@@ -76,11 +80,27 @@ fn values(letter: Letter, range: &Range) -> Result<u64, FieldError> {
     let way = to.exact() - from.exact();
     let small = RBig::ONE / RBig::from(10_000_000_000_u64);
     let (step, back) = (step.exact(), -step.exact());
-    let stuck = *step <= small && back <= small || &way * step < RBig::ZERO;
-    if way != RBig::ZERO && stuck {
-        return Err(FieldError::Step(letter));
+    if way == RBig::ZERO {
+        return Ok(1);
+    }
+    if *step == RBig::ZERO {
+        return Err(FieldError::ZeroStep(letter));
+    }
+    if *step <= small && back <= small {
+        return Err(FieldError::TinyStep(letter));
+    }
+    if &way * step < RBig::ZERO {
+        return Err(FieldError::WrongWay(letter));
     }
     Ok(last as u64 + 1)
+}
+
+/// Последнее значение буквы, если это не «до»: шаг не укладывается в диапазон, и
+/// сетка кончается раньше или за ним. М-G-001, FR-MIN-003.
+fn other_end(range: &Range, nodes: &Grid) -> Option<f64> {
+    let [from, to, step] = [&range.from, &range.to, &range.step].map(exact);
+    let end = from.exact() + step.exact() * RBig::from(nodes.last());
+    (end != *to.exact()).then(|| nodes.node(nodes.last()).ok()).flatten()
 }
 
 impl Fields {
@@ -164,6 +184,7 @@ pub struct Minimum {
     /// Узлы A и B.
     nodes: [Grid; 2],
     used: [bool; 2],
+    other_ends: [Option<f64>; 2],
     outcomes: Vec<Option<Result<Scores, Skip>>>,
 }
 
@@ -218,13 +239,23 @@ impl Minimum {
         // Не больше MAX_VARIANTS: приведение точно
         let outcomes = vec![None; search.total() as usize];
         let used = [1, 2].map(|bit| used & bit != 0);
-        Ok(Self { search, nodes: [a.grid(), b.grid()], used, outcomes })
+        let nodes = [a.grid(), b.grid()];
+        let given = [fields.a.as_ref(), fields.b.as_ref()];
+        let end = |k: usize| given[k].and_then(|range| other_end(range, &nodes[k]));
+        let other_ends = [end(0), end(1)];
+        Ok(Self { search, nodes, used, other_ends, outcomes })
     }
 
     /// Есть ли в схеме A и B.
     #[must_use]
     pub fn used(&self) -> [bool; 2] {
         self.used
+    }
+
+    /// Последние значения A и B, если шаг не укладывается в диапазон и это не «до».
+    #[must_use]
+    pub fn other_ends(&self) -> [Option<f64>; 2] {
+        self.other_ends
     }
 
     /// Вариантов в сетке.

@@ -5,8 +5,9 @@ use tay4_control::files::{FileError, Loss, Warning};
 use tay4_control::minimum::{Refusal, Report, SearchError};
 use tay4_control::process::{Halt, ProcessError};
 use tay4_control::tables::TableError;
-use tay4_control::tables::minimum::{FieldError, MAX_VARIANTS};
-use tay4_control::{BuildError, FormulaError};
+use tay4_control::tables::minimum::{FieldError, Fields, MAX_VARIANTS, Minimum};
+use tay4_control::tables::number::shortest;
+use tay4_control::{BuildError, FormulaError, Letter};
 
 use crate::problem::{MsgCode, Problem, ReasonCode, Severity, from_core};
 use crate::{system, variant};
@@ -84,13 +85,29 @@ pub fn table(error: &TableError) -> Problem {
 /// Поиск минимума не начался: номер сообщения, если он есть, и пояснение. Слова
 /// общие для командной строки и Python, поэтому ключей в них нет. FR-CLI-019.
 #[must_use]
-pub fn field_error(error: &FieldError) -> (Option<MsgCode>, String) {
-    let letter = |l: &tay4_control::Letter| l.text();
+pub fn field_error(error: &FieldError, fields: &Fields) -> (Option<MsgCode>, String) {
+    let letter = |l: &Letter| l.text();
     match error {
         FieldError::NoRange => (None, "Не задан диапазон ни для A, ни для B".into()),
-        FieldError::Step(l) => {
-            let why = "шаг равен нулю или ведёт не к концу диапазона";
-            (None, format!("Диапазон {}: {why}", letter(l)))
+        FieldError::ZeroStep(l) => (None, format!("Диапазон {}: шаг равен нулю", letter(l))),
+        FieldError::TinyStep(l) => {
+            (None, format!("Диапазон {}: шаг слишком мал, нужно больше 1e-10", letter(l)))
+        }
+        FieldError::WrongWay(l) => {
+            let range = if *l == Letter::A { &fields.a } else { &fields.b };
+            let range = range.clone().unwrap_or_default();
+            let [from, to, step] =
+                [&range.from, &range.to, &range.step].map(|x| x.number().value());
+            let sign =
+                if to < from { "отрицательным" } else { "положительным" };
+            let words = format!(
+                "Диапазон {}: от {} до {} шаг должен быть {sign}, {}",
+                letter(l),
+                plain(from),
+                plain(to),
+                plain(-step)
+            );
+            (None, words)
         }
         FieldError::TooManyValues(l) => {
             (None, format!("Диапазон {}: значений больше 10001, увеличьте шаг", letter(l)))
@@ -113,6 +130,27 @@ pub fn field_error(error: &FieldError) -> (Option<MsgCode>, String) {
         }
         _ => (Some(MsgCode::M067), String::new()),
     }
+}
+
+/// Что в полях поиска понято не буквально: конец диапазона и слишком большое время
+/// регулирования. Перебору это не мешает. FR-CLI-019, FR-MIN-003, FR-MIN-004.
+#[must_use]
+pub fn field_warnings(found: &Minimum, fields: &Fields) -> Vec<String> {
+    let ranges = [(Letter::A, &fields.a), (Letter::B, &fields.b)];
+    let ends = ranges.into_iter().zip(found.other_ends());
+    let ends = ends.filter_map(|((letter, range), end)| {
+        let (end, to) = (plain(end?), plain(range.as_ref()?.to.number().value()));
+        let name = letter.text();
+        Some(format!("шаг не укладывается в диапазон: последнее {name} — {end}, а не {to}"))
+    });
+    let settling = fields.settling.number().value();
+    let settling = (settling > 50.0)
+        .then(|| format!("время регулирования {} с заменено на 50 с", plain(settling)));
+    ends.chain(settling).collect()
+}
+
+fn plain(x: f64) -> String {
+    shortest(x).unwrap_or_default()
 }
 
 /// Ошибка, которая прервала поиск минимума. FR-MIN-009.
