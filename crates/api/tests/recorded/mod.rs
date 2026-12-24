@@ -140,17 +140,22 @@ pub(crate) fn holes() -> Scenario {
     }
 }
 
-/// Виды, которых нет в эталонах: годограф по K и кривая Попова. Числа — тест
+/// Виды, которых нет в эталонах: годограф по K и кривая Попова, у UC-04 — корни при
+/// росте запаздывания, весь путь и крупно у потери устойчивости. Числа — тест
 /// `curves`.
 pub(crate) fn add_missing(scenario: &mut Scenario) {
-    if scenario.id != "uc-03b" {
-        return;
-    }
+    let locus = |from: &str, to: &str, step: &str| Study::RootLocus {
+        a: StepGrid { from: from.into(), to: to.into(), step: step.into() },
+    };
+    let studies = match scenario.id {
+        "uc-03b" => [
+            Study::RootLocusK { open: OpenAt::H },
+            Study::Nyquist { open: OpenAt::H, marks: None, popov: true },
+        ],
+        "uc-04" => [locus("0", "0.702", "0.0117"), locus("0.34", "0.38", "0.002")],
+        _ => return,
+    };
     let system = scenario.system.clone();
-    let studies = [
-        Study::RootLocusK { open: OpenAt::H },
-        Study::Nyquist { open: OpenAt::H, marks: None, popov: true },
-    ];
     scenario.answers.extend(studies.map(|study| answer(&system, study)));
 }
 

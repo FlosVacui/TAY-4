@@ -78,7 +78,7 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
         unit: info.unit ? words.t(info.unit) : '',
         text,
         rule: paramRule(position),
-        disabled: locked,
+        readonly: locked,
         commit: (draft) => session.send({ t: 'edit.param', position, type, index, text: draft }),
       }),
       ...(info.group && { group: info.group }),
@@ -103,6 +103,7 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
       },
       commit: (text) => session.send({ t: 'edit.formula', position, text }),
       disabled: locked,
+      readonly: locked,
     });
   }
   return {
@@ -174,7 +175,7 @@ export function valuesModel(c: PanelContext): ValuesModel {
           hint: words.t('value.hint'),
           text,
           rule: LETTER_RULE,
-          disabled: params.locked,
+          readonly: params.locked,
           commit: (draft) => session.send({ t: 'letters.set', letter, text: draft }),
         }),
         usedIn: parseRich(places.join('; ')),

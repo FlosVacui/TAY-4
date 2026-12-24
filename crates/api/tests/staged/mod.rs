@@ -216,7 +216,11 @@ pub(crate) fn all() -> Vec<Scenario> {
         scenario(
             "uc-04",
             "UC-04 запаздывание: запасы и τкр",
-            json!({ "marks": step("0.27857", "1.6714", "0.27857"), "marginArc": true }),
+            json!({
+                "marks": step("0.27857", "1.6714", "0.27857"),
+                "marginArc": true,
+                "locusA": step("0", "0.702", "0.0117"),
+            }),
             &[
                 ("UC04_0", 10.0),
                 ("UC04_1", 10.0),

@@ -29,7 +29,13 @@ export interface FieldModel {
   /** Правило ядра, отвечает сразу. */
   check(draft: string): FieldCheck;
   commit(draft: string): void;
+  /** Править нельзя, по любой причине. */
   disabled: boolean;
+  /**
+   * «Защита от правки»: значение читают, а не прячут. `disabled` тогда тоже `true`,
+   * и компонент, который этого признака не знает, правку не пропустит.
+   */
+  readonly: boolean;
 }
 
 export type TabStatus = 'empty' | 'computing' | 'ready' | 'stale' | 'partial' | 'error';
@@ -237,6 +243,7 @@ export interface NoticeModel {
   id: number;
   kind: 'info' | 'ok' | 'warn' | 'error';
   text: MessageText;
+  /** Подпись, клавиша и доступность — в хранилище `commands`. */
   actions: CommandId[];
   close(): void;
 }
@@ -268,6 +275,9 @@ export interface CommandModel {
   checked?: boolean;
   run(): void;
 }
+
+/** Все команды по имени, вместе с теми, которых нет в меню и на панели. */
+export type CommandsModel = Readonly<Record<CommandId, CommandModel>>;
 
 export interface MenuModel {
   sections: { title: string; groups: CommandModel[][] }[];
