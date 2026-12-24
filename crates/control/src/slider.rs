@@ -171,7 +171,7 @@ fn general(x: f64, digits: u32) -> String {
 
 /// Первые `digits` цифр |x| и порядок первой из них: половина — от нуля, по
 /// точному значению f64 (М-I-003). Число не ноль.
-fn rounded(x: f64, digits: u32) -> (Vec<u8>, i32) {
+pub(crate) fn rounded(x: f64, digits: u32) -> (Vec<u8>, i32) {
     // У f64 не больше 767 значащих цифр: запись точна
     let text = format!("{:.780e}", x.abs());
     let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));

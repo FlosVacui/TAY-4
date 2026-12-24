@@ -426,6 +426,65 @@ fn m_f_010_relay_before_a_changing_u() {
 }
 
 #[test]
+fn m_f_010_relay_echo_dies_out() {
+    // Реле с малым запаздыванием в G дребезжит: 3640 переключений за 10 с. Выход реле
+    // постоянен, и его прошлые переключения новых разрывов не дают. Прежде каждое
+    // возвращалось через τ_G всегда, и счёт кончался отказом «ресурс шагов»
+    let m = model(&[LAG, (N, 3, &["1", "0.1"]), (G, 20, &["0.5", "0.001"]), STEP]);
+    let r = ok(&m, &grid("0", "10", 10), &unchecked());
+    let steps = r.process.stats().unwrap().accepted;
+    let switches = r.out.events.iter().filter(|e| e.counted).count() as u64;
+    assert!(switches > 3000 && steps < 20 * switches, "{steps} {switches}");
+}
+
+#[test]
+fn m_f_010_relay_echo_dies_out_with_a_second_history() {
+    // Запаздывание в H добавляет в историю y + z. Выход реле постоянен и тогда
+    let feedback = |tau| (H, 20, [["1", tau]]);
+    for tau in ["0.0005", "0.5"] {
+        let (h, kind, texts) = feedback(tau);
+        let relay = (N, 3, &["1", "0.1"][..]);
+        let cells = [LAG, relay, (G, 20, &["0.5", "0.001"]), (h, kind, &texts[0]), STEP];
+        let r = ok(&model(&cells), &grid("0", "10", 10), &unchecked());
+        let steps = r.process.stats().unwrap().accepted;
+        assert!(steps < 100_000, "{tau}: {steps}");
+    }
+}
+
+#[test]
+fn m_f_010_relay_echo_dies_out_behind_a_smooth_link() {
+    // Порядок N → R: u между переключениями не постоянно. R без прямого коэффициента
+    // сглаживает пришедший разрыв, и после пятого возврата он шага уже не делит
+    let echo = |r: &str| {
+        let relay = (N, 3, &["1", "0.1"][..]);
+        let m = model_nr(&[LAG, (R, 21, &[r]), relay, (G, 20, &["0.5", "0.001"]), STEP]);
+        let options = Options { max_steps: 200_000, ..Options::default() };
+        run(&m, &grid("0", "10", 10), &Settings { options, ..unchecked() })
+    };
+    let r = echo("1/(0.01p+1)");
+    assert_eq!(r.end, Ok(()));
+    let steps = r.process.stats().unwrap().accepted;
+    assert!((10_000..50_000).contains(&steps), "{steps}");
+    // С прямым коэффициентом разрыв приходит в u как есть: известное ограничение
+    assert_eq!(halted(&echo("(0.02p+1)/(0.01p+1)").end), Some(Halt::StepBudget));
+}
+
+#[test]
+fn m_f_010_silent_relay_frees_the_history() {
+    // Выход N — нуль с самого начала. История и тогда держит только τ секунд
+    let options = Options { max_bytes: 1 << 20, ..Options::default() };
+    let settings = Settings { options, ..unchecked() };
+    let silent = [
+        [LAG, (N, 9, &["1", "5"][..]), (G, 20, &["0.5", "0.001"]), STEP],
+        [(W, 21, &["exp(-0.001p)/(p+1)"]), (N, 2, &["1", "5", "5", "0"]), (G, 1, &["0"]), STEP],
+    ];
+    for cells in silent {
+        let r = ok(&model(&cells), &grid("0", "50", 10), &settings);
+        assert!(r.process.stats().unwrap().history < 100, "{:?}", r.process.stats());
+    }
+}
+
+#[test]
 fn m_f_010_large_disturbances_that_cancel() {
     // f = A + 1, z = A, v = sin 9t: разность точна, история обязана быть точной и
     // при редких узлах. Допуск от суммы слагаемых давал ошибку y до 1156 E_тр

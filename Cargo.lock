@@ -944,6 +944,7 @@ name = "tay4-control"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "rayon",
  "serde_json",
  "sha2",
  "tay4-core",
