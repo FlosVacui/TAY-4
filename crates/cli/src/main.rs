@@ -129,10 +129,10 @@ fn disk_reason(e: &std::io::Error) -> String {
         return "Недопустимое имя файла.".to_owned();
     }
     let reason = match e.kind() {
+        _ if disk::is_busy(e) => ReasonCode::FileBusy,
         K::NotFound => ReasonCode::FileNotFound,
         K::PermissionDenied => ReasonCode::FileNoAccess,
         K::StorageFull | K::QuotaExceeded => ReasonCode::FileNoSpace,
-        K::ResourceBusy | K::ExecutableFileBusy => ReasonCode::FileBusy,
         K::IsADirectory | K::NotADirectory => ReasonCode::FileNotRegular,
         K::ReadOnlyFilesystem => ReasonCode::FileReadOnly,
         _ => ReasonCode::IoError,
@@ -151,6 +151,7 @@ fn write(path: &Path, data: &[u8], options: &Options, rule: Rule) -> Result<(), 
             Refusal::Variant => "Это файл варианта, результаты в него не пишутся.".to_owned(),
             Refusal::NotSheet => "Это не файл таблиц, дописать в него нельзя.".to_owned(),
             Refusal::NotFolder(p) => format!("На месте папки {} стоит файл.", p.display()),
+            Refusal::Held => "Нет доступа, или файл открыт в другой программе.".to_owned(),
             Refusal::System(e) => disk_reason(&e),
         };
         format!("не удалось записать файл {}: {why}", path.display())

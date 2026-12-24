@@ -8,7 +8,8 @@
    `tolerances.md` проверяют scheme_check, freq_check, roots_check. Значения с пометкой причуды пропускаются.
 3. **`Control.tab` против Delphi.** Клетки таблиц корней и частот строятся здесь заново точной десятичной арифметикой
    из чисел Delphi и сверяются строками. Клетка годится и тогда, когда число Delphi лежит у самой половины (ПД-32).
-4. **Прерывание** и повторный запуск: код возврата, журнал, те же байты.
+4. **Числа Python**: `step(0.1)`, `step("0.1")` и `-tmax 0.1` — одни и те же биты; буквы — так же.
+5. **Прерывание** и повторный запуск: код возврата, журнал, те же байты.
 
     python crates/cli/scripts/cli_check.py ПРОГРАММА [--module ПАПКА] [--every N] [--jobs N]
 
@@ -271,6 +272,22 @@ class Case:
                     self.bad(f"{name}: {shown}, у Delphi {value}")
 
 
+def same_numbers(program, tay4):
+    """Число float в Python, строка и ключ командной строки — одна дробь: ряды процесса совпадают до бита."""
+    path = ROOT / "schemas/examples/uc-05.json"
+    variant, wrong = tay4.Variant.load(path), []
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder) / "s"
+        for tmax, a in ((0.1, 0.1), (12.3, 2.3), (0.7, 1 / 8), (1e-3, 1e-5)):
+            run(program, ["-calc", path, "-force", "-step", out, "-tmax", tmax, "-A", a])
+            csv = read_csv(out)
+            for x, y in ((tmax, a), (repr(tmax), repr(a))):
+                rows = tay4.System(variant, letters={"A": y}).step(x)
+                wrong += [(x, y, k) for k in ("t", "y", "dy_dt") if [float(s) for s in csv[k]] != list(rows[k])]
+    print(f"tmax и буква числом: {'совпали до бита' if not wrong else wrong}")
+    return not wrong
+
+
 def interrupted(program):
     """Ctrl+C посреди долгого счёта: код 3, причина в журнале, начатых файлов нет."""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -318,7 +335,8 @@ def main():
         print(f"  {k}: {n}")
     for p in problems[:20]:
         print("  !", p)
-    return 0 if interrupted(program) and not problems else 1
+    done = [same_numbers(program, tay4), interrupted(program), not problems]
+    return 0 if all(done) else 1
 
 
 if __name__ == "__main__":

@@ -626,8 +626,21 @@ fn variant_is_recognised_by_content() {
         &c2[..c2.len() - 9],
         &old.replacen('*', "?", 1),
         &format!("{old}мусор в конце"),
+        // начало испорчено
+        &format!("x{v3}"),
+        &format!(",\n{c2}"),
+        &format!("[{v3}]"),
+        &v3.replacen('{', "", 1),
+        &format!("\0\0{v3}"),
     ] {
         assert!(is(data), "{data}");
+    }
+    // UTF-16 обоих порядков, с меткой и без неё
+    for data in [&v3, &c2, &old, &format!("\u{FEFF}{v3}"), &format!("\u{FEFF}{old}")] {
+        let units: Vec<u16> = data.encode_utf16().collect();
+        let little: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+        let big: Vec<u8> = units.iter().flat_map(|u| u.to_be_bytes()).collect();
+        assert!(is_variant(&little) && is_variant(&big), "{data}");
     }
     for data in [
         "",
@@ -636,6 +649,9 @@ fn variant_is_recognised_by_content() {
         "Передаточные функции, размыкание в точке h, порядок системы 3\n",
         "{\"name\": \"package\", \"version\": 3}",
         "[1, 2]",
+        "\0\0\0\0",
+        // название формата бывает именем файла в журнале
+        "\u{FEFF}Вариант: CONTROL 2 variant.json\nВариант: TAU-4 CONTROL variant\n",
         "2026-12-24 01:02:03\r\n--------\r\n  0      1.000000      Re            Im \r\n",
     ] {
         assert!(!is(data), "{data}");

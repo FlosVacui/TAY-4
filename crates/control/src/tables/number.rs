@@ -1,6 +1,19 @@
 //! Число → строка: CSV командной строки (М-I-015), клетка таблицы (М-I-003,
 //! М-I-013, М-I-014) и число с заданным количеством значащих цифр.
 
+/// Кратчайшие цифры конечного числа, всегда с порядком: `1.5e-7`, `3e0`.
+/// М-I-015.
+pub(crate) fn exponential(x: f64) -> String {
+    // Цифр у записи Rust наименьшее число, но из двух записей, одинаково близких
+    // к точному значению, она берёт не чётную. Округление до того же числа цифр
+    // даёт ближайшую, а при равенстве — чётную; у степеней двойки оно может
+    // выйти за границу, и тогда верна первая.
+    let short = format!("{:e}", x + 0.0);
+    let count = short.bytes().take_while(|b| *b != b'e').filter(u8::is_ascii_digit).count();
+    let nearest = format!("{:.*e}", count.saturating_sub(1), x + 0.0);
+    if nearest.parse() == Ok(x) { nearest } else { short }
+}
+
 /// Кратчайшая запись, которая читается обратно в те же биты. М-I-015.
 ///
 /// Запись с порядком — только если она строго короче. −0 — это «0». `None` — NaN
@@ -10,14 +23,7 @@ pub fn shortest(x: f64) -> Option<String> {
     if !x.is_finite() {
         return None;
     }
-    // Цифр у записи Rust наименьшее число, но из двух записей, одинаково близких
-    // к точному значению, она берёт не чётную. Округление до того же числа цифр
-    // даёт ближайшую, а при равенстве — чётную; у степеней двойки оно может
-    // выйти за границу, и тогда верна первая.
-    let short = format!("{:e}", x + 0.0);
-    let count = short.bytes().take_while(|b| *b != b'e').filter(u8::is_ascii_digit).count();
-    let nearest = format!("{:.*e}", count.saturating_sub(1), x + 0.0);
-    let scientific = if nearest.parse() == Ok(x) { nearest } else { short };
+    let scientific = exponential(x);
     let Some((mantissa, exponent)) = scientific.split_once('e') else { return Some(scientific) };
     let sign = if x < 0.0 { "-" } else { "" };
     let digits: String = mantissa.bytes().filter(u8::is_ascii_digit).map(char::from).collect();

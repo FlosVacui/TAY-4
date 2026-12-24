@@ -38,6 +38,8 @@ pub(crate) enum Refusal {
     NotSheet,
     /// На месте папки из пути стоит файл.
     NotFolder(PathBuf),
+    /// Заменить не дали: нет прав, или файл открыт в другой программе.
+    Held,
     /// Отказ системы.
     System(io::Error),
 }
@@ -72,10 +74,7 @@ pub(crate) fn write(path: &Path, data: &[u8], rule: Rule) -> Result<()> {
     if rule == Rule::New {
         return Err(Refusal::Occupied);
     }
-    let old = read(path)?;
-    if files::is_variant(&old) {
-        return Err(Refusal::Variant);
-    }
+    let old = foreign(path)?;
     if rule == Rule::Append {
         if !old.is_empty() && !is_sheet(&old) {
             return Err(Refusal::NotSheet);
@@ -87,8 +86,43 @@ pub(crate) fn write(path: &Path, data: &[u8], rule: Rule) -> Result<()> {
     }
     // Ссылка остаётся ссылкой, меняется её файл
     let target = fs::canonicalize(path)?;
-    let temporary = beside(&target, data)?;
-    Ok(fs::rename(&temporary, &target).inspect_err(|_| _ = fs::remove_file(&temporary))?)
+    replace(&beside(&target, data)?, &target)
+}
+
+/// Прежнее содержимое, если это не вариант.
+fn foreign(path: &Path) -> Result<Vec<u8>> {
+    let old = read(path)?;
+    if files::is_variant(&old) { Err(Refusal::Variant) } else { Ok(old) }
+}
+
+/// Перенести временный файл на место прежнего. Пока он писался, туда могли
+/// положить вариант, поэтому прежний файл проверяется ещё раз, прямо перед
+/// переносом. При отказе временный удаляется.
+fn replace(temporary: &Path, target: &Path) -> Result<()> {
+    let done = foreign(target).and_then(|_| {
+        fs::rename(temporary, target).map_err(|e| {
+            if !cfg!(windows) || e.kind() != ErrorKind::PermissionDenied {
+                return e.into();
+            }
+            // Файл, открытый в другой программе, Windows тоже называет
+            // недоступным. Точнее скажет попытка открыть его на запись
+            match OpenOptions::new().write(true).open(target) {
+                Err(e) if is_busy(&e) => e.into(),
+                _ => Refusal::Held,
+            }
+        })
+    });
+    if done.is_err() {
+        _ = fs::remove_file(temporary);
+    }
+    done
+}
+
+/// Файл занят другой программой: у Windows это отказ общего доступа (32) и
+/// блокировка части файла (33).
+pub(crate) fn is_busy(e: &io::Error) -> bool {
+    matches!(e.kind(), ErrorKind::ResourceBusy | ErrorKind::ExecutableFileBusy)
+        || (cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)))
 }
 
 /// Новый файл: сначала целиком под временным именем. Появившийся за это время
@@ -173,6 +207,20 @@ pub(crate) fn complain(line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Вариант, положенный на место прежнего файла, пока писался временный, цел.
+    #[test]
+    fn target_is_checked_right_before_the_move() {
+        let path = std::env::temp_dir().join(format!("tay4-race-{}.csv", std::process::id()));
+        let temporary = beside(&path, b"1").unwrap();
+        fs::write(&path, b"*W 1\r\n").unwrap();
+        assert!(matches!(replace(&temporary, &path), Err(Refusal::Variant)));
+        assert_eq!((fs::read(&path).unwrap(), temporary.exists()), (b"*W 1\r\n".to_vec(), false));
+        fs::write(&path, b"w;A\n").unwrap();
+        replace(&beside(&path, b"1").unwrap(), &path).unwrap();
+        assert_eq!((fs::read(&path).unwrap(), temporary.exists()), (b"1".to_vec(), false));
+        fs::remove_file(&path).unwrap();
+    }
 
     /// Новый файл пишется под временным именем: занятое временное имя — отказ, а
     /// под настоящим ничего не появляется.

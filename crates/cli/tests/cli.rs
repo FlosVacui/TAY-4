@@ -4,6 +4,7 @@
     clippy::unwrap_used,
     clippy::panic,
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     clippy::approx_constant,
     missing_docs
 )]
@@ -106,6 +107,30 @@ fn with_h(dir: &Path, name: &str, old: &str, new: &str) -> PathBuf {
         head.to_owned() + &tail.replacen(&format!("\"{old}\""), &format!("\"{new}\""), 1),
     )
     .unwrap();
+    path
+}
+
+/// Пример с другим звеном на месте `position`.
+fn with_link(
+    dir: &Path,
+    name: &str,
+    position: &str,
+    kind: u8,
+    params: &[&str],
+    formula: Option<&str>,
+) -> PathBuf {
+    let text = fs::read_to_string(example(name)).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for e in doc["elements"].as_array_mut().unwrap() {
+        if e["position"] == position {
+            (e["type"], e["params"]) = (kind.into(), params.into());
+            if let Some(f) = formula {
+                e["formula"] = f.into();
+            }
+        }
+    }
+    let path = dir.join(format!("{position}{kind}-{name}"));
+    fs::write(&path, doc.to_string()).unwrap();
     path
 }
 
@@ -527,6 +552,38 @@ fn replacement_is_a_new_file_and_links_stay() {
     assert_eq!(text(&dir.join("second.csv")), text(&dir.join("a.csv")));
 }
 
+/// Файл открыт в другой программе — так и сказано, прежний цел, временных нет.
+#[cfg(windows)]
+#[test]
+fn file_open_in_another_program() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = folder("busy");
+    let v = example("uc-05.json");
+    calc(&dir, &v, &["-tab", "o.tab"]);
+    let old = fs::read(dir.join("o.tab")).unwrap();
+    let busy = "Файл занят другой программой.";
+    // Общий доступ другой программы: никакого, чтение (так держит файл Excel),
+    // чтение и запись
+    let held = "Нет доступа, или файл открыт в другой программе.";
+    for (share, more, want) in [
+        (0, "-force", busy),
+        (0, "-append", busy),
+        (1, "-force", busy),
+        (1, "-append", busy),
+        (3, "-force", held),
+    ] {
+        let hold = fs::OpenOptions::new().read(true).share_mode(share).open(dir.join("o.tab"));
+        let args = ["-tab", "o.tab", more];
+        let r: Run =
+            program().current_dir(&dir).arg("-calc").arg(&v).args(args).output().unwrap().into();
+        drop(hold.unwrap());
+        assert_eq!(r.code, 4, "{share} {more}");
+        assert!(r.err.contains(want), "{share} {more}: {}", r.err);
+        assert_eq!(fs::read(dir.join("o.tab")).unwrap(), old);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+}
+
 /// Причина отказа диска названа верно.
 #[test]
 fn wrong_paths_are_named() {
@@ -784,16 +841,16 @@ fn channel_without_numerator() {
         program().current_dir(&dir).arg("-calc").arg(&v).args(args).output().unwrap().into()
     });
     assert_eq!(r.map(|r| r.code), [3, 3]);
+    // Корни не разделены, частот нет: писать нечего, файла нет
+    let product: Vec<_> = (1..=20).map(|i| format!("(p+{i})")).collect();
+    let formula = format!("1/({})", product.join("*"));
+    let v = with_link(&dir, "uc-02.json", "W", 21, &[], Some(&formula));
+    let args = ["-mode", "1.1", "-tab", "none.tab"];
+    let r: Run =
+        program().current_dir(&dir).arg("-calc").arg(&v).args(args).output().unwrap().into();
+    assert_eq!((r.code, dir.join("none.tab").exists()), (3, false), "{}", r.err);
     // R = 0: нет и замкнутой. У /quality остаются корни и процесс, у /tab — корни
-    let zero = fs::read_to_string(example("uc-05.json")).unwrap();
-    let mut doc: serde_json::Value = serde_json::from_str(&zero).unwrap();
-    for e in doc["elements"].as_array_mut().unwrap() {
-        if e["position"] == "R" {
-            (e["type"], e["params"]) = (1.into(), vec!["0"].into());
-        }
-    }
-    let v = dir.join("r0.json");
-    fs::write(&v, doc.to_string()).unwrap();
+    let v = with_link(&dir, "uc-05.json", "R", 1, &["0"], None);
     let r = calc(&dir, &v, &["-quality", "q0"]);
     assert!(r.err.contains("Показатели качества: АЧХ замкнутой системы: MSG-013."), "{}", r.err);
 }

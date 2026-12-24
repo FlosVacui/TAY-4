@@ -163,6 +163,7 @@ mod tests {
             &text.replace("2026", "202x"),
             &text.replace(' ', "T"),
             &text.replacen("-\r\n", "\r\n", 1),
+            &text.replacen("-\r\n", "--\r\n", 1),
             &text[1..],
         ] {
             assert!(!is_sheet(bad.as_bytes()), "{bad}");

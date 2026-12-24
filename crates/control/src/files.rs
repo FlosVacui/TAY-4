@@ -107,21 +107,27 @@ pub fn read(data: &[u8], name: &str) -> Result<Loaded, FileError> {
 /// они не трогают. FR-CLI-016.
 ///
 /// Имени нет намеренно: вариант остаётся вариантом под любым именем. JSON узнаётся
-/// по названию формата, `.vrt` — по любой читаемой записи. Огромному файлу хватает
-/// начала.
+/// по названию формата, `.vrt` — по любой читаемой записи, и то и другое — в
+/// UTF-16 тоже. Огромному файлу хватает начала.
 #[must_use]
 pub fn is_variant(data: &[u8]) -> bool {
+    if data.contains(&0) {
+        // UTF-16: без нулей от латиницы и цифр остаётся обычный текст
+        let data =
+            data.strip_prefix(b"\xFF\xFE").or(data.strip_prefix(b"\xFE\xFF")).unwrap_or(data);
+        return is_variant(&data.iter().copied().filter(|b| *b != 0).collect::<Vec<_>>());
+    }
     let body = json::without_bom(data);
-    let first = body.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
-    if first != Some(&b'{') {
-        return old::has_vrt_record(body);
-    }
-    // Название может быть записано через \u: тогда его узнает только разбор
-    if read(data, "").is_ok() {
-        return true;
-    }
     let has = |name: &str| body.windows(name.len()).any(|w| w == name.as_bytes());
-    has(FORMAT_V3) || has(FORMAT_CONTROL2)
+    let first = body.iter().find(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+    if first == Some(&b'{') {
+        // Название может быть записано через \u: тогда его узнает только разбор
+        return has(FORMAT_V3) || has(FORMAT_CONTROL2) || read(data, "").is_ok();
+    }
+    // Начало испорчено. Название — с кавычками: без них оно бывает и именем файла
+    // в журнале
+    let quoted = |name: &str| has(&format!("\"{name}\""));
+    quoted(FORMAT_V3) || quoted(FORMAT_CONTROL2) || old::has_vrt_record(body)
 }
 
 /// Нужна ли копия `.bak`, прежде чем записать формат `target` поверх файла с

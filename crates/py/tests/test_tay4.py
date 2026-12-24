@@ -79,7 +79,7 @@ def test_floats_are_taken_as_they_are():
     for a in [1 / 3, 0.1 + 0.2, math.pi, 1e-9 / 7, *(i * 0.1 for i in range(1, 31))]:
         assert tay4.System(v, letters={"A": a}).nyquist([1e-30])["re"][0] == a
     assert v.letters["A"] == ""                                                 # вариант прежний
-    # Строка — точная дробь, как у ключа командной строки; буквы варианта действуют, если их не заменили
+    # Буквы варианта действуют, если их не заменили
     v.set_letter("A", 5)
     v.set("H", 1, ["B"])
     s = tay4.System(v, letters={"B": "0.1"})
@@ -90,6 +90,39 @@ def test_floats_are_taken_as_they_are():
     for bad in ({"A": math.nan}, {"A": math.inf}, {"A": "B"}, {"A": "x"}, {"E": 1}):
         with pytest.raises(ValueError):
             tay4.System(v, letters=bad)
+
+
+def test_float_is_the_number_python_prints():
+    """0.1 — это 1/10, как у строки и у ключа командной строки, а не ближайшее двоичное."""
+    s = tay4.System(uc05())
+    for t in (0.1, 0.3, 12.3, 1e-3, 40, 7.25):
+        a, b = s.step(t, 100), s.step(repr(t), 100)
+        assert all(list(a[k]) == list(b[k]) for k in ("t", "y", "dy_dt")), t
+        assert a["t"][-1] == t
+    assert s.step(0.1)["t"][600] == 0.03                                        # у двоичного 0.1 — 0.030000000000000002
+    # Число длиннее 16 знаков — тоже то, что печатает Python: 0.1 + 0.2 = 0.30000000000000004
+    p = s.step(0.1 + 0.2, 10)
+    assert p["t"][-1] == 0.1 + 0.2 and p["t"][5] == 0.15000000000000002
+    v = uc05()
+    v.set("H", 1, ["B"])
+    for x in (0.1, 2.3, 1e-30, -0.7):
+        a, b = tay4.System(v, letters={"A": x, "B": x}), tay4.System(v, letters={"A": repr(x), "B": repr(x)})
+        assert list(a.characteristic) == list(b.characteristic) and a.roots() == b.roots(), x
+    for x in (1e-300, "1e-300"):                                               # меньше допустимого — отказ с номером
+        with pytest.raises(tay4.Error, match="MSG-042. Числа вне допустимого диапазона"):
+            tay4.System(v, letters={"B": x})
+    # −0.0 — это 0
+    assert list(tay4.System(v, letters={"B": -0.0}).characteristic) == list(tay4.System(v, letters={"B": 0}).characteristic)
+    for bad, word in ((math.nan, "NaN"), (math.inf, "inf"), (-math.inf, "-inf")):
+        with pytest.raises(ValueError, match=f"tmax = {word}: нужно число"):
+            s.step(bad)
+        with pytest.raises(ValueError, match=f"A = {word}: нужно число"):
+            tay4.System(v, letters={"A": bad})
+    for bad in (-0.0, -1e-300):
+        with pytest.raises(ValueError, match="tmax: нужно число больше нуля"):
+            s.step(bad)
+    with pytest.raises(tay4.Error, match="MSG-065"):
+        s.step(1e-300)
 
 
 def test_limits_are_errors_not_crashes():
