@@ -1,0 +1,5 @@
+Noto Sans Math 3.000
+Источник https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/notosansmath
+NotoSansMath-Regular.ttf и OFL.txt из одного каталога.
+Шрифт без изменений.
+В OFL.txt удалён один пробел в конце строки. Текст лицензии сохранён.

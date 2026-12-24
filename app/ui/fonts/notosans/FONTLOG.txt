@@ -1,0 +1,6 @@
+Noto Sans 2.015
+Источник https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015
+Из NotoSans-v2.015.zip взяты полные NotoSans/full/ttf/NotoSans-Regular.ttf,
+NotoSans-Italic.ttf, NotoSans-Bold.ttf и OFL.txt из корня архива.
+Шрифты без изменений.
+В OFL.txt удалён один пробел в конце строки. Текст лицензии сохранён.

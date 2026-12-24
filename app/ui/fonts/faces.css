@@ -1,0 +1,22 @@
+/* Имена в @font-face регистрируют сами файлы. Выбор семейства задают токены. */
+@font-face {
+  font-family: "Noto Sans";
+  src: url("./notosans/NotoSans-Regular.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "Noto Sans";
+  src: url("./notosans/NotoSans-Italic.ttf") format("truetype");
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "Noto Sans";
+  src: url("./notosans/NotoSans-Bold.ttf") format("truetype");
+  font-weight: bold;
+}
+
+@font-face {
+  font-family: "Noto Sans Math";
+  src: url("./notosansmath/NotoSansMath-Regular.ttf") format("truetype");
+}
