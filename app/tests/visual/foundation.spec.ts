@@ -166,10 +166,16 @@ test('R-ui1-11, 12. Частота видна, ошибка не сдвигае�
     await field.fill('0,3e');
     await expect(reason).toHaveCount(0);
     await field.press(key);
+    if (key === 'Tab') {
+      await expect(reason).toBeHidden();
+      await expect(field).toHaveAttribute('aria-invalid', 'true');
+      await field.hover();
+    }
     await expect(reason).toContainText('Запись не закончена');
     await expect(reason).toBeInViewport({ ratio: 1 });
     expect(await plot.boundingBox()).toEqual(bounds);
   }
+  await page.mouse.move(0, 0);
   await field.fill('12x');
   await expect(reason).toBeVisible();
   expect(await plot.boundingBox()).toEqual(bounds);
@@ -191,4 +197,70 @@ test('Оба семейства загружаются локально, в то
     ['Noto Sans Math', 'normal', 'normal', 'loaded'],
   ]));
   expect(errors).toEqual([]);
+});
+
+for (const delay of [1, 5, 20]) {
+  test(`R-ui1-17, 19. Повторный ввод при задержке сеанса ${delay} мс`, async ({ page }) => {
+    await page.goto('/ui.html?scenario=uc-05&tab=freq');
+    const a = input(page, 'letter.A');
+    await a.selectText();
+    await page.evaluate((ms) => {
+      const session = (window as unknown as { stand: {
+        session: { run(command: unknown): unknown; snapshot: { version: number } };
+      } }).stand.session;
+      const run = session.run.bind(session);
+      session.run = (command) => {
+        setTimeout(() => run(command), ms);
+        return { ok: true, version: session.snapshot.version };
+      };
+    }, delay);
+    for (const [draft, accepted] of [
+      ['-1', '−1'], ['2', '2'], ['4,0740', '4,074'], ['1', '1'],
+      ['4,07', '4,07'], ['5x', '4,07'], ['1', '1'],
+      ['1,0185', '1,0185'], ['1,5277', '1,5277'], ['2,0370', '2,037'], ['2,5462', '2,5462'],
+    ] as const) {
+      await page.keyboard.type(draft);
+      await expect(a).toHaveValue(draft);
+      await page.keyboard.press(draft === '5x' ? 'Escape' : 'Enter');
+      await expect(a).toHaveValue(accepted);
+      // Проверяем выделение после очереди отложенных команд.
+      await page.evaluate((ms) => new Promise((resolve) => setTimeout(resolve, ms)), delay);
+      expect(await a.evaluate((e: HTMLInputElement) => [e.value, e.selectionStart, e.selectionEnd]))
+        .toEqual([accepted, 0, accepted.length]);
+    }
+  });
+}
+
+test('R-ui1-17. Старые ответы не затирают последнюю запись и черновик', async ({ page }) => {
+  await page.goto('/ui.html?scenario=uc-05&tab=freq');
+  const a = input(page, 'letter.A');
+  await a.selectText();
+  await page.evaluate(() => {
+    const session = (window as unknown as { stand: {
+      session: { run(command: unknown): unknown; snapshot: { version: number } };
+    } }).stand.session;
+    const run = session.run.bind(session);
+    const queue: unknown[] = [];
+    session.run = (command) => {
+      queue.push(command);
+      return { ok: true, version: session.snapshot.version };
+    };
+    Object.assign(window, { deliver: () => run(queue.shift()) });
+  });
+  const reply = () => page.evaluate(() => (window as unknown as { deliver(): void }).deliver());
+  for (const draft of ['-1', '2', '4,0740']) {
+    await page.keyboard.type(draft);
+    await expect(a).toHaveValue(draft);
+    await page.keyboard.press('Enter');
+  }
+  await reply();
+  await expect(a).toHaveValue('4,074');
+  await page.keyboard.type('0,35');
+  await reply();
+  await reply();
+  await expect(a).toHaveValue('0,35');
+  await page.keyboard.press('Escape');
+  await expect(a).toHaveValue('4,074');
+  await page.keyboard.type('1');
+  await expect(a).toHaveValue('1');
 });
