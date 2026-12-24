@@ -69,7 +69,7 @@ export class Documents {
   readonly #folder: string;
   readonly #hooks: Hooks | undefined;
   readonly #held = new Map<number, Held>();
-  readonly #names = new Names();
+  readonly #names: Names;
   /** Файлы, которые окна открывают или пишут прямо сейчас, по порядку. */
   readonly #claims: Claim[] = [];
 
@@ -84,6 +84,7 @@ export class Documents {
     this.#host = host;
     this.#core = core;
     this.#clock = clock;
+    this.#names = new Names(clock);
     this.#screen = screen;
     this.#folder = folder;
     this.#hooks = hooks;
@@ -91,7 +92,11 @@ export class Documents {
 
   /** Начать следить за сеансом. */
   attach(id: number): void {
-    const document = new Document(this.#core, (path) => this.#taken(path, id), this.#hooks);
+    const document = new Document(
+      this.#core,
+      (path, work) => this.#hold(path, id, async (owner) => (owner === null || owner === id) && (await work())),
+      this.#hooks,
+    );
     const autosave = new Autosave(
       this.#clock,
       () => this.#autosave(id),
@@ -284,7 +289,16 @@ export class Documents {
     if (saved.t === 'saved') {
       this.#screen.log('write', 'ok');
       const name = basename(saved.path);
-      if (session.snapshot.file.path !== saved.path) this.#host.claim(id, saved.path, name);
+      if (session.snapshot.file.path !== saved.path) {
+        const claimed = this.#host.claim(id, saved.path, name);
+        if (!claimed.ok) {
+          // Файл уже у другого окна: писать в него дальше нельзя, вариант — «без имени»
+          held.document.assign(null);
+          this.#host.release(id);
+          session.setFile({ name: null, path: undefined, dirty: true, problem: claimed.problem });
+          return claimed.problem;
+        }
+      }
       // Пока шла запись, вариант могли поправить ещё раз
       const dirty = session.snapshot.variant !== variant;
       session.setFile({ dirty, problem: undefined });

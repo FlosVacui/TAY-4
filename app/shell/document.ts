@@ -73,12 +73,14 @@ export async function readVariant(core: SyncCore, path: string): Promise<ReadFil
   return { path, format, data, variant, warnings };
 }
 
+type Hold = (path: string, work: () => Promise<boolean>) => Promise<boolean>;
+
 /** Файл сеанса. Действия идут строго по одному. */
 export class Document {
   readonly #core: SyncCore;
   readonly #hooks: Hooks | undefined;
-  /** Имя занято другим окном. */
-  readonly #taken: (path: string) => Promise<boolean>;
+  /** Сделать работу, пока имя занято этим окном. `false` — его держит другое. */
+  readonly #hold: Hold;
   #path: string | null = null;
   #format: FileFormat = 'v3';
   /** Последнее известное содержимое; `null` — файл ещё не создан. */
@@ -95,9 +97,9 @@ export class Document {
   #lossesSaid = false;
   #queue: Promise<unknown> = Promise.resolve();
 
-  constructor(core: SyncCore, taken: (path: string) => Promise<boolean>, hooks?: Hooks) {
+  constructor(core: SyncCore, hold: Hold, hooks?: Hooks) {
     this.#core = core;
-    this.#taken = taken;
+    this.#hold = hold;
     this.#hooks = hooks;
   }
 
@@ -307,7 +309,7 @@ export class Document {
   /** Первое свободное имя из списка: чужой файл не затирается. */
   async #fresh(names: Iterable<string>, data: Uint8Array): Promise<string> {
     for (const name of names) {
-      if (!(await this.#taken(name)) && (await this.#create(name, data))) return name;
+      if (await this.#hold(name, () => this.#create(name, data))) return name;
     }
     throw new DiskError('file_busy');
   }

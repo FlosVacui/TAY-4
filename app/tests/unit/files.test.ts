@@ -1,6 +1,6 @@
 // Файл пользователя не теряется: настоящий диск, своя временная папка, окон нет
 // (variant-v3, раздел 6; FR-FIL-004…006, 009, 010).
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -483,6 +483,21 @@ describe('файл изменила другая программа (MSG-068)', 
       expect(text('a — моя правка.json')).toContain('"A": "3.31"');
       rmSync(at('a — моя правка.json'));
     }
+  });
+
+  it('записанное через «Сохранить как» и прочитанное снова — тоже своё', async () => {
+    writeFileSync(at('b.json'), example('uc-01.json'));
+    const p = program();
+    p.edit('3.31');
+    p.picks.push(at('a.json'));
+    await p.run({ t: 'file.saveAs' });
+    await p.open(at('b.json'));
+    await p.open(at('a.json'));
+    writeFileSync(at('a.json'), example('uc-04.json'));
+    p.answers.push('dlg.reread');
+    await p.open(at('b.json'));
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    expect(text('a — моя правка.json')).toContain('"A": "3.31"');
   });
 
   it('«Перечитать», когда в файле тот же вариант другими байтами: копия не нужна', async () => {
@@ -980,6 +995,60 @@ describe('сохранить как и новый вариант', () => {
     expect(await sameEntry('a', 'A', ids(null, '2', '2', '2'))).toBe(true);
     expect(await sameEntry('a', 'A', ids('1', '2', '1', '2', '1', '2'))).toBe(false);
     expect(await sameEntry('a', 'A', ids('1', null, '1', null, '1', null))).toBe(false);
+  });
+
+  it('рядом пишется новый .json, а другое окно сохраняет под тем же именем: файлы у каждого свои', async () => {
+    writeFileSync(at('ЛР.vrt'), as('vrt'));
+    let during: () => Promise<void> = () => Promise.resolve();
+    const p = program({
+      // Имя уже занято пустым файлом, а содержимое ещё пишется
+      write: async (file, data) => {
+        if (data.length > 0) await during();
+        await okWrite(file, data);
+      },
+      rename: okRename,
+    });
+    await p.open(at('ЛР.vrt'));
+    const other = beside(p);
+    other.run({ t: 'letters.set', letter: 'A', text: '4.25' });
+    during = async () => {
+      during = () => Promise.resolve();
+      p.picks.push(at('ЛР.json'));
+      p.answers.push('dlg.cancel');
+      await p.documents.run(other.id, { t: 'file.saveAs' });
+    };
+    p.session.run({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+    await p.run({ t: 'file.save' });
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-071']);
+    expect(p.file()).toMatchObject({ name: 'ЛР.json', dirty: false });
+    expect(text('ЛР.json')).toContain('1.23456789');
+    expect(other.snapshot.file).toMatchObject({ name: null, dirty: true });
+  });
+
+  it('имя всё же досталось другому окну: в его файл больше не пишем, вариант остаётся в окне', async () => {
+    writeFileSync(at('ЛР.vrt'), as('vrt'));
+    let steal = (): void => undefined;
+    const p = program({
+      write: async (file, data) => {
+        await okWrite(file, data);
+        if (data.length > 0) steal();
+      },
+      rename: okRename,
+    });
+    await p.open(at('ЛР.vrt'));
+    const { variant } = p.session.snapshot;
+    steal = () => {
+      steal = () => undefined;
+      const path = join(realpathSync.native(folder), 'ЛР.json');
+      p.host.open({ variant, file: { name: 'ЛР.json', path } });
+    };
+    p.session.run({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+    await p.live();
+    expect(p.file()).toMatchObject({ name: null, dirty: true, problem: { msg: 'MSG-071' } });
+    const written = text('ЛР.json');
+    p.edit('5');
+    await p.live();
+    expect(text('ЛР.json')).toBe(written);
   });
 
   it('два окна сохраняют под одним именем сразу: имя достаётся одному', async () => {
