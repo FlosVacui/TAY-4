@@ -1,12 +1,16 @@
 //! Исследования, которые считает ядро. Здесь выбор вида и общее для видов;
 //! чего здесь нет, отвечает «ещё не подключено».
 
+mod frequency;
 mod functions;
 mod partition;
+mod plot;
+mod roots;
 mod routh;
 mod summary;
 
 pub(crate) use functions::link_formula;
+pub(crate) use roots::heavy_locus;
 pub(crate) use routh::steps;
 pub(crate) use summary::trial;
 
@@ -17,14 +21,15 @@ use tay4_control::{Letter, LetterValues, LinearModel, Scalar, Variant};
 use tay4_core::cancel::Cancel;
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::Bounded;
-use tay4_core::roots::{Status, axis_groups, find};
+use tay4_core::roots::{axis_groups, find};
 use tay4_core::routh::{Degeneracy, NodePoly, RootGroup};
 
 use crate::Envelope;
 use crate::diagram::Subject;
+use crate::number::{Unit, Value};
 use crate::problem::{Problem, ReasonCode};
 use crate::reply::StudyResult;
-use crate::request::{JobRequest, Study};
+use crate::request::{CalcMode, JobRequest, Study};
 use crate::run::{Outcome, Sink};
 use crate::system::{self, NodeError};
 
@@ -35,6 +40,9 @@ struct Task<'a> {
     pade: PadeOrder,
     /// Значащих цифр в таблицах.
     digits: u32,
+    mode: CalcMode,
+    /// Шаг счёта кривых текстом.
+    step: String,
     cancel: &'a dyn Cancel,
     /// Хоть в одной собранной системе запаздывание заменено дробью Паде.
     delayed: AtomicBool,
@@ -50,6 +58,17 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
             | Study::Hurwitz {}
             | Study::DPartition1 { .. }
             | Study::DPartition2 { .. }
+            | Study::RootTable { .. }
+            | Study::RootLocus { .. }
+            | Study::RootLocusK { .. }
+            | Study::PoleZero { .. }
+            | Study::Nyquist { .. }
+            | Study::Bode { .. }
+            | Study::ClosedBode {}
+            | Study::Magnitude { .. }
+            | Study::FreqTable { .. }
+            | Study::Nichols { .. }
+            | Study::Sensitivity { .. }
     );
     if !connected {
         return Outcome::Failed(Problem::not_ready(), None);
@@ -68,8 +87,34 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
         Study::RouthGrid { a, b } => return routh::grid(&task, a.as_ref(), b.as_ref(), sink),
         Study::DPartition1 { letter, range } => partition::one(&task, *letter, range, sink),
         Study::DPartition2 { a, b } => partition::two(&task, a, b, sink),
+        Study::RootTable { of } => roots::table(&task, *of),
+        Study::PoleZero { open } => roots::pole_zero(&task, *open),
+        Study::RootLocus { a } => return roots::by_letter(&task, a, sink),
+        Study::RootLocusK { open } => return roots::by_gain(&task, *open, sink),
+        other => return frequency_answer(&task, other),
+    };
+    finished(answer)
+}
+
+/// Частотные виды: у прерванного счёта остаётся готовая часть кривой
+/// (FR-FRQ-023).
+fn frequency_answer(task: &Task<'_>, study: &Study) -> Outcome {
+    let answer = match study {
+        Study::Nyquist { open, marks, popov } => {
+            frequency::nyquist(task, *open, marks.as_ref(), *popov)
+        }
+        Study::Bode { open, decades } => frequency::bode(task, *open, *decades),
+        Study::ClosedBode {} => frequency::closed_bode(task),
+        Study::Magnitude { log } => frequency::magnitude(task, *log),
+        Study::FreqTable { open } => frequency::table(task, *open),
+        Study::Nichols { open } => frequency::nichols(task, *open),
+        Study::Sensitivity { open } => frequency::sensitivity(task, *open),
         _ => Err(Problem::not_ready()),
     };
+    answer.unwrap_or_else(|problem| finished(Err(problem)))
+}
+
+fn finished(answer: Result<Envelope<StudyResult>, Problem>) -> Outcome {
     match answer {
         Ok(result) => Outcome::Done(result),
         // Без части: у этих видов она не показывается
@@ -85,7 +130,17 @@ impl<'a> Task<'a> {
         let pade = system::pade(&request.calc)?;
         // Предел — разрядность f64; сеанс держит свои границы
         let digits = request.calc.digits.clamp(1, 17);
-        Ok(Self { variant, values, pade, digits, cancel, delayed: AtomicBool::new(false) })
+        let calc = &request.calc;
+        Ok(Self {
+            variant,
+            values,
+            pade,
+            digits,
+            mode: calc.mode,
+            step: calc.step.clone(),
+            cancel,
+            delayed: AtomicBool::new(false),
+        })
     }
 
     fn model(&self) -> Result<LinearModel, Problem> {
@@ -98,6 +153,11 @@ impl<'a> Task<'a> {
             self.delayed.store(true, Ordering::Relaxed);
         }
         Ok(model)
+    }
+
+    /// Число таблицы: значащих цифр — сколько просит запрос.
+    fn number(&self, x: f64) -> Value {
+        Value::significant(x, Unit::None, self.digits)
     }
 
     /// Числа посчитаны по дроби Паде: сказать об этом под ответом.
@@ -114,9 +174,9 @@ impl<'a> Task<'a> {
 
     /// η = −max Re корней; `None` — корни не разделены. М-K-012.
     fn stability_degree(&self, d: &Bounded) -> Option<f64> {
-        let roots = find(d, self.cancel).ok().filter(|r| r.status() == Status::Ready)?;
-        // первый корень — самый правый (М-C-021); «+ 0» убирает минус нуль
-        roots.as_slice().first().map(|r| -r.z.re + 0.0)
+        let roots = find(d, self.cancel).ok()?;
+        // «+ 0» убирает минус нуль; на границе устойчивости η — точный ноль
+        roots::qualities(&roots)?.eta.ok().map(|e| e.value + 0.0)
     }
 
     /// A и B, которые есть в звеньях W, R, H, G. М-V-005, FR-RTH-001.

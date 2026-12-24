@@ -8,6 +8,8 @@ use tay4_api::reply::{Cell, CellCode, Chunk, FormulaId, NearAxis, StudyResult};
 use tay4_api::request::*;
 use tay4_api::{Envelope, Outcome, Sink};
 
+mod curves;
+
 use crate::staged::fixture::Fixture;
 use crate::staged::system::Linear;
 use crate::staged::{Answer, Scenario};
@@ -112,6 +114,63 @@ pub(crate) fn cluster() -> Scenario {
     }
 }
 
+/// Чего на кривой нет: 1/(p² + 0,1p + 1)³⁰. Около ω = 1 знаменатель меньше ошибки
+/// счёта, рядом значениям верить нельзя, а корни кратности 30 не разделены.
+pub(crate) fn holes() -> Scenario {
+    let mut system = plane().system;
+    system.elements[0].kind = 21;
+    system.elements[0].params = Vec::new();
+    system.elements[0].formula = Some("1/(p^2+0.1*p+1)^30".into());
+    system.elements[1].kind = 1;
+    system.elements[1].params = vec!["1".into()];
+    system.letters = Letters::default();
+    let studies = [
+        Study::Summary {},
+        Study::Bode { open: OpenAt::H, decades: None },
+        Study::Nyquist { open: OpenAt::H, marks: None, popov: false },
+        Study::RootTable { of: RootsOf::OpenH },
+        Study::FreqTable { open: OpenAt::H },
+    ];
+    Scenario {
+        id: "holes",
+        title: "Значение не определено: порядок 60".into(),
+        params: json!({ "rootsOf": "openH" }),
+        answers: studies.map(|study| answer(&system, study)).into(),
+        system,
+    }
+}
+
+/// Виды, которых нет в эталонах: годограф по K и кривая Попова. Числа — тест
+/// `curves`.
+pub(crate) fn add_missing(scenario: &mut Scenario) {
+    if scenario.id != "uc-03b" {
+        return;
+    }
+    let system = scenario.system.clone();
+    let studies = [
+        Study::RootLocusK { open: OpenAt::H },
+        Study::Nyquist { open: OpenAt::H, marks: None, popov: true },
+    ];
+    scenario.answers.extend(studies.map(|study| answer(&system, study)));
+}
+
+/// Большие кривые анализа сверены у всех систем, а хранится у сценария по одной:
+/// иначе образцы заняли бы 30 МБ. Подставное ядро отвечает ближайшей.
+pub(crate) fn drop_repeats(scenario: &mut Scenario) {
+    let mut seen = Vec::new();
+    scenario.answers.retain(|a| {
+        let big = matches!(
+            a.study,
+            Study::ClosedBode {} | Study::Sensitivity { .. } | Study::Nichols { .. }
+        );
+        let repeat = big && seen.contains(&a.study);
+        if big {
+            seen.push(a.study.clone());
+        }
+        !repeat
+    });
+}
+
 /// Заменить ответы подключённых исследований. Особые случаи остаются: это
 /// проверка вида, системы за ними нет.
 pub(crate) fn replace(scenario: &mut Scenario) {
@@ -125,14 +184,31 @@ pub(crate) fn replace(scenario: &mut Scenario) {
                 | Study::TransferFunctions { .. }
                 | Study::Hurwitz {}
                 | Study::RouthGrid { .. }
+                | Study::RootTable { .. }
+                | Study::RootLocus { .. }
+                | Study::PoleZero { .. }
+                | Study::Nyquist { .. }
+                | Study::Bode { .. }
+                | Study::Magnitude { .. }
+                | Study::FreqTable { .. }
+                | Study::Nichols { .. }
+                | Study::ClosedBode {}
+                | Study::Sensitivity { .. }
         );
         if !connected {
             continue;
         }
         let name = format!("{} {:?} {:?}", scenario.id, answer.system.letters.a, answer.study);
         let outcome = tay4_api::run(&request(&answer.system, &answer.study), &mut Silent, &());
+        let Some(wanted) = answer.result.take() else {
+            // Отказ — тоже ответ: он обязан совпасть с сообщением CONTROL 2
+            let Outcome::Failed(got, None) = outcome else { panic!("{name}: {outcome:?}") };
+            assert_eq!(Some(&got), answer.problem.as_ref(), "{name}");
+            answer.kind = "recorded";
+            answer.from = format!("ядро; сверено с {}", answer.from);
+            continue;
+        };
         let Outcome::Done(got) = outcome else { panic!("{name}: {outcome:?}") };
-        let wanted = answer.result.take().unwrap();
         compare(answer, &got, &wanted, &name);
         answer.result = Some(got);
         answer.kind = "recorded";
@@ -165,7 +241,7 @@ fn compare(
                 near(&x.cells[1], name);
             }
         }
-        _ => unreachable!(),
+        _ => curves::compare(&answer.study, got, wanted, name),
     }
 }
 

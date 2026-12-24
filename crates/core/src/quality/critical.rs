@@ -318,11 +318,12 @@ struct Change {
     nodes: (usize, usize),
 }
 
-/// Старший (`leading`) или свободный коэффициент сменил знак.
+/// Старший или свободный коэффициент сменил знак.
 struct Flip {
     step: usize,
     value: f64,
-    leading: bool,
+    /// Старший обратился в ноль внутри шага: корень ушёл через бесконечность.
+    leaves: bool,
 }
 
 /// Узлы, добавленные внутри шага.
@@ -374,6 +375,16 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         }
     }
 
+    /// Коэффициенты по возрастанию степени; шум — точные нули. `None` — система
+    /// вырождена.
+    ///
+    /// Счёт — от свободного члена: там, где старший коэффициент обратился в ноль,
+    /// многочлен короче, и от старшей степени номера съехали бы.
+    fn powers(&self, x: f64) -> core::result::Result<Option<Vec<f64>>, E> {
+        let NodePoly::Poly(d) = (self.system)(x)? else { return Ok(None) };
+        Ok(Some(d.flush_noise().poly().coeffs().iter().rev().map(|c| c.to_f64()).collect()))
+    }
+
     /// Значения, при которых старший или свободный коэффициент меняет знак: корень
     /// уходит через бесконечность или через ноль.
     ///
@@ -381,61 +392,118 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
     /// справа прежнее. Перемены ищутся делением сетки пополам по знакам на концах.
     /// Чётное их число между узлами одного знака останется незамеченным: у
     /// D(p, A), линейного по A, его не бывает.
-    fn flips(&self, nodes: &[LocusNode]) -> core::result::Result<Vec<Flip>, E> {
-        let coeffs = |x: f64| -> core::result::Result<Option<Vec<f64>>, E> {
-            let NodePoly::Poly(d) = (self.system)(x)? else { return Ok(None) };
-            Ok(Some(d.flush_noise().poly().coeffs().iter().map(|c| c.to_f64()).collect()))
-        };
+    ///
+    /// Сборка меняет знак всего многочлена, чтобы старший коэффициент остался
+    /// положительным. Поэтому сравниваются знаки всех коэффициентов: ушёл через
+    /// бесконечность один корень — сменились остальные. Обратились в ноль сразу и
+    /// старший, и свободный — сменились только средние.
+    ///
+    /// `sides` — соседние значения для [`Search::leaves`] у шага с этим номером.
+    fn flips(
+        &self,
+        nodes: &[LocusNode],
+        sides: impl Fn(usize, f64) -> [f64; 2],
+    ) -> core::result::Result<Vec<Flip>, E> {
         let mut out = Vec::new();
         let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else { return Ok(out) };
-        let (Some(a), Some(b)) = (coeffs(first.value)?, coeffs(last.value)?) else {
+        let (Some(a), Some(b)) = (self.powers(first.value)?, self.powers(last.value)?) else {
             return Ok(out);
         };
+        let coeff = |c: &[f64], k: usize| c.get(k).copied().unwrap_or(0.0);
         // формально старшие и свободные коэффициенты бывают нулями при всех A
-        let used = |i: &usize| a[*i] != 0.0 || b[*i] != 0.0;
-        let indices = 0..a.len().min(b.len());
-        let (Some(top), Some(low)) = (indices.clone().find(used), indices.rev().find(used)) else {
+        let used = |k: &usize| coeff(&a, *k) != 0.0 || coeff(&b, *k) != 0.0;
+        let powers = 0..a.len().max(b.len());
+        let (Some(low), Some(top)) = (powers.clone().find(used), powers.rev().find(used)) else {
             return Ok(out);
         };
-        let signs = |x: f64| -> core::result::Result<Option<[f64; 2]>, E> {
-            let sign = |c: f64| if c == 0.0 { 0.0 } else { c.signum() };
-            Ok(coeffs(x)?.filter(|c| c.len() > low).map(|c| [sign(c[top]), sign(c[low])]))
+        let signs = |x: f64| -> core::result::Result<Option<Vec<i8>>, E> {
+            let sign = |c: f64| i8::from(c > 0.0) - i8::from(c < 0.0);
+            Ok(self.powers(x)?.map(|c| (low..=top).map(|k| sign(coeff(&c, k))).collect()))
         };
         let mut stack = vec![(0, nodes.len() - 1, signs(first.value)?, signs(last.value)?)];
         while let Some((i, j, a, b)) = stack.pop() {
             // у вырожденного узла знаков нет: его шаги и так не решены
-            let (Some(sa), Some(sb)) = (a, b) else { continue };
+            let (Some(sa), Some(sb)) = (&a, &b) else { continue };
             if sa == sb {
                 continue;
             }
             if j > i + 1 {
                 let k = usize::midpoint(i, j);
                 let c = signs(nodes[k].value)?;
-                stack.extend([(i, k, a, c), (k, j, c, b)]);
+                stack.extend([(i, k, a, c.clone()), (k, j, c, b)]);
                 continue;
             }
-            for n in 0..2 {
+            let (from, to) = (nodes[i].value, nodes[j].value);
+            for n in 0..sa.len() {
+                let outer = n == 0 || n == top - low;
                 if sa[n] == sb[n] {
                     continue;
                 }
                 // ноль ровно в узле
-                if let Some(k) = [i, j].into_iter().find(|&k| [sa, sb][k - i][n] == 0.0) {
-                    out.push(Flip { step: i, value: nodes[k].value, leading: n == 0 });
+                if sa[n] == 0 || sb[n] == 0 {
+                    if outer {
+                        let value = if sa[n] == 0 { from } else { to };
+                        out.push(Flip { step: i, value, leaves: false });
+                    }
                     continue;
                 }
-                let (mut low, mut high) = (nodes[i].value, nodes[j].value);
+                let (mut x, mut y) = (from, to);
                 for _ in 0..60 {
-                    let middle = 0.5 * low + 0.5 * high;
+                    let middle = 0.5 * x + 0.5 * y;
                     match signs(middle)? {
-                        Some(s) if s[n] == sa[n] => low = middle,
-                        Some(_) => high = middle,
-                        None => (low, high) = (middle, middle),
+                        Some(s) if s[n] == sa[n] => x = middle,
+                        Some(_) => y = middle,
+                        None => (x, y) = (middle, middle),
                     }
                 }
-                out.push(Flip { step: i, value: 0.5 * low + 0.5 * high, leading: n == 0 });
+                let value = 0.5 * x + 0.5 * y;
+                let inside = value > from && value < to;
+                let leaves = inside && self.leaves(value, sides(i, value))?;
+                if outer || leaves {
+                    out.push(Flip { step: i, value, leaves });
+                }
             }
         }
         Ok(out)
+    }
+
+    /// Коэффициенты ([`Search::powers`]) при соседних значениях `sides`, кроме `x`.
+    fn around(&self, x: f64, sides: [f64; 2]) -> core::result::Result<Vec<Vec<f64>>, E> {
+        let mut out = Vec::with_capacity(2);
+        for side in sides {
+            if side != x
+                && let Some(c) = self.powers(side)?
+            {
+                out.push(c);
+            }
+        }
+        Ok(out)
+    }
+
+    /// При значении `x` старший коэффициент обращается в ноль: корень уходит через
+    /// бесконечность, и на оси его нет.
+    ///
+    /// `sides` — два соседних значения внутри сетки, на 10⁻³ её шага в стороны.
+    /// Коэффициент сравнивается с собой же рядом, а не с постоянным допуском:
+    /// место события известно с ошибкой, которую у A = 0 не выразить долей |A|.
+    /// Общий множитель многочлена на ответ не влияет.
+    fn leaves(&self, x: f64, sides: [f64; 2]) -> core::result::Result<bool, E> {
+        let Some(here) = self.powers(x)? else { return Ok(true) };
+        let around = self.around(x, sides)?;
+        let nonzero = |c: &Vec<f64>| c.iter().rposition(|v| *v != 0.0);
+        let Some(top) = around.iter().filter_map(nonzero).max() else { return Ok(false) };
+        let coeff = |c: &[f64], k: usize| c.get(k).copied().unwrap_or(0.0).abs();
+        // доля старшего коэффициента: остальные — в долях своих соседних значений
+        let share = |c: &[f64]| {
+            let rest = (0..top).filter_map(|k| {
+                let near = around.iter().map(|c| coeff(c, k)).fold(0.0, f64::max);
+                (near > 0.0).then(|| coeff(c, k) / near)
+            });
+            coeff(c, top) / rest.fold(0.0, f64::max)
+        };
+        // с одной стороны он может остаться нулём: порядок меняется в самом узле
+        let near = around.iter().map(|c| share(c)).fold(0.0, f64::max);
+        Ok(share(&here) <= VANISHED * near)
     }
 
     /// Один шаг сетки: смены числа корней между узлами `k` и `k + 1`.
@@ -510,7 +578,14 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
             low = (x, c);
         }
         complete &= self.changes(low, (b.value, end), (k, k + 1), &mut out.changes)?;
-        if !complete || (out.changes.is_empty() && (crossed || near)) {
+        // Уход корня через бесконечность меняет их число справа. Число прежнее — значит
+        // тут же другой корень прошёл через ось, и развести их нельзя.
+        let reach = 1e-6 * (b.value - a.value);
+        let hidden = flips.iter().filter(|f| f.step == k && f.leaves).any(|f| {
+            let near = |c: &Change| c.low - reach <= f.value && f.value <= c.high + reach;
+            !out.changes.iter().any(near)
+        });
+        if !complete || hidden || (out.changes.is_empty() && (crossed || near)) {
             out.unresolved = true;
         }
         Ok(out)
@@ -566,6 +641,7 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         next: &Change,
         links: &[Link],
         step: f64,
+        sides: [f64; 2],
     ) -> core::result::Result<bool, E> {
         let gap = next.low - last.high;
         if gap <= 16.0 * f64::EPSILON * last.high.abs().max(next.low.abs()) {
@@ -584,7 +660,7 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         else {
             return Ok(false);
         };
-        let omegas = self.frequencies(last.high, last, links)?;
+        let omegas = self.frequencies(last.high, last, links, sides)?;
         Ok(omegas
             .events
             .into_iter()
@@ -778,6 +854,7 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         value: f64,
         c: &Change,
         links: &[Link],
+        sides: [f64; 2],
     ) -> core::result::Result<Found, E> {
         let standing = c.before.zero_roots.min(c.after.zero_roots);
         let coeffs = |x: f64| -> core::result::Result<Option<Vec<Dd>>, E> {
@@ -790,10 +867,15 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         else {
             return Ok(Found::default());
         };
-        // Корень проходит через ноль, когда свободный член — ноль или меняет знак.
+        // Корень проходит через ноль, когда свободный член — ноль или меняет знак. Знак
+        // всего многочлена не в счёт: его меняет и сборка.
         let constant = |d: &[Dd]| d[d.len() - 1].to_f64();
-        let (before, after) = (constant(&low), constant(&high));
-        let zero = [before, constant(&d), after].contains(&0.0) || (before < 0.0) != (after < 0.0);
+        let around = self.around(value, sides)?;
+        let size =
+            |k: usize| around.iter().filter_map(|c| c.get(k)).fold(0.0, |s, x| x.abs().max(s));
+        let usual: Vec<f64> = (standing..standing + d.len()).map(size).collect();
+        let zero =
+            [&low, &d, &high].iter().any(|d| constant(d) == 0.0) || turned(&low, &high, &usual);
         // Кратный нуль в стороне от нуля на ничтожную долю — всё ещё нуль.
         // Доля — от наименьшего корня узлов, который точно не нуль.
         let sizes = links.iter().flat_map(|(a, b)| [a, b]).filter(|r| r.z.abs() > r.radius);
@@ -862,6 +944,28 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         out.lost = !on_axis && found.len() < count;
         Ok(out)
     }
+}
+
+/// Во сколько раз коэффициент, который обратился в ноль, меньше самого себя рядом,
+/// на 10⁻³ шага: место события найдено до последних разрядов, и от обычного хода
+/// коэффициента такую малость отделяют порядки.
+const VANISHED: f64 = 1e-6;
+
+/// Свободный член сменил знак относительно остальных коэффициентов. `a` и `b` —
+/// многочлены по обе стороны события, соседние f64: другие коэффициенты за него
+/// знака не меняют, и по ним видно, сменился ли знак у всего многочлена.
+///
+/// `usual` — размеры коэффициентов поодаль, по возрастанию степени. Вес — в их
+/// долях: у пары ±jω один из коэффициентов в самом событии — шум около нуля, и знак
+/// его случаен.
+fn turned(a: &[Dd], b: &[Dd], usual: &[f64]) -> bool {
+    let pairs = a.iter().rev().zip(b.iter().rev()).zip(usual);
+    let weight = |((x, y), size): ((&Dd, &Dd), &f64)| {
+        if *size > 0.0 { (x.to_f64() / size) * (y.to_f64() / size) } else { 0.0 }
+    };
+    let whole = pairs.skip(1).map(weight).fold(0.0, |s, w| s + w);
+    let (own, other) = (a[a.len() - 1].to_f64(), b[b.len() - 1].to_f64());
+    (own < 0.0) != ((other < 0.0) != (whole < 0.0))
 }
 
 /// Наибольшее |Re|/|z| корня, который не отличить от стоящего на оси.
@@ -997,6 +1101,72 @@ fn polish(coeffs: &[Dd], start: Complex) -> Option<Complex> {
     z.is_finite().then_some(z)
 }
 
+/// Что видно в шаге сетки по корням его концов, до поиска. М-K-114.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepView {
+    /// Корень мог дойти до оси: сменилось число правых, осевых или всех корней,
+    /// ветвь перешла ось, сместилась дальше, чем до оси, или повернула вплотную к
+    /// ней. Такой шаг из сетки убирать нельзя.
+    pub event: bool,
+    /// Столько раз поиск, скорее всего, найдёт здесь корни заново. Растёт у
+    /// скоплений корней: их дрожь поиск разбирает как повороты ветвей.
+    pub solves: usize,
+}
+
+/// Осмотр шагов сетки без счёта корней: где искать обязательно и во что обойдётся
+/// [`critical`] на всей сетке. От скорости машины не зависит.
+///
+/// # Errors
+/// Как у [`critical`], без отказов сборки.
+pub fn survey(nodes: &[LocusNode], cancel: &dyn Cancel) -> Result<Vec<StepView>> {
+    check(nodes)?;
+    let cancel = &Latch::new(cancel);
+    let steps = nodes.len().saturating_sub(1);
+    let links = map_ordered(steps, |k| {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok(follow(&nodes[k].roots, &nodes[k + 1].roots))
+    })?;
+    let mut out: Vec<StepView> = Vec::with_capacity(steps);
+    for (k, link) in links.iter().enumerate() {
+        let (a, b) = (&nodes[k], &nodes[k + 1]);
+        // встречные переходы число корней не меняют, но сам переход длиннее пути до оси
+        let far = distance(link) > 1.0;
+        let moved = Counts::of(&a.roots) != Counts::of(&b.roots);
+        // круг корня накрывает ось: шаг разбирается точным счётом по Раусу
+        let leans = a.roots.iter().any(|r| r.side() == RootSide::Axis && r.z.abs() > 0.0);
+        let solves = usize::from(is_rough(a)) + FAR_SOLVES * usize::from(far || leans);
+        out.push(StepView { event: far || moved, solves });
+    }
+    // повороты: вершина — в одном из двух шагов тройки
+    for k in 1..steps {
+        for l in links[k - 1].iter().filter(|l| l.1.z.im >= 0.0) {
+            for next in links[k].iter().filter(|next| next.0 == l.1) {
+                let at = |n: usize, r: &RootPoint| (nodes[n].value, r.z.re);
+                let way = [at(k - 1, &l.0), at(k, &l.1), at(k + 1, &next.1)];
+                let Some((_, depth)) = turn(way) else { continue };
+                out[k].solves += TURN_SOLVES;
+                if depth <= 0.5 * l.1.z.re.abs() {
+                    out[k - 1].event = true;
+                    out[k].event = true;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Корней заново на шаг, который делится или разбирается по Раусу, и на поворот
+/// ветви: по замеру.
+const FAR_SOLVES: usize = 8;
+const TURN_SOLVES: usize = 2;
+
+/// Грубые корни узла: поиск найдёт их заново.
+fn is_rough(n: &LocusNode) -> bool {
+    n.roots.iter().any(|r| r.radius > ROUGH * r.z.abs())
+}
+
 /// Критические значения параметра: все пересечения мнимой оси с уточнением.
 /// Основной режим. М-K-113, М-K-114.
 ///
@@ -1036,11 +1206,10 @@ pub fn critical<E: From<Error> + Send>(
     let search = Search { system, cancel };
     // Грубые корни (метод 1.1 на высоком порядке) пересчитываются: рядом с точными
     // корнями добавленных узлов их ошибка выглядит поворотом ветви.
-    let rough = |n: &LocusNode| n.roots.iter().any(|r| r.radius > ROUGH * r.z.abs());
     let exact;
-    let nodes = if nodes.iter().any(rough) {
+    let nodes = if nodes.iter().any(is_rough) {
         exact = map_ordered::<_, E>(nodes.len(), |k| {
-            let own = if rough(&nodes[k]) { search.node(nodes[k].value)? } else { None };
+            let own = if is_rough(&nodes[k]) { search.node(nodes[k].value)? } else { None };
             Ok(own.unwrap_or_else(|| nodes[k].clone()))
         })?;
         &exact[..]
@@ -1071,7 +1240,12 @@ pub fn critical<E: From<Error> + Send>(
     fine.extend(nodes.last().cloned());
     let (grid, nodes) = (nodes, &fine[..]);
     let steps = nodes.len().saturating_sub(1);
-    let flips = search.flips(nodes)?;
+    // на 10⁻³ исходного шага в стороны: добавленные узлы бывают ближе погрешности
+    let sides = |k: usize, value: f64| {
+        let away = 1e-3 * (grid[home[k] + 1].value - grid[home[k]].value);
+        [(value - away).max(grid[0].value), (value + away).min(grid[grid.len() - 1].value)]
+    };
+    let flips = search.flips(nodes, sides)?;
     let standing = map_ordered::<_, E>(steps, |k| {
         let (low, high) = (&grid[home[k]], &grid[home[k] + 1]);
         let away = 0.01 * (high.value - low.value);
@@ -1107,7 +1281,13 @@ pub fn critical<E: From<Error> + Send>(
             Some(last) => {
                 let k = home[c.nodes.0];
                 let step = grid[k + 1].value - grid[k].value;
-                search.joins(last, &c, &links[last.nodes.0], step)?
+                search.joins(
+                    last,
+                    &c,
+                    &links[last.nodes.0],
+                    step,
+                    sides(last.nodes.0, last.high),
+                )?
             }
             None => false,
         };
@@ -1125,14 +1305,14 @@ pub fn critical<E: From<Error> + Send>(
     for c in merged {
         let (before, after) = (c.before.count, c.after.count);
         let value = c.axis.map_or(0.5 * c.low + 0.5 * c.high, |(a, b)| 0.5 * a + 0.5 * b);
-        // Незатухающая пара ушла через бесконечность: на оси корня нет, а её
-        // частота у самого события — случайное большое число.
-        let gone =
-            |f: &Flip| f.leading && (f.value - value).abs() <= 4.0 * f64::EPSILON * value.abs();
-        let found = if flips.iter().any(gone) {
+        // Корень ушёл через бесконечность: на оси его нет, а частота, найденная рядом, —
+        // случайное число. Если тут же обратился в ноль и свободный член, событий два, и
+        // разделить их нельзя: шаг не определён (М-K-114).
+        let near = sides(c.nodes.0, value);
+        let found = if search.leaves(value, near)? {
             Found::default()
         } else {
-            search.frequencies(value, &c, &links[c.nodes.0])?
+            search.frequencies(value, &c, &links[c.nodes.0], near)?
         };
         // номера исходных узлов
         let within = (home[c.nodes.0], home[c.nodes.1 - 1] + 1);

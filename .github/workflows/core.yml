@@ -189,6 +189,13 @@ jobs:
           cargo build --locked --release --example variant_files
           python crates/control/scripts/files_check.py target/release/examples/variant_files | tee -a "$GITHUB_STEP_SUMMARY"
           FUZZ_ITER=250000 cargo test --locked --release -p tay4-control --test fuzz_files
+      - name: Командная строка и модуль Python — друг против друга до бита и против Delphi
+        run: |
+          python -m pip install pytest
+          cargo build --locked --release -p tay4-cli
+          python crates/py/build_ext.py
+          python -m pytest crates/py/tests -q -p no:cacheprovider
+          python crates/cli/scripts/cli_check.py target/release/control-cli --module target/pyext | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Раус, определители Гурвица, узлы сеток
         run: |
           cargo build --locked --release --example routh_eval
@@ -214,6 +221,8 @@ jobs:
         env:
           PROCESS_CASES: "8000"
         run: cargo test --locked --release -p tay4-control --test process_properties
+      - name: Таблицы — сетка в два миллиона узлов
+        run: cargo test --locked --release -p tay4-control --test tables
       - name: Ошибка функций не больше 1 ULP (выборка)
         run: |
           python crates/core/scripts/ulp_check.py --points 200000 --other 50000 --hard 10000 --jobs 4 | tee -a "$GITHUB_STEP_SUMMARY"

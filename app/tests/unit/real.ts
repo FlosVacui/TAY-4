@@ -1,0 +1,65 @@
+// Окно целиком на настоящем ядре: вид, сеанс, диспетчер и WASM. Подставного
+// здесь нет ничего, кроме часов.
+import { CoreClient, problem } from '../../contract';
+import type { WasmCore } from '../../contract';
+import type { Engine, EngineEvent } from '../../core-host';
+import { Dispatcher } from '../../core-host';
+import type { Variant } from '../../session';
+import { DEFAULT_VARIANT, DirectClient, Session } from '../../session';
+import type { Readable, SliderModel, TabId, TabModel } from '../../view';
+import { AppView } from '../../view';
+import { FakeClock, channel } from './tools';
+import { loadWasm } from './wasm';
+
+export const core = loadWasm();
+
+export const engine = (wasm: WasmCore): Engine => ({
+  version: () => wasm.version(),
+  lane: () => 'fast',
+  start(request, emit) {
+    const { meta, columns, blobs } = wasm.run(request);
+    const end = { ...meta, coreMs: 1, ...('result' in meta && meta.result && { result: { meta: meta.result, columns, blobs } }) };
+    queueMicrotask(() => emit(end as unknown as EngineEvent));
+    return { cancel: () => undefined };
+  },
+});
+
+/** UC-03, схема А. */
+export const UC03: Variant = {
+  ...DEFAULT_VARIANT,
+  letters: { A: '1' },
+  elements: DEFAULT_VARIANT.elements.map((e) => {
+    if (e.position === 'W') return { ...e, type: 5, params: ['A', '0', '0.73', '0.37'] };
+    return e.position === 'R' ? { ...e, type: 10, params: ['1.17'] } : e;
+  }),
+};
+
+export const read = <T>(store: Readable<T>): T => {
+  let value: T | undefined;
+  store.subscribe((v) => (value = v))();
+  return value as T;
+};
+
+export function open(variant: Variant, tab: TabId) {
+  const clock = new FakeClock();
+  const session = new Session(1, core, { variant });
+  const client = new CoreClient();
+  const [near, far] = channel();
+  new Dispatcher(engine(core), clock, () => undefined).connect(far);
+  client.connect(near);
+  const refuse = () => ({ ok: false as const, problem: problem('MSG-034', 'notReady') });
+  const view = new AppView({ session: new DirectClient(session, refuse), core, client, clock, mac: false, version: '' });
+  view.setCore({ t: 'ready' });
+  view.selectTab(tab);
+  const live = async (ms = 200) => {
+    for (let left = ms; left > 0; left -= 20) {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      clock.tick(20);
+    }
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+  const model = (id = tab): TabModel => read(view.model(id));
+  const slider = (at = 0) => read(view.values).letters[at]?.slider as SliderModel;
+  return { session, view, live, model, slider };
+}
+export const cells = ({ table }: TabModel) => (table?.rows ?? []).map((r) => r.cells.map((c) => c.text));

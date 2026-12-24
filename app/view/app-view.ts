@@ -39,7 +39,7 @@ import { Sliders } from './slider';
 import type { Readable } from './store';
 import { Store } from './store';
 import type { TabId } from './studies';
-import { TABS } from './studies';
+import { TABS, usedLetters } from './studies';
 import type { TabOwner } from './tab';
 import { Tab, jobRequest } from './tab';
 import { Words } from './words';
@@ -127,6 +127,8 @@ export class AppView {
   #coreState: CoreState = { t: 'starting' };
   #noticeId = 0;
   #busy = false;
+  /** Обновить и схему со свойствами: на каждом куске счёта это сотни мс вёрстки. */
+  #panels = true;
   #again = false;
   #slide: Slide | null = null;
   /** Об откате сказано: за сеанс — один раз (М-K-137). */
@@ -143,8 +145,10 @@ export class AppView {
     this.#snapshot = session.snapshot;
     this.#words = new Words(new Dictionary(this.#snapshot.settings.lang), core);
     const changed = () => this.#sync();
+    // Ход счёта вкладки: схема, свойства и меню букв от него не меняются
+    const moved = () => this.#sync(false, false);
     this.#summary = new Runner('summary', client, clock, changed);
-    this.#sliders = new Sliders(session, core, () => this.#publish());
+    this.#sliders = new Sliders(session, core, () => this.#redraw());
     const owner: TabOwner = {
       core,
       client,
@@ -153,7 +157,8 @@ export class AppView {
       careful: deps.careful ?? false,
       words: () => this.#words,
       explain: (reason, actions) => this.#explain(reason, actions),
-      changed,
+      refused: (at, reason) => this.#refuse(at, reason),
+      changed: moved,
     };
     this.#tabs = new Map(TABS.map((spec) => [spec.id, new Tab(spec, owner)]));
     this.#outputs = new Outputs(deps, () => this.#words, (reason) => this.notify(reason));
@@ -227,7 +232,7 @@ export class AppView {
       return;
     }
     const inTab = area === 'plot' || area === 'table' || area === 'settings' || area === 'tabs';
-    if (inTab && this.tab.runner.running) this.tab.runner.stop();
+    if (inTab && this.tab.busy) this.tab.runner.stop();
     else this.tab.plot.clearCursor();
   }
 
@@ -292,6 +297,15 @@ export class AppView {
     });
   }
 
+  /** Отказ одной кривой семейства: уведомление называет значение буквы. */
+  #refuse(at: string, reason: Problem): void {
+    const text = this.#words.problem(reason);
+    const id = ++this.#noticeId;
+    const close = () => this.#notices.update((all) => all.filter((n) => n.id !== id));
+    const title = `${at}: ${text.title}`;
+    this.#notices.update((all) => [...all.slice(-4), { id, kind: 'warn', text: { ...text, title }, actions: [], close }]);
+  }
+
   open(dialog: 'calc' | 'family' | 'limits' | 'about' | 'keys'): void {
     const close = () => this.show(null);
     const { session, core } = this.#deps;
@@ -306,7 +320,11 @@ export class AppView {
     else if (dialog === 'keys') {
       this.#dialog.set({ kind: 'keys', list: this.#registry.keys(this.#words), close });
     } else if (dialog === 'calc') calcForm(context);
-    else if (dialog === 'family') familyForm(context, this.#snapshot.params.locusA);
+    else if (dialog === 'family') {
+      // Буквы A в звеньях нет: строить семейство не по чему
+      if (!usedLetters(this.#snapshot.variant).includes('A')) this.notify(problem('MSG-030'));
+      else familyForm(context, this.#snapshot.params.locusA, (texts) => this.tab.family(texts));
+    }
     else limitsForm(context, this.tab.plot);
   }
 
@@ -357,7 +375,7 @@ export class AppView {
   }
 
   stopAll(): void {
-    for (const tab of this.#tabs.values()) if (tab.runner.running) tab.runner.stop();
+    for (const tab of this.#tabs.values()) if (tab.busy) tab.runner.stop();
   }
 
   turnTab(step: 1 | -1): void {
@@ -391,7 +409,8 @@ export class AppView {
   }
 
   /** Посчитать видимое и обновить модели. Повторный вход откладывается. */
-  #sync(forceSummary = false): void {
+  #sync(forceSummary = false, panels = true): void {
+    this.#panels ||= panels;
     if (this.#busy) {
       this.#again = true;
       return;
@@ -483,7 +502,7 @@ export class AppView {
       selected: this.#selected,
       select: (position) => {
         this.#selected = position;
-        this.#publish();
+        this.#redraw();
       },
       explain,
       slider: (target, value) => this.#sliders.model(target, value, this.#words, explain),
@@ -501,12 +520,21 @@ export class AppView {
     };
   }
 
+  /** Всё окно, вместе с панелями. */
+  #redraw(): void {
+    this.#panels = true;
+    this.#publish();
+  }
+
   #publish(): void {
     const s = this.#stores;
-    const context = this.#context();
-    s.scheme.set(schemeModel(context));
-    s.properties.set(propertiesModel(context));
-    s.values.set(valuesModel(context));
+    if (this.#panels) {
+      const context = this.#context();
+      s.scheme.set(schemeModel(context));
+      s.properties.set(propertiesModel(context));
+      s.values.set(valuesModel(context));
+    }
+    this.#panels = false;
     s.tabs.set(this.#tabsModel());
     s.indicators.set(indicatorsModel(this.tab, this.#kept(), this.#words));
     s.status.set(this.#statusModel());

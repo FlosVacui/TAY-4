@@ -118,6 +118,10 @@ pub enum IndicatorId {
     GainMargin,
     /// Модуль Φ в нуле.
     ZeroGain,
+    /// Наибольший модуль замкнутой системы.
+    PeakModulus,
+    /// Он же, дБ.
+    PeakLevel,
     /// Показатель колебательности M.
     ResonancePeak,
     /// Резонансная частота.
@@ -152,12 +156,30 @@ pub enum IndicatorId {
     Damping,
     /// Критическое значение буквы A.
     CriticalA,
+    /// Критический множитель усиления Kкр: годограф по K.
+    CriticalGain,
     /// Критическая частота.
     CriticalFrequency,
     /// Амплитуда автоколебаний.
     CycleAmplitude,
     /// Частота автоколебаний.
     CycleFrequency,
+    /// Ms — наибольший модуль функции чувствительности S.
+    SensitivityPeak,
+    /// Частота Ms.
+    SensitivityFrequency,
+    /// Ms, дБ.
+    SensitivityLevel,
+    /// Mt — наибольший модуль функции T.
+    ComplementaryPeak,
+    /// Mt, дБ.
+    ComplementaryLevel,
+    /// Частота Mt.
+    ComplementaryFrequency,
+    /// Нижняя оценка запаса по модулю по Ms.
+    GainMarginBound,
+    /// Нижняя оценка запаса по фазе по Ms.
+    PhaseMarginBound,
 }
 
 /// Откуда взято значение: опора y∞, источник интегралов.
@@ -228,8 +250,10 @@ pub struct IndicatorGroup {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum TableKind {
-    /// Таблица корней.
+    /// Таблица корней: знаменатель.
     Roots,
+    /// Таблица корней: числитель.
+    Zeros,
     /// Таблица Рауса A×B.
     Routh,
     /// Определители Гурвица.
@@ -291,6 +315,8 @@ pub enum CellCode {
     Unstable,
     /// Лучший вариант по критерию.
     Best,
+    /// «?»: точность корня снижена (FR-ROO-014).
+    Doubtful,
 }
 
 /// Клетка таблицы.
@@ -325,6 +351,9 @@ pub enum Cell {
         /// Причина.
         reason: Problem,
     },
+    /// Клетке здесь нечего показывать: Im вещественного корня, корень у
+    /// свободного члена.
+    Blank {},
 }
 
 /// Строка таблицы.

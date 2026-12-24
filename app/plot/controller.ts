@@ -5,19 +5,22 @@ import type {
   Envelope,
   Guide,
   Mark,
+  PointCode,
   Quantity,
+  Range,
   StudyResult,
   SyncCore,
   Unit,
   ViewAction,
   Viewport,
 } from '../contract';
+import { streamOf } from '../contract';
 import type { Rich } from '../i18n';
 import type { AxisMap } from './geometry';
 import { axisMap, equalize } from './geometry';
 import type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from './model';
 import type { Points } from './trace';
-import { markersAlong, nearest, pointsInside, trace } from './trace';
+import { markersAlong, nearest, trace } from './trace';
 
 /** Слова диаграммы: их даёт `view`, сам слой словаря не знает. */
 export interface PlotTexts {
@@ -27,6 +30,8 @@ export interface PlotTexts {
   curve(diagram: Diagram, curve: Curve): Rich;
   /** «ω = 1,671 рад/с» строкой. */
   value(quantity: Quantity, unit: Unit, text: string): string;
+  /** Почему точка особая; пусто — слова нет. */
+  point(code: PointCode): string;
   /** То же подписью у отметки. */
   mark(quantity: Quantity, text: string): Rich;
 }
@@ -59,13 +64,54 @@ interface Cursor {
   /** Номер в списке показанных кривых. */
   curve: number;
   index: number;
+  /**
+   * Где он поставлен: ω или A, а у кривой без параметра — абсцисса. По нему
+   * курсор находит место в новом ответе: сетка там другая. Нет — точки ничем не
+   * помечены.
+   */
+  at: number | null;
 }
+
+/** Ближайшая к щелчку точка. */
+interface Hit {
+  curve: number;
+  index: number;
+  far: number;
+}
+
+/** Точки без линий, уже разложенные по клеткам поля. */
+interface Cloud {
+  /** Столбец x: пара столбцов растёт вместе, но заменить могут и один. */
+  x: object;
+  /** Для какой области и размера. */
+  field: string;
+  cell: number;
+  /** Сколько точек разложено. */
+  count: number;
+  seen: Uint8Array;
+  spots: Float32Array;
+  length: number;
+}
+
+/** Больше стольких точек — и клетка, где видна одна, крупнее самой точки экрана. */
+const DENSE = 2000;
+/** Сторона крупной клетки, точек экрана: меньше самой отметки. */
+const CELL = 3;
+/** Отметок в облаке: рисуется каждая, и больше кадр не выдержит. Клетка растёт. */
+const SPOTS = 3000;
+/**
+ * Точек у ветви после прореживания. У корней на пределе точности ветвь мечется
+ * по облаку, и отрезки закрасили бы его сплошь: тогда рисуются сами точки.
+ */
+const PATH = 6000;
 
 /** Радиус прилипания, точек (М-H-017). */
 const SNAP = 20;
 /** Рамка меньше этого — щелчок (М-H-013). */
 const BOX = 4;
 const STYLES = 9;
+/** Подписей об участках без значения — не больше этого: остальное в замечаниях. */
+const HOLES = 4;
 const EMPTY = new Float64Array();
 const INDICATOR_MARKS = new Set([
   'gainCrossover',
@@ -76,6 +122,24 @@ const INDICATOR_MARKS = new Set([
   'settling',
   'critical',
 ]);
+
+/** Параметр вдоль кривой: ω, A, время; без него — растущая абсцисса. */
+const alongOf = ({ param, points, curve }: Shown): Float64Array | null =>
+  param ?? (curve.join === 'line' ? points.x : null);
+
+/** Номер точки, чей параметр ближе всего к `at`; точки без значения не в счёт. */
+function closest(shown: Shown, at: number): number | null {
+  const along = alongOf(shown);
+  if (!along) return null;
+  const { y } = shown.points;
+  let best: number | null = null;
+  let far = Infinity;
+  for (let i = 0; i < along.length; i += 1) {
+    const d = Math.abs((along[i] ?? NaN) - at);
+    if (d < far && Number.isFinite(y[i])) [best, far] = [i, d];
+  }
+  return best;
+}
 
 /** Взять диаграмму из ответа. */
 export const plotted = (result: Envelope<StudyResult>, index = 0): Plotted | null => {
@@ -101,6 +165,8 @@ export class PlotController implements PlotInput {
   #cursors: Cursor[] = [];
   #drag: { x: number; y: number; view: Viewport } | null = null;
   #cache: PlotModel | null = null;
+  /** Разложенные облака: растущему столбцу досчитываются только новые точки. */
+  readonly #clouds = new WeakMap<object, Cloud>();
 
   /** `changed` вызывается, когда жест изменил модель. */
   constructor(core: SyncCore, texts: PlotTexts, changed: () => void) {
@@ -127,8 +193,13 @@ export class PlotController implements PlotInput {
     if (next?.diagram.kind !== this.#current?.diagram.kind) this.#forget();
     this.#current = next;
     this.#held = held;
-    const count = this.#shown().length;
-    this.#cursors = this.#cursors.filter((c) => c.curve < count);
+    const shown = this.#shown();
+    this.#cursors = this.#cursors.flatMap((c) => {
+      const s = shown[c.curve];
+      if (!s) return [];
+      const index = c.at === null ? c.index : closest(s, c.at);
+      return index === null || index >= s.points.x.length ? [] : [{ ...c, index }];
+    });
     this.#cache = null;
   }
 
@@ -149,8 +220,21 @@ export class PlotController implements PlotInput {
     const diagram = this.#current?.diagram;
     if (!diagram) return null;
     const { width, height } = this.#size;
-    const view = this.#view ?? diagram.home;
+    const view = this.#view ?? this.#home(diagram.home);
     return diagram.frame === 'equal' ? equalize(view, width, height) : view;
+  }
+
+  /** Исходная область: в ней видны и закреплённые кривые (FR-GRF-028). */
+  #home(own: Viewport): Viewport {
+    const kind = this.#current?.diagram.kind;
+    const span = (a: Range, b: Range | undefined): Range =>
+      b ? { from: Math.min(a.from, b.from), to: Math.max(a.to, b.to) } : a;
+    return this.#held
+      .filter((h) => h.diagram.kind === kind)
+      .reduce<Viewport>(
+        (all, { diagram: { home } }) => ({ x: span(all.x, home.x), y: all.y.map((y, i) => span(y, home.y[i])) }),
+        own,
+      );
   }
 
   #forget(): void {
@@ -228,16 +312,16 @@ export class PlotController implements PlotInput {
   click(x: number, y: number, add: boolean): void {
     const maps = this.#maps();
     if (!maps) return;
-    let best: (Cursor & { far: number }) | null = null;
+    let best: Hit | null = null;
     this.#shown().forEach((shown, curve) => {
       const my = maps.y[shown.curve.axis];
       const found = my && nearest(shown.points, maps.x, my, x, y);
       if (found && (!best || found.far < best.far)) best = { curve, ...found };
     });
-    const hit = best as (Cursor & { far: number }) | null;
+    const hit = best as Hit | null;
     if (!hit || hit.far > SNAP ** 2) this.#cursors = [];
     else {
-      const cursor = { curve: hit.curve, index: hit.index };
+      const cursor = this.#cursorAt(hit.curve, hit.index);
       this.#cursors = add ? [...this.#cursors.slice(0, 1), cursor] : [cursor];
     }
     this.#update();
@@ -249,7 +333,7 @@ export class PlotController implements PlotInput {
     if (!maps || shown.length === 0) return;
     const now = this.#cursors.at(-1);
     if (!now) {
-      this.#cursors = [{ curve: 0, index: this.#visible(shown[0], maps, 0, 1) ?? 0 }];
+      this.#cursors = [this.#cursorAt(0, this.#visible(shown[0], maps, 0, 1) ?? 0)];
       this.#update();
       return;
     }
@@ -264,7 +348,7 @@ export class PlotController implements PlotInput {
       const to = shown[curve];
       const axis = to && maps.y[to.curve.axis];
       const found = to && axis && nearest(to.points, maps.x, axis, px, py);
-      if (found) next = { curve, index: found.index };
+      if (found) next = this.#cursorAt(curve, found.index);
     } else {
       const step = key === 'left' ? -1 : 1;
       let index: number | null = now.index;
@@ -277,11 +361,17 @@ export class PlotController implements PlotInput {
         );
         if (!byPixel || moved >= 1) break;
       } while (index !== null);
-      if (index !== null) next = { curve: now.curve, index };
+      if (index !== null) next = this.#cursorAt(now.curve, index);
     }
     if (!next) return;
     this.#cursors = [...this.#cursors.slice(0, -1), next];
     this.#update();
+  }
+
+  #cursorAt(curve: number, index: number): Cursor {
+    const shown = this.#shown()[curve];
+    const along = shown && alongOf(shown);
+    return { curve, index, at: along?.[index] ?? null };
   }
 
   /** Первая видимая точка от `index` в сторону `step` (М-H-017, п. 3). */
@@ -339,7 +429,9 @@ export class PlotController implements PlotInput {
   }
 
   #restore(view: Viewport): void {
-    this.#view = this.#history.length === 0 && view === this.#current?.diagram.home ? null : view;
+    this.#view = null;
+    // Вернулись к исходной области — она снова следует за ответом
+    if (this.#history.length > 0 || JSON.stringify(view) !== JSON.stringify(this.viewport)) this.#view = view;
     this.#update();
   }
 
@@ -416,19 +508,15 @@ export class PlotController implements PlotInput {
     const shown = this.#shown();
     const curves = shown.map((s) => {
       const my = maps.y[s.curve.axis] as AxisMap;
-      const { x, y } = s.points;
-      const lines =
-        s.curve.join === 'line'
-          ? trace(s.points, maps.x, my, width)
-          : [...x].flatMap((v, i) => {
-              const at = [maps.x.to(v), my.to(y[i] ?? NaN)];
-              return at.every(Number.isFinite) ? [Float32Array.of(...at, ...at)] : [];
-            });
-      // Кривая из одних точек видна только маркерами: каждая точка — свой
+      // Кривая из одних точек видна только маркерами
+      const line = s.curve.join === 'line';
+      const path = line ? trace(s.points, maps.x, my, width) : [];
+      const tangled = s.curve.role === 'branch' && path.reduce((n, l) => n + l.length / 2, 0) > PATH;
+      const lines = tangled ? [] : path;
       const markers =
-        s.curve.join === 'line'
+        line && !tangled
           ? markersAlong(lines, this.#metrics.markerStep, s.style.index, width, height)
-          : pointsInside(lines, width, height);
+          : this.#spots(s.points, maps.x, my);
       return { style: s.style, caption: s.caption, held: s.held, lines, markers };
     });
     const marks = this.#marks(source, shown, maps);
@@ -438,16 +526,61 @@ export class PlotController implements PlotInput {
       yTicks: maps.y.map((m, i) => this.#ticks(view, m, i)),
       axisNames: [diagram.x, ...diagram.y].map((a) => this.#texts.axis(a.quantity, a.unit)),
       curves,
-      labels: this.#labels(marks),
+      labels: [...this.#labels(marks), ...this.#holes(shown, maps)],
       marks: marks.map(({ mark, x, y, style }) => ({ kind: mark.kind, x, y, style })),
       guides: diagram.guides.flatMap((g) => this.#guide(g, maps) ?? []),
       cursors: this.#cursorTexts(shown, maps),
-      drawnPoints: curves.reduce((n, c) => n + c.lines.reduce((m, l) => m + l.length / 2, 0), 0),
+      drawnPoints: curves.reduce(
+        (n, c) => n + (c.lines.length > 0 ? c.lines.reduce((m, l) => m + l.length / 2, 0) : c.markers.length / 2),
+        0,
+      ),
       sourcePoints: shown.reduce((n, s) => n + s.points.x.length, 0),
       zoomed: this.#history.length > 0,
     };
     this.#cache = model;
     return model;
+  }
+
+  /**
+   * Точки без линий: в одной клетке поля — одна. У растущего столбца новые
+   * точки добавляются к разложенным: на долгом годографе их сотни тысяч, и
+   * перебирать все на каждом куске нельзя.
+   */
+  #spots({ x, y }: Points, mx: AxisMap, my: AxisMap): Float32Array {
+    const { width, height } = this.#size;
+    const field = [width, height, mx.from(0), mx.from(width), my.from(0), my.from(height)].join();
+    const key = streamOf(y);
+    let cloud = this.#clouds.get(key);
+    if (cloud?.x !== streamOf(x)) cloud = undefined;
+    const known = cloud?.field === field ? cloud.cell : 1;
+    const crowded = cloud && cloud.length / 2 > SPOTS ? 2 * known : known;
+    const cell = x.length > DENSE ? Math.max(CELL, crowded) : known;
+    const columns = Math.ceil(width / cell) + 1;
+    if (!cloud || cloud.field !== field || cloud.cell !== cell || cloud.count > x.length) {
+      const seen = new Uint8Array(columns * (Math.ceil(height / cell) + 1));
+      cloud = { x: streamOf(x), field, cell, count: 0, seen, spots: new Float32Array(256), length: 0 };
+      this.#clouds.set(key, cloud);
+    }
+    for (let i = cloud.count; i < x.length; i += 1) {
+      const [px, py] = [mx.to(x[i] ?? NaN), my.to(y[i] ?? NaN)];
+      if (!(px >= 0 && px <= width && py >= 0 && py <= height)) continue;
+      const at = Math.floor(py / cell) * columns + Math.floor(px / cell);
+      if (cloud.seen[at]) continue;
+      cloud.seen[at] = 1;
+      if (cloud.length + 2 > cloud.spots.length) {
+        // Прежние модели смотрят в старый буфер: он не меняется
+        const next = new Float32Array(2 * cloud.spots.length);
+        next.set(cloud.spots);
+        cloud.spots = next;
+      }
+      cloud.spots[cloud.length] = px;
+      cloud.spots[cloud.length + 1] = py;
+      cloud.length += 2;
+    }
+    cloud.count = x.length;
+    // Клетка мала для такого облака: разложить заново, крупнее
+    if (cloud.length / 2 > SPOTS && x.length > DENSE) return this.#spots({ x, y }, mx, my);
+    return cloud.spots.subarray(0, cloud.length);
   }
 
   #ticks(view: Viewport, map: AxisMap, axis: number): Tick[] {
@@ -512,6 +645,38 @@ export class PlotController implements PlotInput {
     });
   }
 
+  /**
+   * Участки без значения подписаны у края линии: разрыв виден, и рядом сказано,
+   * почему. Подпись — у последней точки перед участком, а если её нет в поле — у
+   * первой после него.
+   */
+  #holes(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): PlotModel['labels'] {
+    const { fontSize } = this.#metrics;
+    const { width, height } = this.#size;
+    const labels: PlotModel['labels'] = [];
+    for (const s of shown) {
+      if (s.held) continue;
+      for (const run of s.curve.runs) {
+        const word = run.empty ? this.#texts.point(run.code) : '';
+        if (!word || labels.length >= HOLES) continue;
+        const edges = [run.from - 1, run.to + 1].map((i) => [
+          maps.x.to(s.points.x[i] ?? NaN),
+          maps.y[s.curve.axis]?.to(s.points.y[i] ?? NaN) ?? NaN,
+        ]);
+        const inside = ([x = NaN, y = NaN]: number[]) => x >= 0 && x <= width && y >= 0 && y <= height;
+        const [x, y] = edges.find(inside) ?? [];
+        if (x === undefined || y === undefined) continue;
+        const right = x + 0.7 * word.length * fontSize < width;
+        labels.push({
+          x: x + (right ? 0.7 : -0.7 * word.length) * fontSize,
+          y: y < 2 * fontSize ? y + 1.4 * fontSize : y - 0.7 * fontSize,
+          text: [{ text: word, style: 'normal' }],
+        });
+      }
+    }
+    return labels;
+  }
+
   #guide(guide: Guide, maps: { x: AxisMap; y: AxisMap[] }) {
     const { width, height } = this.#size;
     const line = (kind: GuideKind, points: number[], closed = false) => ({
@@ -531,6 +696,8 @@ export class PlotController implements PlotInput {
     switch (guide.kind) {
       case 'criticalPoint':
         return line('criticalPoint', [maps.x.to(-1), main.to(0)]);
+      case 'criticalLevel':
+        return line('criticalPoint', [maps.x.to(guide.phase), main.to(0)]);
       case 'unitCircle':
         return this.#options.marginArc ? arc(0, 360, 'unitCircle', true) : null;
       case 'marginArc':
@@ -573,6 +740,8 @@ export class PlotController implements PlotInput {
       if (!answer.ok) return [];
       const text = answer.reply.parts
         .map((p) => this.#texts.value(p.quantity, p.unit, p.text))
+        .concat(s.curve.runs.flatMap((r) => (r.from <= index && index <= r.to ? this.#texts.point(r.code) : [])))
+        .filter(Boolean)
         .join('   ');
       return [{ x: maps.x.to(x), y: my.to(y), text }];
     });

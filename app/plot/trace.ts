@@ -124,14 +124,6 @@ export function markersAlong(
   return Float32Array.from(out);
 }
 
-/** Точки поля у кривой без линий: первая точка каждой «ломаной». */
-export function pointsInside(lines: Float32Array[], width: number, height: number): Float32Array {
-  const inside = lines.flatMap(([x = NaN, y = NaN]) =>
-    x >= 0 && x <= width && y >= 0 && y <= height ? [x, y] : [],
-  );
-  return Float32Array.from(inside);
-}
-
 /** Ближайшая к точке экрана точка кривой: номер и квадрат расстояния. */
 export function nearest(
   { x, y }: Points,

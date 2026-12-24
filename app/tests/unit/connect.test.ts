@@ -1,69 +1,12 @@
-// Окно целиком на настоящем ядре: вид, сеанс, диспетчер и WASM. Подставного
-// здесь нет ничего, кроме часов.
+// Подключённые виды на настоящем ядре: числа, причины, ползунок.
 import { describe, expect, it } from 'vitest';
-import { CoreClient, problem } from '../../contract';
-import type { Problem, WasmCore } from '../../contract';
-import type { Engine, EngineEvent } from '../../core-host';
-import { Dispatcher } from '../../core-host';
+import type { Problem } from '../../contract';
+import { problem } from '../../contract';
 import type { Variant } from '../../session';
-import { DEFAULT_VARIANT, DirectClient, Session } from '../../session';
-import type { Readable, SliderModel, TabId, TabModel } from '../../view';
-import { AppView, richText } from '../../view';
-import { FakeClock, WORKING, channel } from './tools';
-import { loadWasm } from './wasm';
-
-const core = loadWasm();
-
-const engine = (wasm: WasmCore): Engine => ({
-  version: () => wasm.version(),
-  lane: () => 'fast',
-  start(request, emit) {
-    const { meta, columns, blobs } = wasm.run(request);
-    const end = { ...meta, coreMs: 1, ...('result' in meta && meta.result && { result: { meta: meta.result, columns, blobs } }) };
-    queueMicrotask(() => emit(end as unknown as EngineEvent));
-    return { cancel: () => undefined };
-  },
-});
-
-/** UC-03, схема А. */
-const UC03: Variant = {
-  ...DEFAULT_VARIANT,
-  letters: { A: '1' },
-  elements: DEFAULT_VARIANT.elements.map((e) => {
-    if (e.position === 'W') return { ...e, type: 5, params: ['A', '0', '0.73', '0.37'] };
-    return e.position === 'R' ? { ...e, type: 10, params: ['1.17'] } : e;
-  }),
-};
-
-const read = <T>(store: Readable<T>): T => {
-  let value: T | undefined;
-  store.subscribe((v) => (value = v))();
-  return value as T;
-};
-
-function open(variant: Variant, tab: TabId) {
-  const clock = new FakeClock();
-  const session = new Session(1, core, { variant });
-  const client = new CoreClient();
-  const [near, far] = channel();
-  new Dispatcher(engine(core), clock, () => undefined).connect(far);
-  client.connect(near);
-  const refuse = () => ({ ok: false as const, problem: problem('MSG-034', 'notReady') });
-  const view = new AppView({ session: new DirectClient(session, refuse), core, client, clock, mac: false, version: '' });
-  view.setCore({ t: 'ready' });
-  view.selectTab(tab);
-  const live = async (ms = 200) => {
-    for (let left = ms; left > 0; left -= 20) {
-      for (let i = 0; i < 10; i += 1) await Promise.resolve();
-      clock.tick(20);
-    }
-    for (let i = 0; i < 10; i += 1) await Promise.resolve();
-  };
-  const model = (id = tab): TabModel => read(view.model(id));
-  const slider = (at = 0) => read(view.values).letters[at]?.slider as SliderModel;
-  return { session, view, live, model, slider };
-}
-const cells = ({ table }: TabModel) => (table?.rows ?? []).map((r) => r.cells.map((c) => c.text));
+import { DEFAULT_VARIANT, Session } from '../../session';
+import { richText } from '../../view';
+import { UC03, cells, core, open, read } from './real';
+import { WORKING } from './tools';
 
 describe('UC-03 на настоящем ядре', () => {
   it('Раус и Гурвиц называют одну границу, «Принять» меняет A', async () => {
@@ -152,15 +95,9 @@ describe('UC-03 на настоящем ядре', () => {
   });
 
   it('что не подключено — так и говорит', async () => {
-    const p = open(UC03, 'freq');
+    const p = open(UC03, 'process');
     await p.live();
     expect(p.model()).toMatchObject({ status: 'error', problem: { problem: { reason: 'notReady' } } });
-    p.view.open('family');
-    const form = read(p.view.dialog);
-    if (form?.kind !== 'form') throw new Error('нет формы');
-    form.ok();
-    const after = read(p.view.dialog);
-    expect(after?.kind === 'form' && after.problem?.problem.reason).toBe('notReady');
   });
 
   it('вариант по умолчанию: ошибка названа на схеме, устойчивость — «не собрана»', async () => {
@@ -242,7 +179,7 @@ describe('ползунок на настоящем ядре', () => {
   });
 
   it('на вкладке, которая ещё не считается, ползунок тоже работает', async () => {
-    const p = open(UC03, 'freq');
+    const p = open(UC03, 'process');
     await p.live();
     p.slider().toggle();
     p.slider().start();

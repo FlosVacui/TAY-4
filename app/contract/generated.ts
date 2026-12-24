@@ -95,12 +95,12 @@ reason?: Problem, } | { "t": "empty",
 /**
  * Причина.
  */
-reason: Problem, };
+reason: Problem, } | { "t": "blank", };
 
 /**
  * Клетка без числа.
  */
-export type CellCode = "border" | "degenerate" | "stable" | "unstable" | "best";
+export type CellCode = "border" | "degenerate" | "stable" | "unstable" | "best" | "doubtful";
 
 /**
  * Кусок долгого счёта: только прибавка к `begin`.
@@ -281,7 +281,8 @@ subject: Array<Subject>, };
 export type CurveRole = "main" | "second" | "branch" | "asymptote";
 
 /**
- * Сдвиг частот ЛАЧХ: первая декада окна (FR-FRQ-014).
+ * Окно частот ЛАЧХ: четыре декады, правый край — 10, 100 или 1000 рад/с
+ * (FR-FRQ-014).
  */
 export type Decades = { 
 /**
@@ -568,7 +569,11 @@ coreMs: number, result: Envelope<StudyResult>, } | { "t": "cancelled", id: numbe
 /**
  * Опорная линия. Координаты — в единицах осей.
  */
-export type Guide = { "kind": "criticalPoint" } | { "kind": "unitCircle" } | { "kind": "level", 
+export type Guide = { "kind": "criticalPoint" } | { "kind": "criticalLevel", 
+/**
+ * Фаза −180° + 360°k.
+ */
+phase: number, } | { "kind": "unitCircle" } | { "kind": "level", 
 /**
  * Номер оси y.
  */
@@ -640,7 +645,7 @@ items: Array<Indicator>, };
 /**
  * Показатель качества.
  */
-export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "criticalA" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency";
+export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "peakModulus" | "peakLevel" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "criticalA" | "criticalGain" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency" | "sensitivityPeak" | "sensitivityFrequency" | "sensitivityLevel" | "complementaryPeak" | "complementaryLevel" | "complementaryFrequency" | "gainMarginBound" | "phaseMarginBound";
 
 /**
  * Откуда взято значение: опора y∞, источник интегралов.
@@ -970,7 +975,7 @@ y: number, };
 /**
  * Почему участок особый.
  */
-export type PointCode = "overflow" | "pole" | "zeroModulus" | "notAssembled" | "noConvergence" | "phaseUnreliable" | "modulusUnreliable" | "noRoots" | "unavailable" | "gap";
+export type PointCode = "overflow" | "pole" | "zeroModulus" | "notAssembled" | "noConvergence" | "phaseUnreliable" | "modulusUnreliable" | "noRoots" | "undetermined" | "unavailable" | "gap";
 
 /**
  * Особый участок кривой, номера точек включительно.
@@ -1054,7 +1059,7 @@ nodes: number, };
 /**
  * Величина. Обозначение и название — в словаре.
  */
-export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "rightRoots" | "coefficient" | "determinant" | "stabilityDegree" | "integral1" | "integral2" | "settlingTime";
+export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "rightRoots" | "coefficient" | "power" | "rootError" | "multiplicity" | "determinant" | "stabilityDegree" | "integral1" | "integral2" | "settlingTime";
 
 /**
  * Отрезок оси.
@@ -1072,7 +1077,7 @@ to: number, };
 /**
  * Уточнение к сообщению: почему отказ или почему значения нет.
  */
-export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "backup_failed" | "own_edit_kept";
+export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "backup_failed" | "own_edit_kept";
 
 /**
  * Что новая задача делает с прежней того же ключа (ADR-0003, раздел 3).
@@ -1246,7 +1251,15 @@ b?: StepGrid,
 /**
  * Заданное время регулирования; пусто или 0 — не задано.
  */
-settling: string, } | { "kind": "poleZero", } | { "kind": "rootLocusK", } | { "kind": "nichols", 
+settling: string, } | { "kind": "poleZero", 
+/**
+ * Точка размыкания: та же, что у Найквиста (FR-ANL-002).
+ */
+open: OpenAt, } | { "kind": "rootLocusK", 
+/**
+ * Точка размыкания: та же, что у Найквиста.
+ */
+open: OpenAt, } | { "kind": "nichols", 
 /**
  * Точка размыкания.
  */
@@ -1749,7 +1762,7 @@ preamble: Array<Subject>, };
 /**
  * Вид таблицы.
  */
-export type TableKind = "roots" | "routh" | "hurwitz" | "frequencies" | "minimum";
+export type TableKind = "roots" | "zeros" | "routh" | "hurwitz" | "frequencies" | "minimum";
 
 /**
  * Слагаемое со знаком.
@@ -1921,4 +1934,4 @@ y: Array<Range>, };
 /**
  * Правило зума (М-H-011, М-H-012).
  */
-export type Zoom = "free" | "process" | "nonNegative" | "none";
+export type Zoom = "free" | "process" | "nonNegative" | "levels" | "none";
