@@ -1,0 +1,30 @@
+[package]
+name = "tay4-cli"
+description = "Командная строка ТАУ-4: CONTROL — расчёты без окна (FR-CLI-001…018)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Имя программы — из FR-CLI-001: её же вызывает оконная программа (arc42).
+[[bin]]
+name = "control-cli"
+path = "src/main.rs"
+
+[dependencies]
+tay4-api = { path = "../api", features = ["text"] }
+tay4-control = { path = "../control" }
+# Длинные частотные таблицы считаются в несколько потоков; числа от их числа не
+# зависят (ADR-0002, правило 4).
+tay4-core = { path = "../core", features = ["parallel"] }
+# Ctrl+C: в стандартной библиотеке обработчика нет, а свой требует unsafe.
+ctrlc = { version = "3.4", features = ["termination"] }
+# Местное время в строке даты Control.tab (М-I-007): в std есть только UTC.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

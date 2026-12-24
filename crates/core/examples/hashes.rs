@@ -11,8 +11,11 @@ use sha2::{Digest, Sha256};
 use systems::{Feedback, Plant, RelayLaw, RelayLoop, SampledRelay, grid};
 use tay4_core::axis::compat::{AxisGrid, finish_axes, str2};
 use tay4_core::axis::{nice_axis, nice_ticks};
+use tay4_core::freq::{Channel, Term};
 use tay4_core::grid::{Grid, GridNumber};
+use tay4_core::harmonic::{self as hl, Describing, cycles, filtering};
 use tay4_core::math::{self, ldexp};
+use tay4_core::nonlin::{MAX_PARAMS, Nonlinearity};
 use tay4_core::ode::compat::Rk4;
 use tay4_core::ode::{Dopri5, Options, System, Trajectory, WithIntegrals};
 use tay4_core::pade::{PadeOrder, pade_fraction, phase_error};
@@ -21,6 +24,7 @@ use tay4_core::quality::{
     Band, Curve, Indicator, LocusNode, Model, ModelFn, RootPoint, Steady, compat, critical,
     integrals_of_record, root_quality, step_quality,
 };
+use tay4_core::response::RootResponse;
 use tay4_core::roots::locus::{Finder, locus};
 use tay4_core::roots::{self, Roots};
 use tay4_core::routh::{NodePoly, RootGroup, hurwitz, partition_2d, routh, routh_table};
@@ -426,6 +430,78 @@ fn quality(o: &mut Bytes) {
     }
 }
 
+/// Автоколебания по гармонической линеаризации: все типы N, каналы с
+/// запаздыванием и без; N(a) по формулам.
+fn harmonic(o: &mut Bytes) {
+    let mut r = Rng(7);
+    let poly = |c: Vec<f64>| Bounded::from(&Poly::new(c).unwrap());
+    for i in 0..110 {
+        let kind = 2 + (i % 11) as u8;
+        let mut p = [0.0; MAX_PARAMS];
+        let (a, d) = (r.uniform(0.05, 1.5), r.uniform(0.0, 1.0));
+        p[..3].copy_from_slice(&[r.uniform(0.2, 3.0), a, a + d]);
+        if kind == 12 {
+            p[..6].copy_from_slice(&[-a, -1.0, 0.1, d, a + d, 2.0]);
+        }
+        let law = Describing::new(&Nonlinearity::new(kind, p).unwrap()).unwrap();
+        (0..40).for_each(|k| {
+            let n = law.at(math::exp10(f64::from(k) * 0.1 - 1.0)).unwrap_or(Complex::ZERO);
+            o.f(n.re);
+            o.f(n.im);
+        });
+        let den = (0..3).map(|_| poly(vec![r.uniform(0.05, 3.0), 1.0])).collect();
+        let den = Term::new(den, Dd::ZERO).unwrap();
+        let tau = if i % 3 == 0 { r.uniform(0.05, 1.0) } else { 0.0 };
+        let num = Term::new(vec![poly(vec![r.uniform(1.0, 40.0)])], tau.into()).unwrap();
+        let ch = Channel::new(&[num], &[den]).unwrap();
+        let c = cycles(&ch, &law, 50.0, &()).unwrap();
+        o.f(c.checked.0);
+        o.f(c.checked.1);
+        for g in &c.unresolved {
+            [g.omega.0, g.omega.1, g.amplitude.0, g.amplitude.1].into_iter().for_each(|v| o.f(v));
+        }
+        for (k, x) in c.found.iter().enumerate() {
+            for v in [x.amplitude, x.amplitude_error, x.omega, x.omega_error, x.gain.re, x.gain.im]
+            {
+                o.f(v);
+            }
+            if k < 3 {
+                o.text(&format!("{:?}", hl::stability(&ch, &law, &c, k, &()).unwrap()));
+                if let Some(f) = filtering(&ch, &law, x) {
+                    o.f(f.distortion);
+                    o.f(f.bias);
+                }
+            }
+        }
+    }
+}
+
+/// Переходная и весовая по корням вместе с границами ошибок.
+fn response(o: &mut Bytes) {
+    let mut r = Rng(8);
+    let poly = |c: Vec<f64>| Bounded::from(&Poly::new(c).unwrap());
+    for i in 0..300 {
+        let mut den = poly(vec![1.0]);
+        for _ in 0..=i % 9 {
+            let (a, b) = (r.uniform(0.05, 5.0), r.uniform(-0.2, 3.0));
+            den = den.mul(&poly(if i % 2 == 0 { vec![a, 1.0] } else { vec![a, b, 1.0] })).unwrap();
+        }
+        let num = poly((0..=i % 2).map(|_| r.uniform(-3.0, 3.0)).collect());
+        match RootResponse::new(&num, &den, &()) {
+            Ok(x) => {
+                for k in 0..50 {
+                    let t = f64::from(k) * 0.13;
+                    for v in [x.step(t).unwrap(), x.weight(t).unwrap()] {
+                        o.f(v.value);
+                        o.f(v.error);
+                    }
+                }
+            }
+            Err(e) => o.text(e.code()),
+        }
+    }
+}
+
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -443,6 +519,8 @@ fn main() {
         ("routh", stability),
         ("ode", ode),
         ("quality", quality),
+        ("harmonic", harmonic),
+        ("response", response),
     ];
     let mut all = String::new();
     for &(name, fill) in groups {

@@ -170,8 +170,8 @@ impl<S: ErrorSignal> Delays<S::Mode> for WithIntegrals<S> {
         }
     }
 
-    fn constant(&self, mode: &S::Mode) -> bool {
-        self.inner.delays().is_some_and(|d| d.constant(mode))
+    fn constant(&self, signal: usize, mode: &S::Mode) -> bool {
+        self.inner.delays().is_some_and(|d| d.constant(signal, mode))
     }
 
     fn passes(&self, delay: usize, signal: usize) -> bool {

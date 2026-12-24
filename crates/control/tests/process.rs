@@ -101,14 +101,44 @@ fn m_f_002_grid() {
     let close = q("49") + RBig::ONE / RBig::from(10).pow(14);
     assert_eq!(Grid::new(&q("49"), &close, 10).unwrap_err().halt(), Some(Halt::StepAccuracy));
     // Предел один и тот же, как бы сетку ни задали
-    assert_eq!(bad("0", "50", 1_000_001).halt(), Some(Halt::StepBudget));
-    assert_eq!(grid("0", "50", 1_000_000).intervals(), 1_000_000);
+    assert_eq!(bad("0", "50", 2_000_001).halt(), Some(Halt::StepBudget));
+    assert_eq!(grid("0", "50", 2_000_000).intervals(), 2_000_000);
     let fine = Grid::with_step(&q("0"), &q("50"), &q("1e-9")).unwrap_err();
     assert_eq!((fine.halt(), fine.message()), (Some(Halt::StepBudget), Some("MSG-065")));
     // «Продолжить» и «Повторить»
     let next = g.next().unwrap();
     assert_eq!((next.from(), next.to()), (&q("10"), &q("20")));
     assert_eq!((next.rewound().unwrap(), g.rewound().unwrap()), (g.clone(), g));
+}
+
+/// Плотный вывод хранит каждый шаг, а шагов не меньше, чем интервалов: сетка,
+/// которой обычной памяти заведомо мало, — отказ сразу, без готовой части.
+/// М-F-019.
+#[test]
+fn m_f_019_dense_output_that_cannot_fit_is_refused_at_once() {
+    let m = model(&[LAG, OPEN]);
+    let new = |n, dense, options| {
+        let settings = Settings { dense, options, ..main_mode() };
+        Process::new(&m, &grid("0", "10", n), &settings)
+    };
+    let usual = Options::default();
+    let double = Options { max_bytes: 2 * usual.max_bytes, ..usual };
+    assert!(new(1_000_000, true, usual).is_ok());
+    let e = new(1_300_000, true, usual).unwrap_err();
+    assert_eq!(e, ProcessError::Halted { halt: Halt::Memory, at: 0.0 });
+    // Памяти вдвое больше или плотный вывод не нужен
+    assert!(new(2_000_000, true, double).is_ok());
+    assert!(new(2_000_000, false, usual).is_ok());
+    // Следующее окно считает и шаги прежних; отказ оставляет расчёт как был
+    let small = Options { max_bytes: 4 * 56 * 150, ..usual };
+    assert!(new(151, true, small).is_err());
+    let mut p = new(100, true, small).unwrap();
+    p.run(&(), &mut ()).unwrap();
+    for _ in 0..2 {
+        let e = p.resume(&m, &(), &mut ()).unwrap_err();
+        assert_eq!(e, ProcessError::Halted { halt: Halt::Memory, at: 10.0 });
+        assert!(p.is_complete() && p.dense().is_some());
+    }
 }
 
 // ---------------------------------------------------------------- начало и схема
@@ -392,6 +422,65 @@ fn m_f_010_relay_before_a_changing_u() {
     ] {
         let m = model_nr(&[lag, relay, OPEN, STEP, cell]);
         near(ok(&m, &grid("0", "2", 10), &main_mode()).last(Y), want, 1e-9);
+    }
+}
+
+#[test]
+fn m_f_010_relay_echo_dies_out() {
+    // Реле с малым запаздыванием в G дребезжит: 3640 переключений за 10 с. Выход реле
+    // постоянен, и его прошлые переключения новых разрывов не дают. Прежде каждое
+    // возвращалось через τ_G всегда, и счёт кончался отказом «ресурс шагов»
+    let m = model(&[LAG, (N, 3, &["1", "0.1"]), (G, 20, &["0.5", "0.001"]), STEP]);
+    let r = ok(&m, &grid("0", "10", 10), &unchecked());
+    let steps = r.process.stats().unwrap().accepted;
+    let switches = r.out.events.iter().filter(|e| e.counted).count() as u64;
+    assert!(switches > 3000 && steps < 20 * switches, "{steps} {switches}");
+}
+
+#[test]
+fn m_f_010_relay_echo_dies_out_with_a_second_history() {
+    // Запаздывание в H добавляет в историю y + z. Выход реле постоянен и тогда
+    let feedback = |tau| (H, 20, [["1", tau]]);
+    for tau in ["0.0005", "0.5"] {
+        let (h, kind, texts) = feedback(tau);
+        let relay = (N, 3, &["1", "0.1"][..]);
+        let cells = [LAG, relay, (G, 20, &["0.5", "0.001"]), (h, kind, &texts[0]), STEP];
+        let r = ok(&model(&cells), &grid("0", "10", 10), &unchecked());
+        let steps = r.process.stats().unwrap().accepted;
+        assert!(steps < 100_000, "{tau}: {steps}");
+    }
+}
+
+#[test]
+fn m_f_010_relay_echo_dies_out_behind_a_smooth_link() {
+    // Порядок N → R: u между переключениями не постоянно. R без прямого коэффициента
+    // сглаживает пришедший разрыв, и после пятого возврата он шага уже не делит
+    let echo = |r: &str| {
+        let relay = (N, 3, &["1", "0.1"][..]);
+        let m = model_nr(&[LAG, (R, 21, &[r]), relay, (G, 20, &["0.5", "0.001"]), STEP]);
+        let options = Options { max_steps: 200_000, ..Options::default() };
+        run(&m, &grid("0", "10", 10), &Settings { options, ..unchecked() })
+    };
+    let r = echo("1/(0.01p+1)");
+    assert_eq!(r.end, Ok(()));
+    let steps = r.process.stats().unwrap().accepted;
+    assert!((10_000..50_000).contains(&steps), "{steps}");
+    // С прямым коэффициентом разрыв приходит в u как есть: известное ограничение
+    assert_eq!(halted(&echo("(0.02p+1)/(0.01p+1)").end), Some(Halt::StepBudget));
+}
+
+#[test]
+fn m_f_010_silent_relay_frees_the_history() {
+    // Выход N — нуль с самого начала. История и тогда держит только τ секунд
+    let options = Options { max_bytes: 1 << 20, ..Options::default() };
+    let settings = Settings { options, ..unchecked() };
+    let silent = [
+        [LAG, (N, 9, &["1", "5"][..]), (G, 20, &["0.5", "0.001"]), STEP],
+        [(W, 21, &["exp(-0.001p)/(p+1)"]), (N, 2, &["1", "5", "5", "0"]), (G, 1, &["0"]), STEP],
+    ];
+    for cells in silent {
+        let r = ok(&model(&cells), &grid("0", "50", 10), &settings);
+        assert!(r.process.stats().unwrap().history < 100, "{:?}", r.process.stats());
     }
 }
 
@@ -1388,10 +1477,12 @@ fn m_f_014_dense_steps_survive_stops_and_windows() {
     let none = Settings { dense: true, ..compat() };
     assert!(ok(&m, &grid("0", "1", 20), &none).process.dense().is_none());
     assert!(ok(&m, &grid("0", "1", 20), &main_mode()).process.dense().is_none());
-    // Память шагов — в общем пределе
+    // Память шагов — в общем пределе. Сетка в неё помещается, а событиям нужны ещё
+    // шаги: остановка посреди счёта, готовая часть остаётся
     let options = Options { max_bytes: 40_000, ..Options::default() };
     let small = Settings { dense: true, options, ..main_mode() };
-    let r = run(&model(&[LAG, STEP]), &grid("0", "5", 500), &small);
+    let m = model(&[LAG, OPEN, (InF, 6, &["1", "0.51"]), (InG, 6, &["1", "1.01"])]);
+    let r = run(&m, &grid("0", "5", 177), &small);
     assert_eq!(halted(&r.end), Some(Halt::Memory));
     let steps = r.process.dense().unwrap().moments().count();
     assert!((100..200).contains(&steps), "{steps}");
@@ -1400,7 +1491,7 @@ fn m_f_014_dense_steps_survive_stops_and_windows() {
     let m = model(&[(W, 21, &["exp(-9p)/(p+1)"]), (InF, 3, &["1", "150", "0"])]);
     let end = |dense, max_bytes| {
         let options = Options { max_bytes, ..Options::default() };
-        run(&m, &grid("5", "10", 500), &Settings { dense, options, ..main_mode() }).end
+        run(&m, &grid("5", "10", 100), &Settings { dense, options, ..main_mode() }).end
     };
     assert_eq!(halted(&end(true, 40_000)), Some(Halt::Memory));
     assert_eq!(end(true, 40_000), end(false, 30_000));

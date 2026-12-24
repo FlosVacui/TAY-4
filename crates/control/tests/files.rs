@@ -10,8 +10,8 @@ use std::path::PathBuf;
 use serde_json::Value as Json;
 use tay4_control::files::{
     Export, FieldName, FileError, Format, Loaded, Loss, MAX_FILE_SIZE, MAX_UNKNOWN_SIZE, Place,
-    Reason, RecordReason, SaveTarget, Warning, autosave_target, needs_backup, read, to_control2,
-    to_v3, to_vrt,
+    Reason, RecordReason, SaveTarget, Warning, autosave_target, is_variant, needs_backup, read,
+    to_control2, to_v3, to_vrt,
 };
 use tay4_control::variant::UnknownField;
 use tay4_control::{BlockOrder, Letter, NumberText, Position, Record, Value, Variant};
@@ -606,6 +606,56 @@ fn backup_is_needed_for_another_format_or_unreadable_file() {
     assert!(!need("", "x.json", Format::V3));
     assert!(!need("", "x.vrt", Format::Vrt));
     assert!(need("\n", "x.vrt", Format::Vrt));
+}
+
+/// Вариант узнаётся без имени, в том числе новее программы, оборванный и
+/// испорченный; файлы результатов и чужие — нет.
+#[test]
+fn variant_is_recognised_by_content() {
+    let (v3, c2, old) = (text(&base()), control2(&base()), vrt(&base()));
+    let is = |data: &str| is_variant(data.as_bytes());
+    for data in [
+        &v3,
+        &c2,
+        &old,
+        &format!("\u{FEFF}{v3}"),
+        &format!("\u{FEFF}{old}"),
+        &swap(&v3, "\"version\": 3", "\"version\": 4"),
+        &swap(&v3, "TAU-4 CONTROL", "TAU-4\\u0020CONTROL"),
+        &v3[..v3.len() / 2],
+        &c2[..c2.len() - 9],
+        &old.replacen('*', "?", 1),
+        &format!("{old}мусор в конце"),
+        // начало испорчено
+        &format!("x{v3}"),
+        &format!(",\n{c2}"),
+        &format!("[{v3}]"),
+        &v3.replacen('{', "", 1),
+        &format!("\0\0{v3}"),
+    ] {
+        assert!(is(data), "{data}");
+    }
+    // UTF-16 обоих порядков, с меткой и без неё
+    for data in [&v3, &c2, &old, &format!("\u{FEFF}{v3}"), &format!("\u{FEFF}{old}")] {
+        let units: Vec<u16> = data.encode_utf16().collect();
+        let little: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+        let big: Vec<u8> = units.iter().flat_map(|u| u.to_be_bytes()).collect();
+        assert!(is_variant(&little) && is_variant(&big), "{data}");
+    }
+    for data in [
+        "",
+        "\r\n \r\n",
+        "w;A;code\n0.01;1;\n",
+        "Передаточные функции, размыкание в точке h, порядок системы 3\n",
+        "{\"name\": \"package\", \"version\": 3}",
+        "[1, 2]",
+        "\0\0\0\0",
+        // название формата бывает именем файла в журнале
+        "\u{FEFF}Вариант: CONTROL 2 variant.json\nВариант: TAU-4 CONTROL variant\n",
+        "2026-12-24 01:02:03\r\n--------\r\n  0      1.000000      Re            Im \r\n",
+    ] {
+        assert!(!is(data), "{data}");
+    }
 }
 
 /// Файл, предупреждения о нём и нужна ли копия, если писать тот же формат.

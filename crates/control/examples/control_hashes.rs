@@ -6,15 +6,18 @@
 #![allow(clippy::unwrap_used, clippy::print_stdout)]
 
 use sha2::{Digest, Sha256};
+use tay4_control::minimum::{self as search, Report};
 use tay4_control::quality::{FrequencyMark, FrequencyPlot, frequency_mark, steady_state};
 use tay4_control::{
-    BlockOrder, Channel, Formula, Grid, LetterValues, LinearModel, Mode, NumberText, Position,
-    Process, ProcessModel, Quantity, Settings, Side, Value, Variant, files, link,
+    BlockOrder, CalcParams, Channel, Formula, Grid, HarmonicModel, LetterValues, LinearModel, Mode,
+    NumberText, Position, Process, ProcessModel, Quantity, Settings, Side, Value, Variant, files,
+    link, step_by_roots,
 };
 use tay4_core::freq::{
     Field, Phase, PointCode, Range, bandwidth, bode, bode_grid, frequency_table, magnitude,
     margins, nyquist, peak,
 };
+use tay4_core::harmonic;
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::ode::{Options, Trajectory};
 use tay4_core::pade::PadeOrder;
@@ -361,12 +364,140 @@ fn processes(o: &mut Bytes) {
     }
 }
 
+/// Поиск минимума: сетка 3 × 2 по случайному параметру R и усилению W, оба режима.
+fn minimum(o: &mut Bytes) {
+    let mut r = Rng(8);
+    let text = |t: &str| NumberText::parse(t).unwrap();
+    let range = |from, to, step| search::Range { from: text(from), to: text(to), step: text(step) };
+    let (a, b) = (range("0.3", "1.5", "0.6"), range("0.5", "1.2", "0.7"));
+    for i in 0..150_u32 {
+        let mut v = random_variant(&mut r);
+        let letter = |t| Value::parse(t).unwrap();
+        let kind = v.selected(Position::R).kind();
+        let last = Position::R.param_count(kind).unwrap() as u64;
+        v.set_param(Position::R, kind, r.below(last) as usize, letter("A")).unwrap();
+        v.set_param(Position::W, v.selected(Position::W).kind(), 0, letter("B")).unwrap();
+        v.select(Position::InF, 1).unwrap();
+        v.set_param(Position::InF, 1, 0, letter("1")).unwrap();
+        if i % 3 == 0 {
+            v.select(Position::N, 3).unwrap();
+            v.set_param(Position::N, 3, 0, letter("1")).unwrap();
+            v.set_param(Position::N, 3, 1, letter("0.2")).unwrap();
+        }
+        let mut params = CalcParams::default();
+        params.set_step("0.1");
+        for mode in [Mode::Main, Mode::Compat11] {
+            params.set_mode(mode);
+            let request = search::Request {
+                variant: &v,
+                params: &params,
+                order: BlockOrder::RN,
+                a: &a,
+                b: &b,
+                settling: &text(if i % 2 == 0 { "7" } else { "" }),
+                curves: false,
+                limits: search::Limits { max_steps: 20_000, ..search::Limits::default() },
+            };
+            match search::Search::new(&request) {
+                Err(e) => o.text(&format!("{e:?}")),
+                Ok(mut run) => {
+                    run.run(&(), &());
+                    let report = run.report();
+                    for best in report.best.iter().flatten() {
+                        let all = best.scores.values.iter().chain(&best.scores.errors);
+                        all.chain(&best.letters).for_each(|&x| o.f(x));
+                    }
+                    let Report { count, skipped, failure, last_done, horizons, slowest, .. } =
+                        &report;
+                    o.text(&format!(
+                        "{count} {skipped:?} {failure:?} {last_done:?} {horizons:?} {slowest:?}"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Исследования окна «Анализ»: автоколебания схемы и характеристики по корням.
+fn analysis(o: &mut Bytes) {
+    let mut r = Rng(6);
+    let pade = PadeOrder::P4;
+    for i in 0..120 {
+        let mut v = random_variant(&mut r);
+        let letters = LetterValues::from(&v.letters);
+        match step_by_roots(&v, &letters, pade, &()) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(x) => (0..40).for_each(|k| {
+                if let Ok(h) = x.step(f64::from(k) * 0.1) {
+                    o.f(h.value);
+                    o.f(h.error);
+                }
+            }),
+        }
+        v.select(Position::N, 2 + (i % 11) as u8).unwrap();
+        for k in 0..3 {
+            v.set_param(Position::N, 2 + (i % 11) as u8, k, r.value(0, 3)).ok();
+        }
+        match HarmonicModel::build(&v, &letters, Mode::Main, pade) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(m) => {
+                let ch = m.channel();
+                let c = harmonic::cycles(ch, m.describing(), 20.0, &()).unwrap();
+                o.text(&format!("{c:?}"));
+            }
+        }
+    }
+}
+
 fn hex(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Имя группы и заполнение её байтов.
 type Group = (&'static str, fn(&mut Bytes));
+
+/// Таблицы без окна: строки CSV, `Control.tab`, показатели.
+fn table_texts(o: &mut Bytes) {
+    use tay4_control::tables::{self, Csv, CsvFormat, Nodes, RootsOf, Session, Setup, StepPlan};
+    let mut r = Rng(9);
+    let nodes = Nodes::new(0.013, 77.0, 60).unwrap();
+    let plan = StepPlan { to: None, intervals: 100 };
+    for i in 0..150 {
+        let v = random_variant(&mut r);
+        let setup = Setup { pade: PadeOrder::ALL[i % 5], ..Setup::default() };
+        let s = match Session::build(&v, setup) {
+            Ok(s) => s,
+            Err(e) => {
+                o.text(&format!("{e:?}"));
+                continue;
+            }
+        };
+        let mut csv = Csv::new(CsvFormat::COMMAND_LINE, &["x"]);
+        for row in s.bode(&nodes, &()).into_iter().flatten() {
+            csv.numbers([Some(row.lg), Some(row.omega), row.level, row.phase]);
+            csv.text(row.note.map_or("", tables::PointNote::code));
+            csv.end_row();
+        }
+        for row in s.magnitude(&nodes, &()).into_iter().flatten() {
+            csv.numbers([Some(row.omega), row.value]);
+            csv.end_row();
+        }
+        if let Ok(step) = s.step(&plan, &()) {
+            for k in 0..step.t.len() {
+                csv.numbers([step.t[k], step.y[k], step.rate[k]].map(Some));
+                csv.end_row();
+            }
+        }
+        o.text(&csv.finish());
+        for of in [RootsOf::Closed, RootsOf::Open] {
+            match tables::layout::roots(&s, of, 6, &()) {
+                Ok(lines) => o.0.extend(tables::block("", &lines, tables::Encoding::Dos).unwrap()),
+                Err(e) => o.text(&format!("{e:?}")),
+            }
+        }
+        o.text(&format!("{:?}", tables::layout::frequencies(&s, &())));
+    }
+}
 
 fn main() {
     let groups: &[Group] = &[
@@ -378,6 +509,9 @@ fn main() {
         ("control-quality", quality),
         ("control-files", variant_files),
         ("control-process", processes),
+        ("control-tables", table_texts),
+        ("control-minimum", minimum),
+        ("control-analysis", analysis),
     ];
     for &(name, fill) in groups {
         let mut out = Bytes::default();

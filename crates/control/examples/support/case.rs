@@ -28,6 +28,7 @@ pub(crate) fn variant(doc: &Json) -> Variant {
 }
 
 /// Точная дробь «a/b» или целое.
+#[allow(dead_code)] // нужна не каждому примеру
 pub(crate) fn exact(text: &str) -> tay4_core::poly::RBig {
     text.parse().unwrap()
 }

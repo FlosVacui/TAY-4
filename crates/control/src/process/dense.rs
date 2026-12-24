@@ -40,6 +40,11 @@ impl Track {
         Ok(())
     }
 
+    /// Поместится ли ещё столько шагов.
+    pub(crate) fn fits(&self, more: usize) -> bool {
+        self.steps.len().saturating_add(more) <= self.limit
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         size_of_val(&self.steps[..])
     }
