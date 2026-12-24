@@ -49,6 +49,9 @@ pub enum Error {
     ZeroPolynomial,
     /// Нарушен инвариант счёта корней (М-D-008, шаг 6): ошибка реализации.
     RootCountInvariant,
+    /// Степень больше предела поиска корней
+    /// [`crate::roots::MAX_ROOT_DEGREE`].
+    RootDegree,
     /// Точность не достигается шагом больше наименьшего (М-F-013, «точность шага»).
     StepAccuracy,
     /// Исчерпан предел внутренних шагов (М-F-013, «ресурс шагов»).
@@ -90,6 +93,7 @@ impl Error {
             Self::DecimalSyntax => "CORE-030",
             Self::ZeroPolynomial => "CORE-031",
             Self::RootCountInvariant => "CORE-032",
+            Self::RootDegree => "CORE-040",
             Self::StepAccuracy => "CORE-060",
             Self::StepBudget => "CORE-061",
             Self::HistoryMemory => "CORE-062",
@@ -138,6 +142,7 @@ mod tests {
             assert_eq!(e.code(), format!("CORE-{:03}", i + 1));
             assert_eq!(e.to_string(), e.code());
         }
+        assert_eq!(Error::RootDegree.code(), "CORE-040");
         // частотные характеристики: CORE-050…059
         assert_eq!(Error::ZeroChannel.to_string(), "CORE-050");
     }

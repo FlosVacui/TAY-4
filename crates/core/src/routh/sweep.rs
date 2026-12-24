@@ -1,10 +1,8 @@
 //! Обход сетки A×B (М-D-002) и общий для сеток счёт узлов.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use super::cell::{Cell, Proximity, RootGroup, axis_proximity};
 use super::{Routh, routh};
-use crate::cancel::Cancel;
+use crate::cancel::{Cancel, Latch};
 use crate::error::{Error, Result};
 use crate::grid::Grid;
 use crate::poly::Bounded;
@@ -105,29 +103,6 @@ pub(super) fn map_ordered<T: Send, E: Send>(
     f: impl Fn(usize) -> core::result::Result<T, E> + Sync,
 ) -> core::result::Result<Vec<T>, E> {
     (0..n).map(f).collect()
-}
-
-/// Отмена, запоминающая первое «да»: ответ окончателен, и источник больше не
-/// спрашивают — ни в других потоках, ни на следующем шаге.
-pub(super) struct Latch<'a> {
-    source: &'a dyn Cancel,
-    stopped: AtomicBool,
-}
-
-impl<'a> Latch<'a> {
-    pub(super) fn new(source: &'a dyn Cancel) -> Self {
-        Self { source, stopped: AtomicBool::new(false) }
-    }
-}
-
-impl Cancel for Latch<'_> {
-    fn is_cancelled(&self) -> bool {
-        let stopped = self.stopped.load(Ordering::Relaxed) || self.source.is_cancelled();
-        if stopped {
-            self.stopped.store(true, Ordering::Relaxed);
-        }
-        stopped
-    }
 }
 
 /// Почему строка таблицы не досчитана.

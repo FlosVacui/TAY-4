@@ -17,6 +17,8 @@ use tay4_core::ode::compat::Rk4;
 use tay4_core::ode::{Dopri5, Options, System, Trajectory, WithIntegrals};
 use tay4_core::pade::{PadeOrder, pade_fraction, phase_error};
 use tay4_core::poly::JwPoly;
+use tay4_core::roots::locus::{Finder, locus};
+use tay4_core::roots::{self, Roots};
 use tay4_core::routh::{NodePoly, RootGroup, hurwitz, partition_2d, routh, routh_table};
 use tay4_core::spline::{decade_table, decade_table_single};
 use tay4_core::{Bounded, Complex, ComplexDd, Dd, Error, Poly};
@@ -217,6 +219,54 @@ fn axes(o: &mut Bytes) {
     }
 }
 
+fn root_set(o: &mut Bytes, r: &Roots) {
+    o.text(&format!("{:?}", r.status()));
+    for x in r.as_slice() {
+        [x.z.re, x.z.im, x.radius, x.sensitivity].into_iter().for_each(|v| o.f(v));
+        o.f(x.multiplicity as f64);
+        o.f(x.doubtful.into());
+    }
+    r.groups().iter().for_each(|g| o.f(g.center_error));
+}
+
+/// Корни обоими методами: контуры с Паде, кратные множители, случайные
+/// коэффициенты; годограф с ветвями.
+fn polynomial_roots(o: &mut Bytes) {
+    let finders: [Finder; 2] = [roots::find, roots::compat::find];
+    let poly = |c: Vec<f64>| Bounded::from(&Poly::new(c).unwrap());
+    let mut r = Rng(6);
+    for k in 0..400 {
+        let p = match k % 4 {
+            0 | 1 => {
+                let mut acc = poly(vec![1.0]);
+                for _ in 0..=k % 13 {
+                    let f = poly(vec![r.uniform(-0.2, 3.0), 1.0]);
+                    // каждый второй раз множитель кратный
+                    for _ in 0..=(k % 4) * 2 {
+                        acc = acc.mul(&f).unwrap();
+                    }
+                }
+                let pade = pade_fraction(PadeOrder::ALL[k % 5], r.uniform(0.01, 2.0)).unwrap();
+                acc.mul(&pade.den.into()).unwrap().add(&pade.num.into()).unwrap()
+            }
+            2 => poly((0..2 + k % 30).map(|_| r.uniform(-1.0, 1.0)).collect()),
+            _ => poly((0..2 + k % 12).map(|_| r.wide(60)).collect()),
+        };
+        for find in finders {
+            match find(&p, &()) {
+                Ok(x) => root_set(o, &x),
+                Err(e) => o.error(e),
+            }
+        }
+    }
+    let plant = poly(vec![1.0, 6.0, 11.0, 6.0, 0.0]);
+    let system = |k: f64| plant.add(&poly(vec![k, 2.0 * k]));
+    let values: Vec<f64> = (0..600).map(|k| f64::from(k) * 0.05).collect();
+    let l = locus::<Error>(&values, system, roots::find, &()).unwrap();
+    l.roots().iter().for_each(|x| root_set(o, x));
+    l.branches().iter().flat_map(|b| &b.roots).for_each(|x| o.f(x.z.im));
+}
+
 fn trajectory<S: System>(o: &mut Bytes, system: S, y: &[f64], mode: S::Mode, nodes: &[f64]) {
     let mut out = Trajectory::new();
     let mut s = Dopri5::new(system, 0.0, y, mode, Options::default()).unwrap();
@@ -300,7 +350,7 @@ fn hex(data: &[u8]) -> String {
 }
 
 fn main() {
-    let groups: [Group; 9] = [
+    let groups: [Group; 10] = [
         ("math", elementary),
         ("atan2", atan2),
         ("dd", double_double),
@@ -308,6 +358,7 @@ fn main() {
         ("pade", pade),
         ("spline", splines),
         ("axis", axes),
+        ("roots", polynomial_roots),
         ("routh", stability),
         ("ode", ode),
     ];

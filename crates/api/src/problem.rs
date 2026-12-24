@@ -365,7 +365,7 @@ fn reason_of(error: tay4_core::Error) -> Option<ReasonCode> {
         E::OutOfDomain | E::Delay => ReasonCode::OutOfDomain,
         E::AxisStep => ReasonCode::BadStep,
         E::AxisTooNarrow => ReasonCode::AxisTooNarrow,
-        E::DegreeTooHigh => ReasonCode::DegreeTooHigh,
+        E::DegreeTooHigh | E::RootDegree => ReasonCode::DegreeTooHigh,
         // EmptyPolynomial, LengthMismatch, SplineNodes, TimeGrid — ошибки
         // вызывающего кода, RootCountInvariant — самого ядра
         _ => return None,
@@ -414,6 +414,7 @@ mod tests {
             E::DecimalSyntax,
             E::ZeroPolynomial,
             E::RootCountInvariant,
+            E::RootDegree,
             E::ZeroChannel,
             E::StepAccuracy,
             E::StepBudget,
