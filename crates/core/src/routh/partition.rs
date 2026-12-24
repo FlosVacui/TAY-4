@@ -9,8 +9,7 @@ use std::collections::BTreeMap;
 
 use super::sweep::{Degeneracy, NodePoly, count, map_ordered};
 use super::{Stability, poll};
-use crate::cancel::Cancel;
-use crate::cancel::Latch;
+use crate::cancel::{Cancel, Latch};
 use crate::error::Error;
 use crate::grid::Grid;
 use crate::poly::Bounded;
