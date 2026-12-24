@@ -178,6 +178,17 @@ jobs:
         run: cargo test --locked --release -p tay4-core --test freq
         env:
           PROPTEST_CASES: 1000
+      - name: Автоколебания и характеристики по корням — случайные системы, касания, оракул
+        run: |
+          cargo build --locked --release -p tay4-core --example harmonic_dump --example response_dump
+          for mode in '--count 60' '--count 60 --touch' '--count 12 --oracle'; do
+            python crates/core/scripts/harmonic_check.py target/release/examples/harmonic_dump $mode | tail -5 | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          python crates/core/scripts/response_check.py target/release/examples/response_dump | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Свойства поиска автоколебаний на большом числе систем
+        run: cargo test --locked --release -p tay4-core --test harmonic
+        env:
+          PROPTEST_CASES: 500
       - name: Фаззинг разбора формулы
         run: cargo test --locked --release -p tay4-control --test fuzz_formula
         env:

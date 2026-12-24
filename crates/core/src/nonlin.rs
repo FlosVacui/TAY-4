@@ -336,7 +336,7 @@ impl Nonlinearity {
     }
 
     /// Наклон типа 2 за b; при πα/180 < η — ноль. М-F-008.
-    fn slope(&self) -> f64 {
+    pub(crate) fn slope(&self) -> f64 {
         let angle = core::f64::consts::PI * self.p[3] / 180.0;
         if angle < ETA { 0.0 } else { tan(angle) }
     }
