@@ -1,0 +1,58 @@
+# Подготовка машины, одна на все задания: Python, пакеты Cargo, Rust, Node.
+# Правила кэша — docs/architecture/ci.md, раздел 6.
+name: Подготовка машины
+description: Python, Rust по rust-toolchain.toml, Node по app/.nvmrc, кэш скачанных пакетов
+inputs:
+  rust:
+    description: Нужен ли Rust
+    default: 'true'
+  target:
+    description: Дополнительная цель Rust
+    default: ''
+  node:
+    description: Нужен ли Node
+    default: 'false'
+  packages:
+    description: Нужны ли пакеты app (npm ci); Node ставится вместе с ними
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+
+    # Только скачанные архивы. Собранное не хранится: старый файл не даст ложный зелёный
+    - name: Архивы крейтов из кэша
+      if: inputs.rust == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cargo/registry/cache
+        key: crates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: crates-${{ runner.os }}-${{ runner.arch }}-
+
+    # Cargo не сверяет архив, который уже лежит на диске: сверяем сами
+    - name: Архивы крейтов сверены с Cargo.lock, недостающие скачаны
+      if: inputs.rust == 'true'
+      shell: bash
+      env:
+        CARGO_NET_RETRY: '5'
+      run: |
+        python tools/ci/crates.py ~/.cargo/registry/cache
+        rustup toolchain install
+        if [ -n '${{ inputs.target }}' ]; then rustup target add '${{ inputs.target }}'; fi
+        rustc -vV
+        cargo fetch --locked
+
+    # Кэш npm устроен по хешам: испорченный пакет npm ci не поставит
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      if: inputs.node == 'true' || inputs.packages == 'true'
+      with:
+        node-version-file: app/.nvmrc
+        cache: ${{ inputs.packages == 'true' && 'npm' || '' }}
+        cache-dependency-path: app/package-lock.json
+    - name: Пакеты npm по замку
+      if: inputs.packages == 'true'
+      shell: bash
+      working-directory: app
+      run: npm ci --no-audit --no-fund

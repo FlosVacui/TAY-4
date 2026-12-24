@@ -1,0 +1,141 @@
+# macOS отдельно от обязательной проверки: у GitHub не всегда есть свободная
+# машина, и через 15 минут он отменяет задание. Это не ошибка программы: итог
+# называет непроверенное, а расписание повторяет проверку main, пока ответа нет.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  due:
+    name: нужен ли запуск
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      due: ${{ github.event_name != 'schedule' || steps.ask.outputs.due == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - id: ask
+        if: github.event_name == 'schedule'
+        run: python tools/ci/verdict.py macos-due
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  core:
+    name: ядро
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    uses: ./.github/workflows/core.yml
+    with:
+      os: '["macos-latest"]'
+      common: false
+      spare: true
+
+  app:
+    name: программа
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    uses: ./.github/workflows/app.yml
+    with:
+      os: '["macos-latest"]'
+      common: false
+      spare: true
+
+  # С чем сравнивать биты: тот же коммит на Linux. Windows = Linux проверяет check.yml
+  sample:
+    name: образец битов (Linux)
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          node: 'true'
+      - run: python tools/ci/bits.py make out --quick
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-hashes-sample
+          path: out/
+          if-no-files-found: error
+
+  bits:
+    name: биты совпали (macOS, Linux, WASM)
+    needs: [due, core, sample]
+    if: always() && needs.due.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: core-hashes-*
+          path: all
+      - run: python tools/ci/bits.py compare all --must linux --want macos --min-runs 2 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  verdict:
+    name: итог
+    needs: [due, core, app, sample, bits]
+    if: always() && needs.due.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      state: ${{ steps.state.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - id: state
+        run: python tools/ci/verdict.py macos
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # Имя задания видно в списке проверок коммита без захода внутрь; по нему же
+  # расписание узнаёт, нужен ли повтор (tools/ci/verdict.py)
+  status:
+    name: 'macOS: ${{ needs.verdict.outputs.state }}'
+    needs: [due, verdict]
+    if: always() && needs.due.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.verdict.result }}

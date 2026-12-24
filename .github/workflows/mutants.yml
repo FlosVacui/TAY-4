@@ -1,0 +1,72 @@
+# Мутационный прогон: cargo-mutants портит код и смотрит, заметят ли тесты.
+# Мутантов тысячи, за один запуск все не проверить: каждую субботу — восьмая
+# часть, за восемь недель — всё. Выжившие — не ошибка запуска: их разбирают
+# (эквивалентные перечислены в docs/reports/5.*).
+name: мутации
+
+on:
+  schedule:
+    - cron: '23 3 * * 6'
+  workflow_dispatch:
+    inputs:
+      part:
+        description: Восьмая часть, 0…7; пусто — по номеру недели
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mutants:
+    name: мутации (${{ matrix.job }} из 8)
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: cargo install --locked cargo-mutants@27.1.0
+      - name: Прогон
+        # Выйти раньше предела задания, чтобы отчёт сохранился
+        timeout-minutes: 310
+        env:
+          PART: ${{ inputs.part }}
+        run: |
+          part=${PART:-$(( 10#$(date +%V) % 8 ))}
+          case "$part" in [0-7]) ;; *) echo "часть — число 0…7"; exit 1 ;; esac
+          shard=$(( part * 8 + ${{ matrix.job }} - 1 ))
+          echo "часть $part, доля $shard/64" | tee -a "$GITHUB_STEP_SUMMARY"
+          code=0
+          cargo mutants -p tay4-core -p tay4-control -j 2 --timeout 120 --shard "$shard/64" \
+            -e 'crates/core/src/error.rs' -e 'crates/core/src/math/mod.rs' || code=$?
+          # 0 — все пойманы, 2 — есть выжившие, 3 — часть не уложилась в срок теста
+          case $code in 0|2|3) ;; *) exit $code ;; esac
+      - name: Итог
+        if: always()
+        run: |
+          for kind in caught missed timeout unviable; do
+            echo "- $kind: $(cat mutants.out/$kind.txt 2>/dev/null | wc -l)"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo '```'; cat mutants.out/missed.txt 2>/dev/null || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants-${{ matrix.job }}
+          path: mutants.out/*.txt
