@@ -1112,6 +1112,9 @@ fn signal_with_large_terms_near_zero() {
     // Необъявленный скачок названные слагаемые не прячут
     let hidden = |p: &At| if p.t < 0.4321 { 0.0 } else { 1.0 };
     assert_eq!(short_step(0.1, 10.0, hidden).2, Err(Error::StepAccuracy));
+    // …даже если он много меньше их: предел запаса — 10⁻¹¹ суммы
+    let small = |p: &At| if p.t < 0.4321 { 0.0 } else { 2e-9 };
+    assert_eq!(short_step(0.1, 10.0, small).2, Err(Error::StepAccuracy));
 }
 
 // ------------------------------------------------------- 5.6: шаги для приёмника

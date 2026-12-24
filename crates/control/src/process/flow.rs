@@ -41,6 +41,10 @@ const RATES: usize = 2;
 /// счёта.
 const MAX_MERGED: u32 = 64;
 
+/// Зона люфта уже этой доли входа меньше его точности (rtol): внутри неё счёт не
+/// отличил бы упор от упора. Так бывает у расходящегося процесса.
+const THIN_ZONE: f64 = 1e-9;
+
 /// Дискретное состояние процесса.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Phase {
@@ -130,6 +134,8 @@ pub(crate) struct Flow {
     law: Nonlinearity,
     line: Timeline,
     drives: [Drive; 4],
+    /// Веса воздействий в y и предел их величины: см. [`System::sizes`].
+    weights: [(f64, f64); 4],
     /// Все воздействия ступенчатые.
     stepped: bool,
     /// u постоянно, пока постоянен выход N.
@@ -193,6 +199,8 @@ impl Flow {
         let shelf = !law.is_linear()
             && !lash
             && (net.ends_with_n() || (net.has_static_r() && drives[2].is_level()));
+        let weights = net.input_weights();
+        let weights = from_fn(|i| (weights[i], area(model, i)));
         let none = Gain::of(0, 0, |_| 0.0);
         let mut flow = Self {
             scales: net.scales(),
@@ -201,6 +209,7 @@ impl Flow {
             net,
             law,
             line,
+            weights,
             stepped: drives.iter().all(Drive::is_level),
             shelf,
             drives,
@@ -240,6 +249,11 @@ impl Flow {
     /// Как y складывается из состояний W.
     pub(crate) fn output_weights(&self) -> (usize, &[f64]) {
         self.net.w.weights()
+    }
+
+    /// Есть ли у N пороги: у типов 1 и 7 и у люфта без зоны границ нет.
+    pub(crate) fn has_thresholds(&self) -> bool {
+        !(matches!(self.law.kind(), 1 | 7) || (self.law.kind() == 11 && !self.lash))
     }
 
     /// Воздействие g: значения и закон.
@@ -315,6 +329,20 @@ impl Flow {
         match &phase.branch.line {
             Some(line) => line.output(xi),
             None => self.law.output(xi, &phase.memory),
+        }
+    }
+
+    /// Слагаемые самого закона: у куска таблицы y₀ и k·x₀ сокращаются у нуля
+    /// выхода, у многочлена — его члены. Ошибка входа растёт в многочлене не
+    /// больше чем впятеро.
+    fn law_size(&self, phase: &Phase, xi: f64) -> f64 {
+        match &phase.branch.line {
+            Some(l) if l.slope == 0.0 => 0.0,
+            Some(l) => l.value.abs() + (l.slope * l.at).abs(),
+            None => {
+                let p = &self.law.params()[..5];
+                5.0 * p.iter().rev().fold(0.0, |sum, a| (sum + a.abs()) * xi.abs())
+            }
         }
     }
 
@@ -470,6 +498,13 @@ impl Flow {
             if s.id == TURN {
                 let (w, _) = self.wires(before);
                 let held = self.through(before.mode, w.xi);
+                let [_, zone, ..] = *self.law.params();
+                if 2.0 * zone <= THIN_ZONE * w.xi.abs() {
+                    // Зона тоньше точности входа: проходится сразу, упор — другой.
+                    next.contact = -before.mode.contact;
+                    next.branch = self.drag(next.contact);
+                    return false;
+                }
                 next.contact = 0;
                 next.branch = self.hold(held);
                 next.memory.output = held;
@@ -533,6 +568,14 @@ impl Flow {
     }
 }
 
+/// Предел величины воздействия `i` при оценке округления: у импульса типа 9 — его
+/// площадь. Короткий импульс высок, но округление высоты действует столько же,
+/// сколько он сам. У остальных предела нет.
+fn area(model: &ProcessModel, i: usize) -> f64 {
+    let pulse = model.signal(Position::SIGNALS[i]).filter(|s| s.kind() == 9);
+    pulse.map_or(f64::INFINITY, |s| s.params()[0].value().abs())
+}
+
 impl System for Flow {
     type Mode = Phase;
 
@@ -583,9 +626,7 @@ impl System for Flow {
     }
 
     fn events(&self) -> Option<&dyn Events<Phase>> {
-        // У типов 1 и 7 и у люфта без зоны границ нет.
-        let smooth = matches!(self.law.kind(), 1 | 7) || (self.law.kind() == 11 && !self.lash);
-        (!smooth).then_some(self)
+        self.has_thresholds().then_some(self)
     }
 
     fn outputs(&self) -> usize {
@@ -601,6 +642,17 @@ impl System for Flow {
                 q => w.all[q.wire()],
             };
         }
+    }
+
+    fn sizes(&self, at: &Point<'_, Phase>) -> [f64; 2] {
+        let phase = at.mode;
+        let [_, g, ..] = self.inputs(at.t, phase);
+        let y = (self.net.w.output(at.y) + g).abs();
+        let one = |i: usize| {
+            let (weight, limit) = self.weights[i];
+            weight * self.drives[i].size(at.t, phase.levels[i]).min(limit)
+        };
+        [y + (0..4).map(one).sum::<f64>(), y]
     }
 
     fn scale(&self, j: usize) -> f64 {
@@ -640,7 +692,8 @@ impl Delays<Phase> for Flow {
         let slope = phase.branch.line.map_or(0.0, |l| l.slope);
         let sum = |f: &dyn Fn(usize) -> f64| (0..4).map(f).sum::<f64>();
         let inputs = sum(&|i| self.drives[i].size(at.t, phase.levels[i]));
-        let mut sizes = [self.net.size(at.y, &w, slope) + inputs * (1.0 + slope.abs()), 0.0];
+        let own = self.law_size(phase, w.xi) * self.net.after_law();
+        let mut sizes = [self.net.size(at.y, &w, slope) + inputs * (1.0 + slope.abs()) + own, 0.0];
         if self.has_rates() {
             let (ds, dw) = self.speeds(at.y, &w, at.delayed, self.slopes(at.t, phase), slope);
             let slopes = sum(&|i| self.drives[i].slope_size(at.t));
@@ -733,6 +786,41 @@ mod tests {
 
     fn close(got: f64, want: f64) {
         assert!((got / want - 1.0).abs() < 1e-9, "{got:e} ≠ {want:e}");
+    }
+
+    #[test]
+    fn m_f_008_a_tiny_jump_is_the_same_input() {
+        // Полоса вокруг нуля. Вход встал в ноль скачком — реле гаснет; сдвиг меньше
+        // η — округление, память цела
+        let f = flow(&[
+            (W, 3, &["1", "1"]),
+            (H, 1, &["0"]),
+            (N, 5, &["1", "5e-5", "6e-5"]),
+            (InF, 1, &["0"]),
+        ]);
+        let mut phase = started(&f);
+        phase.memory.output = 1.0;
+        let at = |from: f64| {
+            let mut next = phase.clone();
+            let point = Point { t: 0.0, y: &[0.0], delayed: &[], mode: &phase };
+            f.jump(Some((from, 1.0)), &point, &mut next);
+            next.memory.output
+        };
+        assert_eq!((at(5e-11), at(1e-3)), (1.0, 0.0));
+    }
+
+    #[test]
+    fn m_f_010_terms_of_the_law() {
+        // Кусок таблицы у нуля выхода: −1 и k·4,25·10⁵ сокращаются; у многочлена
+        // сокращаются члены. Без них допуск записи меньше округления
+        let size = |n: Cell<'_>, xi: f64| {
+            let f = flow(&[(W, 3, &["1", "1"]), n]);
+            f.law_size(&started(&f), xi)
+        };
+        let table = size((N, 12, &["-425240", "-1", "42524", "0.1"]), 0.0);
+        assert!((table - 1.0 - 1.1 * 425_240.0 / 467_764.0).abs() < 1e-12, "{table}");
+        assert_eq!(size((N, 7, &["1", "-1"]), 1.0), 10.0);
+        assert_eq!(size((N, 3, &["1", "0.1"]), 7.0), 0.0);
     }
 
     #[test]

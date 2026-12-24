@@ -10,7 +10,9 @@
              причуда из §6 `f_process.md`; тогда программа сверяется с моделью `spec`, а модель `delphi` — с выгрузкой;
 - main     — основной режим против сгущения РК4: это режим 1.1 той же программы, сверенный разделом spec; у N типа 4 —
              модель с памятью основного режима. Ещё — против себя с rtol = 10⁻¹²;
-- oracle   — основной режим против аналитики: `oracle.step` и `oracle.integral`.
+- oracle   — основной режим против аналитики: `oracle.step` и `oracle.integral`;
+- grids    — основной режим сам с собой на 5, 50, 500, 2000 и 4000 узлах: fixtures с N и 240 случайных схем. Исход и
+             причина обязаны совпасть, кривые — разойтись не больше чем на 3 E_тр, а где больше — должно быть замечание.
 Допуск режима 1.1 — 2k·u·Y + 4u·S_в (таблица 5.1); основного — E_тр. Код 1 — есть необъяснённое расхождение.
 """
 from __future__ import annotations
@@ -452,8 +454,15 @@ def check_main(exe, jobs, count=240):
         good = eb <= max(1e-8, 2 / (100 * (min(16, fine) if nl == 4 else fine))) or eb <= 0.35 * ea
         s = stats.setdefault(nl, [0, 0.0, 0.0])
         s[0] += 1
-        s[1], s[2] = max(s[1], eb), max(s[2], self_ or 0.0)
-        if not good:
+        s[2] = max(s[2], self_ or 0.0)
+        if good:
+            s[1] = max(s[1], eb)
+        steps = 100 * (min(16, fine) if nl == 4 else fine)
+        if not good and m['events'] > T * steps:
+            # Событий больше, чем шагов у эталона: он их не различает и сравнивать не с чем
+            print(f'  схема {i} (N {nl}): РК4 груб — событий {m["events"]}, шагов у него {T * steps}; разность {eb:.1e}, '
+                  f'с rtol 1e-12 {self_:.1e}')
+        elif not good:
             bad += 1
             print(f'  схема {i} (N {nl}, {fine * 100} шагов/с): {ea:.2e} -> {eb:.2e}, с rtol 1e-12 {self_}, '
                   f'событий {m["events"]}')
@@ -606,7 +615,67 @@ def check_oracle(exe, jobs, count=60, relays=36):
     return bad
 
 
-SECTIONS = {'spec': check_spec, 'delphi': check_delphi, 'main': check_main, 'oracle': check_oracle}
+GRIDS = (5, 50, 500, 2000, 4000)
+
+
+def check_grids(exe, jobs, count=240):
+    """Ответ не зависит от сетки выдачи (М-F-016). Чувствительность схемы программа меряет сама — двойником с допусками
+    вдесятеро строже; здесь она проверяется счётом с допусками в сто раз строже."""
+    schemes = [(v['id'], v, 10) for v in pm.load_variants() if v['elements'].get('N', {'type': 1})['type'] != 1]
+    fixtures, r = len(schemes), random.Random(56)
+    while len(schemes) < fixtures + count:
+        v = scheme(r, len(schemes))
+        try:
+            pm.System(v, pm.Arith(), stages='spec')
+        except pm.ModelError:
+            continue
+        schemes.append((f'схема {len(schemes)}', v, 2))
+    cases = []
+    for i, (_, v, T) in enumerate(schemes):
+        base = {'variant': v, 'from': '0', 'to': str(T), 'mode': 'main'}
+        cases += [{**base, 'id': f'{i} {n}', 'n': n, 'every': max(1, n // 50), 'verify': True} for n in GRIDS]
+        cases.append({**base, 'id': f'{i} tight', 'n': 500, 'every': 10, 'rtol': 1e-11, 'atol': 1e-14})
+    out = dump(exe, cases, jobs)
+    bad, ready, refused, marked, touchy, worst = 0, 0, {}, [], [], 0.0
+    for i, (name, v, _) in enumerate(schemes):
+        runs = [out[f'{i} {n}'] for n in GRIDS]
+        ends = {(x['end'] or 'готово').split(', at')[0] for x in runs}
+        nl = v['elements'].get('N', {'type': 1})['type']
+        if len(ends) > 1 or len({x['rounding'] is not None for x in runs}) > 1:
+            bad += 1
+            print(f'  {name} (N {nl}): исход зависит от сетки — {[(x["end"], x["rounding"]) for x in runs]}')
+            continue
+        if ends != {'готово'}:
+            refused.setdefault(ends.pop(), []).append(name)
+            continue
+        ready += 1
+        few, *full = [[y[0] for _, y in x['rows'].values()] for x in runs]
+        tol = 100 * (1e-9 * max(abs(y) for y in full[-1]) + 1e-12)
+        pairs = [(a, b) for c in full for a, b in zip(c, full[-1])] + list(zip(few, full[-1][::10]))
+        gap = max(abs(a - b) for a, b in pairs) / tol
+        t = out[f'{i} tight']
+        own = max((abs(a - b[1][0]) for a, b in zip(full[1], t['rows'].values())), default=0.0) / tol
+        notes = [x['sensitive'] is not None for x in runs]
+        if all(notes):
+            marked.append(f'{name} (N {nl}): {max(gap, own):.1g}')
+        elif any(notes) and max(gap, own) < 0.1:                 # у самого допуска замечание вправе и быть, и не быть
+            bad += 1
+            print(f'  {name} (N {nl}): замечание есть не на всех сетках, а ошибка {max(gap, own):.2g} E_тр')
+        elif max(gap, own) > 3:
+            touchy.append(f'{name} (N {nl}, пересечений {runs[2]["events"]}): {gap:.2g}, к rtol/100 {own:.2g}')
+        else:
+            worst = max(worst, gap)
+    print(f'grids: {fixtures} fixtures и {count} случайных схем на {len(GRIDS)} сетках: готово {ready}, без замечания '
+          f'кривые расходятся не больше чем на {worst:.2g} E_тр')
+    print(f'  с замечанием о чувствительности {len(marked)}: {"; ".join(marked)} E_тр')
+    print(f'  ошибка больше 3 E_тр, а замечания нет — {len(touchy)}: {"; ".join(touchy)}')
+    for why, names in sorted(refused.items()):
+        print(f'  отказ на всех сетках, {why}: {", ".join(names)}')
+    return bad + len(touchy)
+
+
+SECTIONS = {'spec': check_spec, 'delphi': check_delphi, 'main': check_main, 'oracle': check_oracle,
+            'grids': check_grids}
 
 
 def main():

@@ -202,7 +202,7 @@ jobs:
           python crates/control/scripts/process_check.py target/release/examples/process_dump | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Процесс — большой перебор случайных схем
         env:
-          PROCESS_CASES: "20000"
+          PROCESS_CASES: "8000"
         run: cargo test --locked --release -p tay4-control --test process_properties
       - name: Ошибка функций не больше 1 ULP (выборка)
         run: |

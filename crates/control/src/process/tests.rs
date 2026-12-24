@@ -198,6 +198,25 @@ fn m_f_007_too_many_edges() {
 }
 
 #[test]
+fn m_f_013_fronts_are_counted_in_the_window() {
+    // MAX_STEPS в этих тестах — 50 000. Меандр: фронт каждые полпериода; ПСП — такт
+    let ends = |kind, period: &str, to: u32| {
+        let m = process(&[LAG, (InG, kind, &["1", period]), (InF, 1, &["1"])]).unwrap();
+        let grid = Grid::new(&RBig::ZERO, &RBig::from(to), 2).unwrap();
+        let mut p = Process::new(&m, &grid, &Settings::default()).unwrap();
+        let first = p.run(&(), &mut ());
+        (first.clone(), first.and_then(|()| p.resume(&m, &(), &mut ())))
+    };
+    // 40 000 фронтов в каждом окне: второе считается от своего начала
+    assert_eq!(ends(8, "0.0001", 2), (Ok(()), Ok(())));
+    assert_eq!(ends(10, "0.00005", 2), (Ok(()), Ok(())));
+    for (kind, period) in [(8, "0.0001"), (10, "0.00005")] {
+        let e = ends(kind, period, 3).0.unwrap_err();
+        assert!(matches!(e, ProcessError::TooManyEdges(_)), "{e:?}");
+    }
+}
+
+#[test]
 fn every_refusal_has_its_message() {
     use tay4_core::Error;
     let element = crate::BadElement { position: InF, kind: 5, param: Some(0) };

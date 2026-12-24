@@ -23,12 +23,14 @@ mod net;
 pub mod run;
 mod sampled;
 pub mod study;
+pub mod twin;
 pub mod window;
 
 pub use curve::Curve;
 pub use dense::Dense;
 pub use error::{Halt, ProcessError};
 pub use run::{Process, Quantity, Settings, StepCheck};
+pub use twin::Sensitivity;
 pub use window::{Grid, Pole, duration, poles};
 
 use tay4_core::nonlin::Nonlinearity;

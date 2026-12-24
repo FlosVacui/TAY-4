@@ -103,6 +103,10 @@ impl<S: ErrorSignal> System for WithIntegrals<S> {
         self.inner.time_law(mode)
     }
 
+    fn sizes(&self, at: &Point<'_, S::Mode>) -> [f64; 2] {
+        self.inner.sizes(&self.inner_point(at))
+    }
+
     fn next_known(&self, mode: &S::Mode) -> Option<f64> {
         self.inner.next_known(mode)
     }

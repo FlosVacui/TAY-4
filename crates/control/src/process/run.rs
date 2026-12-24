@@ -16,8 +16,9 @@ use crate::process::dense::{Dense, Track};
 use crate::process::error::{Halt, ProcessError, Result};
 use crate::process::flow::{Flow, Phase};
 use crate::process::sampled::Grid11;
+use crate::process::twin::{Check, Samples, Sensitivity, Solver, each, flow, flow_mut};
 use crate::process::window::{Grid, Pole, lattice};
-use crate::random::TooManySteps;
+use crate::random::{MAX_STEPS, TooManySteps};
 use crate::scheme::Position;
 
 /// Выдаваемая величина. М-F-005, М-F-018.
@@ -77,6 +78,10 @@ pub struct Settings {
     /// проверки шага РК4. `None` — неизвестны: проверка не делается, и
     /// [`Process::step_check`] об этом говорит. М-F-011.
     pub poles: Option<Vec<Pole>>,
+    /// Проверять чувствительность кривой после частых переключений:
+    /// [`Process::sensitivity`]. Такой расчёт идёт дважды, второй раз — с
+    /// допусками вдесятеро строже. Поиску минимума проверка не нужна. М-F-016.
+    pub verify: bool,
     /// Допуски интегратора и пределы шагов, памяти, переключений. Исходные —
     /// М-F-013, М-F-016; менять их стоит только проверкам. При счёте в несколько
     /// потоков вызывающий делит память (`max_bytes`) сам: предел — на один
@@ -93,6 +98,7 @@ impl Default for Settings {
             integrals: false,
             dense: false,
             poles: None,
+            verify: true,
             options: Options::default(),
         }
     }
@@ -116,8 +122,7 @@ pub enum StepCheck {
 /// Чем считается процесс.
 #[derive(Clone, Debug)]
 enum Engine {
-    Main(Box<Dopri5<Flow>>),
-    Integrals(Box<Dopri5<WithIntegrals<Flow>>>),
+    Main(Solver),
     Compat(Box<Rk4<Grid11>>),
 }
 
@@ -126,6 +131,8 @@ enum Engine {
 enum Stage {
     /// Окно не досчитано: остались узлы.
     Running,
+    /// Узлы выданы, идёт проверка чувствительности; внутри — чем кончился счёт.
+    Checking(Result<()>),
     /// Окно готово.
     Done,
     /// Отказ: продолжать нельзя.
@@ -156,6 +163,10 @@ pub struct Process {
     check: StepCheck,
     /// Входы, у которых импульс короче шага РК4.
     short: Vec<Position>,
+    verify: bool,
+    /// Снимок для проверки этого окна уже снят: после отмены он тот же.
+    prepared: bool,
+    twin: Option<Check>,
     stage: Stage,
 }
 
@@ -217,10 +228,10 @@ impl Process {
                 let y = WithIntegrals::<Flow>::initial(&start);
                 let system = WithIntegrals::new(flow);
                 let s = Dopri5::new(system, 0.0, &y, phase, options).map_err(fail)?;
-                Engine::Integrals(Box::new(s))
+                Engine::Main(Solver::Integrals(Box::new(s)))
             } else {
                 let s = Dopri5::new(flow, 0.0, &start, phase, options).map_err(fail)?;
-                Engine::Main(Box::new(s))
+                Engine::Main(Solver::Main(Box::new(s)))
             }
         };
         let (nodes, from) = first_nodes(grid, settings)?;
@@ -237,6 +248,9 @@ impl Process {
             h: h.to_f64().value(),
             check,
             short,
+            verify: settings.verify,
+            prepared: false,
+            twin: None,
             stage: Stage::Running,
         })
     }
@@ -251,17 +265,21 @@ impl Process {
     /// MSG-065 с причиной: выданная часть верна и остаётся. После отказа
     /// продолжать нельзя — вызов возвращает ту же причину.
     pub fn run(&mut self, cancel: &impl Cancel, out: &mut impl Sink) -> Result<()> {
-        match &self.stage {
-            Stage::Running => {}
+        let end = match &self.stage {
+            Stage::Running => self.advance(cancel, out),
+            Stage::Checking(end) => end.clone(),
             Stage::Done => return Ok(()),
             Stage::Failed(e) => return Err(e.clone()),
+        };
+        if end == Err(ProcessError::Cancelled) {
+            return end;
         }
-        let end = self.advance(cancel, out);
-        match &end {
-            Ok(()) => self.stage = Stage::Done,
-            Err(ProcessError::Cancelled) => {}
-            Err(e) => self.stage = Stage::Failed(e.clone()),
-        }
+        self.stage = Stage::Checking(end.clone());
+        self.check_twin(cancel)?;
+        self.stage = match &end {
+            Ok(()) => Stage::Done,
+            Err(e) => Stage::Failed(e.clone()),
+        };
         end
     }
 
@@ -291,6 +309,7 @@ impl Process {
                 grid.nodes()[1..].to_vec()
             };
             self.done = 0;
+            self.prepared = false;
             self.grid = grid;
             self.stage = Stage::Running;
         }
@@ -309,12 +328,8 @@ impl Process {
     /// режим 1.1. М-F-014, М-K-094.
     #[must_use]
     pub fn dense(&self) -> Option<Dense<'_>> {
-        let flow = match &self.engine {
-            Engine::Main(s) => s.system(),
-            Engine::Integrals(s) => s.system().inner(),
-            Engine::Compat(_) => return None,
-        };
-        let (line, drive) = flow.disturbance();
+        let Engine::Main(solver) = &self.engine else { return None };
+        let (line, drive) = flow(solver).disturbance();
         self.track.as_ref().map(|t| t.view(line, drive))
     }
 
@@ -328,8 +343,7 @@ impl Process {
     #[must_use]
     pub fn time(&self) -> f64 {
         match &self.engine {
-            Engine::Main(s) => s.time(),
-            Engine::Integrals(s) => s.time(),
+            Engine::Main(solver) => each!(solver, s => s.time()),
             Engine::Compat(s) => s.time(),
         }
     }
@@ -338,8 +352,7 @@ impl Process {
     #[must_use]
     pub fn state(&self) -> &[f64] {
         let all = match &self.engine {
-            Engine::Main(s) => s.state(),
-            Engine::Integrals(s) => s.state(),
+            Engine::Main(solver) => each!(solver, s => s.state()),
             Engine::Compat(s) => s.state(),
         };
         &all[..self.model.order()]
@@ -366,6 +379,32 @@ impl Process {
         &self.short
     }
 
+    /// Кривая чувствительна к данным: частые переключения увели её от расчёта с
+    /// допусками вдесятеро строже дальше допуска траектории. Сдвиг входа на 10⁻¹²
+    /// способен изменить y во втором знаке. Это обязано попасть в замечания ответа.
+    /// `None` — расхождения нет, переключений мало, проверка не заказана или режим
+    /// 1.1. М-F-016.
+    #[must_use]
+    pub fn sensitivity(&self) -> Option<Sensitivity> {
+        self.twin.as_ref().and_then(Check::found)
+    }
+
+    /// Точность y, если её ограничивает округление: большие воздействия
+    /// вычитаются, и 4u·Σ больше допуска траектории. Σ — наибольшая сумма модулей
+    /// слагаемых y и ошибки. Это обязано попасть в замечания ответа. `None` —
+    /// точность обычная или режим 1.1. М-F-010.
+    #[must_use]
+    pub fn rounding_error(&self) -> Option<f64> {
+        let [terms, y] = match &self.engine {
+            Engine::Main(solver) => each!(solver, s => s.sizes()),
+            Engine::Compat(_) => return None,
+        };
+        let options = Options::default();
+        let tolerance = 100.0 * (options.rtol * y + options.atol);
+        let error = 2.0 * f64::EPSILON * terms;
+        (error > tolerance).then_some(error)
+    }
+
     /// I₁ и I₂ от начала опыта до [`Process::time`]; `None` — не заказаны.
     /// Основной режим — состояния интегратора, режим 1.1 — правые прямоугольники.
     /// М-F-017, М-G-007.
@@ -374,7 +413,7 @@ impl Process {
     /// «Переполнение» — истинный интеграл больше наибольшего f64.
     pub fn integrals(&self) -> Result<Option<(f64, f64)>> {
         match &self.engine {
-            Engine::Integrals(s) => WithIntegrals::<Flow>::integrals(s.state())
+            Engine::Main(Solver::Integrals(s)) => WithIntegrals::<Flow>::integrals(s.state())
                 .map(Some)
                 .map_err(|e| ProcessError::core(e, s.time())),
             _ => Ok(self.sums.map(|s| (s.i1, s.i2))),
@@ -385,8 +424,7 @@ impl Process {
     #[must_use]
     pub fn stats(&self) -> Option<Stats> {
         match &self.engine {
-            Engine::Main(s) => Some(s.stats()),
-            Engine::Integrals(s) => Some(s.stats()),
+            Engine::Main(solver) => Some(each!(solver, s => s.stats())),
             Engine::Compat(_) => None,
         }
     }
@@ -395,12 +433,12 @@ impl Process {
     #[must_use]
     pub fn snapshot_bytes(&self) -> usize {
         let engine = match &self.engine {
-            Engine::Main(s) => s.snapshot_bytes(),
-            Engine::Integrals(s) => s.snapshot_bytes(),
+            Engine::Main(solver) => each!(solver, s => s.snapshot_bytes()),
             Engine::Compat(s) => s.snapshot_bytes(),
         };
         let steps = self.track.as_ref().map_or(0, Track::bytes);
-        size_of::<Self>() + engine + size_of_val(&self.nodes[..]) + steps
+        let twin = self.twin.as_ref().map_or(0, Check::bytes);
+        size_of::<Self>() + engine + size_of_val(&self.nodes[..]) + steps + twin
     }
 
     fn is_compat(&self) -> bool {
@@ -411,6 +449,16 @@ impl Process {
         let Some(&end) = self.nodes.last() else { return Ok(()) };
         self.check_fronts(end)?;
         self.draw_calendar(end + 4.0 * resolution(end), cancel)?;
+        if let Engine::Main(solver) = &self.engine
+            && self.verify
+            && !self.prepared
+        {
+            self.prepared = true;
+            match &mut self.twin {
+                Some(twin) => twin.next(solver, end),
+                None => self.twin = Check::new(solver, end),
+            }
+        }
         let mut sink = Window {
             out,
             from: self.from,
@@ -419,12 +467,12 @@ impl Process {
             hidden: self.nodes.partition_point(|&t| t < self.from),
             sums: self.sums.as_mut(),
             track: self.track.as_mut(),
+            samples: self.twin.as_mut().map(|t| &mut t.own),
             h: self.h,
         };
         let rest = &self.nodes[*sink.done..];
         let end = match &mut self.engine {
-            Engine::Main(s) => s.run(rest, cancel, &mut sink),
-            Engine::Integrals(s) => s.run(rest, cancel, &mut sink),
+            Engine::Main(solver) => each!(solver, s => s.run(rest, cancel, &mut sink)),
             Engine::Compat(s) => s.run(rest, cancel, &mut sink),
         };
         end.map_err(|e| ProcessError::core(e, self.time()))?;
@@ -432,16 +480,25 @@ impl Process {
         self.integrals().map(|_| ())
     }
 
-    /// Не слишком ли часты фронты периодических воздействий. Каждый фронт — конец
-    /// шага: больше предела шагов их не посчитать. А если на одно разрешение по
+    /// Проверка чувствительности: только после частых переключений.
+    fn check_twin(&mut self, cancel: &impl Cancel) -> Result<()> {
+        let Engine::Main(solver) = &self.engine else { return Ok(()) };
+        let (time, [_, top]) = each!(solver, s => (s.time(), s.sizes()));
+        match self.twin.as_mut().filter(|t| t.is_needed()) {
+            Some(twin) => twin.run(time, top, cancel).map_err(|e| ProcessError::core(e, time)),
+            None => Ok(()),
+        }
+    }
+
+    /// Не слишком ли часты фронты периодических воздействий. Предел тот же, что в
+    /// режиме 1.1, — миллион на окно и вход: каждый фронт — конец шага, и больше
+    /// двух миллионов не поместилось бы в память. А если на одно разрешение по
     /// времени приходится больше одного фронта, они сольются, и сигнал станет
-    /// другим. Режим 1.1 ограничивает число фронтов сам. М-F-006, М-F-013.
+    /// другим. Режим 1.1 проверяет себя сам. М-F-006, М-F-013.
     fn check_fronts(&self, end: f64) -> Result<()> {
-        let limit = match &self.engine {
-            Engine::Integrals(s) => s.options().max_steps,
-            Engine::Main(s) => s.options().max_steps,
-            Engine::Compat(_) => return Ok(()),
-        };
+        if self.is_compat() {
+            return Ok(());
+        }
         for position in Position::SIGNALS {
             let Some(s) = self.model.signal(position) else { continue };
             let step = match s.kind() {
@@ -450,7 +507,7 @@ impl Process {
                 _ => continue,
             };
             let start = self.nodes.first().copied().unwrap_or(0.0);
-            if step <= resolution(end) || (end - start) / step > limit as f64 {
+            if step <= resolution(end) || (end - start) / step > MAX_STEPS as f64 {
                 let element = BadElement { position, kind: s.kind(), param: Some(1) };
                 return Err(ProcessError::TooManyEdges(TooManySteps { element }));
             }
@@ -475,10 +532,11 @@ impl Process {
                     return Err(ProcessError::Cancelled);
                 }
                 let ready = match &mut self.engine {
-                    Engine::Main(s) => s.system_mut().timeline_mut().extend(t).map(|()| true),
-                    Engine::Integrals(s) => {
-                        let flow = s.system_mut().inner_mut();
-                        flow.timeline_mut().extend(t).map(|()| true)
+                    Engine::Main(solver) => {
+                        if let Some(twin) = &mut self.twin {
+                            flow_mut(twin.solver_mut()).timeline_mut().extend(t)?;
+                        }
+                        flow_mut(solver).timeline_mut().extend(t).map(|()| true)
                     }
                     Engine::Compat(s) => s.system_mut().extend(t),
                 };
@@ -507,12 +565,8 @@ fn first_nodes(grid: &Grid, settings: &Settings) -> Result<(Vec<f64>, f64)> {
     if *grid.from() == zero {
         return Ok((grid.nodes().to_vec(), from));
     }
-    // Предыстория: шаг не мельче h_в и не больше N интервалов. Узлы нужны
-    // пределу переключений за интервал (М-F-016).
-    let n = (grid.from() / grid.step()).ceil();
-    let n = usize::try_from(&n).unwrap_or(usize::MAX).min(grid.intervals());
-    let before = lattice(&zero, &(grid.from() / RBig::from(n)), 0, n)?;
-    Ok(([&before[..n], grid.nodes()].concat(), from))
+    // Предыстория узлов не требует: счёт от сетки выдачи не зависит.
+    Ok(([&[0.0], grid.nodes()].concat(), from))
 }
 
 /// Первый и последний номер узла k·h_в внутри окна.
@@ -591,6 +645,7 @@ struct Window<'a, S> {
     hidden: usize,
     sums: Option<&'a mut RightSums>,
     track: Option<&'a mut Track>,
+    samples: Option<&'a mut Samples>,
     h: f64,
 }
 
@@ -617,10 +672,17 @@ impl<S: Sink> Sink for Window<'_, S> {
     fn step(&mut self, step: &Step<'_>) -> tay4_core::Result<()> {
         // Сначала внешний приёмник: если откажет он, шаг не принят и здесь.
         self.out.step(step)?;
-        self.track.as_mut().map_or(Ok(()), |t| t.push(step))
+        self.track.as_mut().map_or(Ok(()), |t| t.push(step))?;
+        if let Some(samples) = &mut self.samples {
+            samples.pass(step);
+        }
+        Ok(())
     }
 
     fn event(&mut self, mut event: Event) -> tay4_core::Result<()> {
+        if let Some(samples) = &mut self.samples {
+            samples.count(&event);
+        }
         if event.t < self.from {
             return Ok(());
         }

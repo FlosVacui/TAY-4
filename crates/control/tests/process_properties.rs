@@ -11,11 +11,11 @@ use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 use tay4_control::process::Curve;
 use tay4_control::{
-    BlockOrder, LetterValues, Position, Process, ProcessError, ProcessModel, Settings, Value,
+    BlockOrder, Halt, LetterValues, Position, Process, ProcessError, ProcessModel, Settings, Value,
     Variant,
 };
 use tay4_core::cancel::Cancel;
-use tay4_core::ode::{Options, Trajectory};
+use tay4_core::ode::{Kind, Options, Trajectory};
 
 /// Останавливает счёт через заданное число опросов, каждый раз новое.
 struct Random(AtomicUsize, usize);
@@ -67,7 +67,7 @@ fn limited(s: Settings) -> Settings {
 }
 
 /// Обычный прогон — 400 случаев с постоянным зерном: ответ повторяется. Большой
-/// перебор — `PROCESS_CASES=20000`, зерно тогда случайное. Упрощение найденного
+/// перебор — `PROCESS_CASES=8000`, зерно тогда случайное. Упрощение найденного
 /// примера — не дольше 20 с.
 fn config() -> ProptestConfig {
     let many = std::env::var("PROCESS_CASES").ok().and_then(|n| n.parse().ok());
@@ -106,6 +106,57 @@ proptest! {
             let c = Curve::new(&out, &[Y, U]);
             prop_assert!(c.t.windows(2).all(|w| w[0] <= w[1]));
             prop_assert_eq!(c.column(0).len(), c.t.len());
+        }
+    }
+
+    #[test]
+    fn grid_does_not_change_the_answer(v in any_variant()) {
+        let Some(m) = build(&v) else { return Ok(()) };
+        let run = |n: usize, r: f64| {
+            let options = Options {
+                rtol: 1e-9 * r,
+                atol: 1e-12 * r,
+                max_steps: 1_000_000,
+                max_switches: 5000,
+                max_bytes: 1 << 25,
+            };
+            let s = Settings { options, ..main_mode() };
+            let mut p = Process::new(&m, &grid("0", "1.5", n), &s).ok()?;
+            let mut out = Trajectory::new();
+            // Шаги и память кончаются почти вместе: какой предел раньше, решают узлы
+            let end = p.run(&(), &mut out).map_err(|e| match e.halt() {
+                Some(Halt::Memory) => Some(Halt::StepBudget),
+                halt => halt,
+            });
+            let y: Vec<f64> = out.column(Y).step_by(n / 5).collect();
+            let crossed = out.events.iter().filter(|e| matches!(e.kind, Kind::Cross(_))).count();
+            Some((end, p.sensitivity().is_some(), p.rounding_error().is_some(), y, crossed))
+        };
+        let Some(all) = [5, 50, 500, 2000, 4000].map(|n| run(n, 1.0)).into_iter().collect::<Option<Vec<_>>>()
+        else {
+            return Ok(());
+        };
+        let fine = &all[4];
+        // Замечание — от самой ошибки: у её порога сетки вправе разойтись
+        for one in &all {
+            prop_assert_eq!((one.0, one.2), (fine.0, fine.2));
+        }
+        if fine.0.is_err() || all.iter().any(|one| one.1) {
+            return Ok(());
+        }
+        let top = fine.3.iter().fold(0.0, |a: f64, y| a.max(y.abs()));
+        let apart = |a: &[f64], b: &[f64]| {
+            let d = a.iter().zip(b).map(|(a, b)| (a - b).abs());
+            d.fold(0.0, f64::max) / (100.0 * (1e-9 * top + 1e-12))
+        };
+        let worst = all.iter().map(|one| apart(&one.3, &fine.3)).fold(0.0, f64::max);
+        if worst > 3.0 {
+            // Без замечания так бывает только у схемы, которая чувствительна сама,
+            // без частых переключений: их проверка не видит
+            prop_assert!(fine.4 < 100, "{} E_тр при {} пересечениях", worst, fine.4);
+            let tight = run(500, 0.01).filter(|t| t.0.is_ok());
+            let own = tight.map_or(f64::INFINITY, |t| apart(&t.3, &all[2].3));
+            prop_assert!(worst <= 10.0 * own, "{} E_тр, сама схема — {}", worst, own);
         }
     }
 

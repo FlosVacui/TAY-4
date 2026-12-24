@@ -38,6 +38,7 @@ fn run(case: &Json) -> Result<Json, ProcessError> {
         outputs,
         integrals: case["integrals"] == true,
         start: numbers("start"),
+        verify: case["verify"] == true,
         poles: numbers("poles")
             .map(|p| p.chunks(2).map(|z| Pole::from(Complex::new(z[0], z[1]))).collect::<Vec<_>>()),
         options: Options {
@@ -71,6 +72,8 @@ fn run(case: &Json) -> Result<Json, ProcessError> {
         "end": end.err().map(|e| format!("{e:?}")),
         "message": Json::Null,
         "stats": process.stats().map(|s| [s.accepted, s.rejected]),
+        "sensitive": process.sensitivity().map(|s| json!([s.from, s.error])),
+        "rounding": process.rounding_error(),
         "check": format!("{:?}", process.step_check()),
     }))
 }

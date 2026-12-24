@@ -91,6 +91,15 @@ impl Block {
         ratio.max(self.direct.abs()).max(1.0)
     }
 
+    /// То же без нижней границы и не больше 1: во сколько раз звено ослабляет
+    /// вход.
+    fn damping(&self) -> f64 {
+        let top = |v: &[f64]| v.iter().fold(0.0, |a: f64, x| a.max(x.abs()));
+        let out = top(&self.out);
+        let ratio = if out == 0.0 { 0.0 } else { out / top(&self.den).max(self.lead.abs()) };
+        ratio.max(self.direct.abs()).min(1.0)
+    }
+
     /// Наибольший вес состояния в выходе, не меньше 1.
     fn weight(&self) -> f64 {
         self.out.iter().fold(1.0, |a, x| a.max(x.abs()))
@@ -262,6 +271,12 @@ impl Net {
         inner * (1.0 + self.r.direct.abs()) * (1.0 + slope.abs())
     }
 
+    /// Во сколько раз прямой проход после N усиливает её выход: в порядке N → R —
+    /// через R.
+    pub(crate) fn after_law(&self) -> f64 {
+        1.0 + self.r.direct.abs()
+    }
+
     /// То же для скоростей сигналов: `ds` и `dw` — производные состояний и
     /// сигналов.
     pub(crate) fn rate_size(
@@ -312,6 +327,12 @@ impl Net {
             BlockOrder::RN => [after_u, after_u * self.slope, all],
             BlockOrder::NR => [after_u, after_u, all],
         }
+    }
+
+    /// С каким весом воздействия f, g, v, z входят в y: f и g — прямо, v — через W,
+    /// z — через H. Больше единицы веса нет: усиление растит и сам y. М-F-010.
+    pub(crate) fn input_weights(&self) -> [f64; 4] {
+        [1.0, 1.0, self.w.damping(), self.h.damping()]
     }
 
     /// Множители сигналов истории u и y + z — степени двойки: допуск записи

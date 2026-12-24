@@ -213,6 +213,13 @@ fn duration_from_the_real_roots() {
         (W, 21, vec!["exp(-0.1755p)/((1.17p+1)(0.73p+1)(0.37p+1))"]),
         (R, 1, vec![&gains[2][..]]),
     ];
+    // Все четыре звена динамические, G — местная связь
+    let local = vec![
+        (W, 21, vec!["1/((1.17p+1)(0.73p+1))"]),
+        (R, 21, vec!["2/(0.5p+1)"]),
+        (H, 21, vec!["1/(0.2p+1)"]),
+        (G, 21, vec!["0.5/(0.3p+1)"]),
+    ];
     let fast = vec![(W, 21, vec!["1/((0.1p+1)(0.2p+1))"])];
     let triple = vec![(W, 21, vec!["1/(0.5p+1)^3"]), (H, 1, vec!["0"])];
     for (cells, m, end) in [
@@ -223,6 +230,7 @@ fn duration_from_the_real_roots() {
         (uc_04, -0.167_931_23, "10"),
         (fast, -7.5, "0.8"),
         (triple, -2.0, "3"),
+        (local, -0.891_236_950_107, "6.7"),
     ] {
         let mut cells: Vec<Cell<'_>> = cells.iter().map(|(p, k, t)| (*p, *k, &t[..])).collect();
         cells.push(STEP);
@@ -251,6 +259,19 @@ fn duration_from_the_real_roots() {
             assert!((y(end) / y("40") - 1.0).abs() < if end == "3" { 0.063 } else { 0.02 }, "{m}");
         }
     }
+    // Режим 1.1 ищет корни своим методом: тройной корень у него распадается
+    let triple = model(&[(W, 21, &["1/(0.5p+1)^3"]), (H, 1, &["0"])]);
+    let count = |mode| poles(&triple, PadeOrder::P4, mode, &()).unwrap().unwrap().len();
+    assert_eq!((count(Mode::Main), count(Mode::Compat11)), (1, 3));
+    // Поиск не сошёлся — корней нет, а не «какие получились»: Паде порядка 10 в
+    // трёх звеньях и метод 1.1
+    let hard = model(&[
+        (W, 21, &["1.0040*exp(-0.05p)/((0.3153p+1)(2.410p+1))"]),
+        (R, 21, &["0.99701/(0.04557p+1)"]),
+        (H, 21, &["0.2793*exp(-0.1p)/(2.548p+1)"]),
+    ]);
+    assert_eq!(poles(&hard, PadeOrder::P10, Mode::Compat11, &()), Ok(None));
+    assert!(poles(&hard, PadeOrder::P10, Mode::Main, &()).unwrap().is_some());
     // При включённой N корни не нужны; отмена — это отмена, а не «нет корней»
     let relay = relay("1.0");
     assert_eq!(duration(&relay, None), (q("10"), DurationSource::Nonlinear));

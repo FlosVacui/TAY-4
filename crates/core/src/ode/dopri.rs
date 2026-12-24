@@ -33,9 +33,6 @@ const MIN_PART: f64 = 1.0 / 1_048_576.0;
 const MAX_CROWDED: u32 = 1000;
 const CROWD_NOISE: f64 = 10.0;
 const CROWD_TIME: f64 = 1e-6;
-/// Переключения сгущаются, если каждая следующая серия короче прошлой хотя бы на
-/// эту долю.
-const SLIDE_SHRINK: f64 = 1e-5;
 /// Пустой размах.
 const NOTHING: (f64, f64) = (f64::INFINITY, f64::NEG_INFINITY);
 /// Доля величины функции события, меньше которой скрытый шумом выход за границу
@@ -168,6 +165,8 @@ pub struct Dopri5<S: System> {
     switches: u32,
     /// Переключения подряд на одном пороге.
     streak: Streak,
+    /// Наибольшие с начала расчёта [`System::sizes`].
+    sizes: [f64; 2],
     /// Шагов, потраченных на текущее окно.
     spent: u64,
     /// Пересечений подряд, между которыми почти ничего не произошло.
@@ -290,7 +289,8 @@ impl<S: System> Dopri5<S> {
             surfaces: Vec::new(),
             muted: Vec::new(),
             switches: 0,
-            streak: Streak::default(),
+            streak: Streak::new(),
+            sizes: [0.0; 2],
             spent: 0,
             crowded: 0,
             crossed_at: f64::NEG_INFINITY,
@@ -362,6 +362,25 @@ impl<S: System> Dopri5<S> {
         &self.options
     }
 
+    /// Ужесточить допуски в `1/factor` раз и сменить пределы переключений и шагов:
+    /// копия расчёта с более строгими допусками показывает его ошибку (М-F-016).
+    /// `factor` — от нуля до единицы; иначе ничего не меняется.
+    pub fn tighten(&mut self, factor: f64, max_switches: u32, max_steps: u64) {
+        if factor > 0.0 && factor <= 1.0 {
+            self.options.max_steps = max_steps;
+            self.options.rtol *= factor;
+            self.options.atol *= factor;
+            self.units.iter_mut().for_each(|u| *u *= factor);
+            self.options.max_switches = max_switches;
+        }
+    }
+
+    /// Наибольшие с начала расчёта [`System::sizes`] по концам принятых шагов.
+    #[must_use]
+    pub fn sizes(&self) -> [f64; 2] {
+        self.sizes
+    }
+
     /// Счётчики работы.
     #[must_use]
     pub fn stats(&self) -> Stats {
@@ -429,6 +448,7 @@ impl<S: System> Dopri5<S> {
         let limit = self.options.max_steps;
         if self.unfinished.0.is_empty() {
             self.spent = 0;
+            self.switches = 0;
             if !self.readers.is_empty() && !fits(last - self.t, self.tau_min, limit)? {
                 return Err(Error::StepBudget);
             }
@@ -475,7 +495,6 @@ impl<S: System> Dopri5<S> {
             }
             self.emit(node, out)?;
             *done += 1;
-            self.switches = 0;
         }
         Ok(())
     }
@@ -626,15 +645,9 @@ impl<S: System> Dopri5<S> {
         }
         if counted {
             self.switches += 1;
-            // Чётная серия: включение и выключение делят период неравно
-            let part = (self.options.max_switches / 8).max(1) * 2;
-            self.streak.add(&cause, self.t, part);
+            self.streak.add(&cause, self.t, self.tau_min);
             if self.switches > self.options.max_switches {
-                return Err(if self.streak.slides(part) {
-                    Error::Sliding
-                } else {
-                    Error::EventFailure
-                });
+                return Err(if self.streak.slides { Error::Sliding } else { Error::EventFailure });
             }
         }
         Ok(())
@@ -679,7 +692,8 @@ impl<S: System> Dopri5<S> {
             // Короче наименьшего шага — только ровно до события или узла.
             let exact = t1 == target || localized > 0;
             if h <= 0.0 || (h < resolution(t) && !exact) || rejects >= MAX_REJECTS {
-                return Err(reason);
+                let ends = reason == Error::StepAccuracy && self.explodes();
+                return Err(if ends { Error::RangeHigh } else { reason });
             }
             self.refresh()?;
             let error = match self.check(t1, h) {
@@ -742,12 +756,27 @@ impl<S: System> Dopri5<S> {
             }
             let dense = Dense { t, t1, h, y0: &self.y, y1: &self.y1, r: &self.buf.r };
             out.step(&Step::new(dense))?;
+            let end = Point { t: t1, y: &self.y1, delayed: &self.buf.delayed, mode: &self.mode };
+            for (top, x) in self.sizes.iter_mut().zip(self.system.sizes(&end)) {
+                *top = top.max(x);
+            }
             self.accept(t1, h, error, rejects > 0);
             if let Some(hit) = hit.filter(|h| !h.cut) {
                 self.cross(hit.index, out)?;
             }
             return self.settle(out);
         }
+    }
+
+    /// Решение уходит в бесконечность за конечное время: координата растёт так,
+    /// что умножится за тысячу наименьших шагов. Последней пробе там всё равно,
+    /// кончиться переполнением или отказом точности, и причина зависела бы от
+    /// сетки выдачи. М-F-016.
+    fn explodes(&self) -> bool {
+        let soon = 1e3 * resolution(self.t);
+        self.y.iter().zip(&self.k).zip(&self.units).any(|((y, k), atol)| {
+            y * k > 0.0 && k.abs() * soon >= y.abs() && y.abs() >= 1e12 * atol
+        })
     }
 
     fn cross(&mut self, index: usize, out: &mut impl Sink) -> Result<()> {
@@ -1171,50 +1200,84 @@ fn weighted(w: &[f64; 5], v: &[f64]) -> f64 {
     w.iter().zip(v).fold(0.0, |a, (w, v)| a + w * v)
 }
 
-/// Округление сигнала истории на участке длиной `length`: 32u·Σ — самого значения,
+/// Округление сигнала истории на участке длиной `length`: 4u·Σ — самого значения,
 /// 16u·t·Δs/Δt — времени, в которое оно взято; `v` — пять узлов участка. Не больше
 /// 10⁻¹¹Σ: крутизна необъявленного скачка — не повод его пропустить. М-F-010.
 fn signal_rounding(v: &[f64; 5], terms: f64, t: f64, length: f64) -> f64 {
     let step = v.windows(2).fold(0.0, |a: f64, w| a.max((w[1] - w[0]).abs()));
     let time = 16.0 * U * t.abs() * (4.0 * step / length);
-    (32.0 * U * terms + time).min(ROUNDING * terms)
+    (4.0 * U * terms + time).min(ROUNDING * terms)
 }
 
-/// Переключения подряд на одном пороге. М-F-016.
-#[derive(Clone, Debug, Default)]
+/// Переключения подряд на одном пороге: по периодам, то есть парам «туда и
+/// обратно». М-F-016.
+///
+/// Закон без гистерезиса возвращает вход на порог с обеих сторон, и переключения
+/// сгущаются. У реле с полосой пороги чередуются, а у цикла — установившегося или
+/// с дрейфом — соседние периоды почти одинаковы.
+#[derive(Clone, Debug)]
 struct Streak {
     guard: usize,
     level: f64,
     count: u32,
-    /// Концы трёх последних полных серий.
-    ends: [f64; 3],
+    /// Конец последнего периода и конец последней длинной серии.
+    end: f64,
+    mark: f64,
+    /// Последние периоды, новый — последним.
+    periods: [f64; Streak::ROW],
+    /// Переключения сгустились: скольжение.
+    slides: bool,
 }
 
 impl Streak {
-    /// Учесть переключение в момент `t`; `part` — длина серии.
-    fn add(&mut self, cause: &Cause, t: f64, part: u32) {
-        let Cause::Cross(s) = cause else {
-            self.count = 0;
-            return;
-        };
-        if self.count == 0 || (self.guard, self.level) != (s.guard, s.level) {
-            *self = Self { guard: s.guard, level: s.level, ..Self::default() };
-        }
-        self.count += 1;
-        if self.count.is_multiple_of(part) {
-            self.ends = [self.ends[1], self.ends[2], t];
+    /// Сколько периодов подряд обязаны укорачиваться.
+    const ROW: usize = 6;
+    /// Во сколько раз второй из них длиннее последнего. При подходе к скольжению
+    /// частота растёт линейно, k-й период ∝ 1/(k − 1/2), и отношение равно 3,7.
+    /// Первый не считается: в него попадает пауза до начала переключений.
+    const SHRINK: f64 = 2.0;
+    /// Столько переключений за время [`CROWD_TIME`] — время почти стоит.
+    const STILL: u32 = 24;
+
+    fn new() -> Self {
+        Self {
+            guard: usize::MAX,
+            level: 0.0,
+            count: 0,
+            end: 0.0,
+            mark: 0.0,
+            periods: [f64::INFINITY; Self::ROW],
+            slides: false,
         }
     }
 
-    /// Скользящий режим: переключения идут подряд на одном пороге и сгущаются или
-    /// уже почти не сдвигают время. Закон без гистерезиса возвращает вход на порог
-    /// с обеих сторон. У реле с полосой пороги чередуются, а у установившегося
-    /// цикла с запаздыванием серии одинаковы: это дребезг. М-F-016.
-    fn slides(&self, part: u32) -> bool {
-        let [first, middle, last] = self.ends;
-        let (before, now) = (middle - first, last - middle);
-        let crowded = now < before * (1.0 - SLIDE_SHRINK);
-        self.count >= 3 * part && (crowded || now <= CROWD_TIME * last.abs().max(1.0))
+    /// Учесть переключение в момент `t`; `tau` — наименьшее запаздывание. Цикл,
+    /// который держится на запаздывании, чаще него не переключается.
+    fn add(&mut self, cause: &Cause, t: f64, tau: f64) {
+        let Cause::Cross(s) = cause else {
+            *self = Self::new();
+            return;
+        };
+        if self.count == 0 || (self.guard, self.level) != (s.guard, s.level) {
+            let start = Self { guard: s.guard, level: s.level, end: t, ..Self::new() };
+            *self = Self { mark: t, ..start };
+        }
+        self.count += 1;
+        if self.count.is_multiple_of(2) {
+            let last = t - self.end;
+            self.end = t;
+            self.periods.rotate_left(1);
+            self.periods[Self::ROW - 1] = last;
+            let known = self.periods[0].is_finite();
+            let falls = known && self.periods.windows(2).all(|w| w[1] < w[0]);
+            self.slides |= falls && self.periods[1] >= Self::SHRINK * last && last < 2.0 * tau;
+        }
+        if self.count.is_multiple_of(Self::STILL) {
+            let last = t - self.mark;
+            self.mark = t;
+            let still = last <= CROWD_TIME * t.abs().max(1.0);
+            self.slides |= still && last < f64::from(Self::STILL) * tau;
+        }
     }
 }
 
@@ -1330,5 +1393,42 @@ mod tests {
         let near = |x| model.fits(0, &[1e3; 5], x, 1.0, 0.0);
         assert_eq!((near(1e3 + 5e-7), near(1e3 + 5e-6)), (Ok(true), Ok(false)));
         assert_eq!(near(f64::NAN), Err(Error::NotFinite));
+    }
+
+    /// Периоды подряд, у каждого — включение на 0,3 и выключение в конце; `cause` —
+    /// чем вызвано переключение с данным номером.
+    fn streak(periods: &[f64], tau: f64, cause: impl Fn(usize) -> Cause) -> Streak {
+        let (mut s, mut t) = (Streak::new(), 1.0);
+        for (k, p) in periods.iter().enumerate() {
+            s.add(&cause(2 * k), t + 0.3 * p, tau);
+            t += p;
+            s.add(&cause(2 * k + 1), t, tau);
+        }
+        s
+    }
+
+    fn at(level: f64) -> Cause {
+        Cause::Cross(Surface { id: 0, guard: 0, level, direction: Direction::Up })
+    }
+
+    #[test]
+    fn m_f_016_chattering_is_recognized() {
+        let one = |_| at(0.5);
+        let slides = |p: &[f64], tau| streak(p, tau, one).slides;
+        // Подход к скольжению: k-й период ∝ 1/(k − 1/2)
+        let law: Vec<f64> = (0..12).map(|k| 0.1 / (f64::from(k) + 0.5)).collect();
+        assert!(slides(&law[..6], f64::INFINITY) && !slides(&law[..5], f64::INFINITY));
+        // Пауза перед началом и медленное укорочение — не скольжение
+        assert!(!slides(&[9.0, 0.1, 0.099, 0.098, 0.097, 0.096, 0.095, 0.094], f64::INFINITY));
+        assert!(!slides(&[0.1; 40], f64::INFINITY));
+        // Чаще запаздывания цикл сам не переключается
+        assert!(slides(&law, 0.02) && !slides(&law, 0.004));
+        // Время почти стоит: 24 переключения за 10⁻⁶
+        assert!(slides(&[4e-8; 12], 1.0) && !slides(&[4e-8; 11], 1.0));
+        assert!(!slides(&[2e-7; 12], 1.0) && !slides(&[4e-8; 12], 1e-9));
+        // Два порога по очереди, фронт посередине — серия начинается заново
+        assert!(!streak(&law, 1.0, |k| at(k as f64 % 2.0)).slides);
+        let front = |k| if k == 8 { Cause::Jump { until: 0.0 } } else { at(0.5) };
+        assert!(!streak(&law[..7], 1.0, front).slides);
     }
 }
