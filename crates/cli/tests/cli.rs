@@ -1022,7 +1022,10 @@ fn minimum_matches_the_core() {
             "3. Время регулирования tрег\n",
             "\nA от 0.2 до 4.7 с шагом 0.3\n",
             &format!("\nПросчитано вариантов: {} из 16\n", 16 - skipped),
-            &format!("\n  unstable: неустойчив — {skipped}, первый n = {}\n", 16 - skipped),
+            &format!(
+                "\n  unstable: неустойчив или затухает медленнее 0.03 1/с — {skipped}, первый n = {}\n",
+                16 - skipped
+            ),
             &format!("\nЛучший по I1: n = {}, A = {}, I1 = ", best.number, best.letters[0]),
         ] {
             assert!(report.contains(want), "{want}: {report}");

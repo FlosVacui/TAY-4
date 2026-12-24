@@ -92,7 +92,7 @@ fn remark(m: &Minimum, r: &Remark) -> String {
     match r {
         Remark::Skipped { unstable, degenerate, uncounted } => {
             let parts = [
-                ("неустойчивы", unstable),
+                ("неустойчивы или затухают слишком медленно", unstable),
                 ("вырождение петли", degenerate),
                 ("не посчитаны", uncounted),
             ];
@@ -123,7 +123,8 @@ fn remark(m: &Minimum, r: &Remark) -> String {
 /// Причина пропуска словами: М-G-009.
 fn skip(reason: Skip) -> String {
     match reason {
-        Skip::Unstable => "неустойчив".into(),
+        // Порог — не 0, а −0,03: М-G-004
+        Skip::Unstable => "неустойчив или затухает медленнее 0.03 1/с".into(),
         Skip::OnThreshold => "на пороге устойчивости: погрешность корней больше запаса".into(),
         Skip::NoRoots => "корни не посчитаны".into(),
         Skip::NodeOutOfRange => "узел вне диапазона чисел".into(),
@@ -280,7 +281,7 @@ mod tests {
         let words = all.map(skip);
         let different: std::collections::HashSet<_> = words.iter().collect();
         assert_eq!(different.len(), all.len());
-        assert_eq!(words[0], "неустойчив");
+        assert_eq!(words[0], "неустойчив или затухает медленнее 0.03 1/с");
         assert!(words[1].starts_with("на пороге устойчивости: "));
         assert!(words.iter().skip(1).all(|w| !w.contains("неустойчив") && !w.is_empty()));
         assert_eq!(words[7], "достигнут предел числа шагов");
