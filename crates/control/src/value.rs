@@ -230,6 +230,14 @@ impl Default for NumberText {
     }
 }
 
+impl From<Scalar> for NumberText {
+    /// Число, у которого текста не было, — для расчёта. Текст — кратчайшая запись с
+    /// порядком; он бывает длиннее [`MAX_VALUE_LEN`], поэтому в файл не годится.
+    fn from(number: Scalar) -> Self {
+        Self { text: crate::tables::number::exponential(number.value), number }
+    }
+}
+
 impl NumberText {
     /// Число из файла: текст хранится как есть, без нормализации. М-V-001;
     /// `variant-v3.md`, раздел 5.

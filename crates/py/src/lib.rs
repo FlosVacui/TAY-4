@@ -7,6 +7,7 @@
 //! или `None` и причина в `missing`. Отказ — исключение [`Error`] с номером
 //! сообщения.
 
+mod minimum;
 mod quality;
 
 use core::ffi::CStr;
@@ -45,7 +46,12 @@ pyo3::create_exception!(
 
 /// Отказ с кодами в полях исключения.
 fn raise(py: Python<'_>, problem: &Problem) -> PyErr {
-    let e = Error::new_err(text::line(problem));
+    raise_text(py, problem, text::line(problem))
+}
+
+/// То же со своим текстом.
+fn raise_text(py: Python<'_>, problem: &Problem, line: String) -> PyErr {
+    let e = Error::new_err(line);
     let value = e.value(py);
     let set = value
         .setattr("msg", problem.msg.map(MsgCode::text))
@@ -55,6 +61,14 @@ fn raise(py: Python<'_>, problem: &Problem) -> PyErr {
 
 fn refuse(py: Python<'_>, e: &TableError) -> PyErr {
     raise(py, &translate::table(e))
+}
+
+/// Предупреждение `UserWarning` в строке вызова. Настройка «предупреждение — это
+/// ошибка» даёт исключение.
+fn warn(py: Python<'_>, words: &str) -> PyResult<()> {
+    let words = format!("{words}\0");
+    let words = CStr::from_bytes_until_nul(words.as_bytes()).unwrap_or_default();
+    PyErr::warn(py, &py.get_type::<PyUserWarning>(), words, 1)
 }
 
 /// Отмена по Ctrl+C. Python спрашивают не на каждом шаге: вопрос дороже шага.
@@ -254,9 +268,7 @@ impl Variant {
         let (data, losses) = self.export(py, format)?;
         if !losses.is_empty() {
             let title = text::line(&Problem::new(MsgCode::M059));
-            let words = format!("{title} Не сохранится: {}.\0", losses.join("; "));
-            let words = CStr::from_bytes_until_nul(words.as_bytes()).unwrap_or(c"MSG-059");
-            PyErr::warn(py, &py.get_type::<PyUserWarning>(), words, 1)?;
+            warn(py, &format!("{title} Не сохранится: {}.", losses.join("; ")))?;
         }
         Ok(PyBytes::new(py, &data))
     }
@@ -623,6 +635,35 @@ impl System {
             }
         })?;
         quality::dict(py, &q)
+    }
+
+    /// Поиск минимума: процесс во всех узлах сетки A × B, лучшие по I1 = ∫|e|dt,
+    /// I2 = ∫e²dt и времени регулирования.
+    ///
+    /// a, b — (от, до, шаг); буква без диапазона стоит на своём значении. settling —
+    /// время регулирования; без него оно берётся по корням каждого варианта, а у
+    /// нелинейной системы его нужно задать. threads — число потоков, на числа оно не
+    /// влияет.
+    ///
+    /// Ответ: ряды A, B, I1, I2, treg, T и коды code по порядку обхода (при каждом B
+    /// — все A), best — лучшие по критериям, skipped — пропуски по причинам,
+    /// only_among_counted — среди непосчитанных мог быть лучший, slowest — вариант,
+    /// который задал общий отрезок T, curves — кривые e(t) лучших, если curves=True,
+    /// stop — почему посчитано не всё или ничего (Error) или None.
+    ///
+    /// Ctrl+C прерывает счёт сразу, ответа тогда нет.
+    #[pyo3(signature = (a = None, b = None, settling = None, *, curves = false, threads = None))]
+    fn minimum<'py>(
+        &self,
+        py: Python<'py>,
+        a: Option<Bound<'py, PyAny>>,
+        b: Option<Bound<'py, PyAny>>,
+        settling: Option<Bound<'py, PyAny>>,
+        curves: bool,
+        threads: Option<i128>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let fields = minimum::fields(a.as_ref(), b.as_ref(), settling.as_ref(), curves)?;
+        minimum::dict(py, &minimum::run(py, &self.session, &fields, threads)?)
     }
 }
 

@@ -1,11 +1,13 @@
-//! Разбор ключей. FR-CLI-002…006, FR-CLI-010, FR-CLI-012.
+//! Разбор ключей. FR-CLI-002…006, FR-CLI-010, FR-CLI-012, FR-CLI-019.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use tay4_control::tables::Setup;
+use tay4_api::translate;
+use tay4_control::minimum::Range;
+use tay4_control::tables::{FieldError, Fields, Setup};
 use tay4_control::{BlockOrder, Letter, Mode, NumberText, Opening, value::MAX_VALUE_LEN};
-use tay4_core::freq::Range;
+use tay4_core::freq;
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::RBig;
 
@@ -20,10 +22,13 @@ pub(crate) enum Output {
     Quality,
     Functions,
     Sheet,
+    Minimum,
+    MinimumReport,
+    MinimumCurve,
 }
 
 impl Output {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::Bode,
         Self::Nyquist,
         Self::Magnitude,
@@ -32,7 +37,15 @@ impl Output {
         Self::Quality,
         Self::Functions,
         Self::Sheet,
+        Self::Minimum,
+        Self::MinimumReport,
+        Self::MinimumCurve,
     ];
+
+    /// Файл поиска минимума: все три — из одного перебора.
+    pub(crate) const fn is_search(self) -> bool {
+        matches!(self, Self::Minimum | Self::MinimumReport | Self::MinimumCurve)
+    }
 
     pub(crate) const fn key(self) -> &'static str {
         match self {
@@ -44,6 +57,9 @@ impl Output {
             Self::Quality => "quality",
             Self::Functions => "tf",
             Self::Sheet => "tab",
+            Self::Minimum => "min",
+            Self::MinimumReport => "minreport",
+            Self::MinimumCurve => "mincurve",
         }
     }
 
@@ -57,6 +73,9 @@ impl Output {
             Self::Quality => "Показатели качества",
             Self::Functions => "Передаточные функции",
             Self::Sheet => "Таблицы Control.tab",
+            Self::Minimum => "Поиск минимума",
+            Self::MinimumReport => "Итог поиска минимума",
+            Self::MinimumCurve => "Кривые лучших вариантов",
         }
     }
 }
@@ -84,6 +103,10 @@ pub(crate) struct Options {
     pub(crate) append: bool,
     pub(crate) dos: bool,
     pub(crate) date: Option<String>,
+    /// Диапазоны и tрег поиска минимума.
+    pub(crate) search: Fields,
+    /// Потоков счёта; `None` — по числу ядер.
+    pub(crate) threads: Option<usize>,
 }
 
 impl Default for Options {
@@ -106,6 +129,8 @@ impl Default for Options {
             append: false,
             dos: false,
             date: None,
+            search: Fields::default(),
+            threads: None,
         }
     }
 }
@@ -117,10 +142,14 @@ impl Options {
     }
 
     /// Диапазон `/quality`: 10⁻⁴…10⁴, если границы не заданы. FR-CLI-006.
-    pub(crate) fn quality_range(&self) -> Range {
+    pub(crate) fn quality_range(&self) -> freq::Range {
         let (from, to) = self.range();
         let given = self.from.is_some() || self.to.is_some();
-        if given { Range::new(from, to).unwrap_or(Range::PANEL) } else { Range::PANEL }
+        if given {
+            freq::Range::new(from, to).unwrap_or(freq::Range::PANEL)
+        } else {
+            freq::Range::PANEL
+        }
     }
 }
 
@@ -133,9 +162,9 @@ fn is_key(arg: &str, windows: bool) -> bool {
 /// Ключи без значения.
 const FLAGS: [&str; 6] = ["help", "?", "h", "force", "append", "dos"];
 /// Ключи со значением, кроме файлов результатов.
-const VALUES: [&str; 17] = [
+const VALUES: [&str; 21] = [
     "calc", "log", "a", "b", "c", "d", "openpt", "order", "pade", "wmin", "wmax", "points", "tmax",
-    "tpoints", "band", "mode", "date",
+    "tpoints", "band", "mode", "date", "arange", "brange", "treg", "threads",
 ];
 
 type Result<T> = core::result::Result<T, String>;
@@ -159,6 +188,15 @@ fn positive(key: &str, value: &str) -> Result<NumberText> {
     } else {
         Err(format!("Ключ /{key}: нужно положительное число, получено {value}"))
     }
+}
+
+/// Диапазон буквы `ОТ:ДО:ШАГ`. FR-CLI-019.
+fn range(key: &str, value: &str) -> Result<Range> {
+    let parts: Vec<_> = value.split(':').collect();
+    let &[from, to, step] = parts.as_slice() else {
+        return Err(format!("Ключ /{key}: нужно ОТ:ДО:ШАГ, например 0:10:0.5, получено {value}"));
+    };
+    Ok(Range { from: number(key, from)?, to: number(key, to)?, step: number(key, step)? })
 }
 
 fn count(key: &str, value: &str, limits: core::ops::RangeInclusive<usize>) -> Result<usize> {
@@ -199,6 +237,7 @@ fn date(value: &str) -> Result<String> {
 pub(crate) fn parse(args: &[OsString], windows: bool) -> (Options, Result<()>) {
     let mut options = Options::default();
     let done = fill(args, windows, &mut options);
+    options.search.curves = options.outputs.iter().any(|(o, _)| *o == Output::MinimumCurve);
     options.outputs.sort_by_key(|(o, _)| Output::ALL.iter().position(|x| x == o));
     let done = done.and_then(|()| check(&options)).map_err(|why| {
         if rescue(args, windows, &mut options) {
@@ -356,6 +395,10 @@ fn set(o: &mut Options, name: &str, value: &str) -> Result<()> {
         }
         "points" => o.points = count(name, value, 2..=1_000_000)?,
         "tpoints" => o.intervals = count(name, value, 10..=2_000_000)?,
+        "arange" => o.search.a = Some(range(name, value)?),
+        "brange" => o.search.b = Some(range(name, value)?),
+        "treg" => o.search.settling = positive(name, value)?,
+        "threads" => o.threads = Some(count(name, value, 1..=256)?),
         "date" => o.date = Some(date(value)?),
         // Список ключей и разбор обязаны совпадать: см. тест
         _ => return Err(format!("Ключ /{name} не разобран")),
@@ -380,6 +423,21 @@ fn check(o: &Options) -> Result<()> {
         if given && !has_sheet {
             return Err(format!("Ключ /{key} действует только вместе с /tab"));
         }
+    }
+    let is_search = o.outputs.iter().any(|(x, _)| x.is_search());
+    let settling = !o.search.settling.text().is_empty();
+    let given = [(o.search.a.is_some(), "arange"), (o.search.b.is_some(), "brange")];
+    for (given, key) in given.into_iter().chain([(settling, "treg")]) {
+        if given && !is_search {
+            let with = "вместе с /min, /minreport или /mincurve";
+            return Err(format!("Ключ /{key} действует только {with}"));
+        }
+    }
+    if is_search {
+        o.search.check().map_err(|e| match e {
+            FieldError::NoRange => "Поиску минимума нужен ключ /arange или /brange".into(),
+            e => translate::field_error(&e).1,
+        })?;
     }
     if o.calc.is_none() {
         return Err("Не задан обязательный ключ /calc ФАЙЛ".into());

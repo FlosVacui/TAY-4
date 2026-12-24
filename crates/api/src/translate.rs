@@ -2,8 +2,10 @@
 //! командной строке и модулю Python (ADR-0004, раздел 7).
 
 use tay4_control::files::{FileError, Loss, Warning};
+use tay4_control::minimum::{Refusal, Report, SearchError};
 use tay4_control::process::{Halt, ProcessError};
 use tay4_control::tables::TableError;
+use tay4_control::tables::minimum::{FieldError, MAX_VARIANTS};
 use tay4_control::{BuildError, FormulaError};
 
 use crate::problem::{MsgCode, Problem, ReasonCode, Severity, from_core};
@@ -79,6 +81,69 @@ pub fn table(error: &TableError) -> Problem {
     }
 }
 
+/// Поиск минимума не начался: номер сообщения, если он есть, и пояснение. Слова
+/// общие для командной строки и Python, поэтому ключей в них нет. FR-CLI-019.
+#[must_use]
+pub fn field_error(error: &FieldError) -> (Option<MsgCode>, String) {
+    let letter = |l: &tay4_control::Letter| l.text();
+    match error {
+        FieldError::NoRange => (None, "Не задан диапазон ни для A, ни для B".into()),
+        FieldError::Step(l) => {
+            let why = "шаг равен нулю или ведёт не к концу диапазона";
+            (None, format!("Диапазон {}: {why}", letter(l)))
+        }
+        FieldError::TooManyValues(l) => {
+            (None, format!("Диапазон {}: значений больше 10001, увеличьте шаг", letter(l)))
+        }
+        FieldError::TooManyVariants(n) => {
+            (None, format!("Вариантов {n}, а можно не больше {MAX_VARIANTS}: увеличьте шаг"))
+        }
+        FieldError::Absent(l) => {
+            (None, format!("Диапазон {0} задан, а буквы {0} в схеме нет", letter(l)))
+        }
+        FieldError::Search(Refusal::NoLetters) => {
+            (Some(MsgCode::M006), "Букв A и B в схеме нет".into())
+        }
+        FieldError::Search(Refusal::NoSettlingTime) => {
+            let why = "Система нелинейна: время регулирования нужно задать";
+            (Some(MsgCode::M015), why.into())
+        }
+        FieldError::Search(Refusal::NegativeSettlingTime) => {
+            (None, "Время регулирования меньше нуля".into())
+        }
+        _ => (Some(MsgCode::M067), String::new()),
+    }
+}
+
+/// Ошибка, которая прервала поиск минимума. FR-MIN-009.
+#[must_use]
+pub fn search(error: &SearchError) -> Problem {
+    match error {
+        SearchError::Build(e) => build(e),
+        SearchError::DelayTooLong => Problem::new(MsgCode::M014),
+        _ => Problem::internal(),
+    }
+}
+
+/// Ни один вариант не посчитан: MSG-015, а если все узлы пропущены из-за петли R и
+/// G — MSG-011 или MSG-072. `None` — посчитанные есть. FR-MIN-012.
+#[must_use]
+pub fn nothing_counted(report: &Report) -> Option<Problem> {
+    let msg = match (report.count, report.message(), report.loop_reason()) {
+        (1.., ..) => return None,
+        (_, "MSG-011", Some(reason)) => return Some(build(&BuildError::DirectLoop(reason))),
+        (_, "MSG-072", _) => MsgCode::M072,
+        _ => MsgCode::M015,
+    };
+    Some(Problem::new(msg))
+}
+
+/// Причина остановки процесса без номера сообщения: «Достигнут предел числа шагов».
+#[must_use]
+pub fn halt(halt: Halt) -> Problem {
+    Problem::field(halt_reason(halt))
+}
+
 fn halt_reason(halt: Halt) -> ReasonCode {
     match halt {
         Halt::StepBudget => ReasonCode::StepLimit,
@@ -95,6 +160,25 @@ fn halt_reason(halt: Halt) -> ReasonCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Коды пропуска у отказов процесса — имена причин каталога.
+    #[test]
+    fn skip_codes_are_reason_codes() {
+        use tay4_control::minimum::Skip;
+        use tay4_control::tables::minimum::skip_code;
+        for halt in [
+            Halt::StepBudget,
+            Halt::Memory,
+            Halt::StepAccuracy,
+            Halt::Event,
+            Halt::Sliding,
+            Halt::Rk4Unstable,
+            Halt::NotFinite,
+            Halt::Overflow,
+        ] {
+            assert_eq!(skip_code(Skip::Process(halt)), halt_reason(halt).text());
+        }
+    }
 
     /// Номер сообщения — тот же, что у самого отказа процесса.
     #[test]

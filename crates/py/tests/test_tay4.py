@@ -282,3 +282,114 @@ def test_ctrl_c_stops_the_count_and_other_threads_run():
         done.set()
         thread.join()
     assert len(ticks) >= 20                                                     # счёт не держал интерпретатор
+
+
+def test_minimum():
+    s = tay4.System(tay4.Variant.load(EXAMPLES / "uc-05.json"))
+    m = s.minimum(a=(0.5, 12, 0.5), curves=True)
+    names = ("A", "B", "I1", "I2", "treg", "T")
+    assert all(memoryview(m[k]).format == "d" and len(m[k]) == 24 for k in names) and len(m["code"]) == 24
+    assert (m["total"], m["count"], m["skipped"], m["only_among_counted"], m["stop"]) == (24, 19, {"unstable": 5}, False, None)
+    assert list(m["A"]) == [0.5 * (i + 1) for i in range(24)] and set(m["B"]) == {0}
+    for name in ("I1", "I2", "treg"):
+        good = [(x, i) for i, x in enumerate(m[name]) if not math.isnan(x)]
+        assert len(good) == 19 and m["code"][19:] == ["unstable"] * 5 and m["code"][:19] == [None] * 19
+        best = m["best"][name]
+        assert (best[name], best["n"]) == min(good) and best["A"] == m["A"][best["n"]] and best["T"] == 50
+        curve = m["curves"][name]
+        assert curve["t"][-1] == 50 and len(curve["t"]) == len(curve["e"])
+    assert m["best"]["treg"]["edge"] == {"A": "first", "B": None}
+    assert (m["slowest"]["n"], m["slowest"]["A"], m["slowest"]["T"]) == (18, 9.5, 50)
+    # I1 лучшего — интеграл его же кривой
+    t, e = m["curves"]["I1"]["t"], list(map(abs, m["curves"]["I1"]["e"]))
+    area = sum((t[i + 1] - t[i]) * (e[i + 1] + e[i]) / 2 for i in range(len(t) - 1))
+    assert area == pytest.approx(m["best"]["I1"]["I1"], rel=1e-4)
+
+
+def same(x, y):
+    """Ответы поиска совпали до бита."""
+    return all((list(map(repr, x[k])) == list(map(repr, y[k]))) for k in ("A", "B", "I1", "I2", "treg", "T", "code")) and x["best"] == y["best"]
+
+
+def test_minimum_numbers_and_threads():
+    v = tay4.Variant()
+    v.set("R", 6, [1, "B"])
+    v.set_formula("W", "A/((p+1)*(0.5p+1))")
+    s = tay4.System(v, letters={"A": 1, "B": 1 / 3})
+    # 0.1 и '0.1' — одно и то же; число длиннее 16 знаков не режется
+    a = s.minimum((0.1, 0.7, 0.2), (0.5, 1.5, 0.5), settling=7.3)
+    assert same(a, s.minimum(("0.1", "0.7", "0.2"), ["0.5", "1.5", "0.5"], settling="7.3"))
+    assert list(a["A"][:4]) == [0.1, 0.3, 0.5, 0.7] and list(a["B"][::4]) == [0.5, 1, 1.5]
+    assert a["best"].keys() == {"I1", "I2"} and set(a["treg"]) == {7.3} and a["slowest"] is None and a["curves"] == {}
+    # Буква без диапазона — на значении системы
+    b = s.minimum(a=(1, 2, 1))
+    assert set(b["B"]) == {1 / 3} and same(b, s.minimum((1, 2, 1), (1 / 3, 1 / 3, 0)))
+    for n in (1, 2, 5, 16):
+        assert same(a, s.minimum((0.1, 0.7, 0.2), (0.5, 1.5, 0.5), 7.3, threads=n))
+
+
+def test_minimum_in_mode_1_1_warns():
+    s = tay4.System(uc05(), mode="1.1")
+    with pytest.warns(UserWarning, match="на своём отрезке") as seen:
+        m = s.minimum(a=(1, 3, 1))
+    assert len(seen) == 1 and seen[0].filename == __file__ and len(set(m["T"])) == 3 and m["slowest"] is None
+    with pytest.warns(UserWarning):
+        m = s.minimum(a=(0.5, 12, 0.5))
+    # Соседи 4 и 4,5 по I2 различаются меньше ошибки прямоугольников
+    assert (m["best"]["I2"]["n"], m["best"]["I2"]["close"], m["best"]["I1"]["close"]) == (8, 7, None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        s.minimum(a=(1, 3, 1), settling=10)
+        tay4.System(uc05()).minimum(a=(1, 3, 1))
+
+
+def test_minimum_without_an_answer():
+    s = tay4.System(uc05())
+    m = s.minimum(a=(20, 30, 5), curves=True)
+    assert (m["count"], m["best"], m["curves"], m["skipped"]) == (0, {}, {}, {"unstable": 3})
+    assert m["stop"].msg == "MSG-015" and all(map(math.isnan, m["I1"]))
+    # Ошибка посередине перебора: до неё посчитано
+    v = uc05()
+    v.set("f", 8, [1, "A"])
+    m = tay4.System(v).minimum((2, -3, -1), settling=5)
+    assert m["code"] == [None, None] + ["notCounted"] * 4 and m["stop"].msg == "MSG-007"
+    assert m["only_among_counted"] and m["best"]["I1"]["n"] in (0, 1)
+    for wrong, text in [
+        (dict(), "Не задан диапазон"), (dict(a=(0, 1)), "a: нужно три числа"), (dict(a=(0, 1, 0)), "Диапазон A: шаг"),
+        (dict(a=(1, 0, 1)), "Диапазон A: шаг"), (dict(a=(0, 1, 1e-6)), "больше 10001"), (dict(b=(0, 1, 1)), "буквы B в схеме нет"),
+        (dict(a=(0, 1, math.nan)), "a = NaN"), (dict(a=(0, 1, "x")), "a = 'x'|a = \"x\""), (dict(a=("", 1, 1)), "пустая строка"),
+        (dict(a=(1, 2, 1), settling=0), "settling"), (dict(a=(1, 2, 1), settling=-1), "settling"),
+        (dict(a=(1, 2, 1), settling=math.inf), "settling"), (dict(a=(1, 2, 1), threads=0), "threads = 0"),
+        (dict(a=(1, 2, 1), threads=10**30), "threads = "), (dict(a=range(2**62)), "a: нужно три числа"),
+    ]:
+        with pytest.raises(ValueError, match=text):
+            s.minimum(**wrong)
+    with pytest.raises(TypeError):
+        s.minimum(a=(0, 1, None))
+    with pytest.raises(tay4.Error, match="MSG-015.*Система нелинейна"):
+        tay4.System(tay4.Variant.load(EXAMPLES / "uc-07.json")).minimum(a=(1, 2, 1))
+    with pytest.raises(tay4.Error, match="MSG-006") as e:
+        tay4.System(tay4.Variant.load(EXAMPLES / "uc-01.json")).minimum(a=(1, 2, 1))
+    assert e.value.msg == "MSG-006"
+
+
+def test_minimum_stops_on_ctrl_c_and_lets_others_run():
+    s = tay4.System(tay4.Variant.load(EXAMPLES / "uc-04.json"))
+    ticks, done = [], threading.Event()
+
+    def clock():
+        while not done.wait(0.01):
+            ticks.append(time.perf_counter())
+            if len(ticks) == 20:
+                signal.raise_signal(signal.SIGINT)
+    thread = threading.Thread(target=clock)
+    thread.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            s.minimum(a=(0, 1, 0.0001), settling=50)
+        assert time.perf_counter() - ticks[19] < 2
+    finally:
+        done.set()
+        thread.join()
+    assert len(ticks) >= 20
+    assert s.minimum(a=(0, 0.2, 0.1))["count"] == 3                             # система цела
