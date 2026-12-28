@@ -253,11 +253,13 @@ pub(super) fn step(task: &Task<'_>) -> Result<Envelope<StudyResult>, Problem> {
         },
         None => missing(I::SteadyState, no_limit(&h)),
     };
-    // По той формуле, что показана. Ниже точности самих чисел h — ноль
+    // По той формуле, что показана, в долях наибольшего: у кривой, которая выросла до
+    // 10¹⁶, «−5253» в нуле — это её последняя цифра, а не ошибка (R-5.6b-32). Ниже
+    // точности самих чисел h — ноль
     let start = h.formula(0.0);
     let scale = h.final_value().map_or(largest, |y| largest.max(y.abs()));
-    let start = if start.abs() <= 8.0 * U * scale { 0.0 } else { start };
-    let start = item(I::StepAtZero, Value::significant(start, Unit::None, 2));
+    let start = if start.abs() <= 8.0 * U * scale { 0.0 } else { 100.0 * start / scale };
+    let start = item(I::StepAtZero, Value::significant(start, Unit::Percent, 2));
     let mut items = vec![steady, start];
     match difference {
         Ok(d) => {

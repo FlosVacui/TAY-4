@@ -732,7 +732,10 @@ fn step_formula_says_when_it_is_approximate() {
     assert!(format!("{:?}", note.args["error"]).contains("2.5E-6"), "{:?}", note.args);
     // h(0) показан по самой формуле, а кривая точна
     let start = value(&r, 0, I::StepAtZero);
-    assert!(start != 0.0 && start.abs() < 1e-7, "{start:e}");
+    // в процентах наибольшего
+    assert!(start != 0.0 && start.abs() < 1e-5, "{start:e}");
+    let unit = cell(&r, 0, I::StepAtZero).value.unwrap().unit;
+    assert_eq!(unit, tay4_api::number::Unit::Percent);
     assert!(value(&r, 0, I::StepDeviation) < 1e-12);
     let r = ask(alone("1/((p+1)*(p+1.00001))"), Study::StepByRoots {}).unwrap();
     assert!(!has(&r, ReasonCode::StepApproximate));
