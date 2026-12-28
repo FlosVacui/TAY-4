@@ -309,6 +309,7 @@
   "state.partial": "Прервано, показана готовая часть",
   "state.error": "Ошибка",
   "state.progress": "{done} из {total}",
+  "state.unnamed": "Не поместилось подписей: {count, number}.",
   "status.unnamed": "без имени",
   "status.order": "Порядок {order}",
   "status.orderPade": "Порядок {order} (Паде {pade})",

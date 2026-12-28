@@ -547,7 +547,11 @@ export class Tab {
     const demand = view.demand?.(params) ?? false;
     const data = runner.answer?.data;
 
-    plot.setOptions({ marginArc: params.marginArc, indicatorMarks: settings.indicatorMarks });
+    plot.setOptions({
+      marginArc: params.marginArc,
+      indicatorMarks: settings.indicatorMarks,
+      moving: this.#snapshot.sliding !== null,
+    });
     plot.show(data && view.show === 'plot' ? this.#plotted(data) : null, this.pins);
     const drawing = view.show === 'plot' ? plot.model() : undefined;
     const pins = drawing ? this.named : [];
@@ -573,6 +577,7 @@ export class Tab {
           const { title, text } = words.problem(note);
           return [title, text].filter(Boolean).join('. ');
         }),
+        ...(drawing && plot.unnamed > 0 ? [words.t('state.unnamed', { count: plot.unnamed })] : []),
       ],
       ...(subject && { subject }),
       settings: view.settings.map((spec) =>

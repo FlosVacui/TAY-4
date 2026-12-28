@@ -116,7 +116,12 @@ fn samples_are_fresh_and_valid() {
     }
     // Лишний файл в папке стенд показал бы как ответ
     for entry in std::fs::read_dir(folder()).unwrap() {
-        let name = entry.unwrap().file_name();
+        let entry = entry.unwrap();
+        // Подпапки стенд не читает: в `labels` — образец быстрой функции
+        if entry.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
         assert!(names.contains(&name), "{name:?}: нет такого сценария");
     }
 }

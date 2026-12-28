@@ -136,13 +136,7 @@ export function draw(
   c.globalAlpha = faded ? 0.4 : 1;
 
   for (const { kind, line, closed } of model.guides) {
-    if (kind === 'criticalPoint') {
-      c.fillStyle = color('--plot-crit');
-      c.beginPath();
-      c.arc(line[0] ?? 0, line[1] ?? 0, style.number('--plot-crit-r'), 0, 2 * Math.PI);
-      c.fill();
-      continue;
-    }
+    if (kind === 'criticalPoint') continue;
     c.strokeStyle = color(kind === 'marginArc' ? '--plot-accent' : '--plot-unit');
     c.lineWidth = kind === 'marginArc' ? 2 : 1;
     c.setLineDash(kind === 'marginArc' ? [] : dashOf(color('--plot-unit-dash')));
@@ -180,6 +174,14 @@ export function draw(
     c.fillStyle = kind === 'pole' || kind === 'root' ? c.strokeStyle : color('--plot-bg');
     c.lineWidth = 1.5;
     marker(c, kind === 'pole' ? 'cross' : 'circle', x, y, kind === 'root' ? r * 0.6 : r);
+  }
+  // Критическая точка — поверх кривых и отметок: закрывать её нельзя
+  c.fillStyle = color('--plot-crit');
+  for (const { kind, line } of model.guides) {
+    if (kind !== 'criticalPoint') continue;
+    c.beginPath();
+    c.arc(line[0] ?? 0, line[1] ?? 0, style.number('--plot-crit-r'), 0, 2 * Math.PI);
+    c.fill();
   }
   c.fillStyle = color('--plot-text');
   for (const label of model.labels) text(c, label.text, label.x, label.y, size, family);

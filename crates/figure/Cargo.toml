@@ -1,0 +1,15 @@
+[package]
+name = "tay4-figure"
+description = "Рисунок ТАУ-4: места подписей на диаграмме, одни для окна и файла (ADR-0004)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+tay4-core = { path = "../core" }
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+
+[lints]
+workspace = true
