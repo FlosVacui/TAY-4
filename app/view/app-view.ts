@@ -5,6 +5,7 @@ import type {
   Position,
   Priority,
   Problem,
+  ProcessPath,
   StudyResult,
   Summary,
   SyncCore,
@@ -12,7 +13,8 @@ import type {
 import { problem } from '../contract';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { AnyCommand, CoreState, SessionClient, Settings, Snapshot } from '../session';
+import type { AnyCommand, CoreState, Pin, SessionClient, Settings, Snapshot } from '../session';
+import { PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
 import { commandSpecs } from './command-specs';
 import type { CommandId } from './command-ids';
 import { calcForm, familyForm, limitsForm } from './forms';
@@ -26,6 +28,7 @@ import type {
   ProblemModel,
   PropertiesModel,
   SchemeModel,
+  SeriesModel,
   StartModel,
   StatusModel,
   ValuesModel,
@@ -35,7 +38,9 @@ import { propertiesModel, schemeModel, valuesModel } from './panels';
 import { Outputs } from './outputs';
 import type { Area, KeyPress } from './registry';
 import { Registry } from './registry';
-import { Runner } from './runner';
+import { PinRunner } from './pin-runner';
+import { Runner, isOff } from './runner';
+import { CURRENT } from './series';
 import { Sliders } from './slider';
 import type { Readable } from './store';
 import { Store } from './store';
@@ -98,6 +103,13 @@ interface Slide {
   rolledBack: string | null;
 }
 
+/** Больше стольких байт ответы снимков не занимают: давние забываются. */
+export const HELD_BYTES = 256 * 2 ** 20;
+
+/** Правка: сменилась схема или то, что хранит снимок. Вид — полоса, отметки — не в счёт. */
+const edited = (before: Snapshot, now: Snapshot): boolean =>
+  JSON.stringify([before.variant, pinParams(before.params)]) !== JSON.stringify([now.variant, pinParams(now.params)]);
+
 /** Состояние окна. Всё, что видит `ui`, — хранилища этого объекта. */
 export class AppView {
   readonly scheme: Readable<SchemeModel>;
@@ -117,6 +129,8 @@ export class AppView {
   readonly #deps: ViewDeps;
   readonly #tabs: Map<TabId, Tab>;
   readonly #summary: Runner;
+  /** Сводки снимков: устойчивость каждого. */
+  readonly #pinSummary: PinRunner;
   readonly #registry: Registry;
   readonly #sliders: Sliders;
   readonly #outputs: Outputs;
@@ -161,6 +175,12 @@ export class AppView {
   #summaryKey = '';
   /** Сводка, которую уже повторили после перезапуска ядра. */
   #retried = '';
+  /** «Осторожное» окно: пользователь уже попросил считать. */
+  #forced = false;
+  #refusal: { snapshot: Snapshot; pin: Pin | undefined; shifted: ProcessPath | null; problem: Problem | null } | null = null;
+  #visits = 0;
+  /** Готовые слова устойчивости: их просит каждая вкладка для каждой серии. */
+  readonly #states = new Map<string, NonNullable<SeriesModel['stability']>>();
   readonly #off: () => void;
 
   constructor(deps: ViewDeps) {
@@ -172,8 +192,23 @@ export class AppView {
     // Ход счёта вкладки: схема, свойства и меню букв от него не меняются
     const moved = () => this.#sync(false, false);
     this.#summary = new Runner('summary', client, clock, changed);
+    this.#pinSummary = new PinRunner('pins', {
+      client,
+      lane: () => 'fast',
+      // Причину назовёт каждое исследование: здесь она лишь лишила бы строку устойчивости
+      failed: () => undefined,
+      changed: () => this.#sync(false, false),
+    });
     this.#sliders = new Sliders(session, core, () => this.#redraw());
+    const pinSummary = this.#pinSummary;
+    const shifted = () => this.#shifted;
     const owner: TabOwner = {
+      get summing() {
+        return pinSummary.busy;
+      },
+      get shifted() {
+        return shifted();
+      },
       core,
       client,
       clock,
@@ -181,12 +216,14 @@ export class AppView {
       careful: deps.careful ?? false,
       words: () => this.#words,
       explain: (reason, actions) => this.#explain(reason, actions),
+      send: (command) => this.send(command),
       refused: (at, reason) => this.#refuse(at, reason),
+      stability: (id) => this.#stabilityOf(id),
       changed: moved,
     };
     this.#tabs = new Map(TABS.map((spec) => [spec.id, new Tab(spec, owner)]));
     this.#outputs = new Outputs(deps, () => this.#words, (reason) => this.notify(reason));
-    this.#registry = new Registry(commandSpecs(this, deps), deps.mac);
+    this.#registry = new Registry(commandSpecs(this, deps), deps.mac, (reason) => this.notify(reason, 'info'));
     this.#start = new Store<StartModel | null>(this.#startModel());
     const context = this.#context();
     const commands = this.#registry.commands(this.#words);
@@ -242,6 +279,15 @@ export class AppView {
     this.#sync();
   }
 
+  /**
+   * Выбрать серию вкладки: её показатели и отметки. Ничего не считает и не меняет:
+   * любая правка вернёт выбор на текущую.
+   */
+  selectSeries(id: TabId, series: string): void {
+    this.#tabs.get(id)?.choose(series);
+    this.#sync(false, false);
+  }
+
   /** Клавиша из области `area`: `true` — занята программой. */
   press(press: KeyPress, area: Area): boolean {
     // Сама Ctrl — ещё не другая клавиша
@@ -265,8 +311,10 @@ export class AppView {
       else dialog.close();
       return;
     }
-    const inTab = area === 'plot' || area === 'table' || area === 'settings' || area === 'tabs';
-    if (inTab && this.tab.busy) this.tab.runner.stop();
+    // Поле ввода само вернуло прежнее число: счёт и курсор — не его дело
+    if (area === 'values' || area === 'properties' || area === 'settings') return;
+    const inTab = area === 'plot' || area === 'table' || area === 'tabs';
+    if (inTab && this.tab.busy) this.tab.stop();
     else this.tab.plot.clearCursor();
   }
 
@@ -343,7 +391,10 @@ export class AppView {
   /** Состояние ядра: сообщает владелец порта. */
   setCore(state: CoreState): void {
     this.#coreState = state;
-    if (state.t === 'ready') for (const tab of this.#tabs.values()) tab.revive();
+    if (state.t === 'ready') {
+      for (const tab of this.#tabs.values()) tab.revive();
+      this.#pinSummary.revive(isOff);
+    }
     // Сводку прервало падение: новое ядро считает её заново, но один раз на
     // систему — вдруг падает именно на ней. Вкладку повторяет пользователь (F9).
     const { failure } = this.#summary;
@@ -419,7 +470,7 @@ export class AppView {
     else if (dialog === 'family') {
       // Буквы A в звеньях нет: строить семейство не по чему
       if (!usedLetters(this.#snapshot.variant).includes('A')) this.notify(problem('MSG-030'));
-      else familyForm(context, this.#snapshot.params.locusA, (texts) => this.tab.family(texts));
+      else familyForm(context, this.#snapshot.params.locusA, (texts, range) => this.tab.family(texts, range));
     }
     else limitsForm(context, this.tab.plot);
   }
@@ -464,14 +515,53 @@ export class AppView {
     });
   }
 
+  /** Почему вариант сейчас не закрепить: предел или такой уже есть. */
+  get holdRefusal(): Problem | null {
+    const [pin, shifted] = [this.#familyPin, this.#shifted];
+    const known = this.#refusal;
+    // «Продолжить» и «Повторить» сеанса не меняют, а окно у процесса уже другое
+    if (known?.snapshot !== this.#snapshot || known.pin !== pin || known.shifted !== shifted) {
+      this.#refusal = { snapshot: this.#snapshot, pin, shifted, problem: this.#checkHold() };
+    }
+    return this.#refusal?.problem ?? null;
+  }
+
+  #checkHold(): Problem | null {
+    const { variant, params, pins } = this.#snapshot;
+    const own = this.#familyPin ?? { variant, params: pinParams(params), resume: this.#shifted };
+    if (repeated(pins, own)) return { reason: 'pinRepeated', args: {}, severity: 'info' };
+    const full = handHeld(pins) >= PIN_LIMIT;
+    return full ? { reason: 'pinLimit', args: { limit: PIN_LIMIT }, severity: 'info' } : null;
+  }
+
+  /** Окно процесса, если его сдвинули «Продолжить». */
+  get #shifted() {
+    return this.#tabs.get('process')?.shifted ?? null;
+  }
+
+  /** Выбрана кривая семейства: закрепляется она, а не текущая. */
+  get #familyPin(): Pin | undefined {
+    const pin = this.tab.selectedPin;
+    return pin?.group ? pin : undefined;
+  }
+
+  /** «Закрепить вариант»: снимок виден во всех исследованиях. */
+  hold(): void {
+    const pin = this.#familyPin;
+    if (pin) this.send({ t: 'pins.copy', id: pin.id });
+    else this.send({ t: 'pins.hold', resume: this.#shifted });
+  }
+
   /** Пересчитать активную вкладку и сводку: F9. */
   recalc(): void {
+    this.#forced = true;
+    this.#pinSummary.retry();
     this.tab.repeat(this.#snapshot);
     this.#sync(true);
   }
 
   stopAll(): void {
-    for (const tab of this.#tabs.values()) if (tab.busy) tab.runner.stop();
+    for (const tab of this.#tabs.values()) if (tab.busy) tab.stop();
   }
 
   turnTab(step: 1 | -1): void {
@@ -500,6 +590,13 @@ export class AppView {
       for (const tab of this.#tabs.values()) tab.reset();
       this.#sliders.reset();
       this.#summary.forget();
+      this.#pinSummary.forget();
+    } else {
+      if (edited(before, snapshot)) for (const tab of this.#tabs.values()) tab.choose(CURRENT);
+      const { adopted } = snapshot;
+      if (adopted && adopted.version !== before.adopted?.version) {
+        for (const tab of this.#tabs.values()) tab.adopt(snapshot, adopted.resume);
+      }
     }
     this.#sync();
   }
@@ -526,11 +623,52 @@ export class AppView {
         const sliding = snapshot.sliding !== null;
         this.#summary.want({ key, request, priority: 'active', sliding, force });
       }
+      this.#summarizePins(snapshot);
       for (const [id, tab] of this.#tabs) tab.sync(snapshot, this.#priority(id));
+      this.#trim();
     } while (this.#again);
     this.#busy = false;
     this.#settleSlide();
     this.#publish();
+  }
+
+  /** Устойчивость снимков: сводка каждого, после сводки текущего. */
+  #summarizePins(snapshot: Snapshot): void {
+    const wishes = snapshot.pins.map((pin) => {
+      const own = { ...snapshot, variant: pin.variant, params: { ...snapshot.params, ...pin.params } };
+      const { meta } = jobRequest(own, { kind: 'summary' });
+      return { id: pin.id, key: JSON.stringify(meta), request: { meta, columns: [], blobs: [] } };
+    });
+    const wait = this.#summary.running !== null || ((this.#deps.careful ?? false) && !this.#forced);
+    this.#pinSummary.want(wishes, 'visible', wait, this.#summary.answer);
+  }
+
+  #stabilityOf(id: string): SeriesModel['stability'] {
+    const own = id === CURRENT;
+    // Сводка прежней схемы — не о текущей серии
+    const answer = own ? (this.#summary.stale(this.#summaryKey) ? null : this.#summary.answer) : this.#pinSummary.answer(id);
+    const summary = answer?.data.meta.summary;
+    if (!summary) return null;
+    const key = `${summary.state} ${summary.right} ${this.#words.lang}`;
+    let known = this.#states.get(key);
+    if (!known) {
+      known = { state: summary.state, text: this.t(`status.${summary.state}`, { right: summary.right }) };
+      this.#states.set(key, known);
+    }
+    return known;
+  }
+
+  /** Ответы снимков, которых давно нет на экране, при нехватке места забываются. */
+  #trim(): void {
+    const all = [...this.#tabs.values()].flatMap((tab) => tab.heldRunners);
+    this.#visits += 1;
+    for (const held of all) if (held.active) held.seen = this.#visits;
+    let total = all.reduce((n, held) => n + held.bytes, 0);
+    for (const held of all.filter((h) => !h.active).sort((a, b) => a.seen - b.seen)) {
+      if (total <= HELD_BYTES) return;
+      total -= held.bytes;
+      held.forget();
+    }
   }
 
   #priority(id: TabId): Priority | null {
@@ -671,7 +809,7 @@ export class AppView {
     const summary: Summary | null = this.#result?.summary ?? null;
     const core = this.#coreState;
     const failed = this.#summary.failure?.problem;
-    const busy = [this.#summary, ...[...this.#tabs.values()].map((t) => t.runner)].some((r) => r.running);
+    const busy = this.#summary.running !== null || [...this.#tabs.values()].some((tab) => tab.busy);
     const state = summary?.state ?? 'unknown';
     // Пока новая сводка считается, прежняя не мигает пометкой
     const stale =

@@ -27,6 +27,8 @@ export const MARK_MS = 100;
 /** Отказы выключенного ядра, а не самой задачи. */
 const OFF: ReadonlySet<ReasonCode | undefined> = new Set<ReasonCode>(['coreDisabled', 'startTimeout']);
 
+export const isOff = ({ reason }: Problem): boolean => OFF.has(reason);
+
 /** Ответ и запрос, по которому он посчитан. */
 export interface Answer {
   key: string;
@@ -177,7 +179,8 @@ export class Runner {
    */
   stop(): void {
     this.#clock.clearTimeout(this.#timer);
-    this.#client.stop(this.place);
+    // Снимки того же места прерывает вкладка: здесь бывает и просто ненужный счёт
+    this.#client.stop(this.place, false);
     if (!this.running) return;
     this.#halted = this.running.key;
     this.#unmark();
@@ -191,7 +194,7 @@ export class Runner {
    * задача не дошла, и сделать с этим сообщением уже нечего.
    */
   revive(): void {
-    if (this.failure && OFF.has(this.failure.problem.reason)) this.failure = null;
+    if (this.failure && isOff(this.failure.problem)) this.failure = null;
   }
 
   /** Другой вариант или режим стенда: прежние ответы больше не нужны. */

@@ -1,3 +1,4 @@
+import type { Problem } from '../contract';
 import type { Key } from '../i18n';
 import type { CommandId } from './command-ids';
 import type { CommandModel, CommandsModel, MenuModel } from './models';
@@ -52,6 +53,8 @@ export interface CommandSpec {
   /** Клавиша действует только в этих областях (3.2, раздел 6, правило 7). */
   areas?: Area[];
   enabled?: () => boolean;
+  /** Почему недоступна: скажет подсказка, а нажавшему клавишу — уведомление. */
+  refusal?: () => Problem | null;
   checked?: () => boolean;
   /** Команда есть только у вида, который умеет её выполнить: иначе её клавиша свободна. */
   offered?: () => boolean;
@@ -137,15 +140,20 @@ const TOOLBAR: CommandId[][] = [
 export class Registry {
   readonly #all: Map<CommandId, CommandSpec>;
   readonly #mac: boolean;
+  readonly #refused: (problem: Problem) => void;
 
-  constructor(specs: CommandSpec[], mac: boolean) {
+  constructor(specs: CommandSpec[], mac: boolean, refused: (problem: Problem) => void) {
+    this.#refused = refused;
     this.#all = new Map(specs.map((spec) => [spec.id, spec]));
     this.#mac = mac;
   }
 
   run(id: CommandId, area: Area = 'other'): void {
     const spec = this.#all.get(id);
-    if (spec && (spec.offered?.() ?? true) && (spec.enabled?.() ?? true)) spec.run(area);
+    if (!spec || !(spec.offered?.() ?? true) || !(spec.enabled?.() ?? true)) return;
+    const refusal = spec.refusal?.();
+    if (refusal) this.#refused(refusal);
+    else spec.run(area);
   }
 
   /** Обработать нажатие: `true` — клавиша занята программой. */
@@ -165,6 +173,8 @@ export class Registry {
   model(id: CommandId, words: Words): CommandModel {
     const spec = this.#all.get(id) as CommandSpec;
     const { label, args, tail, keys, enabled, checked, offered } = spec;
+    const refusal = spec.refusal?.() ?? null;
+    const why = refusal && words.problem(refusal);
     const more = tail?.() ?? '';
     return {
       id,
@@ -173,7 +183,8 @@ export class Registry {
         ...(more ? [{ text: `: ${more}`, style: 'normal' as const }] : []),
       ],
       key: keys?.[0] ? keyName(keys[0], this.#mac) : '',
-      enabled: (offered?.() ?? true) && (enabled?.() ?? true),
+      enabled: (offered?.() ?? true) && (enabled?.() ?? true) && !refusal,
+      ...(why && { reason: [why.title, why.text].filter(Boolean).join('. ') }),
       ...(checked && { checked: checked() }),
       run: () => this.run(id),
     };

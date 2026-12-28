@@ -3,9 +3,15 @@ import type { Rich } from '../i18n';
 
 /** По роли и номеру берутся токены: цвет, штрих, маркер. */
 export interface CurveStyle {
-  role: CurveRole;
-  /** 0…8. */
+  /**
+   * `family` — семейство: один свой цвет, тонкие линии, значения подписаны у концов.
+   * Кривые семейства номером не различают.
+   */
+  role: CurveRole | 'family';
+  /** 0…8: ноль — у текущей серии, снимки — с единицы. */
   index: number;
+  /** Вторая кривая семейства: у остальных это говорит роль `second`. */
+  second?: boolean;
 }
 
 export interface Tick {
@@ -36,12 +42,16 @@ export interface PlotModel {
   /** Оси x, y и вторая y. */
   axisNames: Rich[];
   curves: {
+    /** Чья кривая и её маркеры: `id` серии, `current` или `pin-7`. */
+    series: string;
     style: CurveStyle;
     caption: Rich;
     /** Закреплённая — рисуется тоньше. */
     held: boolean;
     /** Один из сотен вариантов перебора: фон, в легенде его нет. */
     quiet?: boolean;
+    /** Кривая — прежняя, рисуется бледно: у текущей — с её отметками, у снимка их нет. */
+    stale?: boolean;
     /** Ломаные x0, y0, x1, y1…; разрыв — новая ломаная. */
     lines: Float32Array[];
     /** Места маркеров: x0, y0, x1, y1… */
@@ -58,9 +68,10 @@ export interface PlotModel {
     /** Одной записью за всех: сколько их. Текста у такой нет. */
     count?: number;
   }[];
-  marks: { kind: MarkKind; x: number; y: number; style: CurveStyle }[];
+  /** Отметки показателей — только у выбранной серии, сетка частот — у всех. */
+  marks: { series: string; kind: MarkKind; x: number; y: number; style: CurveStyle }[];
   guides: { kind: GuideKind; line: Float32Array; closed: boolean }[];
-  cursors: { x: number; y: number; text: string }[];
+  cursors: { series: string; x: number; y: number; text: string }[];
   /** Точек после прореживания. */
   drawnPoints: number;
   /** Из скольких точек ответа. */
@@ -89,9 +100,10 @@ export interface PlotInput {
     y: number,
     mode: 'pan' | 'box',
   ): void;
-  /** `add` — второй маркер. */
-  click(x: number, y: number, add: boolean): void;
-  key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): void;
+  /** `add` — второй маркер. Ответ — серия под указателем: её можно выбрать. */
+  click(x: number, y: number, add: boolean): string | null;
+  /** Ответ — серия, на кривой которой теперь курсор. */
+  key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): string | null;
 }
 
 export type AxisScale = Scale;

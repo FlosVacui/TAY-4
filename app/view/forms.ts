@@ -125,7 +125,7 @@ export function calcForm(context: FormContext): void {
 export function familyForm(
   context: FormContext,
   start: StepGrid,
-  build: (texts: readonly string[]) => void,
+  build: (texts: readonly string[], range: StepGrid) => void,
 ): void {
   const { words, core } = context;
   form(
@@ -144,7 +144,7 @@ export function familyForm(
     ({ from = '', to = '', step = '' }) => {
       const answer = core.ask({ kind: 'familyValues', a: { from, to, step } });
       if (!answer.ok) return answer.problem;
-      build(answer.reply.texts);
+      build(answer.reply.texts, { from, to, step });
       return null;
     },
   );
