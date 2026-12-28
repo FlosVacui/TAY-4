@@ -1,4 +1,4 @@
-import type { CurveRole, MarkKind, Scale } from '../contract';
+import type { CurveRole, LabelReason, MarkKind, Scale } from '../contract';
 import type { Rich } from '../i18n';
 
 /** По роли и номеру берутся токены: цвет, штрих, маркер. */
@@ -14,8 +14,15 @@ export interface Tick {
   label: string;
 }
 
-/** Опорная линия: стиль — по виду. */
-export type GuideKind = 'criticalPoint' | 'unitCircle' | 'marginArc' | 'level' | 'band' | 'vertical';
+/** Опорная линия: стиль — по виду. `leader` — выноска от отметки к её подписи. */
+export type GuideKind =
+  | 'criticalPoint'
+  | 'unitCircle'
+  | 'marginArc'
+  | 'level'
+  | 'band'
+  | 'vertical'
+  | 'leader';
 
 /**
  * Диаграмма, готовая к рисованию. Всё — в логических точках поля, начало — его
@@ -40,7 +47,10 @@ export interface PlotModel {
     /** Места маркеров: x0, y0, x1, y1… */
     markers: Float32Array;
   }[];
+  /** Места нашло ядро (`placeLabels`): сдвигать нельзя. Выноски — среди `guides`. */
   labels: { x: number; y: number; text: Rich; leader?: [number, number] }[];
+  /** Подписи, которым места не нашлось. `required` — без неё рисунок неполон. */
+  missed?: { text: Rich; reason: LabelReason; required: boolean }[];
   marks: { kind: MarkKind; x: number; y: number; style: CurveStyle }[];
   guides: { kind: GuideKind; line: Float32Array; closed: boolean }[];
   cursors: { x: number; y: number; text: string }[];

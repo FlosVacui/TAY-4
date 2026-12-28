@@ -1,7 +1,4 @@
 //! Быстрые функции: отвечают сразу, без задачи (ADR-0004, «Быстрые функции»).
-//!
-//! Места подписей (`placeLabels`) добавит `tay4-figure` (4.6): их типов здесь
-//! пока нет.
 
 use serde::{Deserialize, Serialize};
 use tay4_control::formula::Formula;
@@ -17,6 +14,7 @@ use crate::area::{self, ViewAction};
 use crate::diagram::{Quantity, Range, Scale, TickRule, Viewport, Zoom};
 use crate::field::{FieldRule, FieldValue, check_field};
 use crate::formula::{FormulaStyle, MathNode, write};
+use crate::labels::{self, LabelPlacement, LabelRequest};
 use crate::number::{Lang, Unit, Value, format_value, localize};
 use crate::problem::{MsgCode, Position, Problem, ReasonCode, from_core};
 use crate::request::{ElementInput, JobRequest, Lane, Letters, OpenAt, StepGrid, SystemInput};
@@ -171,6 +169,11 @@ pub enum SyncRequest {
         #[cfg_attr(feature = "ts", ts(optional))]
         ratio: Option<f64>,
     },
+    /// Места подписей на поле диаграммы; ломаные и отметки — в столбцах обёртки.
+    PlaceLabels {
+        /// Поле, подписи и отступы.
+        request: Box<LabelRequest>,
+    },
     /// Проверить поле ввода.
     CheckField {
         /// Что набрано.
@@ -292,6 +295,11 @@ pub enum SyncReply {
     Fit {
         /// Область.
         view: Viewport,
+    },
+    /// Места подписей.
+    PlaceLabels {
+        /// Кто где и кто не вошёл.
+        placement: LabelPlacement,
     },
     /// Поле принято.
     CheckField {
@@ -434,6 +442,9 @@ fn answer(request: &Envelope<SyncRequest>) -> Result<SyncReply, Problem> {
             }
             let view = area::fit(&points, *axes as usize, *x_scale, *unit_circle, *ratio);
             SyncReply::Fit { view }
+        }
+        SyncRequest::PlaceLabels { request: field } => {
+            SyncReply::PlaceLabels { placement: labels::place(field, &request.columns)? }
         }
         SyncRequest::CheckField { draft, rule } => {
             SyncReply::CheckField { value: check_field(draft, rule)? }

@@ -537,7 +537,11 @@ export class Tab {
     const demand = view.demand?.(params) ?? false;
     const data = runner.answer?.data;
 
-    plot.setOptions({ marginArc: params.marginArc, indicatorMarks: settings.indicatorMarks });
+    plot.setOptions({
+      marginArc: params.marginArc,
+      indicatorMarks: settings.indicatorMarks,
+      moving: this.#snapshot.sliding !== null,
+    });
     plot.show(data && view.show === 'plot' ? this.#plotted(data) : null, this.pins);
     const drawing = view.show === 'plot' ? plot.model() : undefined;
     const pins = drawing ? this.named : [];

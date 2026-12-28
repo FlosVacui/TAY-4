@@ -1,0 +1,275 @@
+//! Приёмочные случаи из `docs/design/mockups/3.5-a/labels.md`.
+
+mod common;
+
+use common::{Field, check, label, point};
+use tay4_figure::{Placement, Reason, Rect, Side, Strip};
+
+fn done(field: &Field) -> Placement {
+    let done = field.place();
+    check(field, &done);
+    assert_eq!(done, field.place(), "тот же вход — тот же ответ");
+    done
+}
+
+fn ids(done: &Placement) -> Vec<&str> {
+    done.placed.iter().map(|p| p.id.as_str()).collect()
+}
+
+fn missed(done: &Placement) -> Vec<(&str, Reason)> {
+    done.missed.iter().map(|m| (m.id.as_str(), m.reason)).collect()
+}
+
+/// Чистое поле: первое направление — справа сверху, просвет до отметки 6.
+#[test]
+fn an_empty_field_takes_the_first_direction() {
+    let mut field = Field::new(400.0, 300.0);
+    (field.grid_x, field.grid_y) = (Vec::new(), Vec::new());
+    field.mark(label("a", 3, point(200.0, 125.0), "ω = 1"));
+    let done = done(&field);
+    let [a] = &done.placed[..] else { panic!() };
+    let near = 10.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert_eq!((a.rect.x, a.rect.y + a.rect.height), (200.0 + near, 125.0 - near));
+    assert!(a.leader.is_empty());
+}
+
+/// Порядок направлений у края: каждый угол поля — своя сторона.
+#[test]
+fn corners_turn_the_label_inwards() {
+    for (x, y, right, above) in [
+        (9.0, 290.0, true, true),
+        (390.0, 290.0, false, true),
+        (9.0, 9.0, true, false),
+        (390.0, 9.0, false, false),
+    ] {
+        let mut field = Field::new(400.0, 300.0);
+        field.mark(label("a", 1, point(x, y), "полюс"));
+        let done = done(&field);
+        let r = &done.placed[0].rect;
+        assert_eq!((r.x > x, r.y < y), (right, above), "{x} {y}");
+    }
+}
+
+/// Чистое место важнее близости: линия справа сверху уводит подпись, а когда
+/// все места вплотную закрывают линии — нужна выноска.
+#[test]
+fn a_clean_place_wins() {
+    let mut field = Field::new(400.0, 300.0);
+    (field.grid_x, field.grid_y) = (Vec::new(), Vec::new());
+    field.mark(label("a", 3, point(200.0, 125.0), "ω = 1"));
+    field.lines.push(vec![200.0, 125.0, 300.0, 25.0]);
+    let r = done(&field).placed[0].rect;
+    assert!(r.x < 200.0 && r.y < 125.0, "слева сверху: {r:?}");
+    // Сетка решает только между одинаково чистыми местами
+    field.grid_x = vec![180.0];
+    let r = done(&field).placed[0].rect;
+    assert!(r.x > 200.0 && r.y > 125.0, "справа снизу: {r:?}");
+    field.grid_x.clear();
+    // Частокол вокруг отметки, свободно только дальше
+    field.lines =
+        (-6..=6).map(|i| 200.0 + 8.0 * f64::from(i)).map(|x| vec![x, 90.0, x, 160.0]).collect();
+    let far = done(&field);
+    assert!(!far.placed[0].leader.is_empty(), "{far:?}");
+}
+
+/// Экстремум: сначала свободная сторона.
+#[test]
+fn an_extremum_prefers_its_free_side() {
+    let mut field = Field::new(400.0, 300.0);
+    field.mark(label("min", 2, point(200.0, 125.0), "A = 1")).free = Some(Side::Below);
+    assert!(done(&field).placed[0].rect.y > 125.0);
+    field.labels[0].free = Some(Side::Above);
+    assert!(done(&field).placed[0].rect.y < 125.0);
+}
+
+/// Пять кривых по шесть отметок: сравнение вошло целиком, остальное — с местом
+/// или с причиной.
+#[test]
+fn five_curves_with_six_marks_each() {
+    let mut field = Field::spirals(560.0, 420.0, 5, 1200, 6);
+    let critical = label("critical", 1, point(250.0, 189.0), "\u{2212}1");
+    field.mark(critical);
+    let done = done(&field);
+    let shown = ids(&done);
+    assert_eq!(shown[0], "critical", "критическая — первой");
+    for m in 1..=6 {
+        assert!(shown.contains(&format!("w0-{m}").as_str()), "{m}: {:?}", done.missed);
+    }
+    assert!(done.missed.iter().all(|m| !m.required));
+}
+
+/// Близкие критические точки: обе подписаны, отметки друг друга не закрыты.
+#[test]
+fn close_critical_points() {
+    let mut field = Field::spirals(560.0, 420.0, 2, 800, 0);
+    field.mark(label("critical", 1, point(200.0, 189.0), "\u{2212}1"));
+    field.mark(label("cross", 2, point(209.0, 190.0), "ω = 1,6714"));
+    field.mark(label("cut", 2, point(206.0, 196.0), "ω = 1,5902"));
+    assert_eq!(done(&field).placed.len(), 3);
+}
+
+/// Два курсора на одном узле: общий якорь, раздельные строки; первым место
+/// берёт активный.
+#[test]
+fn two_cursors_on_one_node() {
+    let mut field = Field::new(400.0, 300.0);
+    field.mark(label("first", 2, point(200.0, 125.0), "1: ω = 1,671"));
+    field.mark(label("second", 2, point(200.0, 125.0), "2: ω = 1,671")).active = true;
+    assert_eq!(ids(&done(&field)), ["second", "first"]);
+}
+
+/// Скачок: подписи обоих пределов стоят порознь, вертикаль не закрыта.
+#[test]
+fn a_jump_keeps_both_sides() {
+    let mut field = Field::new(400.0, 300.0);
+    field.lines.push(vec![0.0, 200.0, 200.0, 200.0, 200.0, 80.0, 400.0, 80.0]);
+    for (id, y) in [("before", 200.0), ("after", 80.0)] {
+        field.mark(label(id, 1, point(200.0, y), "скачок"));
+    }
+    let done = done(&field);
+    assert_eq!(done.placed.len(), 2);
+    for Rect { x, y, width, height } in done.placed.iter().map(|p| p.rect) {
+        let beside = x > 204.0 || x + width < 196.0;
+        assert!(beside || y + height < 76.0 || y > 204.0, "{done:?}");
+    }
+}
+
+/// Полюс и граница недостоверной фазы: точки без отметки, линия разорвана.
+#[test]
+fn a_pole_and_a_doubtful_phase() {
+    let mut field = Field::new(700.0, 200.0);
+    let up = [
+        0.0,
+        150.0,
+        300.0,
+        140.0,
+        340.0,
+        8.0,
+        f64::NAN,
+        f64::NAN,
+        350.0,
+        8.0,
+        390.0,
+        140.0,
+        700.0,
+        170.0,
+    ];
+    field.lines.push(up.to_vec());
+    for (id, at, text) in
+        [("pole", point(340.0, 8.0), "полюс"), ("phase", point(390.0, 140.0), "фаза недостоверна")]
+    {
+        let mut own = label(id, 1, at, text);
+        own.radius = 0.0;
+        field.labels.push(own);
+    }
+    assert_eq!(done(&field).placed.len(), 2);
+}
+
+/// Процесс без установления: причина вместо времени — тоже обязательная подпись.
+#[test]
+fn a_process_that_does_not_settle() {
+    let mut field = Field::new(700.0, 300.0);
+    let wave = (0..700).flat_map(|x| {
+        let x = f64::from(x);
+        [x, 150.0 - 0.2 * x * tay4_core::math::sin(x / 15.0)]
+    });
+    field.lines.push(wave.collect());
+    field.mark(label("peak", 2, point(674.0, 16.0), "y_max = 2,0408")).free = Some(Side::Above);
+    field.mark(label("settling", 2, point(696.0, 150.0), "за время расчёта не установился"));
+    let done = done(&field);
+    assert!(done.missed.is_empty(), "{done:?}");
+}
+
+/// Длинные русские и английские единицы: не помещается — названо, а не обрезано.
+#[test]
+fn long_units() {
+    let texts = [
+        "частота среза ω = 0,000012345 радиан в секунду",
+        "gain crossover ω = 0.000012345 radians per second",
+    ];
+    for text in texts {
+        let mut wide = Field::new(700.0, 300.0);
+        wide.mark(label("long", 2, point(350.0, 150.0), text));
+        assert_eq!(done(&wide).placed.len(), 1);
+        let mut tight = Field::new(200.0, 300.0);
+        tight.mark(label("long", 2, point(100.0, 150.0), text));
+        assert_eq!(missed(&done(&tight)), [("long", Reason::TooLong)]);
+    }
+}
+
+/// Во время жеста — только обязательные и только вплотную; прочее ждёт.
+#[test]
+fn a_gesture_keeps_the_required_only() {
+    let mut field = Field::spirals(560.0, 420.0, 3, 800, 6);
+    field.mark(label("critical", 1, point(250.0, 189.0), "\u{2212}1"));
+    field.moving = true;
+    let moving = done(&field);
+    assert_eq!(ids(&moving), ["critical"]);
+    assert_eq!(moving.missed.len(), 18);
+    assert!(moving.missed.iter().all(|m| m.reason == Reason::Moving));
+    field.moving = false;
+    assert!(done(&field).placed.len() > 6);
+}
+
+/// Точка за краем подписи не получает: показывать на неё нечем.
+#[test]
+fn points_outside_are_named() {
+    let mut field = Field::new(400.0, 300.0);
+    field.mark(label("out", 1, point(401.0, 10.0), "полюс"));
+    assert_eq!(missed(&done(&field)), [("out", Reason::Outside)]);
+}
+
+/// Поле, где обязательным текстам тесно: свободна одна полоска.
+fn crowded(height: f64, count: u32) -> Field {
+    let mut field = Field::new(420.0, height);
+    field.busy = vec![Rect { x: 0.0, y: 60.0, width: 420.0, height: height - 60.0 }];
+    for i in 0..count {
+        let at = point(24.0 + 40.0 * f64::from(i), 40.0);
+        field.mark(label(&format!("m{i}"), 2, at, &format!("критическое усиление {i}"))).point = i;
+    }
+    field.mark(label("extra", 3, point(400.0, 40.0), "ω = 1"));
+    field
+}
+
+/// Полоса пояснений включается один раз, номера ведут к текстам.
+#[test]
+fn the_strip_takes_what_did_not_fit() {
+    let mut field = crowded(320.0, 9);
+    let off = done(&field);
+    assert!(off.missed.iter().any(|m| m.required && m.reason == Reason::NoRoom), "{off:?}");
+    assert!(off.strip.is_none());
+    field.strip = Strip::Auto;
+    let auto = done(&field);
+    let strip = auto.strip.as_ref().unwrap();
+    assert!(auto.missed.iter().all(|m| !m.required), "{auto:?}");
+    assert!(strip.height > 0.0 && 320.0 - strip.height >= 200.0);
+    // Поле уменьшили на полосу — вторая расстановка её не наращивает
+    let mut fixed = crowded(320.0 - strip.height, 9);
+    fixed.strip = Strip::Fixed { height: strip.height };
+    assert_eq!(done(&fixed).strip.unwrap().height, strip.height);
+}
+
+/// Полю остаётся не меньше 200 точек: дальше — явный отказ.
+#[test]
+fn the_strip_never_eats_the_field() {
+    let mut field = crowded(236.0, 9);
+    field.strip = Strip::Auto;
+    let done = done(&field);
+    assert!(done.strip.as_ref().is_some_and(|s| 236.0 - s.height >= 200.0), "{done:?}");
+    assert!(done.missed.iter().any(|m| m.required && m.reason == Reason::StripFull), "{done:?}");
+    let mut low = crowded(210.0, 9);
+    low.strip = Strip::Auto;
+    assert!(low.place().strip.is_none());
+}
+
+/// Частота сетки у пяти серий подписана один раз: у первой, где есть место.
+#[test]
+fn one_event_is_named_once() {
+    let mut field = Field::spirals(560.0, 420.0, 5, 1200, 6);
+    for own in &mut field.labels {
+        own.event = Some(own.point.to_string());
+    }
+    let done = done(&field);
+    assert_eq!(done.placed.len(), 6);
+    assert!(done.missed.iter().all(|m| m.reason == Reason::Repeated));
+}

@@ -51,3 +51,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
+# Места подписей ищутся на каждый кадр, бюджет — 8 мс (6.0): здесь важнее скорость.
+[profile.wasm.package.tay4-figure]
+opt-level = 3
