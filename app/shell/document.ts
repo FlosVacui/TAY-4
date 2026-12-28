@@ -104,6 +104,8 @@ interface State {
 interface Job {
   readonly state: State;
   readonly pulse: Pulse;
+  /** Файлы, которые дело пишет или вот-вот начнёт. */
+  readonly paths: Set<string>;
   /** Больше не ждать: документ ушёл или, если есть причина, диск молчит. */
   leave(why?: Error): void;
 }
@@ -111,7 +113,8 @@ type How = 'wait' | 'beside' | 'once';
 
 /** Запись, которую бросили, а диск её ещё не закончил. */
 export interface Late {
-  readonly path: string;
+  /** Файлы, которые она ещё может изменить. */
+  readonly paths: ReadonlySet<string>;
   readonly pulse: Pulse;
   readonly done: Promise<unknown>;
 }
@@ -154,6 +157,9 @@ export class Document {
   /** Содержимое, у которого копия `.bak` уже есть. */
   readonly #copies = new Set<string>();
   #queue: Promise<unknown> = Promise.resolve();
+  #closed = false;
+  /** Растёт, когда всё начатое и ждущее очереди бросают: см. `alone`. */
+  #round = 0;
   /** Начатые дела: одно, а рядом с молчащим — ещё одно. */
   readonly #jobs = new Set<Job>();
   readonly #waiting = new Set<() => void>();
@@ -180,6 +186,7 @@ export class Document {
 
   /** Окна больше нет: незаконченное бросить. */
   close(): void {
+    this.#closed = true;
     this.#become({});
   }
 
@@ -188,6 +195,25 @@ export class Document {
     this.#state = { ...nameless, ...next };
     if (next.written && next.known) this.#mine.add(digestOf(next.known));
     for (const job of this.#jobs) if (job !== own) job.leave();
+  }
+
+  /**
+   * Сделать `work`, когда ничего своего в файл уже не пишется: начатые записи
+   * бросаются, новые ждут. Нужно, чтобы взять файл с диска: иначе запись, от
+   * которой отказались, легла бы поверх прочитанного. `use` получает прочитанное
+   * сразу, пока ни одна запись не началась. Диск молчит — отказ.
+   */
+  async alone<T, R>(read: (task: Task) => Promise<T>, use: (found: T) => R): Promise<R> {
+    this.#round += 1;
+    for (const job of this.#jobs) job.leave();
+    let used: { result: R } | null = null as { result: R } | null;
+    await this.#run('once', null, async ({ pulse }) => {
+      const found = await read(pulse);
+      // Окно закрыли, пока диск отвечал
+      if (pulse.needed) used = { result: use(found) };
+    });
+    if (used === null) throw new DiskError('disk_silent');
+    return used.result;
   }
 
   /** Дождаться всех дел. */
@@ -221,13 +247,15 @@ export class Document {
    * `path` — какой файл оно пишет.
    */
   #run<T>(how: How, path: string | null, work: (job: Job) => Promise<T>): Promise<T | typeof GONE> {
-    const state = this.#state;
+    const [state, round] = [this.#state, this.#round];
     const before = this.#queue;
     const ready = how === 'wait' ? before.then(() => true) : this.patiently(before);
     const mine = ready.then((free) => {
-      if (!free && how === 'once') throw new DiskError('disk_silent');
+      // Две записи рядом — только в разные файлы
+      const twice = path !== null && [...this.#jobs].some(({ paths }) => paths.has(path));
+      if (!free && (how === 'once' || twice)) throw new DiskError('disk_silent');
       // Пока ждали, документ ушёл к другому файлу: прежний вариант в него не пишут
-      return this.#state === state ? this.#start(how, path, work) : GONE;
+      return this.#state === state && this.#round === round ? this.#start(how, path, work) : GONE;
     });
     // Прошли мимо молчащего — следующие ждут и его: он ещё может закончить
     this.#queue = mine.catch(() => undefined).then(() => before);
@@ -248,10 +276,11 @@ export class Document {
       const job: Job = {
         state: this.#state,
         pulse,
+        paths: new Set(path === null ? [] : [path]),
         leave: (why) => {
           if (!this.#jobs.delete(job)) return;
           pulse.drop();
-          if (path !== null) this.#office.late({ path, pulse, done });
+          if (job.paths.size > 0) this.#office.late({ paths: job.paths, pulse, done });
           if (why) reject(why);
           else resolve(GONE);
         },
@@ -336,7 +365,7 @@ export class Document {
         const plan = this.#plan(variant, format, path, 'exact', current);
         if (plan.losses.length > 0 && !(await pulse.pause(() => confirm(plan.losses)))) return { t: 'cancelled' };
         const data = Buffer.from(plan.text, 'utf8');
-        const to = plan.newJson ? await this.#fresh(beside(path), data, pulse) : path;
+        const to = plan.newJson ? await this.#fresh(beside(path), data, job) : path;
         const copy = plan.backup || (own && !same(current, state.known));
         if (own) state.tried = digestOf(data);
         if (!plan.newJson && !same(current, data) && !(await this.#put(path, data, current, copy, pulse))) {
@@ -423,16 +452,16 @@ export class Document {
 
   /** Первая запись: имя занимает пустой файл, затем обычная замена. */
   async #create(path: string, data: Uint8Array, task: Task): Promise<boolean> {
-    await ask(task, mkdir(dirname(path), { recursive: true }));
+    await ask(task, dirname(path), () => mkdir(dirname(path), { recursive: true }));
     if (!(await createNew(path, EMPTY, this.#hooks, task))) return false;
     try {
       const unchanged = () => fresh(task, async () => same(await readBytes(path, MAX_FILE, task), EMPTY));
       return await writeAtomic(path, data, { task, unchanged, ...(this.#hooks && { hooks: this.#hooks }) });
     } catch (error) {
       // Пустышка пользователю не нужна; чужое содержимое не трогаем
-      const rest: Task = { beat: () => task.beat(), needed: true, silences: 0 };
+      const rest: Task = { beat: () => task.beat(), needed: true, silent: false, silences: 0 };
       const left = await readBytes(path, MAX_FILE, rest).catch(() => null);
-      if (same(left, EMPTY)) await ask(rest, unlink(path)).catch(() => undefined);
+      if (same(left, EMPTY)) await ask(rest, path, () => unlink(path)).catch(() => undefined);
       throw error;
     }
   }
@@ -449,20 +478,27 @@ export class Document {
     try {
       const { text } = this.#plan(variant, 'v3', 'x.json', 'exact', null);
       const stem = join(dirname(like), `${basename(like, extname(like))} — ${label}.json`);
-      const path = await this.#run('beside', null, ({ pulse }) =>
-        this.#fresh(beside(stem), Buffer.from(text, 'utf8'), pulse),
-      );
-      if (path === GONE) throw new DiskError('disk_silent');
-      return { path };
+      const data = Buffer.from(text, 'utf8');
+      for (;;) {
+        const path = await this.#run('beside', null, (job) => this.#fresh(beside(stem), data, job));
+        if (path !== GONE) return { path };
+        // Документ перешёл к другому файлу, а эту версию просили сохранить всё равно
+        if (this.#closed) throw new DiskError('disk_silent');
+      }
     } catch (error) {
       return { problem: failure(like, error) };
     }
   }
 
   /** Первое свободное имя из списка: чужой файл не затирается. */
-  async #fresh(names: Iterable<string>, data: Uint8Array, task: Task): Promise<string> {
+  async #fresh(names: Iterable<string>, data: Uint8Array, { pulse, paths }: Job): Promise<string> {
     for (const name of names) {
-      if (await this.#office.hold(name, () => this.#create(name, data, task))) return name;
+      const create = () => {
+        paths.add(name);
+        return this.#create(name, data, pulse);
+      };
+      if (await this.#office.hold(name, create)) return name;
+      paths.delete(name);
     }
     throw new DiskError('file_busy');
   }
@@ -472,7 +508,7 @@ export class Document {
     const { state, pulse } = job;
     const { text, losses, notes } = this.#plan(variant, 'v3', `${state.path ?? ''}.json`, 'exact', null);
     const data = Buffer.from(text, 'utf8');
-    const path = await this.#fresh(names, data, pulse);
+    const path = await this.#fresh(names, data, job);
     if (!pulse.needed) return { t: 'gone' };
     this.#become({ path, known: data, written: true }, job);
     return { t: 'saved', path, moved: !state.numbered, losses, notes };

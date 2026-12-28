@@ -14,6 +14,8 @@ interface Folder {
   asked: string[];
 }
 const folders = new Map<string, Folder>();
+/** Пути вызовов, на которые настоящий диск ещё отвечает. */
+const flying = new Set<{ name: string; path: string }>();
 /** Папки «на другом диске»: том у них свой. */
 const volumes = new Set<string>();
 /** Задержка каждого ответа: проверки медленного диска. */
@@ -38,6 +40,10 @@ export const disk = {
   stuck: (mark: string): string[] => (folders.get(mark)?.waiting ?? []).map(({ name }) => name),
   /** Папка молчит или вот-вот замолчит. */
   mute: (mark: string): boolean => folders.has(mark),
+  /** Что в этих папках настоящий диск выполняет прямо сейчас; повисшие не в счёт. */
+  running: (...marks: string[]): string[] =>
+    [...flying].filter(({ path }) => marks.some((mark) => path.includes(mark))).map(({ name }) => name),
+  busy: (...marks: string[]): number => disk.running(...marks).length,
   asked: (mark: string): string[] => folders.get(mark)?.asked ?? [],
   slow(answer: ((name: string) => Promise<void>) | null): void {
     delay = answer;
@@ -52,7 +58,16 @@ export const disk = {
   },
 };
 
-function guard<T>(name: string, path: string, call: () => Promise<T>): Promise<T> {
+function guard<T>(name: string, path: string, work: () => Promise<T>): Promise<T> {
+  const call = async () => {
+    const one = { name, path };
+    flying.add(one);
+    try {
+      return await work();
+    } finally {
+      flying.delete(one);
+    }
+  };
   const found = [...folders].find(([mark]) => path.includes(mark))?.[1];
   if (!found) return delay ? delay(name).then(call) : call();
   found.asked.push(name);

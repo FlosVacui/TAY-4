@@ -10,9 +10,11 @@ import { Dictionary } from '../../i18n';
 import type { FileCommand, Session } from '../../session';
 import { AUTOSAVE, SessionHost } from '../../session';
 import type { Notice } from '../../shell/bridge';
-import { unanswered } from '../../shell/disk';
+import type { Hooks } from '../../shell/disk';
+import { ask, backup, digestOf, unanswered, writeAtomic } from '../../shell/disk';
 import { Documents } from '../../shell/documents';
-import { SILENCE } from '../../shell/pulse';
+import { Journal } from '../../shell/journal';
+import { SILENCE, patient } from '../../shell/pulse';
 import { EXAMPLES } from './schemas';
 import { disk } from './silent-disk';
 import { FakeClock } from './tools';
@@ -55,19 +57,20 @@ function as(format: FileFormat): string {
 const breathe = async () => {
   for (let calm = 0; calm < 20; ) {
     await new Promise((done) => setImmediate(done));
-    calm = unanswered() > disk.stuck(NET).length ? 0 : calm + 1;
+    calm = disk.busy('') > 0 ? 0 : calm + 1;
   }
 };
 
-function program(folder = 'свой') {
+function program(folder = 'свой', hooks?: Hooks) {
   const clock = new FakeClock();
   const host = new SessionHost(core);
   const picks: (string | null)[] = [];
   const suggested: string[] = [];
-  const answers: (Key | null)[] = [];
+  const answers: (Key | null | Promise<Key | null>)[] = [];
   const asked: Problem[] = [];
   const notices: Notice[] = [];
   const faults: unknown[] = [];
+  const activated: number[] = [];
   const log: string[] = [];
   const pick = (_: number, path: string) => {
     suggested.push(path);
@@ -82,12 +85,12 @@ function program(folder = 'свой') {
     },
     notify: (_: number, notice: Notice) => void notices.push(notice),
     open: () => undefined,
-    activate: () => undefined,
+    activate: (id: number) => void activated.push(id),
     words: () => new Dictionary('ru'),
     caught: (error: unknown) => void faults.push(error),
     log: (action: string, code: string) => void log.push(`${action} ${code}`),
   };
-  const documents = new Documents(host, core, clock, screen as never, at(folder));
+  const documents = new Documents(host, core, clock, screen as never, at(folder), hooks);
   const window = () => {
     const session = host.open() as Session;
     documents.attach(session.id);
@@ -137,7 +140,7 @@ function program(folder = 'свой') {
   };
   const letter = (who = session) => who.snapshot.variant.letters.A;
   const file = (who = session) => who.snapshot.file;
-  return { clock, host, documents, window, session, run, open, saveAs, edit, now, waits, stall, live, letter, file, picks, suggested, answers, asked, notices, faults, log };
+  return { clock, host, documents, window, session, run, open, saveAs, edit, now, waits, stall, live, letter, file, picks, suggested, answers, asked, notices, faults, activated, log };
 }
 
 /** На скольких вызовах диска держится запись: проверяется молчание на каждом. */
@@ -649,7 +652,8 @@ describe('всё остальное, пока диск молчит', () => {
     disk.hang(NET);
     await p.waits(p.open(at(NET, 'a.json')));
     const calls = unanswered();
-    await p.waits(p.open(at(NET, 'a.json')));
+    // О том же файле уже спросили и не дождались: второго срока нет
+    await p.now(p.open(at(NET, 'a.json')));
     expect(p.asked).toMatchObject([
       { msg: 'MSG-027', reason: 'disk_silent' },
       { msg: 'MSG-027', reason: 'disk_silent' },
@@ -682,5 +686,482 @@ describe('всё остальное, пока диск молчит', () => {
     answer('dlg.save');
     await p.now(saving);
     expect([p.file().name, p.asked.map((q) => q.msg)]).toEqual(['b.vrt', ['MSG-059']]);
+  });
+});
+
+const letterIn = (...names: string[]) => /"A": "([^"]*)"/.exec(text(...names))?.[1];
+
+describe('файл берут с диска, пока в него идёт запись, от которой отказались', () => {
+  it.each(['rename', 'sync', 'open', 'writeFile'])('свой файл открыли заново, повис %s: окно и файл не расходятся', async (step) => {
+    const p = program();
+    await p.open(at(NET, 'a.json'));
+    const was = letterIn(NET, 'a.json');
+    disk.hold(NET, step);
+    await p.stall();
+    p.answers.push('dlg.dontSave');
+    await p.now(p.open(at(NET, 'a.json')));
+    // Чем кончится запись, неизвестно: файл не берут, правка остаётся в окне
+    expect(p.asked).toMatchObject([
+      { msg: 'MSG-062', reason: 'disk_silent' },
+      { msg: 'MSG-027', reason: 'disk_silent' },
+    ]);
+    expect([p.letter(), p.file().dirty]).toEqual(['3.5', true]);
+    await disk.revive(NET);
+    await p.live();
+    expect([p.letter(), p.file().dirty, letterIn(NET, 'a.json')]).toEqual(['3.5', false, '3.5']);
+    expect(p.file().problem).toBeUndefined();
+    // Диск жив: теперь прежняя версия или правка — но одна и та же в окне и в файле
+    await p.now(p.open(at(NET, 'a.json')));
+    expect(p.letter()).toBe(letterIn(NET, 'a.json'));
+    expect(was).not.toBe('3.5');
+    clean();
+  });
+
+  it('отказ от правки, а «Сохранить» ещё ждёт очереди: в файл она не попадает', async () => {
+    const p = program();
+    await p.open(at(NET, 'a.json'));
+    const was = letterIn(NET, 'a.json');
+    disk.hold(NET, 'sync');
+    await p.stall();
+    p.answers.push('dlg.ok');
+    await p.now(p.run({ t: 'file.save' }));
+    // Диск оживает, пока пользователь отвечает
+    p.answers.push(disk.revive(NET).then(() => 'dlg.dontSave' as const));
+    disk.hold(NET, 'sync');
+    await p.now(p.open(at(NET, 'a.json')));
+    await p.live(AUTOSAVE.retry);
+    if (p.letter() !== '3.5') expect([p.letter(), letterIn(NET, 'a.json')]).toEqual([was, was]);
+    expect(p.letter()).toBe(letterIn(NET, 'a.json'));
+    clean();
+  });
+
+  it('чужой файл, а прежний вариант сохранить решили в него же: замена повисла — не открывается', async () => {
+    const p = program();
+    p.edit('3.5');
+    disk.hold(NET, 'rename');
+    p.answers.push('dlg.saveAs', null, 'dlg.dontSave');
+    p.picks.push(at(NET, 'a.json'), at(NET, 'a.json'));
+    const opening = p.run({ t: 'file.open', window: 'same' });
+    await breathe();
+    p.clock.tick(SILENCE);
+    await p.now(opening);
+    expect(p.asked.map((q) => `${q.msg} ${q.reason ?? ''}`)).toEqual([
+      'MSG-062 ',
+      'MSG-060 disk_silent',
+      'MSG-062 ',
+      'MSG-027 disk_silent',
+    ]);
+    expect([p.file().name, p.letter(), p.file().dirty]).toEqual([null, '3.5', true]);
+    await disk.revive(NET);
+    await breathe();
+    await p.now(p.open(at(NET, 'a.json')));
+    expect(p.asked.at(-1)?.msg).toBe('MSG-062');
+    expect([p.file().name, p.letter()]).toEqual([null, '3.5']);
+  });
+});
+
+it('брошенная запись держит и файл, который только заводила', async () => {
+  // Старый формат правку не хранит: автозапись заводит рядом `.json` и виснет на его замене
+  writeFileSync(at(NET, 'ЛР.vrt'), as('vrt'));
+  const p = program();
+  await p.open(at(NET, 'ЛР.vrt'));
+  disk.hold(NET, 'rename');
+  p.host.run(p.session.id, { t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+  p.clock.tick(AUTOSAVE.edit);
+  await breathe();
+  p.clock.tick(SILENCE);
+  p.answers.push('dlg.dontSave');
+  await p.now(p.open(at('свой', 'b.json')));
+  p.edit('7.5');
+  await p.now(p.saveAs(at(NET, 'ЛР.json')));
+  expect(p.asked.at(-1)).toMatchObject({ msg: 'MSG-060', reason: 'disk_silent' });
+  await disk.revive(NET);
+  await breathe();
+  await p.now(p.saveAs(at(NET, 'ЛР.json')));
+  expect(p.file()).toMatchObject({ name: 'ЛР.json', dirty: false });
+  expect(letterIn(NET, 'ЛР.json')).toBe('7.5');
+  clean();
+});
+
+it('автозапись виснет, заводя соседний файл, а «Сохранить как» — в него же: второй записи рядом нет', async () => {
+  writeFileSync(at(NET, 'ЛР.vrt'), as('vrt'));
+  const p = program();
+  await p.open(at(NET, 'ЛР.vrt'));
+  disk.hold(NET, 'rename');
+  p.host.run(p.session.id, { t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+  p.clock.tick(AUTOSAVE.edit);
+  await breathe();
+  p.clock.tick(SILENCE);
+  await p.now(p.saveAs(at(NET, 'ЛР.json')));
+  expect(p.asked).toMatchObject([{ msg: 'MSG-060', reason: 'disk_silent' }]);
+  await disk.revive(NET);
+  await p.live();
+  expect(p.file()).toMatchObject({ name: 'ЛР.json', dirty: false });
+  expect(text(NET, 'ЛР.json')).toContain('1.23456789');
+  clean();
+});
+
+it('спасение: прежняя запись ожила и увела вариант в соседний файл, а спасённый всё равно пишется', async () => {
+  writeFileSync(at(NET, 'ЛР.vrt'), as('vrt'));
+  const p = program();
+  await p.open(at(NET, 'ЛР.vrt'));
+  disk.hold(NET, 'rename');
+  p.host.run(p.session.id, { t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+  p.clock.tick(AUTOSAVE.edit);
+  await breathe();
+  p.clock.tick(SILENCE);
+  p.answers.push(...Array<Key>(3).fill('dlg.saveAs'));
+  p.picks.shift = () => {
+    throw new Error('диалога нет');
+  };
+  disk.hold('спасено', 'sync');
+  const saving = p.documents.rescue(p.session.id);
+  await breathe();
+  await disk.revive(NET);
+  await breathe();
+  await disk.revive('спасено');
+  const saved = await p.now(saving);
+  expect(saved?.startsWith(at('свой'))).toBe(true);
+  expect(readFileSync(saved ?? '', 'utf8')).toContain('1.23456789');
+});
+
+it('окно закрылось, пока другое берёт его файл: отказ с причиной, а не тишина', async () => {
+  for (let turns = 0; turns < 24; turns += 1) {
+    writeFileSync(at(NET, 'a.json'), example('uc-05.json'));
+    writeFileSync(at('свой', 'c.json'), example('uc-05.json'));
+    const p = program();
+    // Уже есть брошенная запись в другой файл: пока о ней спрашивают диск, владелец уходит
+    const [third, other] = [p.window(), p.window()];
+    await p.open(at('свой', 'c.json'), third);
+    await p.open(at(NET, 'a.json'));
+    disk.hold('c.json', 'rename');
+    disk.hold(NET, 'rename');
+    p.edit('3.5', third);
+    await p.stall();
+    p.documents.detach(third.id);
+    p.host.close(third.id);
+    p.answers.push('dlg.goTo');
+    const before = disk.asked(NET).length;
+    const work = turns % 2 ? p.open(at(NET, 'a.json'), other) : p.saveAs(at(NET, 'a.json'), other);
+    // Владелец уходит на каждом шаге чужого вопроса по очереди
+    let done = false;
+    void work.finally(() => (done = true));
+    while (!done && disk.asked(NET).length < before + turns / 2) await new Promise((go) => setImmediate(go));
+    p.documents.detach(p.session.id);
+    p.host.close(p.session.id);
+    await p.now(work);
+    expect(p.activated, `оборот ${turns}`).not.toContain(0);
+    expect(p.asked.length + p.activated.length, `оборот ${turns}`).toBeGreaterThan(0);
+    await disk.revive('c.json');
+    await disk.revive(NET);
+    await breathe();
+  }
+});
+
+describe('«Сохранить как» создаёт выбранный файл всегда', () => {
+  /** Первая запись ждёт `go`: автозапись застигнута посреди дела. */
+  const paused = () => {
+    let go: () => void = () => undefined;
+    const wait = new Promise<void>((done) => (go = done));
+    let first = true;
+    const hooks: Hooks = {
+      write: async (file, data) => {
+        if (first) {
+          first = false;
+          await wait;
+        }
+        await file.writeFile(data);
+      },
+      rename: async (from, to) => (await import('node:fs/promises')).rename(from, to),
+    };
+    return { hooks, go: () => go() };
+  };
+  /** `.vrt` с правкой, которой старый формат не хранит: автозапись создаёт рядом `.json`. */
+  const outgrown = async (p: ReturnType<typeof program>) => {
+    writeFileSync(at('свой', 'ЛР.vrt'), as('vrt'));
+    await p.open(at('свой', 'ЛР.vrt'));
+    p.host.run(p.session.id, { t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+    p.clock.tick(AUTOSAVE.edit);
+    await breathe();
+  };
+
+  it('пока ждали очереди, автозапись перевела вариант в соседний файл', async () => {
+    const { hooks, go } = paused();
+    const p = program('свой', hooks);
+    writeFileSync(at('свой', 'ЛР.vrt'), as('vrt'));
+    await p.open(at('свой', 'ЛР.vrt'));
+    p.host.run(p.session.id, { t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+    p.clock.tick(AUTOSAVE.edit);
+    await breathe();
+    const saving = p.saveAs(at('свой', 'выбранное.json'));
+    await breathe();
+    go();
+    await p.now(saving);
+    expect(p.asked).toEqual([]);
+    expect(p.file()).toMatchObject({ name: 'выбранное.json', dirty: false });
+    expect(names('свой')).toContain('выбранное.json');
+    expect(text('свой', 'выбранное.json')).toContain('1.23456789');
+  });
+
+  it('выбран тот самый соседний файл: одна запись после другой', async () => {
+    const { hooks, go } = paused();
+    const p = program('свой', hooks);
+    writeFileSync(at('свой', 'ЛР.vrt'), as('vrt'));
+    await p.open(at('свой', 'ЛР.vrt'));
+    p.host.run(p.session.id, { t: 'edit.param', position: 'R', type: 10, index: 0, text: '1.23456789' });
+    p.clock.tick(AUTOSAVE.edit);
+    await breathe();
+    const saving = p.saveAs(at('свой', 'ЛР.json'));
+    await breathe();
+    go();
+    await p.now(saving);
+    expect(p.file()).toMatchObject({ name: 'ЛР.json', dirty: false });
+    expect(names('свой')).toEqual(['b.json', 'ЛР.json', 'ЛР.vrt']);
+    clean('свой');
+  });
+
+  it('разовая выгрузка в CONTROL 2 — тоже', async () => {
+    const p = program();
+    await outgrown(p);
+    p.picks.push(at('свой', 'для старой.json'));
+    p.answers.push('dlg.save');
+    await p.now(p.run({ t: 'file.saveControl2' }));
+    expect(names('свой')).toContain('для старой.json');
+  });
+
+  it('«Заменить» ждало очереди, а вариант ушёл в новый файл: там чужая версия не затирается без вопроса', async () => {
+    const foreign = example('uc-05.json').replace(/"A": "[^"]*"/, '"A": "9.7"');
+    const { hooks, go } = paused();
+    const { rename } = hooks;
+    hooks.rename = async (from, to) => {
+      await rename(from, to);
+      // Сразу после записи новый файл меняет другая программа
+      if (to.endsWith('новый.json')) writeFileSync(to, foreign);
+    };
+    const p = program('свой', hooks);
+    writeFileSync(at('свой', 'a.json'), example('uc-05.json'));
+    await p.open(at('свой', 'a.json'));
+    writeFileSync(at('свой', 'a.json'), foreign.replace('9.7', '9.5'));
+    let answer: (key: Key) => void = () => undefined;
+    p.answers.push(new Promise<Key>((done) => (answer = done)));
+    p.edit('3.6');
+    p.clock.tick(AUTOSAVE.edit);
+    await breathe();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    const saving = p.saveAs(at('свой', 'новый.json'));
+    await breathe();
+    answer('dlg.replace');
+    await breathe();
+    go();
+    await p.now(saving);
+    await breathe();
+    expect(text('свой', 'новый.json')).toBe(foreign);
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068', 'MSG-068']);
+    expect(p.letter()).toBe('3.6');
+  });
+
+  it('«Заменить» отвечали о прежнем файле: чужая версия нового не затирается без вопроса', async () => {
+    const p = program();
+    await p.open(at('свой', 'b.json'));
+    p.edit('3.5');
+    await p.live();
+    const foreign = example('uc-05.json').replace(/"A": "[^"]*"/, '"A": "9.5"');
+    writeFileSync(at('свой', 'b.json'), foreign);
+    let answer: (key: Key) => void = () => undefined;
+    p.answers.push(new Promise<Key>((done) => (answer = done)));
+    p.edit('3.6');
+    p.clock.tick(AUTOSAVE.edit);
+    await breathe();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    // Вопрос на экране, а вариант ушёл в другой файл — и там тоже чужая версия
+    await p.now(p.saveAs(at('свой', 'новый.json')));
+    const other = foreign.replace('9.5', '9.7');
+    writeFileSync(at('свой', 'новый.json'), other);
+    answer('dlg.replace');
+    await breathe();
+    await p.live();
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068', 'MSG-068']);
+    expect([text('свой', 'b.json'), text('свой', 'новый.json')]).toEqual([foreign, other]);
+  });
+});
+
+describe('молчащий диск не занимает все потоки', () => {
+  /** Повторить команду много раз и вернуть, сколько вызовов висит. */
+  const many = async (p: ReturnType<typeof program>, command: (i: number) => Promise<unknown>) => {
+    for (let i = 0; i < 12; i += 1) {
+      let done = false;
+      const work = command(i).finally(() => (done = true));
+      for (let terms = 0; terms < 4 && !done; terms += 1) {
+        await breathe();
+        if (!done) p.clock.tick(SILENCE);
+      }
+      await p.now(work);
+    }
+    return unanswered();
+  };
+  /** Живой диск при этом работает, а оживший — снова свой. */
+  const works = async (p: ReturnType<typeof program>) => {
+    await p.now(p.saveAs(at('свой', 'живой.json')));
+    expect(p.file()).toMatchObject({ name: 'живой.json', dirty: false });
+    await disk.revive(NET);
+    await breathe();
+    expect(unanswered()).toBe(0);
+    await p.now(p.open(at(NET, 'a.json')));
+    expect(p.file().name).toBe('a.json');
+  };
+
+  it('папка данных: «Сохранить» и «Сохранить как» снова и снова', async () => {
+    const p = program(NET);
+    p.edit('3.5');
+    disk.hang(NET);
+    expect(await many(p, (i) => p.run({ t: i % 2 ? 'file.saveAs' : 'file.save' }))).toBeLessThanOrEqual(1);
+    await works(p);
+  });
+
+  it('имя без расширения', async () => {
+    const p = program();
+    p.edit('3.5');
+    disk.hang(NET);
+    expect(await many(p, () => p.saveAs(at(NET, 'мой')))).toBeLessThanOrEqual(1);
+    await works(p);
+  });
+
+  it('разные файлы одного диска: дальше четырёх — отказ сразу', async () => {
+    const p = program();
+    p.edit('3.5');
+    disk.hang(NET);
+    expect(await many(p, (i) => p.open(at(NET, `${i}.json`)))).toBe(4);
+    const from = p.clock.now();
+    await p.now(p.open(at(NET, 'ещё.json')));
+    expect(p.asked.at(-1)).toMatchObject({ msg: 'MSG-027', reason: 'disk_silent' });
+    expect(p.clock.now()).toBe(from);
+    await works(p);
+  });
+
+  it('повисло несколько вызовов, но диск ответил: он снова в деле', async () => {
+    const p = program();
+    disk.hang(NET);
+    await many(p, (i) => p.open(at(NET, `${i}.json`)));
+    const { length } = disk.stuck(NET);
+    expect(length).toBe(4);
+    await disk.revive(NET);
+    await breathe();
+    disk.hold(NET, 'rename');
+    await p.now(p.open(at(NET, 'a.json')));
+    await p.stall();
+    await p.now(p.open(at('свой', 'b.json')).catch(() => undefined));
+    expect(p.asked.at(-1)?.reason).toBe('disk_silent');
+  });
+});
+
+describe('какой папке не достаётся новый вызов', () => {
+  const task = { beat: () => undefined, needed: true, silent: true, silences: 1 };
+  let free: (() => void)[] = [];
+  const hang = (...path: string[]) =>
+    void ask(task, at(...path), () => new Promise<void>((done) => free.push(done))).catch(() => undefined);
+  /** Дошёл ли вызов до системы. Она отвечает «сети нет»: признаком жизни диска это не считается. */
+  const reaches = (...path: string[]) => {
+    const down = Object.assign(new Error('сети нет'), { code: 'ENETDOWN' });
+    return ask(task, at(...path), () => Promise.reject(down)).catch((error: unknown) => error === down);
+  };
+  afterEach(() => {
+    for (const go of free) go();
+    free = [];
+  });
+
+  it('повисло четыре файла одной папки: молчит она, а не соседние', async () => {
+    for (const name of ['1', '2', '3']) hang(NET, 'а', name);
+    expect(await reaches(NET, 'а', '5')).toBe(true);
+    hang(NET, 'а', '4');
+    expect([await reaches(NET, 'а', '5'), await reaches(NET, 'а')]).toEqual([false, false]);
+    expect([await reaches(NET, 'б', '1'), await reaches('свой', '1')]).toEqual([true, true]);
+  });
+
+  it('повисло в четырёх папках одного диска: молчит весь диск, а другой — нет', async () => {
+    for (const name of ['а', 'б', 'в', 'г']) hang(NET, name, '1');
+    expect([await reaches(NET, 'д', '1'), await reaches('свой', '1')]).toEqual([false, true]);
+  });
+
+  it('повисла сама папка: молчит всё, что в ней', async () => {
+    for (let i = 0; i < 4; i += 1) hang(NET);
+    expect([await reaches(NET, 'а'), await reaches('свой')]).toEqual([false, true]);
+  });
+
+  it('кто-то ответил позже: папка снова в деле, хотя остальные висят', async () => {
+    // Все пять начаты, пока диск ещё не замолчал
+    task.silent = false;
+    for (const name of ['1', '2', '3', '4', '5']) hang(NET, 'а', name);
+    task.silent = true;
+    expect(await reaches(NET, 'а', '6')).toBe(false);
+    free.pop()?.();
+    await new Promise((done) => setImmediate(done));
+    expect(await reaches(NET, 'а', '6')).toBe(true);
+  });
+});
+
+it('медленный сброс: чем больше файл, тем дольше, но не один вызов на всё', async () => {
+  const p = program();
+  let [dirty, waiting, longest] = [0, 0, 0];
+  // 256 КБ за 2 секунды: четыре мегабайта разом — 32 секунды
+  disk.slow(async (name) => {
+    if (name === 'writeFile') dirty += 1;
+    if (name !== 'sync') return;
+    const ms = dirty * 2000;
+    [dirty, waiting, longest] = [0, waiting + 1, Math.max(longest, ms)];
+    await new Promise<void>((done) => void p.clock.setTimeout(done, ms));
+    waiting -= 1;
+  });
+  const drive = async <T>(work: Promise<T>): Promise<T> => {
+    let done = false;
+    void work.finally(() => (done = true)).catch(() => undefined);
+    for (const until = performance.now() + 8000; !done && performance.now() < until; ) {
+      await new Promise((go) => setImmediate(go));
+      if (waiting > 0) p.clock.tick(1000);
+    }
+    return p.now(work);
+  };
+  const data = Buffer.alloc(4 * 1024 * 1024, 'я');
+  const path = at('свой', 'большой.json');
+  expect(await drive(patient(p.clock, (task) => writeAtomic(path, data, { task })))).toBe(true);
+  expect(await drive(patient(p.clock, (task) => backup(path, digestOf(data), undefined, task)))).toBe(`${path}.bak`);
+  expect(longest).toBeLessThan(SILENCE);
+  disk.slow(null);
+});
+
+describe('журнал', () => {
+  it('его диск молчит: программа не ждёт, висит один вызов, лишнее отбрасывается', async () => {
+    const clock = new FakeClock();
+    const journal = new Journal(at(NET, 'logs', 'control.log'), clock);
+    disk.hang(NET);
+    for (let i = 0; i < 1000; i += 1) journal.write({ e: 'quit' });
+    await breathe();
+    clock.tick(3 * SILENCE);
+    await breathe();
+    for (let i = 0; i < 1000; i += 1) journal.write({ e: 'quit' });
+    expect(unanswered()).toBe(1);
+    await disk.revive(NET);
+    await journal.idle();
+    const lines = text(NET, 'logs', 'control.log').trimEnd().split('\n');
+    expect(lines.length).toBeGreaterThan(100);
+    expect(lines.length).toBeLessThan(500);
+    for (const one of lines) expect(JSON.parse(one)).toMatchObject({ e: 'quit' });
+  });
+
+  it('записи идут по порядку, полный файл уходит в «.1», копия — со всеми', async () => {
+    const path = at('свой', 'control.log');
+    writeFileSync(path, 'x'.repeat(1_000_001));
+    const journal = new Journal(path, new FakeClock());
+    journal.write({ e: 'job', kind: 'process' as never, ms: 1 });
+    journal.write({ e: 'job', kind: 'process' as never, ms: 2 });
+    await journal.copyTo(at('свой', 'копия.log'));
+    expect([...text('свой', 'копия.log').matchAll(/"ms":(\d)/g)].map(([, ms]) => ms)).toEqual(['1', '2']);
+    expect(text('свой', 'control.log.1')).toHaveLength(1_000_001);
+  });
+
+  it('папка не для записи: журнала нет, и всё', async () => {
+    const journal = new Journal(at('свой', 'b.json', 'control.log'), new FakeClock());
+    journal.write({ e: 'quit' });
+    await journal.idle();
+    expect(names('свой')).toEqual(['b.json']);
   });
 });

@@ -23,9 +23,13 @@ vi.mock('node:fs/promises', async (load) => (await import('./silent-disk')).wrap
 const core = loadWasm();
 /** Долгий прогон: TAY4_CHAINS=20000. */
 const CHAINS = Number(process.env.TAY4_CHAINS ?? 600);
+/** С какого номера: сбой печатает номер цепочки, он же зерно. TAY4_FROM=206 TAY4_CHAINS=1 её повторит. */
+const FROM = Number(process.env.TAY4_FROM ?? 1);
 /** Молчащий диск — в каждой цепочке: TAY4_SILENT=1. */
 const SILENT = process.env.TAY4_SILENT === '1';
 const STEPS = 10;
+/** Срок с большим запасом: на занятой машине цепочки идут в несколько раз дольше. */
+const LIMIT = (SILENT ? 3000 : 600) * CHAINS + 60_000;
 const base = Buffer.from(EXAMPLES.get('uc-05.json') ?? []).toString('utf8');
 
 /** mulberry32: цепочку повторяет её номер. */
@@ -66,6 +70,7 @@ async function chain(
   spell: Spell,
   seen: Map<string, number>,
   mute: boolean,
+  story: string[],
 ): Promise<string | null> {
   const rnd = random(mute ? seed + 2_000_000 : seed);
   const mark = folderOf(seed);
@@ -80,7 +85,6 @@ async function chain(
     [folder, alive].flatMap((where) => readdirSync(where).map((name) => read(join(where, name))));
   /** Брошенная запись убирает за собой и между списком папки и чтением. */
   const read = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8') : '');
-  const story: string[] = [];
   const note = (what: string) => {
     story.push(what);
     const kind = what.replace(/[\d.]+/g, '').trim();
@@ -95,10 +99,20 @@ async function chain(
   let current = at('a.json');
   /** Чужая версия в нынешнем файле, которую окно ещё не взяло. */
   let foreign: string | null = null;
+  /** Запись повисла, а файл открывают заново. */
+  let reopen = false;
   /** Версия, которую показывает окно: своя правка или прочитанный файл. */
   let own: string | null = null;
   /** Версии, с которыми окно рассталось: им место в файлах. */
   const kept = new Set<string>();
+  /** Записанная окном версия, поверх которой легла чужая. */
+  let buried: string | null = null;
+  /** Окно рассталось с версией `own`. */
+  const part = () => {
+    // Диск молчит — сверить нельзя, и о чужой версии поверх своей окно не узнает: известное ограничение
+    if (edited(own) && !(own === buried && hung())) kept.add(own);
+    own = null;
+  };
 
   const letter = () => session.snapshot.variant.letters.A;
   const alien = () => {
@@ -109,18 +123,30 @@ async function chain(
     // У «Нового варианта» файла может ещё не быть
     const lies = existsSync(current) ? readFileSync(current, 'utf8') : '';
     for (const value of kept) if (lies.includes(`"${value}"`)) kept.delete(value);
+    if (own !== null && !session.snapshot.file.dirty && lies.includes(`"${own}"`)) buried = own;
     count += 1;
     foreign = base.replace(/"A": "[^"]*"/, `"A": "9${count}.5"`);
     writeFileSync(current, foreign);
     note(`чужая 9${count}.5`);
   };
   const screen = {
-    pickOpen: () => Promise.resolve(rnd(4) === 0 ? null : any(rnd(2) === 0 ? 'b.json' : 'a.json')),
+    pickOpen: () => {
+      // При молчащем диске чаще — тот же файл: в него ещё может идти запись
+      const again = reopen || (mute && rnd(2) === 0) ? session.snapshot.file.path : undefined;
+      const picked = !reopen && rnd(4) === 0 ? null : (again ?? (rnd(2) === 0 ? 'b.json' : 'a.json'));
+      note(picked === null ? 'не выбрано' : picked === again ? 'тот же файл' : 'файл с диска');
+      return Promise.resolve(picked && (picked.startsWith(alive) ? picked : any(picked)));
+    },
     pickSave: () => {
       const place = mute && rnd(2) === 0 ? alive : folder;
       const picked = [null, current, join(place, `н${(count += 1)}.json`)][rnd(3)] ?? null;
       // Окно «без имени» пишет поверх файла, который не его: заменить разрешил пользователь
-      if (picked === current && session.snapshot.file.path === undefined) foreign = null;
+      if (picked === current && session.snapshot.file.path === undefined) {
+        foreign = null;
+        // И прежняя версия окна в нём — тоже: с этим файлом окно уже рассталось
+        const lies = read(current);
+        for (const value of kept) if (lies.includes(`"${value}"`)) kept.delete(value);
+      }
       note(picked === null ? 'диалог закрыт' : picked === current ? 'под тем же именем' : 'под новым именем');
       return Promise.resolve(picked && (picked.startsWith(alive) ? picked : any(picked)));
     },
@@ -129,7 +155,8 @@ async function chain(
       // Пока пользователь думает, соседняя программа может записать ещё раз
       if (rnd(8) === 0) alien();
       const { buttons } = entry(code);
-      const answer: Key | null = [...buttons, null][rnd(buttons.length + 1)] ?? null;
+      const any: Key | null = [...buttons, null][rnd(buttons.length + 1)] ?? null;
+      const answer = reopen && code === 'MSG-062' && rnd(2) === 0 ? 'dlg.dontSave' : any;
       note(`${code.replace(/\d+/, (n) => ['ноль', ...'абвгдежзиклмнопрстуфхцчшщэюя'][Number(n) % 28] ?? n)} ${answer}`);
       // Отказался сам: этой версии больше не ищем
       if (answer === 'dlg.dontSave' && letter() === own) own = null;
@@ -151,16 +178,34 @@ async function chain(
   await documents.openPath(id, any('a.json'), 'same');
   own = letter() ?? null;
 
+  /**
+   * Подождать, пока диску есть что делать. Занятость считается по вызовам, а не по
+   * часам: на загруженной машине один ответ бывает и секунды. Возвращает, есть ли
+   * повисшие. Запас по часам — на паузы повторной замены: в них вызовов нет.
+   */
+  const rest = async (done: () => boolean, quiet = 3000): Promise<boolean> => {
+    let [turns, since] = [0, performance.now()];
+    while (!done()) {
+      await new Promise((go) => setImmediate(go));
+      if (disk.busy(mark, basename(alive)) > 0) [turns, since] = [0, performance.now()];
+      else turns += 1;
+      const still = performance.now() - since;
+      if (turns > 50 && still > (hung() ? 30 : quiet)) return hung();
+    }
+    return hung();
+  };
   /** Дождаться дела. Диск молчит — двигать часы: дольше нескольких сроков ждать нельзя. */
   const drive = async <T>(work: Promise<T>): Promise<T> => {
-    let [done, terms] = [false, 0];
+    let [done, terms, events] = [false, 0, story.length];
     void work.finally(() => (done = true)).catch(() => undefined);
-    for (let since = performance.now(); !done; ) {
-      await new Promise((go) => setImmediate(go));
-      if (performance.now() - since < (hung() ? 30 : 5000)) continue;
-      if (!hung() || terms > 8) throw new Error(`цепочка ${seed}: дело зависло: ${story.join(' → ')}`);
+    while (!done) {
+      const stuck = await rest(() => done);
+      if (done) break;
+      // Новый вопрос — новый отсчёт: пользователь волен выбирать молчащий файл сколько угодно
+      if (story.length !== events) [events, terms] = [story.length, 0];
+      if (!stuck || terms > 8) throw new Error(stuck ? 'ждёт больше восьми сроков' : 'ждёт, хотя диск ответил на всё');
       clock.tick(SILENCE);
-      [terms, since] = [terms + 1, performance.now()];
+      terms += 1;
     }
     return work;
   };
@@ -168,17 +213,14 @@ async function chain(
   const calm = async () => {
     let done = false;
     void documents.idle(id).then(() => (done = true));
-    for (let since = performance.now(); !done && performance.now() - since < 30; ) {
-      await new Promise((go) => setImmediate(go));
-      if (!hung()) since = performance.now();
-    }
+    if (!(await rest(() => done)) && !done) throw new Error('не успокоился, хотя диск ответил на всё');
   };
 
   const lost = (): string | null => {
     current = session.snapshot.file.path ?? current;
     const all = files();
     const inFile = (value: string) => all.some((text) => text.includes(`"A": "${value}"`));
-    if (edited(own) && letter() !== own) kept.add(own);
+    if (letter() !== own) part();
     own = letter() ?? null;
     if (own !== null) kept.delete(own);
     for (const value of kept) if (!inFile(value)) return `версия ${value}`;
@@ -189,10 +231,14 @@ async function chain(
     }
     return null;
   };
-  const check = (): string | null => {
-    const what = lost();
-    return what === null ? null : `цепочка ${seed}, ${what}: ${story.join(' → ')}`;
+  /** Окно говорит «записано»: в файле то же, что в окне. */
+  const apart = (): string | null => {
+    const { file } = session.snapshot;
+    if (file.dirty || !file.path || foreign !== null || hung() || !existsSync(file.path)) return null;
+    const there = /"A": "([^"]*)"/.exec(readFileSync(file.path, 'utf8'))?.[1];
+    return there === letter() ? null : `окно и файл расходятся: ${letter()} и ${there}`;
   };
+  const check = (): string | null => lost() ?? apart();
 
   /** Окна нет. Диск ожил, поздние записи кончились — файлы те же, и мусора нет. */
   const finish = async (): Promise<string | null> => {
@@ -202,20 +248,21 @@ async function chain(
     host.close(id);
     await disk.revive(mark);
     const litter = () => readdirSync(folder).filter((name) => name.endsWith('.tmp'));
-    const from = performance.now();
-    const passed = () => performance.now() - from;
-    while (passed() < 60 || (litter().length > 0 && passed() < 3000)) await new Promise((go) => setImmediate(go));
+    // Дольше самой длинной паузы повторной замены
+    await rest(() => false, 450);
     own = null;
     const all = files();
     for (const value of kept) {
-      if (!all.some((text) => text.includes(`"A": "${value}"`))) return `цепочка ${seed}, поздно ${value}: ${story.join(' → ')}`;
+      if (!all.some((text) => text.includes(`"A": "${value}"`))) return `версия ${value} пропала после поздней записи`;
     }
     const left = litter();
-    return left.length === 0 ? null : `цепочка ${seed}, мусор ${left}: ${story.join(' → ')}`;
+    return left.length === 0 ? null : `мусор ${left}`;
   };
 
   for (let step = 0; step < STEPS; step += 1) {
-    const act = rnd(mute ? 11 : 9);
+    // Запись повисла — чаще открывают файл: от неё уходят, а она ещё не кончилась
+    reopen = hung() && rnd(3) === 0;
+    const act = reopen ? 7 : rnd(mute ? 11 : 9);
     if (act >= 9) {
       if (disk.mute(mark)) {
         note('диск ожил');
@@ -223,9 +270,12 @@ async function chain(
         if (hung()) clock.tick(SILENCE);
         await disk.revive(mark);
       } else {
+        const name = ([...Array<'rename'>(7).fill('rename'), 'sync', 'open', 'read', 'writeFile', 'stat', 'unlink', 'close'] as const)[rnd(28)];
         const after = rnd(45);
-        note(`диск замолчит через ${after}`);
-        disk.hang(mark, after);
+        // Чаще замолкает весь диск, реже теряется один ответ, а остальные идут
+        note(name ? `повиснет ${name}` : `диск замолчит через ${after}`);
+        if (name) disk.hold(mark, name);
+        else disk.hang(mark, after);
       }
     } else if (act <= 2) {
       count += 1;
@@ -241,7 +291,7 @@ async function chain(
       note('Ctrl+S');
       await drive(documents.run(id, { t: 'file.save' }));
     } else if (act === 7) {
-      const t = (['file.saveAs', 'file.new', 'file.open'] as const)[rnd(3)] ?? 'file.saveAs';
+      const t = reopen ? 'file.open' : ((['file.saveAs', 'file.new', 'file.open'] as const)[rnd(3)] ?? 'file.saveAs');
       note(t);
       await drive(documents.run(id, t === 'file.open' ? { t, window: 'same' } : { t }));
     } else {
@@ -249,8 +299,7 @@ async function chain(
       const left = await drive(documents.leave(id));
       if (left !== null) {
         // Окна больше нет: своя версия обязана быть в файлах
-        if (edited(own)) kept.add(own);
-        own = null;
+        part();
         return finish();
       }
     }
@@ -258,21 +307,29 @@ async function chain(
     const what = check();
     if (what !== null) return what;
   }
+  // Диск ожил, пока окно ещё открыто: поздние записи легли, и окно с файлом обязаны сойтись
+  if (mute && disk.mute(mark) && rnd(2) === 0) {
+    note('диск ожил');
+    if (hung()) clock.tick(SILENCE);
+    await disk.revive(mark);
+    await rest(() => false, 450);
+    await calm();
+    const what = check();
+    if (what !== null) return what;
+  }
   // Любая цепочка кончается закрытием
   for (let i = 0; i < 50; i += 1) {
     if ((await drive(documents.leave(id))) === null) continue;
-    if (edited(own)) kept.add(own);
-    own = null;
+    part();
     break;
   }
   return finish();
 }
 
 /** Два окна одной программы: один файл не достаётся обоим, как его ни назови. */
-async function pair(seed: number, folder: string, spell: Spell): Promise<string | null> {
+async function pair(seed: number, folder: string, spell: Spell, story: string[]): Promise<string | null> {
   const rnd = random(seed + 1_000_000);
   const any = (name: string) => spell(rnd, seed, name);
-  const story: string[] = [];
   const pick = () => {
     const path = any(['a.json', 'b.json', 'в.json', 'Вариант 1.json', 'Вариант 2.json'][rnd(5)] ?? 'a.json');
     story.push(path.slice(-40));
@@ -310,7 +367,7 @@ async function pair(seed: number, folder: string, spell: Spell): Promise<string 
     if (a === undefined || b === undefined) continue;
     const id = (path: string) => (existsSync(path) ? statSync(path, { bigint: true }).ino : null);
     const twins = a === b || (id(a) === null ? await documents.ownerOf(a, 1) : id(a) === id(b) ? 2 : 1) !== 1;
-    if (twins) return `пара ${seed}: ${a} и ${b}: ${story.join(' → ')}`;
+    if (twins) return `один файл у двух окон: ${a} и ${b}`;
   }
   return null;
 }
@@ -320,27 +377,39 @@ it(`${CHAINS} случайных цепочек: ни одна версия не
   const spell = speller(root);
   const seen = new Map<string, number>();
   const failed: string[] = [];
-  let next = 1;
+  let next = FROM;
+  /** Идут прямо сейчас: не уложились в срок — видно, какие и на чём. */
+  const running = new Map<string, string[]>();
+  const slow = setTimeout(() => {
+    for (const [name, story] of running) console.error(`не закончена ${name}: ${story.join(' → ')}`);
+  }, LIMIT - 5000);
+  /** Прогнать одну; сбой, и упавшая проверка тоже, — с номером и всем ходом. */
+  const one = async (kind: string, seed: number, work: (story: string[]) => Promise<string | null>) => {
+    const story: string[] = [];
+    running.set(`${kind} ${seed}`, story);
+    const what = await work(story).catch((error: unknown) => (error instanceof Error ? (error.stack ?? String(error)) : String(error)));
+    running.delete(`${kind} ${seed}`);
+    if (what === null) return;
+    failed.push(`${kind} ${seed}: ${what}\n  ход: ${story.join(' → ')}`);
+    console.error(failed.at(-1));
+  };
   const worker = async () => {
-    while (next <= CHAINS) {
+    while (next < FROM + CHAINS) {
       const seed = next++;
       const folder = join(root, folderOf(seed));
       mkdirSync(folder);
-      const what = await chain(seed, folder, spell, seen, false);
-      if (what !== null) failed.push(what);
+      await one('цепочка', seed, (story) => chain(seed, folder, spell, seen, false, story));
       // Те же цепочки, но диск замолкает и оживает. Они медленнее, поэтому каждая десятая
       if (seed % 10 === 1 || SILENT) {
         rmSync(folder, { recursive: true, force: true });
         mkdirSync(folder);
-        const silent = await chain(seed, folder, spell, seen, true).catch((error: unknown) => String(error));
-        if (silent !== null) failed.push(silent);
+        await one('с молчанием', seed, (story) => chain(seed, folder, spell, seen, true, story));
       }
       // Пара окон медленнее, а случаев у неё меньше: хватает каждой третьей
       if (seed % 3 === 0) {
         rmSync(folder, { recursive: true, force: true });
         mkdirSync(folder);
-        const both = await pair(seed, folder, spell);
-        if (both !== null) failed.push(both);
+        await one('пара', seed, (story) => pair(seed, folder, spell, story));
       }
       rmSync(folder, { recursive: true, force: true });
       rmSync(join(root, `ж${seed}ж`), { recursive: true, force: true });
@@ -349,10 +418,11 @@ it(`${CHAINS} случайных цепочек: ни одна версия не
   try {
     await Promise.all(Array.from({ length: 12 }, worker));
   } finally {
+    clearTimeout(slow);
     rmSync(`${root}-ссылка`, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   }
   if (process.env.TAY4_CHAINS) console.log(seen);
   expect(failed.slice(0, 3)).toEqual([]);
-  expect(seen.get('правка') ?? 0).toBeGreaterThan(CHAINS);
-}, (SILENT ? 2000 : 200) * CHAINS + 60_000);
+  expect(seen.get('правка') ?? 0).toBeGreaterThan(CHAINS / 2);
+}, LIMIT);

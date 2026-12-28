@@ -44,9 +44,20 @@ const chromium = hidden
   : place.chromium;
 app.setPath('userData', chromium);
 app.setPath('sessionData', chromium);
-const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal);
+const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal, nodeClock);
 // «Документы» пользователя проверка не трогает
 const variants = hidden ? join(chromium, 'documents') : place.variants;
+
+/** Сколько ждать последние ответы диска при выходе, мс. */
+const LAST_WAIT = 1000;
+/** Дождаться дела, но не дольше срока. */
+const within = (work: () => Promise<void>): Promise<void> =>
+  Promise.race([work(), new Promise<void>((done) => void setTimeout(done, LAST_WAIT))]);
+/** Диск ответил на всё, и журнал записан. */
+async function lastCalls(): Promise<void> {
+  await journal.idle();
+  while (unanswered() > 0) await new Promise((done) => void setTimeout(done, 10));
+}
 
 /** Хоть одно окно открылось: до этого сбой запуска заканчивает программу. */
 let started = false;
@@ -63,7 +74,8 @@ function fail(): void {
   // app.exit служебный процесс не гасит: он остался бы без хозяина
   supervisor.stop();
   if (!hidden) showFault();
-  app.exit(1);
+  // Причина — в журнале, но ждать его диск дольше срока незачем
+  void within(() => journal.idle()).then(() => app.exit(1));
 }
 
 function showFault(): void {
@@ -533,7 +545,7 @@ function outside(command: FileCommand | ShellCommand, from: Opened): CommandRepl
     }
     case 'shell.saveLog':
       void dialog.showSaveDialog(from.window, { defaultPath: 'control.log' }).then((answer) => {
-        if (!answer.canceled) journal.copyTo(answer.filePath);
+        if (!answer.canceled) return journal.copyTo(answer.filePath);
       });
       break;
     default:
@@ -621,20 +633,21 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   quit().catch(caught);
 });
-/** Сколько ждать последние ответы диска при выходе, мс: уборка временных файлов. */
-const LAST_WAIT = 1000;
 let waited = false;
 app.on('will-quit', (event) => {
+  // Сбой запуска: сейчас будет выход с кодом 1
+  if (failing) return event.preventDefault();
   // Обычный выход Node ждёт все потоки, а поток с повисшим вызовом не кончится
   // никогда. Electron на Windows не ждёт, про другие ОС не обещано: остался бы
-  // процесс без окон. Всё нужное к этому времени записано, поэтому он снимается
-  if (unanswered() > 0 && !waited) {
+  // процесс без окон. Варианты к этому времени записаны, остались журнал и уборка
+  // временных файлов: им — секунда, потом процесс снимается
+  if (!waited) {
     event.preventDefault();
     waited = true;
-    setTimeout(() => app.quit(), LAST_WAIT);
+    supervisor.stop();
+    journal.write({ e: 'quit' });
+    void within(lastCalls).then(() => app.quit());
     return;
   }
-  supervisor.stop();
-  journal.write({ e: 'quit' });
   if (unanswered() > 0) process.kill(process.pid, 'SIGKILL');
 });

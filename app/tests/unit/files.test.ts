@@ -352,6 +352,29 @@ describe('записать не удалось', () => {
     expect(names()).toEqual(['a.json']);
   });
 
+  it.runIf(process.platform === 'win32')('файл занят той программой, что его пишет: повтор её версию не затирает', async () => {
+    const path = at('a.json');
+    writeFileSync(path, example('uc-05.json'));
+    const foreign = example('uc-05.json').replace(/"A": "[^"]*"/, '"A": "9.5"');
+    let first = true;
+    const p = program({
+      write: okWrite,
+      rename: async (from, to) => {
+        if (!first) return okRename(from, to);
+        first = false;
+        // Держала файл — и отпустила уже со своей версией
+        writeFileSync(path, foreign);
+        throw Object.assign(new Error(), { code: 'EPERM' });
+      },
+    });
+    await p.open(path);
+    p.edit('3');
+    await p.live();
+    expect(text('a.json')).toBe(foreign);
+    expect(p.asked.map((q) => q.msg)).toEqual(['MSG-068']);
+    expect(names()).toEqual(['a.json']);
+  });
+
   it('папка пропала (флешку вынули): отказ, а не новый файл в пустоте', async () => {
     mkdirSync(at('флешка'));
     writeFileSync(join(at('флешка'), 'a.json'), example('uc-05.json'));

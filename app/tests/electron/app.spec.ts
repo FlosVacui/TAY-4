@@ -47,8 +47,46 @@ const launch = async (more?: Record<string, string>) => {
     env: envFor(more),
   });
   child = started.process();
+  watch(started);
   return started;
 };
+
+/** Что было с программой за проверку: окна по событиям и её собственный вывод. */
+let story: string[] = [];
+function watch(started: ElectronApplication): void {
+  const from = Date.now();
+  const note = (what: string) => void story.push(`+${Date.now() - from} мс  ${what}`);
+  let count = 0;
+  note(`программа запущена, процесс ${started.process().pid}`);
+  started.on('window', (window) => {
+    const n = (count += 1);
+    note(`окно ${n} создано`);
+    window.on('crash', () => note(`окно ${n} упало`));
+    window.on('close', () => note(`окно ${n} закрыто`));
+  });
+  started.on('close', () => note('программа закрыта'));
+  started.process().once('exit', (code, signal) => note(`процесс закончился: ${code ?? signal}`));
+  started.process().stderr?.on('data', (data: Buffer) => note(`вывод: ${data.toString().trimEnd()}`));
+}
+/** Страница могла зависнуть: ждать её без срока нельзя. */
+const soon = <T>(work: Promise<T>, other: T): Promise<T> =>
+  Promise.race([work.catch(() => other), new Promise<T>((done) => void setTimeout(() => done(other), 3000))]);
+
+/** Проверка упала: журнал, события окон и текст страниц — рядом с её отчётом, на CI это артефакт. */
+async function report(): Promise<void> {
+  const info = test.info();
+  if (info.status === info.expectedStatus) return;
+  const pages = await Promise.all(
+    program.windows().map((window) => soon(window.evaluate(() => document.body.innerText), 'страница не отвечает')),
+  );
+  const text = [
+    '# События', ...story,
+    '', '# Журнал программы', journal(),
+    ...pages.flatMap((page_, i) => ['', `# Окно ${i + 1} из открытых`, page_]),
+  ].join('\n');
+  writeFileSync(info.outputPath('программа.txt'), text);
+}
+
 const newProfile = () => mkdtempSync(join(tmpdir(), 'tay4-e2e-'));
 /** Chromium отпускает файлы профиля не сразу. */
 const remove = (folder: string) => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -73,6 +111,7 @@ test.beforeEach(async () => {
   // Первый запуск только что скачанного Electron: антивирус читает его целиком
   test.setTimeout(120_000);
   profile = newProfile();
+  story = [];
   program = await launch();
   page = await program.firstWindow();
   errors = [];
@@ -91,16 +130,19 @@ async function close(): Promise<void> {
       for (const window of program.windows()) {
         const button = window.getByRole('button', { name: /^(Не сохранять|Don.t save)$/ });
         // Кадры невидимого окна редки, и обычный щелчок ждал бы их секунды
-        if (await button.isVisible().catch(() => false)) await button.dispatchEvent('click').catch(() => undefined);
+        if (await soon(button.isVisible(), false)) await soon(button.dispatchEvent('click'), undefined);
       }
       await new Promise((done) => void setTimeout(done, 100));
     }
+    // Ждёт ответа на вопрос, которого здесь не знают: проверка уже упала, а следующим мешать нельзя
+    if (alive()) child.kill('SIGKILL');
   }
   await program.close();
 }
 
 test.afterEach(async () => {
   try {
+    await report().catch(() => undefined);
     await close();
   } finally {
     // Запуск мог и не удаться: папка всё равно своя
@@ -882,13 +924,33 @@ const silence = (mark: string) =>
         fs.read(fs.openSync(pipe, 'r'), Buffer.alloc(1), 0, 1, null, () => undefined);
       };
       for (let i = 0; i < 4; i += 1) await block();
-      const { open } = files;
+      const { open, appendFile } = files;
+      const hang = () => new Promise<never>(() => void block());
       files.open = ((path: string, ...rest: [string]) =>
-        path.includes(name) ? new Promise(() => void block()) : open(path, ...rest)) as typeof open;
+        path.includes(name) ? hang() : open(path, ...rest)) as typeof open;
+      files.appendFile = ((path: string, ...rest: [string]) =>
+        path.includes(name) ? hang() : appendFile(path, ...rest)) as typeof appendFile;
       process.getBuiltinModule('node:module').syncBuiltinESMExports();
     },
     { mark, folder: profile },
   );
+
+/**
+ * Программа выходит сама, хотя часть вызовов повисла. Снимая себя, Node сперва ждёт,
+ * пока отключится отладчик, а это Playwright: на занятой машине — до полуминуты.
+ * Поэтому срок меряется до снятия, о нём Node сообщает сам.
+ */
+async function quits(): Promise<void> {
+  test.setTimeout(240_000);
+  const gone = program.waitForEvent('close', { timeout: 120_000 });
+  const alive = () => child.exitCode === null && child.signalCode === null;
+  await program.evaluate(({ app: a }) => void setTimeout(() => a.quit()));
+  await expect
+    .poll(() => !alive() || story.some((line) => line.includes('Waiting for the debugger')), { timeout: 10_000 })
+    .toBe(true);
+  await gone;
+  await expect.poll(alive).toBe(false);
+}
 
 test('диск замолчал: окно говорит об этом, вариант пишется на другой, программа закрывается', async () => {
   const path = example('uc-03a.json', 'сеть.json');
@@ -909,15 +971,27 @@ test('диск замолчал: окно говорит об этом, вари
   await expect(status()).toContainText('живой.json');
   await expect(status()).not.toContainText(/Диск не отвечает|disk is not responding/);
   expect(readFileSync(live, 'utf8')).toContain('"A": "3"');
-  const gone = program.waitForEvent('close');
-  const from = Date.now();
-  await program.evaluate(({ app: a }) => void setTimeout(() => a.quit()));
-  await gone;
-  await expect.poll(() => child.exitCode !== null || child.signalCode !== null).toBe(true);
-  expect(Date.now() - from).toBeLessThan(10_000);
+  await quits();
   expect(readFileSync(path, 'utf8')).toBe(before);
   expect(journal()).toContain('"e":"quit"');
-  expect(leftovers()).toEqual([]);
+  // Дочерние процессы уходят следом, на занятой машине — через секунды
+  await expect.poll(leftovers, { timeout: 30_000 }).toEqual([]);
+  await again();
+});
+
+test('замолчал диск журнала: окно работает, вариант пишется, программа закрывается', async () => {
+  await expect.poll(journal).toContain('"e":"window"');
+  await silence('control.log');
+  const path = example('uc-03a.json', 'a.json');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  for (const value of ['3', '4']) {
+    await letterA().fill(value);
+    await letterA().press('Enter');
+    await expect.poll(() => readFileSync(path, 'utf8')).toContain(`"A": "${value}"`);
+  }
+  await quits();
+  expect(journal()).not.toContain('"e":"quit"');
   await again();
 });
 

@@ -1,6 +1,8 @@
-import { appendFileSync, copyFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { appendFile, copyFile, mkdir, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { MsgCode, ReasonCode, Study } from '../contract';
+import type { Clock, MsgCode, ReasonCode, Study } from '../contract';
+import { ask } from './disk';
+import { Pulse } from './pulse';
 
 /**
  * Что можно записать в журнал (ADR-0005, раздел 7). Список закрыт, свободной
@@ -20,6 +22,8 @@ export type LogEvent =
   | { e: 'fault'; where: 'main' | 'window'; name: string };
 
 const LIMIT = 1_000_000;
+/** Столько записей ждут диска; дальше новые отбрасываются. */
+const WAITING = 200;
 
 /** Место паники, которому можно верить: `crate/src/file.rs:12`. */
 const PLACE = /^[\w./-]{1,80}:\d{1,6}$/;
@@ -35,28 +39,58 @@ export function line(event: LogEvent, now: Date): string {
   return `${JSON.stringify({ at: now.toISOString(), ...safe })}\n`;
 }
 
-/** Журнал: два файла по 1 МБ по кругу. Сбой записи работе не мешает. */
+/**
+ * Журнал: два файла по 1 МБ по кругу. Сбой записи работе не мешает, и диск,
+ * который замолчал, тоже: пишет очередь, а программа её не ждёт. В молчащий диск
+ * уходит один вызов.
+ */
 export class Journal {
   readonly #path: string;
-  constructor(path: string) {
+  readonly #clock: Clock;
+  #lines: string[] = [];
+  #writing: Promise<void> | null = null;
+
+  constructor(path: string, clock: Clock) {
     this.#path = path;
+    this.#clock = clock;
   }
 
   write(event: LogEvent): void {
-    try {
-      mkdirSync(dirname(this.#path), { recursive: true });
-      if ((statSync(this.#path, { throwIfNoEntry: false })?.size ?? 0) > LIMIT) {
-        renameSync(this.#path, `${this.#path}.1`);
-      }
-      appendFileSync(this.#path, line(event, new Date()));
-    } catch {
-      // Папка только для чтения: журнала просто нет
-    }
+    if (this.#lines.length >= WAITING) return;
+    this.#lines.push(line(event, new Date()));
+    this.#writing ??= this.#drain().finally(() => {
+      this.#writing = null;
+    });
+  }
+
+  /** Всё записано. Сколько ждать, решает тот, кто спрашивает. */
+  async idle(): Promise<void> {
+    while (this.#writing) await this.#writing;
   }
 
   /** «Сохранить журнал…». */
-  copyTo(path: string): void {
-    copyFileSync(this.#path, path);
+  async copyTo(path: string): Promise<void> {
+    await this.idle();
+    const pulse = new Pulse(this.#clock);
+    await pulse.run(() => ask(pulse, path, () => copyFile(this.#path, path)));
+  }
+
+  async #drain(): Promise<void> {
+    const [path, folder] = [this.#path, dirname(this.#path)];
+    while (this.#lines.length > 0) {
+      const pulse = new Pulse(this.#clock);
+      const text = this.#lines.splice(0).join('');
+      try {
+        await pulse.run(async () => {
+          await ask(pulse, folder, () => mkdir(folder, { recursive: true }));
+          const size = await ask(pulse, path, () => stat(path)).then((found) => found.size, () => 0);
+          if (size > LIMIT) await ask(pulse, path, () => rename(path, `${path}.1`));
+          await ask(pulse, path, () => appendFile(path, text));
+        });
+      } catch {
+        // Папка только для чтения: журнала просто нет
+      }
+    }
   }
 }
 
