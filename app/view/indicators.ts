@@ -31,7 +31,11 @@ function section(tab: Tab, held: boolean, words: Words): Section {
       group,
       current,
       index,
-      caption: captionOf(caption, words.subject(group.subject)) || words.t('ind.current'),
+      // Строка гармонической линеаризации названа своим словом: «устойчивое», «процесс»
+      caption:
+        [captionOf(caption, words.subject(group.subject)), group.cycle ? words.t(`cycle.${group.cycle}`) : '']
+          .filter(Boolean)
+          .join(' — ') || words.t('ind.current'),
     })),
   );
   const ids = [...new Set(lines.flatMap((line) => line.group.items.map((item) => item.id)))];
@@ -72,7 +76,7 @@ function section(tab: Tab, held: boolean, words: Words): Section {
     empty: rows.length > 0 ? '' : words.t(answer ? 'ind.none' : 'ind.notYet'),
     columns: ids.map((id) => ({
       id,
-      label: id === 'settlingTime' ? [...words.rich(`ind.${id}`), ...parseRich(` (${tab.band})`)] : words.rich(`ind.${id}`),
+      label: id === 'settlingTime' && tab.spec.id === 'process' ? [...words.rich(`ind.${id}`), ...parseRich(` (${tab.band})`)] : words.rich(`ind.${id}`),
       info: words.t(`ind.${id}.info`),
     })),
     rows,

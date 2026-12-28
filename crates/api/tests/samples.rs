@@ -89,8 +89,10 @@ fn samples_are_fresh_and_valid() {
     all.iter_mut().for_each(recorded::replace);
     all.iter_mut().for_each(recorded::add_missing);
     all.iter_mut().for_each(recorded::add_process);
+    all.iter_mut().for_each(recorded::add_region);
     all.extend([recorded::plane(), recorded::cluster(), recorded::holes()]);
-    all.extend([recorded::sliding(), recorded::sensitive()]);
+    all.extend([recorded::sliding(), recorded::sensitive(), recorded::search()]);
+    all.push(recorded::doubt());
     for mut scenario in all {
         for answer in &scenario.answers {
             if let Some(result) = &answer.result {
@@ -114,7 +116,12 @@ fn samples_are_fresh_and_valid() {
     }
     // Лишний файл в папке стенд показал бы как ответ
     for entry in std::fs::read_dir(folder()).unwrap() {
-        let name = entry.unwrap().file_name();
+        let entry = entry.unwrap();
+        // Подпапки стенд не читает: в `labels` — образец быстрой функции
+        if entry.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
         assert!(names.contains(&name), "{name:?}: нет такого сценария");
     }
 }

@@ -98,7 +98,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         add(Study::RouthGrid { a: Some(grid('A')), b: None }, "rthgrid", build::routh(fx));
     }
     if fx.has("min", "count") {
-        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new() };
+        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new(), show: None };
         add(study, "min, cls.e", build::minimum(fx));
     }
     let how = "scheme, freqq; точки между узлами — по многочленам scheme";
@@ -268,7 +268,12 @@ pub(crate) fn all() -> Vec<Scenario> {
                 ("UC07_5", 50.0),
             ],
         ),
-        scenario("uc-08", "UC-08 гармоническая линеаризация", relay, &[("UC07_3", 50.0)]),
+        scenario(
+            "uc-08",
+            "UC-08 гармоническая линеаризация",
+            with(relay, json!({ "cycleBy": "A", "cycleFrom": "0.01", "cycleTo": "10" })),
+            &[("UC07_3", 50.0)],
+        ),
         scenario(
             "uc-09",
             "UC-09 непрерывный аналог дискретного ПИ",
@@ -279,7 +284,7 @@ pub(crate) fn all() -> Vec<Scenario> {
     let uc08 = all.iter_mut().find(|s| s.id == "uc-08").unwrap();
     let fx = Fixture::load("UC07_3");
     for (study, result) in [
-        (Study::Harmonic {}, build::harmonic(&Linear::read(&fx))),
+        (Study::Harmonic { to: Some("50".into()) }, build::harmonic(&Linear::read(&fx))),
         (Study::DescribingFunction {}, build::describing()),
     ] {
         uc08.answers.push(Answer {

@@ -22,6 +22,8 @@ export interface SettingSpec {
 }
 
 export interface ViewSpec {
+  /** Готовую часть и ход показывать не чаще, мс: сотни кривых рисуются дольше, чем считаются. */
+  pace?: number;
   id: string;
   label: Key;
   /** Место задачи: `freq.nyquist`. */
@@ -78,7 +80,8 @@ type ChoiceName =
   | 'rootsOf'
   | 'second'
   | 'band'
-  | 'partitionLetter';
+  | 'partitionLetter'
+  | 'cycleBy';
 const choice = (
   id: ChoiceName,
   label: Key,
@@ -105,6 +108,27 @@ const BAND = choice('band', 'set.band', 'set.band.hint', [
   { value: 'two', label: 'set.band2' },
 ]);
 
+const TIME_TO: SettingSpec = {
+  id: 'timeTo',
+  label: 'set.timeTo',
+  hint: 'set.timeTo.hint',
+  unit: 'unit.s',
+  kind: 'number',
+  rule: NUMBER_RULES.timeTo,
+  read: (p) => p.timeTo,
+  write: (text) => ({ timeTo: text }),
+};
+
+const cycleEnd = (id: 'cycleFrom' | 'cycleTo', label: Key): SettingSpec => ({
+  id,
+  label,
+  hint: 'set.cycleRange.hint',
+  kind: 'number',
+  rule: NUMBER_RULES[id],
+  read: (p) => p[id],
+  write: (text) => ({ [id]: text }),
+});
+
 /** Буквы, которые есть в выбранных звеньях; `where` — в каких позициях искать. */
 export function usedLetters(variant: Variant, where = POSITIONS): (typeof LETTERS)[number][] {
   return LETTERS.filter((letter) =>
@@ -128,6 +152,14 @@ const LINKS = POSITIONS.slice(0, 4);
 const linear = (variant: Variant) => usedLetters(variant, LINKS);
 /** D-разбиение без букв в линейной части (FR-ANL-009). */
 const noAxes = (): Problem => problem('MSG-036', undefined, { severity: 'info' });
+
+/** N не включена: линеаризовать нечего (FR-ANL-006). */
+const needsLaw =
+  (study: (params: SessionParams) => Study): ViewSpec['study'] =>
+  (params, variant) =>
+    selected(variant, 'N').type === 1
+      ? problem('MSG-035', 'harmonicNotIncluded', { severity: 'info' })
+      : study(params);
 
 /** Узлов в диапазоне — грубо: решает только, запускать ли счёт самому. */
 const roughly = ({ from, to, step }: StepGrid): number => {
@@ -189,12 +221,14 @@ const minimum = (id: 'minimum' | 'minimumTable', show: 'plot' | 'table'): ViewSp
   label: `view.${id}`,
   place: 'minimum',
   show,
+  pace: 1000,
   demand: () => true,
   study: (p, variant) => {
     const refused = noLetters(variant);
     if (refused) return refused;
     const b = sweep(p.minimumB, 'B', variant);
-    return { kind: 'minimum', a: p.minimumA, ...(b && { b }), settling: p.settling };
+    const show = p.minimumVariant !== '' && { show: Number(p.minimumVariant) };
+    return { kind: 'minimum', a: p.minimumA, ...(b && { b }), settling: p.settling, ...show };
   },
   settings: [
     ...gridFields('minimumA', 'A'),
@@ -208,6 +242,15 @@ const minimum = (id: 'minimum' | 'minimumTable', show: 'plot' | 'table'): ViewSp
       rule: NUMBER_RULES.settling,
       read: (p) => p.settling,
       write: (text) => ({ settling: text }),
+    },
+    {
+      id: 'minimumVariant',
+      label: 'set.minimumVariant',
+      hint: 'set.minimumVariant.hint',
+      kind: 'number',
+      rule: NUMBER_RULES.minimumVariant,
+      read: (p) => p.minimumVariant,
+      write: (text) => ({ minimumVariant: text }),
     },
   ],
 });
@@ -372,16 +415,7 @@ export const TABS: readonly TabSpec[] = [
               label: `signalName.${value}` as Key,
             })),
           ]),
-          {
-            id: 'timeTo',
-            label: 'set.timeTo',
-            hint: 'set.timeTo.hint',
-            unit: 'unit.s',
-            kind: 'number',
-            rule: NUMBER_RULES.timeTo,
-            read: (p) => p.timeTo,
-            write: (text) => ({ timeTo: text }),
-          },
+          TIME_TO,
           BAND,
         ],
       },
@@ -401,8 +435,30 @@ export const TABS: readonly TabSpec[] = [
       analysis('poleZero', (p) => ({ kind: 'poleZero', open: p.openNyquist }), [opening('openNyquist')]),
       analysis('rootLocusK', (p) => ({ kind: 'rootLocusK', open: p.openNyquist }), [opening('openNyquist')]),
       analysis('nichols', (p) => ({ kind: 'nichols', open: p.openBode }), [opening('openBode')]),
-      analysis('describingFunction', fixed({ kind: 'describingFunction' })),
-      analysis('harmonic', fixed({ kind: 'harmonic' })),
+      analysis('describingFunction', needsLaw(() => ({ kind: 'describingFunction' }))),
+      // Окно процесса — то же, что на вкладке «Процесс»: числа совпадают
+      analysis(
+        'harmonic',
+        needsLaw((p) => ({ kind: 'harmonic', ...(p.timeTo !== '' && { to: p.timeTo }) })),
+        [TIME_TO],
+      ),
+      {
+        ...analysis(
+          'cycleRegion',
+          needsLaw((p) => ({ kind: 'cycleRegion', by: p.cycleBy, from: p.cycleFrom, to: p.cycleTo })),
+          [
+            choice('cycleBy', 'set.cycleBy', 'set.cycleBy.hint', [
+              { value: 'K', label: 'set.cycleByK' },
+              { value: 'A', label: 'letter.A' },
+              { value: 'B', label: 'letter.B' },
+            ]),
+            cycleEnd('cycleFrom', 'set.cycleFrom'),
+            cycleEnd('cycleTo', 'set.cycleTo'),
+          ],
+        ),
+        show: 'table',
+        demand: () => true,
+      },
       analysis('phasePortrait', fixed({ kind: 'phasePortrait' })),
       {
         ...analysis(
@@ -446,6 +502,13 @@ export const TABS: readonly TabSpec[] = [
       ]),
       analysis('weight', fixed({ kind: 'weight' })),
       analysis('stepByRoots', fixed({ kind: 'stepByRoots' })),
+      // Тот же ответ: формула под кривой не помещается, пока вид показывает что-то одно
+      {
+        ...analysis('stepByRoots', fixed({ kind: 'stepByRoots' })),
+        id: 'stepFormula',
+        label: 'view.stepFormula',
+        show: 'formulas',
+      },
     ],
   },
 ];

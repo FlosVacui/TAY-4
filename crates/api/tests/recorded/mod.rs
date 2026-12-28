@@ -165,6 +165,24 @@ pub(crate) fn sensitive() -> Scenario {
     }
 }
 
+/// Поиск минимума по двум буквам с пропусками: неустойчивые узлы и скользящий режим.
+/// W = A/(0,5p + 1), квантователь q = 0,25; G = B.
+pub(crate) fn search() -> Scenario {
+    let mut system = plane().system;
+    put(&mut system, &[(0, 3, &["A", "0.5"]), (1, 1, &["1"]), (4, 10, &["0.25"])]);
+    system.letters = Letters { a: Some("1".into()), ..Letters::default() };
+    let a = StepGrid { from: "0.5".into(), to: "5".into(), step: "0.5".into() };
+    let find = |show| Study::Minimum { a: a.clone(), b: None, settling: "8".into(), show };
+    let studies = [Study::Summary {}, find(None), find(Some(0)), find(Some(4))];
+    Scenario {
+        id: "search",
+        title: "Поиск минимума: часть вариантов не посчитана".into(),
+        params: json!({ "minimumA": a, "settling": "8" }),
+        answers: studies.map(|study| answer(&system, study)).into(),
+        system,
+    }
+}
+
 /// Звенья с этими номерами, без букв.
 fn put(system: &mut SystemInput, kinds: &[(usize, u32, &[&str])]) {
     for (k, kind, params) in kinds {
@@ -253,6 +271,46 @@ pub(crate) fn add_process(scenario: &mut Scenario) {
     }
 }
 
+/// UC-08: область автоколебаний по τ — отрезок ДЗ-2 — и по усилению. Числа — тест
+/// `studies`, модуль `analysis`.
+pub(crate) fn add_region(scenario: &mut Scenario) {
+    if scenario.id != "uc-08" {
+        return;
+    }
+    let region =
+        |by, from: &str, to: &str| Study::CycleRegion { by, from: from.into(), to: to.into() };
+    let system = scenario.system.clone();
+    let studies = [region(RegionBy::A, "0.01", "10"), region(RegionBy::K, "0.1", "2")];
+    scenario.answers.extend(studies.map(|study| answer(&system, study)));
+}
+
+/// Линейная часть с правым полюсом и реле: решение есть, устойчивость метод не
+/// определяет, а процесс колеблется.
+pub(crate) fn doubt() -> Scenario {
+    let mut system = plane().system;
+    let set = |e: &mut ElementInput, kind, params: &[&str], formula: Option<&str>| {
+        e.kind = kind;
+        e.params = params.iter().map(|p| (*p).to_owned()).collect();
+        e.formula = formula.map(str::to_owned);
+    };
+    set(&mut system.elements[0], 21, &[], Some("20/((p-0.5)*(p+1)*(0.2*p+1))"));
+    set(&mut system.elements[1], 1, &["1"], None);
+    set(&mut system.elements[4], 3, &["1", "0.1"], None);
+    system.letters = Letters::default();
+    let studies = [
+        Study::Summary {},
+        Study::Harmonic { to: Some("50".into()) },
+        Study::CycleRegion { by: RegionBy::K, from: "0.1".into(), to: "10".into() },
+    ];
+    Scenario {
+        id: "doubt",
+        title: "Автоколебание с неясной устойчивостью: правый полюс и реле".into(),
+        params: json!({ "timeTo": "50" }),
+        answers: studies.map(|study| answer(&system, study)).into(),
+        system,
+    }
+}
+
 /// Большие кривые анализа сверены у всех систем, а хранится у сценария по одной:
 /// иначе образцы заняли бы 30 МБ. Подставное ядро отвечает ближайшей.
 pub(crate) fn drop_repeats(scenario: &mut Scenario) {
@@ -265,6 +323,8 @@ pub(crate) fn drop_repeats(scenario: &mut Scenario) {
                 | Study::Nichols { .. }
                 | Study::Weight {}
                 | Study::PhasePortrait {}
+                | Study::Minimum { .. }
+                | Study::StepByRoots {}
         );
         let repeat = big && seen.contains(&a.study);
         if big {
@@ -300,6 +360,10 @@ pub(crate) fn replace(scenario: &mut Scenario) {
                 | Study::Process { .. }
                 | Study::Weight {}
                 | Study::PhasePortrait {}
+                | Study::Minimum { .. }
+                | Study::DescribingFunction {}
+                | Study::Harmonic { .. }
+                | Study::StepByRoots {}
         );
         if !connected {
             continue;
@@ -324,6 +388,15 @@ pub(crate) fn replace(scenario: &mut Scenario) {
                     Study::Process { from: None, to, second: *second, band: *band, resume: None };
                 let whole = self::answer(&answer.system, study).result.unwrap();
                 compare(answer, &whole, &wanted, &name);
+            }
+            // Эталон — режим 1.1 (CONTROL 2): у каждого варианта свой отрезок. Сверяется
+            // он, а хранится основной режим
+            Study::Minimum { .. } => {
+                let mut own = request(&answer.system, &answer.study);
+                own.meta.calc.mode = CalcMode::Compat11;
+                let old = tay4_api::run(&own, &mut Silent, &());
+                let Outcome::Done(old) = old else { panic!("{name}: {old:?}") };
+                curves::minimum(&old, &wanted, &name);
             }
             _ => compare(answer, &got, &wanted, &name),
         }

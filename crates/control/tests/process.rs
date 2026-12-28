@@ -1766,3 +1766,25 @@ fn failed_run_keeps_its_prefix() {
         assert!(r.out.times().len() >= 500);
     }
 }
+
+/// Вход N: при R → N это выход R, при N → R — рассогласование. По нему видно, вокруг
+/// чего колеблется N. М-K-125.
+#[test]
+fn m_k_125_input_of_the_nonlinearity() {
+    let cells: [Cell<'_>; 4] =
+        [LAG, (N, 3, &["1", "0.1"]), (R, 21, &["2/(0.5*p+1)"]), (InF, 1, &["0.4"])];
+    for settings in [main_mode(), compat()] {
+        let outputs = vec![Quantity::Drive, Quantity::X, Quantity::Error];
+        let settings = Settings { outputs, ..settings };
+        for (m, same) in [(model(&cells), 1), (model_nr(&cells), 2)] {
+            let r = run(&m, &grid("0", "5", 200), &settings);
+            assert_eq!(r.end, Ok(()));
+            let mut largest = 0.0_f64;
+            for k in 0..r.out.times().len() {
+                assert_eq!(r.at(k, 0).to_bits(), r.at(k, same).to_bits(), "{k}");
+                largest = largest.max(r.at(k, 0).abs());
+            }
+            assert!(largest > 0.1, "{largest}");
+        }
+    }
+}

@@ -46,6 +46,7 @@ function distance(scenario: Scenario, answer: SampleAnswer, request: JobRequest)
   if (mine.marks && !wanted.marks) return null;
   let far = wanted.marks && !mine.marks ? ALIEN : 0;
   if ((mine.second ?? null) !== (wanted.second ?? null)) far += ALIEN;
+  if ((mine.show ?? null) !== (wanted.show ?? null)) far += 1;
   if ((mine.band ?? null) !== (wanted.band ?? null)) far += 1;
   // Другое окно процесса — другой ответ: «Продолжить» без образца честно не готово
   if (windowOf(request.study) !== (answer.result?.meta.path?.shifts ?? 0)) return null;

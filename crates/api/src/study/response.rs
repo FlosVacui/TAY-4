@@ -21,7 +21,7 @@ use crate::reply::{Indicator, IndicatorGroup, IndicatorId, PlotPlace, StudyResul
 type Answer = Result<Envelope<StudyResult>, Problem>;
 
 /// Отказ исследования: процесс не посчитан, и вот почему. MSG-048, MSG-051.
-fn refused(error: &ProcessError) -> Problem {
+pub(super) fn refused(error: &ProcessError) -> Problem {
     match error {
         ProcessError::DelayTooLong => Problem::new(MsgCode::M051),
         other => refusal(other, false),
@@ -50,7 +50,7 @@ fn answer(
     let own = subjects(task);
     let meta = StudyResult {
         diagrams: vec![diagram],
-        indicators: vec![IndicatorGroup { subject: own.clone(), items }],
+        indicators: vec![IndicatorGroup { subject: own.clone(), cycle: None, items }],
         notes,
         subject: own,
         complete: true,

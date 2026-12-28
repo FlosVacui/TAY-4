@@ -354,6 +354,72 @@ reasons! {
     CriticalUnresolved = "criticalUnresolved",
     /// То же с границами участка.
     CriticalUnresolvedAt = "criticalUnresolvedAt",
+    /// Поиск минимума: N включена, время регулирования не задано.
+    SettlingRequired = "settlingRequired",
+    /// Поиск минимума: шаг счёта не из меню 1.1.
+    SearchStep = "searchStep",
+    /// Сколько вариантов посчитано.
+    VariantsCounted = "variantsCounted",
+    /// Последний завершённый вариант прерванного поиска.
+    SearchStoppedAt = "searchStoppedAt",
+    /// Сколько вариантов пропущено и почему.
+    VariantsSkipped = "variantsSkipped",
+    /// Пропуск: корень у порога устойчивости.
+    SkipOnThreshold = "skipOnThreshold",
+    /// Пропуск: корни не посчитаны.
+    SkipNoRoots = "skipNoRoots",
+    /// Пропуск: значение буквы вне диапазона чисел.
+    SkipOutOfRange = "skipOutOfRange",
+    /// Пропуск: мгновенная петля через N.
+    SkipNonlinearLoop = "skipNonlinearLoop",
+    /// Пропуск: запаздывание G меньше разрешения шага.
+    SkipDelayBelowStep = "skipDelayBelowStep",
+    /// Пропуск: предел шагов.
+    SkipStepLimit = "skipStepLimit",
+    /// Пропуск: предел памяти истории.
+    SkipMemory = "skipMemory",
+    /// Пропуск: точность шага не достигнута.
+    SkipStepAccuracy = "skipStepAccuracy",
+    /// Пропуск: предел переключений.
+    SkipSwitches = "skipSwitches",
+    /// Пропуск: скользящий режим.
+    SkipSliding = "skipSliding",
+    /// Пропуск: шаг РК4 неустойчив.
+    SkipUnstableStep = "skipUnstableStep",
+    /// Пропуск: процесс вышел за диапазон чисел.
+    SkipOverflow = "skipOverflow",
+    /// Пропуск по другой причине.
+    SkipOther = "skipOther",
+    /// Лучшие — только среди посчитанных.
+    OnlyAmongCounted = "onlyAmongCounted",
+    /// Скользящий режим считает режим 1.1.
+    SearchTryCompat = "searchTryCompat",
+    /// Общий отрезок интегралов и вариант, который его задал.
+    CommonHorizon = "commonHorizon",
+    /// Общий отрезок упёрся в предел 50 с.
+    LongestHorizon = "longestHorizon",
+    /// Режим 1.1: у каждого варианта свой отрезок (Q-033).
+    OwnHorizons = "ownHorizons",
+    /// Лучший вариант — на краю диапазона.
+    BestAtEdge = "bestAtEdge",
+    /// Второй вариант не хуже в пределах ошибки счёта.
+    BestIsClose = "bestIsClose",
+    /// У скольких вариантов шаг РК4 не проверен.
+    VariantsStepUnchecked = "variantsStepUnchecked",
+    /// У скольких вариантов импульс короче шага РК4.
+    VariantsShortPulse = "variantsShortPulse",
+    /// У скольких вариантов точность y ограничена округлением.
+    VariantsRounding = "variantsRounding",
+    /// Кривых меньше, чем вариантов.
+    CurvesShown = "curvesShown",
+    /// Варианта с таким номером нет.
+    NoSuchVariant = "noSuchVariant",
+    /// Показанный вариант и его оценки.
+    VariantShown = "variantShown",
+    /// Выбранный вариант неустойчив: кривой нет.
+    VariantUnstable = "variantUnstable",
+    /// Выбранный вариант не посчитан: кривой нет.
+    VariantUncounted = "variantUncounted",
     /// Корень ушёл через бесконечность: старший коэффициент обратился в ноль.
     RootEscapes = "rootEscapes",
     /// Шаг A велик для запаздывания: часть пересечений могла остаться незамеченной.
@@ -414,12 +480,114 @@ reasons! {
     CycleChanging = "cycleChanging",
     /// Нелинейность в колебаниях не участвует: размах задали начальные условия.
     CycleLinear = "cycleLinear",
+    /// Потерь в контуре нет: размах задали условия, а не схема.
+    CycleLossless = "cycleLossless",
     /// Система на границе устойчивости: точного предела нет.
     OnBoundary = "onBoundary",
     /// Обратная связь не единичная: ε — отличие y от f.
     FeedbackNotUnit = "feedbackNotUnit",
     /// N включена: w — производная отклика, а не импульсная характеристика.
     WeightNonlinear = "weightNonlinear",
+    /// Наибольшего N(a) внутри оси нет.
+    GainPeakAtEdge = "gainPeakAtEdge",
+    /// Тип N — 1.
+    HarmonicNotIncluded = "harmonicNotIncluded",
+    /// У закона нет первой гармоники.
+    HarmonicUndefined = "harmonicUndefined",
+    /// Закон несимметричен: метод неприменим.
+    HarmonicShifted = "harmonicShifted",
+    /// C или D в звене: процесс считает другую схему.
+    HarmonicOtherScheme = "harmonicOtherScheme",
+    /// Метод считает при f = 0, процесс — на своём окне.
+    HarmonicZeroInput = "harmonicZeroInput",
+    /// Автоколебаний нет: доказано.
+    CyclesAbsent = "cyclesAbsent",
+    /// Не найдены, но отсутствие не доказано.
+    CyclesUndetermined = "cyclesUndetermined",
+    /// Список решений может быть неполным.
+    CyclesPartly = "cyclesPartly",
+    /// Проверены не все частоты.
+    CyclesChecked = "cyclesChecked",
+    /// Кривые касаются в пределах ошибки счёта.
+    CyclesTouch = "cyclesTouch",
+    /// Решение неотличимо от порога срабатывания.
+    CyclesAtThreshold = "cyclesAtThreshold",
+    /// Решения заполняют линию.
+    CyclesContinuum = "cyclesContinuum",
+    /// Поиск остановлен: слишком долго.
+    CyclesBudget = "cyclesBudget",
+    /// Показаны первые решения.
+    CyclesMany = "cyclesMany",
+    /// У линейной части правые полюсы.
+    CycleUnstablePlant = "cycleUnstablePlant",
+    /// Есть и другая растущая составляющая.
+    CycleOtherMode = "cycleOtherMode",
+    /// Амплитуда устойчивости не меняет.
+    CycleNoChange = "cycleNoChange",
+    /// Правые корни не сосчитать.
+    CycleNoCount = "cycleNoCount",
+    /// Рядом другое решение или порог.
+    CycleCrowded = "cycleCrowded",
+    /// Мера больше порога.
+    CycleApproximate = "cycleApproximate",
+    /// Мера ничего не подтверждает.
+    CycleMeasureUseless = "cycleMeasureUseless",
+    /// Процесс для сравнения считается слишком долго.
+    CycleProcessLong = "cycleProcessLong",
+    /// Метод ищет колебания вокруг нуля.
+    CycleAroundZero = "cycleAroundZero",
+    /// Величина метода: у процесса её нет.
+    CycleMethodOnly = "cycleMethodOnly",
+    /// Разница метода и процесса.
+    CycleCompared = "cycleCompared",
+    /// Процесс колеблется, а метод решений не нашёл.
+    CycleOnlyProcess = "cycleOnlyProcess",
+    /// Процесс колеблется, а метод ответа не дал.
+    CycleUnresolved = "cycleUnresolved",
+    /// Воздействие сдвинуло вход N: у метода и у процесса разные режимы.
+    CycleShiftedInput = "cycleShiftedInput",
+    /// Метод нашёл устойчивый режим, а процесс к нему не пришёл.
+    CycleNotReached = "cycleNotReached",
+    /// Буква — параметр N.
+    RegionLetterInLaw = "regionLetterInLaw",
+    /// Буквы нет в линейной части.
+    RegionNoLetter = "regionNoLetter",
+    /// Усиление не положительно.
+    RegionGainPositive = "regionGainPositive",
+    /// Наименьшее усиление с автоколебаниями.
+    RegionLeast = "regionLeast",
+    /// То же, но ниже «нет» проверено только в точках.
+    RegionLeastFound = "regionLeastFound",
+    /// Ниже первого участка с автоколебаниями ответа нет.
+    RegionLeastUnclear = "regionLeastUnclear",
+    /// На участке только неустойчивые решения.
+    RegionUnstable = "regionUnstable",
+    /// Участок начинается с неустойчивых решений, устойчивые есть дальше.
+    RegionUnstableStart = "regionUnstableStart",
+    /// На отрезке автоколебаний нет.
+    RegionAbsent = "regionAbsent",
+    /// Нет в посчитанных точках, а между ними не доказано.
+    RegionNotFound = "regionNotFound",
+    /// Участок, где метод ответа не даёт, и почему.
+    RegionUndetermined = "regionUndetermined",
+    /// К какому отрезку относится ответ.
+    RegionLimits = "regionLimits",
+    /// Метод считает при f = 0.
+    RegionZeroInput = "regionZeroInput",
+    /// N включена.
+    StepNonlinear = "stepNonlinear",
+    /// В звене запаздывание.
+    StepDelay = "stepDelay",
+    /// Дробь не строго правильная.
+    StepImproper = "stepImproper",
+    /// Полюс в нуле.
+    StepPoleAtZero = "stepPoleAtZero",
+    /// Полюсы кратные или близкие.
+    StepClosePoles = "stepClosePoles",
+    /// По точкам — только процесс.
+    PointsOnlyProcess = "pointsOnlyProcess",
+    /// У кривой нет ошибки e.
+    PointsNoError = "pointsNoError",
     /// На каком интервале времени построен портрет.
     PortraitWindow = "portraitWindow",
     /// Траектория портрета не посчиталась.

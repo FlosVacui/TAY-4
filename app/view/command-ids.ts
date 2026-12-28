@@ -41,6 +41,7 @@ export type CommandId =
   | 'study.limits'
   | 'calc.recalc'
   | 'calc.continue'
+  | 'calc.acceptBest'
   | 'calc.stop'
   | 'calc.stopAll'
   | 'calc.restart'

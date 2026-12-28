@@ -72,7 +72,7 @@ impl Task<'_> {
         let indicators = if items.is_empty() {
             Vec::new()
         } else {
-            vec![IndicatorGroup { subject: self.subject(), items }]
+            vec![IndicatorGroup { subject: self.subject(), cycle: None, items }]
         };
         let meta = StudyResult {
             diagrams: vec![diagram],
@@ -937,7 +937,11 @@ pub(super) fn table(task: &Task<'_>, open: OpenAt) -> Answer {
     let preamble = task.subject();
     let meta = StudyResult {
         tables: vec![Table { kind: TableKind::Frequencies, columns, rows, preamble }],
-        indicators: vec![IndicatorGroup { subject: task.subject(), items: reserve.items }],
+        indicators: vec![IndicatorGroup {
+            subject: task.subject(),
+            cycle: None,
+            items: reserve.items,
+        }],
         notes,
         ..StudyResult::default()
     };

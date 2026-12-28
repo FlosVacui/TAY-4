@@ -45,6 +45,13 @@ pub enum MathNode {
         /// Множители.
         items: Vec<MathNode>,
     },
+    /// Функция: `cos(0.5·t)`.
+    Call {
+        /// Имя: латинские буквы.
+        name: String,
+        /// Аргумент.
+        arg: Box<MathNode>,
+    },
     /// Сумма.
     Sum {
         /// Слагаемые.
@@ -148,6 +155,10 @@ fn text(node: &MathNode, lang: Lang, depth: u32, out: &mut String) -> Option<()>
                 bracket(is_sum(item), ROUND, out, |o| text(item, lang, depth, o))?;
             }
         }
+        MathNode::Call { name, arg } => {
+            out.push_str(name);
+            bracket(true, ROUND, out, |o| text(arg, lang, depth, o))?;
+        }
         MathNode::Sum { items } => {
             for (i, term) in items.iter().enumerate() {
                 out.push_str(match (i, term.minus) {
@@ -248,6 +259,17 @@ fn latex(node: &MathNode, lang: Lang, depth: u32, out: &mut String) -> Option<()
                 bracket(is_sum(item), LARGE, out, |o| latex(item, lang, depth, o))?;
             }
         }
+        MathNode::Call { name, arg } => {
+            // Имя — только из известных: остальное идёт прямым шрифтом с экранированием
+            match name.as_str() {
+                "sin" | "cos" | "exp" => {
+                    out.push('\\');
+                    out.push_str(name);
+                }
+                _ => symbol(name, out),
+            }
+            bracket(true, LARGE, out, |o| latex(arg, lang, depth, o))?;
+        }
         MathNode::Sum { items } => {
             for (i, term) in items.iter().enumerate() {
                 out.push_str(match (i, term.minus) {
@@ -299,6 +321,15 @@ mod tests {
         );
         assert_eq!(at(FormulaStyle::Text, Lang::En).unwrap(), "K/((0.73·p + 1)^2)");
         assert_eq!(at(FormulaStyle::Mathcad, Lang::Ru), None);
+    }
+
+    #[test]
+    fn functions_keep_their_brackets() {
+        let arg = MathNode::Mul { items: vec![num("0.5"), sym("t")] };
+        let wave = MathNode::Call { name: "cos".into(), arg: Box::new(arg) };
+        let at = |style| write(&wave, style, Lang::Ru).unwrap();
+        assert_eq!(at(FormulaStyle::Text), "cos(0,5·t)");
+        assert_eq!(at(FormulaStyle::Latex), "\\cos\\left(0{,}5\\,t\\right)");
     }
 
     /// Чужой текст не становится командой LaTeX.
