@@ -3,6 +3,11 @@
 import { writeSync } from 'node:fs';
 import { app, dialog } from 'electron';
 
+// Вызов к диску, который не отвечает, занимает поток Node, пока не ответит система.
+// Потоков всего четыре: несколько таких вызовов остановили бы и живой диск. Число
+// читается один раз, при первом обращении к диску
+process.env.UV_THREADPOOL_SIZE ??= '16';
+
 /** Проверки без экрана: ни одного окна, и окон с ошибкой тоже. */
 const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
 if (hidden) {

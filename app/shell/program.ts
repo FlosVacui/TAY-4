@@ -16,6 +16,7 @@ import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
 import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
+import { diskProblem, unanswered } from './disk';
 import { Documents } from './documents';
 import { folders, programFolder } from './folders';
 import { Journal, faultName } from './journal';
@@ -43,9 +44,20 @@ const chromium = hidden
   : place.chromium;
 app.setPath('userData', chromium);
 app.setPath('sessionData', chromium);
-const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal);
+const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal, nodeClock);
 // «Документы» пользователя проверка не трогает
 const variants = hidden ? join(chromium, 'documents') : place.variants;
+
+/** Сколько ждать последние ответы диска при выходе, мс. */
+const LAST_WAIT = 1000;
+/** Дождаться дела, но не дольше срока. */
+const within = (work: () => Promise<void>): Promise<void> =>
+  Promise.race([work(), new Promise<void>((done) => void setTimeout(done, LAST_WAIT))]);
+/** Диск ответил на всё, и журнал записан. */
+async function lastCalls(): Promise<void> {
+  await journal.idle();
+  while (unanswered() > 0) await new Promise((done) => void setTimeout(done, 10));
+}
 
 /** Хоть одно окно открылось: до этого сбой запуска заканчивает программу. */
 let started = false;
@@ -62,7 +74,8 @@ function fail(): void {
   // app.exit служебный процесс не гасит: он остался бы без хозяина
   supervisor.stop();
   if (!hidden) showFault();
-  app.exit(1);
+  // Причина — в журнале, но ждать его диск дольше срока незачем
+  void within(() => journal.idle()).then(() => app.exit(1));
 }
 
 function showFault(): void {
@@ -504,6 +517,18 @@ const sender = (event: IpcMainInvokeEvent | IpcMainEvent) => senderOf(event, win
 
 const refused: CommandReply = { ok: false, problem: problem('MSG-067', 'badRequest') };
 
+/** «Сохранить журнал…»: не вышло — причина уведомлением. */
+async function saveLog(window: BrowserWindow): Promise<void> {
+  const answer = await dialog.showSaveDialog(window, { defaultPath: 'control.log' });
+  if (answer.canceled) return;
+  try {
+    await journal.copyTo(answer.filePath);
+  } catch (error) {
+    const notice: Notice = { problem: { ...diskProblem(error), severity: 'error' }, kind: 'error', actions: [] };
+    if (!window.isDestroyed()) window.webContents.send(CHANNELS.notice, notice);
+  }
+}
+
 function outside(command: FileCommand | ShellCommand, from: Opened): CommandReply | Promise<CommandReply> {
   switch (command.t) {
     case 'shell.answer':
@@ -531,9 +556,7 @@ function outside(command: FileCommand | ShellCommand, from: Opened): CommandRepl
       break;
     }
     case 'shell.saveLog':
-      void dialog.showSaveDialog(from.window, { defaultPath: 'control.log' }).then((answer) => {
-        if (!answer.canceled) journal.copyTo(answer.filePath);
-      });
+      void saveLog(from.window);
       break;
     default:
       return documents.run(from.session, command);
@@ -623,7 +646,21 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   quit().catch(caught);
 });
-app.on('will-quit', () => {
-  supervisor.stop();
-  journal.write({ e: 'quit' });
+let waited = false;
+app.on('will-quit', (event) => {
+  // Сбой запуска: сейчас будет выход с кодом 1
+  if (failing) return event.preventDefault();
+  // Обычный выход Node ждёт все потоки, а поток с повисшим вызовом не кончится
+  // никогда. Electron на Windows не ждёт, про другие ОС не обещано: остался бы
+  // процесс без окон. Варианты к этому времени записаны, остались журнал и уборка
+  // временных файлов: им — секунда, потом процесс снимается
+  if (!waited) {
+    event.preventDefault();
+    waited = true;
+    supervisor.stop();
+    journal.write({ e: 'quit' });
+    void within(lastCalls).then(() => app.quit());
+    return;
+  }
+  if (unanswered() > 0) process.kill(process.pid, 'SIGKILL');
 });

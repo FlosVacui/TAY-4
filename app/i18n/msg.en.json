@@ -338,7 +338,7 @@
     "MSG-068": {
       "title": "The file was changed by another program",
       "text": "{name}: autosave is stopped.",
-      "todo": "Choose which version is right. “Reread” takes the file from the disk and keeps your edit in a copy next to it. “Replace” writes yours and keeps the other one in a .bak copy."
+      "todo": "Choose which version is right. “Reload” takes the file from the disk and keeps your edit in a copy next to it. “Replace” writes yours and keeps the other one in a .bak copy."
     },
     "MSG-069": {
       "title": "Window restored",
@@ -359,6 +359,11 @@
       "title": "The delay in G is no more than half a step",
       "text": "",
       "todo": "Reduce the calculation step or switch to the main mode."
+    },
+    "MSG-073": {
+      "title": "The disk is not responding",
+      "text": "{name}: the change is only in this window for now. It will be saved when the disk responds.",
+      "todo": "Wait, or save the variant to another disk."
     }
   },
   "reasons": {
@@ -672,6 +677,7 @@
     "file_not_regular": "This is not a file.",
     "file_name_too_long": "The file name is too long.",
     "folder_unavailable": "The disk or network folder is not available.",
+    "disk_silent": "The disk is not responding.",
     "backup_failed": "The .bak copy of the previous file failed, so the file was not written: {code}.",
     "own_edit_kept": "Your edit is saved next to the file: {name}."
   }
