@@ -80,12 +80,7 @@ impl Crossing {
     /// система устойчива (R₊ = R₀ = 0), с другой — нет. М-K-113.
     #[must_use]
     pub fn boundary(&self) -> Option<Boundary> {
-        let stable = |c: RootCount| c.stability() == Stability::Stable;
-        match (stable(self.before), stable(self.after)) {
-            (true, false) => Some(Boundary::Destabilizes),
-            (false, true) => Some(Boundary::Stabilizes),
-            _ => None,
-        }
+        boundary(self.before, self.after)
     }
 
     /// Пересечение оси, то есть Kкр: не касание и не [`Direction::OnAxis`].
@@ -95,19 +90,55 @@ impl Crossing {
     }
 }
 
+/// Корень ушёл через бесконечность: старший коэффициент обратился в ноль. На оси
+/// его нет ни при каком шаге сетки, но число правых корней меняется, и вместе с ним
+/// бывает — устойчивость. М-K-114.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Escape {
+    /// Значение параметра.
+    pub value: f64,
+    /// Число правых и осевых корней до и после.
+    pub before: RootCount,
+    /// То же после.
+    pub after: RootCount,
+    /// Номера узлов, между которыми это случилось.
+    pub nodes: (usize, usize),
+}
+
+impl Escape {
+    /// Граница устойчивости всей системы: как у [`Crossing::boundary`].
+    #[must_use]
+    pub fn boundary(&self) -> Option<Boundary> {
+        boundary(self.before, self.after)
+    }
+}
+
+fn boundary(before: RootCount, after: RootCount) -> Option<Boundary> {
+    let stable = |c: RootCount| c.stability() == Stability::Stable;
+    match (stable(before), stable(after)) {
+        (true, false) => Some(Boundary::Destabilizes),
+        (false, true) => Some(Boundary::Stabilizes),
+        _ => None,
+    }
+}
+
 /// События годографа на мнимой оси. М-K-114.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Critical {
     /// Все события по возрастанию параметра, при равных — по возрастанию ω.
     pub events: Vec<Crossing>,
     /// Номера соседних узлов, между которыми событие возможно, но не определено:
-    /// корень ушёл через бесконечность, внутри шага система вырождена,
+    /// корень ушёл через бесконечность вместе с другим событием, внутри шага
+    /// система вырождена,
     /// незатухающая пара сошла с оси или ветвь повернула так близко к оси, что
     /// касание от промаха не отличить. Сетку надо сгустить.
     pub unresolved: Vec<(usize, usize)>,
     /// Номера соседних узлов, между которыми пара ±jω не сходит с оси. Границы
     /// устойчивости там нет, события других ветвей не ищутся.
     pub undamped: Vec<(usize, usize)>,
+    /// Уходы корня через бесконечность по возрастанию параметра. Назвать
+    /// пересечение первым они не мешают.
+    pub escapes: Vec<Escape>,
 }
 
 impl Critical {
@@ -152,6 +183,7 @@ impl Critical {
 
     pub(super) fn finish(mut self) -> Self {
         self.events.sort_by(|a, b| a.value.total_cmp(&b.value).then(a.omega.total_cmp(&b.omega)));
+        self.escapes.sort_by(|a, b| a.value.total_cmp(&b.value));
         for steps in [&mut self.unresolved, &mut self.undamped] {
             steps.sort_unstable();
             steps.dedup();
@@ -305,6 +337,22 @@ fn turn([(x0, y0), (x1, y1), (x2, y2)]: [(f64, f64); 3]) -> Option<(f64, f64)> {
     Some((x1 + shift, r1 + slope * shift / 2.0))
 }
 
+/// Ветви шага, в котором корень ушёл через бесконечность. Самый далёкий корень
+/// одного конца — тот же, что самый далёкий у другого, хотя между ними вся
+/// плоскость. По расстоянию он достался бы чужой ветви, и её скачок выглядел бы
+/// поворотом у оси.
+fn through_infinity(a: &LocusNode, b: &LocusNode) -> Vec<Link> {
+    let farthest = |n: &LocusNode| {
+        let real = n.roots.iter().enumerate().filter(|(_, r)| r.z.im == 0.0 && r.multiplicity == 1);
+        real.max_by(|x, y| x.1.z.abs().total_cmp(&y.1.z.abs())).map(|(i, _)| i)
+    };
+    let (Some(i), Some(j)) = (farthest(a), farthest(b)) else { return follow(&a.roots, &b.roots) };
+    let rest = |n: &LocusNode, i: usize| [&n.roots[..i], &n.roots[i + 1..]].concat();
+    let mut links = follow(&rest(a, i), &rest(b, j));
+    links.push((a.roots[i], b.roots[j]));
+    links
+}
+
 /// Смена числа корней между двумя соседними значениями параметра.
 #[derive(Clone, Copy)]
 struct Change {
@@ -332,8 +380,8 @@ struct Inner {
     nodes: Vec<LocusNode>,
     /// Ветви шага целиком: годятся, если узлов не добавлено.
     links: Vec<Link>,
-    /// В пробном значении система вырождена или корни не найдены.
-    blind: bool,
+    /// Пробные значения, где система вырождена или корни не найдены.
+    blind: Vec<f64>,
 }
 
 /// Ветви, которые проходят ось при одном значении параметра: ω и направление.
@@ -504,6 +552,19 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
         // с одной стороны он может остаться нулём: порядок меняется в самом узле
         let near = around.iter().map(|c| share(c)).fold(0.0, f64::max);
         Ok(share(&here) <= VANISHED * near)
+    }
+
+    /// Уход одного вещественного корня через бесконечность — всё, что случилось при
+    /// значении `x`: справа стало на один корень больше или меньше, а на оси пусто.
+    fn is_alone(&self, x: f64, c: &Change) -> core::result::Result<bool, E> {
+        let (a, b) = (c.before.count, c.after.count);
+        // нулевые корни, которые стоят на месте, уходу не помеха
+        let still = c.before.zero_roots.min(c.after.zero_roots);
+        if a.axis != still || b.axis != still || a.right.abs_diff(b.right) != 1 {
+            return Ok(false);
+        }
+        let on_axis = |r: &RootPoint| is_still(r) && r.z != Complex::ZERO;
+        Ok(self.node(x)?.is_some_and(|n| !n.roots.iter().any(on_axis)))
     }
 
     /// Один шаг сетки: смены числа корней между узлами `k` и `k + 1`.
@@ -767,7 +828,9 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
             (a.clone(), b.clone(), depth, far)
         };
         let zero = if through_zero { self.node(0.0)? } else { None };
-        out.blind = through_zero && zero.is_none();
+        if through_zero && zero.is_none() {
+            out.blind.push(0.0);
+        }
         match zero {
             Some(zero) => parts.extend([part(a, &zero, 0), part(&zero, b, 0)]),
             None => parts.push(part(a, b, 0)),
@@ -779,7 +842,9 @@ impl<E: From<Error>, S: Fn(f64) -> core::result::Result<NodePoly, E>> Search<'_,
             let value = 0.5 * low.value + 0.5 * high.value;
             let inside = value > low.value && value < high.value;
             let Some(middle) = (if inside { self.node(value)? } else { None }) else {
-                out.blind |= inside;
+                if inside {
+                    out.blind.push(value);
+                }
                 parts[i].3 = 0.0;
                 continue;
             };
@@ -1219,15 +1284,15 @@ pub fn critical<E: From<Error> + Send>(
     let steps = nodes.len().saturating_sub(1);
     let inner = map_ordered::<_, E>(steps, |k| search.insert(&nodes[k], &nodes[k + 1]))?;
     let mut out = Critical::default();
+    // где корни не нашлись: номер исходного шага и значение
+    let mut blind: Vec<(usize, f64)> = Vec::new();
     // узлы вместе с добавленными и номер исходного шага у каждого нового
     let mut fine: Vec<LocusNode> = Vec::with_capacity(nodes.len());
     let mut home: Vec<usize> = Vec::with_capacity(nodes.len());
     let mut links: Vec<Vec<Link>> = Vec::with_capacity(nodes.len());
     for (k, inner) in inner.into_iter().enumerate() {
         fine.push(nodes[k].clone());
-        if inner.blind {
-            out.unresolved.push((k, k + 1));
-        }
+        blind.extend(inner.blind.into_iter().map(|x| (k, x)));
         if inner.nodes.is_empty() {
             links.push(inner.links);
         } else {
@@ -1246,6 +1311,10 @@ pub fn critical<E: From<Error> + Send>(
         [(value - away).max(grid[0].value), (value + away).min(grid[grid.len() - 1].value)]
     };
     let flips = search.flips(nodes, sides)?;
+    for f in flips.iter().filter(|f| f.leaves) {
+        links[f.step] = through_infinity(&nodes[f.step], &nodes[f.step + 1]);
+    }
+    let links = links;
     let standing = map_ordered::<_, E>(steps, |k| {
         let (low, high) = (&grid[home[k]], &grid[home[k] + 1]);
         let away = 0.01 * (high.value - low.value);
@@ -1305,17 +1374,22 @@ pub fn critical<E: From<Error> + Send>(
     for c in merged {
         let (before, after) = (c.before.count, c.after.count);
         let value = c.axis.map_or(0.5 * c.low + 0.5 * c.high, |(a, b)| 0.5 * a + 0.5 * b);
+        // номера исходных узлов
+        let within = (home[c.nodes.0], home[c.nodes.1 - 1] + 1);
         // Корень ушёл через бесконечность: на оси его нет, а частота, найденная рядом, —
-        // случайное число. Если тут же обратился в ноль и свободный член, событий два, и
-        // разделить их нельзя: шаг не определён (М-K-114).
+        // случайное число. Если тут же произошло и другое событие, разделить их нельзя:
+        // шаг не определён (М-K-114).
         let near = sides(c.nodes.0, value);
-        let found = if search.leaves(value, near)? {
+        let leaves = search.leaves(value, near)?;
+        if leaves && search.is_alone(value, &c)? {
+            out.escapes.push(Escape { value, before, after, nodes: within });
+            continue;
+        }
+        let found = if leaves {
             Found::default()
         } else {
             search.frequencies(value, &c, &links[c.nodes.0], near)?
         };
-        // номера исходных узлов
-        let within = (home[c.nodes.0], home[c.nodes.1 - 1] + 1);
         if found.events.is_empty() || found.lost {
             out.unresolved.push((within.0, within.0 + 1));
         }
@@ -1327,6 +1401,14 @@ pub fn critical<E: From<Error> + Send>(
             after,
             nodes: within,
         }));
+    }
+    // У самого ухода корня через бесконечность он не помещается в f64: там корней не
+    // нашли, но что случилось, известно
+    for (k, x) in blind {
+        let near = 1e-6 * (grid[k + 1].value - grid[k].value);
+        if !out.escapes.iter().any(|e| (e.value - x).abs() <= near) {
+            out.unresolved.push((k, k + 1));
+        }
     }
     Ok(out.finish())
 }

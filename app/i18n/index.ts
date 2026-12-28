@@ -74,7 +74,11 @@ export class Dictionary {
     const local = (text: string) => (this.lang === 'ru' ? text.replace('.', ',') : text).replace('-', '\u2212');
     const at = node && this.t('place.node', { at: node.map((s) => `${s.letter} = ${local(s.text)}`).join(', ') });
     const reason = problem.reason ? this.#format(book.reasons[problem.reason], args) + place : '';
-    if (!problem.msg) return { title: reason, text: '', todo: '' };
+    if (!problem.msg) {
+      // У замечания узел — не место отказа, а вариант, о котором речь
+      const own = node && this.t('place.variant', { at: node.map((s) => `${s.letter} = ${local(s.text)}`).join(', ') });
+      return { title: [reason, own].filter(Boolean).join(' '), text: '', todo: '' };
+    }
     const { title, text, todo } = book.messages[problem.msg];
     const missing = entry(problem.msg).args.filter((name) => !(name in args));
     const known = missing.length > 0 ? '' : this.#format(text, args);

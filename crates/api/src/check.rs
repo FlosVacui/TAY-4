@@ -254,8 +254,11 @@ mod tests {
             at: None,
             source: None,
         };
-        let group =
-            |item: &Indicator| IndicatorGroup { subject: Vec::new(), items: vec![item.clone()] };
+        let group = |item: &Indicator| IndicatorGroup {
+            subject: Vec::new(),
+            cycle: None,
+            items: vec![item.clone()],
+        };
         s.meta.indicators = vec![group(&item)];
         assert!(check(&s).is_err());
         item.reason = Some(Problem::new(MsgCode::M017));

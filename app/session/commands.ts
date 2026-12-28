@@ -1,4 +1,4 @@
-import type { Letter, Position, Problem } from '../contract';
+import type { Letter, Position, Problem, ProcessPath, StepGrid } from '../contract';
 import type { SessionParams, Settings, SliderTarget, Variant } from './snapshot';
 
 /**
@@ -23,6 +23,17 @@ export type SessionCommand =
   | { t: 'slider.rollback'; sliding: number }
   | { t: 'params.set'; patch: Partial<SessionParams> }
   | { t: 'settings.set'; patch: Partial<Settings> }
+  /** Закрепить нынешний вариант. `resume` — окно процесса, если его сдвинули. */
+  | { t: 'pins.hold'; resume: ProcessPath | null }
+  /** Кривая семейства — отдельным снимком: новое семейство её уже не снимет. */
+  | { t: 'pins.copy'; id: string }
+  /** Семейство по A: все значения, кроме последнего, — снимки, последнее — буква A. */
+  | { t: 'pins.family'; texts: string[]; range: StepGrid }
+  /** Снять снимок; снимок семейства — вместе со всем семейством. */
+  | { t: 'pins.remove'; id: string }
+  | { t: 'pins.clear' }
+  /** «Сделать текущим»: одна отменяемая правка. */
+  | { t: 'pins.restore'; id: string; resume: ProcessPath | null }
   | { t: 'history.undo' }
   | { t: 'history.redo' };
 
@@ -49,7 +60,23 @@ export type ShellCommand =
   /** Ответ на вопрос главного процесса: имя нажатой кнопки или `null` — закрыли. */
   | { t: 'shell.answer'; id: number; button: string | null }
   /** Текст в буфер обмена: у окна такого права нет. */
-  | { t: 'shell.copy'; text: string };
+  | { t: 'shell.copy'; text: string }
+  /** macOS: меню рисует система. Нажатый пункт возвращается окну именем команды. */
+  | { t: 'shell.menu'; sections: SystemMenu };
+
+/** Команда системного меню. */
+export interface SystemItem {
+  id: string;
+  label: string;
+  /** Сочетание Electron; пусто — у команды его нет или оно действует не во всём окне. */
+  key: string;
+  enabled: boolean;
+  /** `null` — отметки у команды не бывает. */
+  checked: boolean | null;
+}
+
+/** Меню окна для системы: `null` — черта. */
+export type SystemMenu = { title: string; items: (SystemItem | { title: string; items: SystemItem[] } | null)[] }[];
 
 export type AnyCommand = SessionCommand | FileCommand | ShellCommand;
 

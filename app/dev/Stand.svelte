@@ -6,7 +6,7 @@
   import { provideView } from '../view';
   import { browserClock } from './browser';
   import type { SampleSource } from './samples';
-  import { createStand } from './stand';
+  import { createStand, latencyOf } from './stand';
   import type { StateSpec } from './states';
 
   let { core, spec, lang, theme }: { core: WasmCore; spec: StateSpec; lang: Lang; theme: Theme } = $props();
@@ -30,7 +30,11 @@
   const pause = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
   $effect(() => {
     void Promise.resolve(spec.prepare?.(stand, pause))
-      .then(() => pause(50))
+      .then(() => {
+        // Состояние собирается без задержки: дальше окно работает, как в программе
+        stand.latency = latencyOf(new URLSearchParams(location.search));
+        return pause(50);
+      })
       .then(() => (ready = true));
     return () => stand.dispose();
   });

@@ -130,8 +130,10 @@ describe('числа замечаний', () => {
   it('поиск не по всем узлам назван: сколько из скольких, отказ — с причиной', () => {
     const words = new Words(new Dictionary('ru'), loadWasm());
     const note = (reason: 'searchThinned' | 'searchTooCostly') =>
-      words.problem({ reason, args: { count: 330, total: 10001 }, severity: 'info' }).title;
-    expect(note('searchThinned')).toMatch(/^События искались по 330 узлам из 10\s?001/);
+      words.problem({ reason, args: { name: 'A', count: 330, total: 10001 }, severity: 'info' }).title;
+    expect(note('searchThinned')).toMatch(/^Пересечения искались не по всем значениям A: по 330 из 10\s?001\./);
     expect(note('searchTooCostly')).toMatch(/^Пересечения не определены: .* 330 шагах из 10\s?001/);
+    // Совет «увеличьте шаг» терял бы пересечения молча (R-4.3c-23, R-4.3c-25)
+    expect(note('searchTooCostly')).toMatch(/Уменьшите диапазон A\.$/);
   });
 });

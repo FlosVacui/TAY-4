@@ -1,8 +1,18 @@
-import type { Envelope, IndicatorGroup, IndicatorId, StudyResult } from '../contract';
+import type { IndicatorGroup, IndicatorId, IndicatorSource } from '../contract';
+import type { Key } from '../i18n';
 import { parseRich, richText } from '../i18n';
 import type { IndicatorsModel } from './models';
+import { CURRENT } from './series';
 import type { Tab } from './tab';
 import type { Words } from './words';
+
+/** Откуда число: у точного предела и у хвоста кривой доверие разное (FR-QLT-001). */
+const SOURCES: Record<IndicatorSource, Key> = {
+  exactLimit: 'ind.sourceExact',
+  tail: 'ind.sourceTail',
+  states: 'ind.sourceStates',
+  archive: 'ind.sourceArchive',
+};
 
 type Section = IndicatorsModel['sections'][number];
 
@@ -13,16 +23,18 @@ const captionOf = (pin: string, letters: string): string =>
 /** Строка на кривую: текущая и закреплённые (3.2, раздел 3.6). */
 function section(tab: Tab, held: boolean, words: Words): Section {
   const { answer } = tab.runner;
-  const sources: { data: Envelope<StudyResult>; caption: string; current: boolean }[] = [
-    ...(answer ? [{ data: answer.data, caption: '', current: true }] : []),
-    ...tab.named.map((pin) => ({ data: pin.data, caption: richText(pin.caption), current: false })),
-  ];
-  const lines = sources.flatMap(({ data, caption, current }, index) =>
+  const lines = tab.lines.flatMap(({ id, data, caption, style, blank }) =>
     data.meta.indicators.map((group: IndicatorGroup) => ({
+      id,
       group,
-      current,
-      index,
-      caption: captionOf(caption, words.subject(group.subject)) || words.t('ind.current'),
+      current: id === CURRENT,
+      style,
+      blank,
+      // Строка гармонической линеаризации названа своим словом: «устойчивое», «процесс»
+      caption:
+        [captionOf(caption, words.subject(group.subject)), group.cycle ? words.t(`cycle.${group.cycle}`) : '']
+          .filter(Boolean)
+          .join(' — ') || words.t('ind.current'),
     })),
   );
   const ids = [...new Set(lines.flatMap((line) => line.group.items.map((item) => item.id)))];
@@ -30,16 +42,19 @@ function section(tab: Tab, held: boolean, words: Words): Section {
     lines.flatMap((line) => line.group.items.flatMap((item) => item.value ?? [])),
   );
   const next = () => numbers.shift() ?? null;
-  const rows = lines.map(({ group, caption, current, index }) => {
+  const rows = lines.map(({ id: series, group, caption, current, style, blank }) => {
     // Числа берутся в том же порядке, в каком заказаны
     const texts = new Map<IndicatorId, string | null>(
       group.items.map((item) => [item.id, item.value ? next() : null]),
     );
     return {
-      style: { role: 'main' as const, index },
+      series,
+      style,
       caption: parseRich(caption),
       current,
       cells: ids.map((id) => {
+        // Число ответило бы на прежний вопрос: другую полосу, другой многочлен
+        if (blank) return { text: null, reason: blank };
         const item = group.items.find((i) => i.id === id);
         const text = texts.get(id) ?? null;
         const { value, reason, source, at } = item ?? {};
@@ -47,8 +62,8 @@ function section(tab: Tab, held: boolean, words: Words): Section {
         return {
           text: text !== null && value ? `${text}${words.unit(value.unit)}` : null,
           ...(why && { reason: [why.title, why.text].filter(Boolean).join('. ') }),
-          ...(source && { source }),
-          ...(at && current && { goTo: () => tab.plot.point(at.x, at.y) }),
+          ...(source && { source, sourceText: words.t(SOURCES[source]) }),
+          ...(at && { goTo: () => tab.plot.point(at.x, at.y, series) }),
         };
       }),
     };
@@ -58,22 +73,23 @@ function section(tab: Tab, held: boolean, words: Words): Section {
     title: words.t(tab.spec.label),
     held,
     // И пока новый запрос считается или отклонён: прежние числа недействительны
-    stale: tab.outdated,
+    stale: tab.outdated || tab.banding,
     // Посчитано, но показателей у этого вида нет — не то же, что «не посчитано»
     empty: rows.length > 0 ? '' : words.t(answer ? 'ind.none' : 'ind.notYet'),
     columns: ids.map((id) => ({
       id,
-      label: words.rich(`ind.${id}`),
+      label: id === 'settlingTime' && tab.spec.id === 'process' ? [...words.rich(`ind.${id}`), ...parseRich(` (${tab.band})`)] : words.rich(`ind.${id}`),
       info: words.t(`ind.${id}.info`),
     })),
     rows,
   };
 }
 
-export function indicatorsModel(active: Tab, kept: Tab[], words: Words): IndicatorsModel {
+/** Раздел на каждое исследование с экрана, текущее — первым, и на закреплённые «на виду». */
+export function indicatorsModel(shown: Tab[], kept: Tab[], words: Words): IndicatorsModel {
   const sections = [
-    section(active, false, words),
-    ...kept.filter((tab) => tab !== active).map((tab) => section(tab, true, words)),
+    ...shown.map((tab) => section(tab, false, words)),
+    ...kept.filter((tab) => !shown.includes(tab)).map((tab) => section(tab, true, words)),
   ];
   // Для Word и Mathcad: таблица с табуляциями
   const copyText = sections

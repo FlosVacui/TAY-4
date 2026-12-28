@@ -208,8 +208,11 @@ describe('UC-04', () => {
     expect(margins).toEqual(['34,7°', '17,9°', '1,1°', '\u221215,7°', '\u221232,5°']);
     const m = p.model('freq');
     expect(m.plot?.curves).toHaveLength(5);
-    expect(m.plot?.guides.map((g) => g.kind)).toEqual(['criticalPoint', 'unitCircle', 'marginArc']);
-    expect(m.plot?.marks.filter((k) => k.kind === 'frequency')).toHaveLength(6);
+    const guides = m.plot?.guides.map((g) => g.kind).filter((kind) => kind !== 'leader');
+    expect(guides).toEqual(['criticalPoint', 'unitCircle', 'marginArc']);
+    // Сетка частот — на каждой кривой, подпись частоты — одна на всех
+    expect(m.plot?.marks.filter((k) => k.kind === 'frequency')).toHaveLength(30);
+    expect(labels(m).filter((text) => text === 'ω = 0,8357')).toHaveLength(1);
     // Запаздывание точное: о дроби Паде говорить нечего
     expect(m.notes.join()).not.toContain('Паде');
     p.session.run({ t: 'params.set', patch: { mode: 'compat11', pade: 2 } });
@@ -217,6 +220,35 @@ describe('UC-04', () => {
     expect(p.model('freq').notes.join()).toContain('дробью Паде порядка 2');
     p.view.run('curves.clear');
     expect(p.model('freq').plot?.curves).toHaveLength(1);
+  });
+
+  it('ползунок тянут — подписаны только срез и ω180, отпустили — вся сетка частот', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await letter(p, '0.1755');
+    await show(p, 'nyquist', { marks: { from: '0.27857', to: '1.6714', step: '0.27857' } });
+    const full = labels(p.model('freq'));
+    // Узел 1,671 совпал со срезом 1,6714
+    expect(full).toHaveLength(7);
+    p.slider().toggle();
+    p.slider().start();
+    expect(labels(p.model('freq'))).toHaveLength(2);
+    expect(p.model('freq').notes.join()).not.toContain('Не поместилось');
+    p.slider().end();
+    await p.live();
+    expect(labels(p.model('freq'))).toEqual(full);
+  });
+
+  it('подписи не вошли — сказано сколько', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    const marks = { from: '0.02', to: '2', step: '0.02' };
+    const m = await show(p, 'nyquist', { marks });
+    // Точка и запятая разной высоты: на другом языке может войти другое число
+    const lost = ({ plot }: TabModel) => (plot?.missed ?? []).reduce((n, one) => n + (one.count ?? 1), 0);
+    expect(lost(m)).toBeGreaterThan(50);
+    expect(m.notes).toContain(`Не поместилось подписей: ${lost(m)}.`);
+    p.view.run('lang.en');
+    const en = p.model('freq');
+    expect(en.notes).toContain(`Labels that did not fit: ${lost(en)}.`);
   });
 
   it('ползунок τ: видимое пересчитано, запасы следуют', async () => {
@@ -421,22 +453,26 @@ describe('подпись закреплённой кривой называет 
     expect(rows).toEqual(['A = 0', 'A = 4', 'A = 0…10, шаг 1 — A = 0', 'A = 0…10, шаг 1 — A = 10']);
   });
 
-  it('схему изменили, пока семейство считалось: оно прервано, чужих кривых нет', async () => {
+  it('схему изменили, пока семейство считалось: снимки — от прежней схемы, и это названо', async () => {
     const p = open(example('uc-02.json'), 'freq');
     await show(p, 'magnitude');
     p.view.tab.family(['0.2', '0.4', '0.6', '0.8']);
     p.session.run({ t: 'edit.param', position: 'W', type: 9, index: 0, text: '1' });
     await p.live();
-    expect(p.model('freq').legend).toHaveLength(1);
+    // Семейство — варианты системы: правка текущего их не касается
     expect(p.model('freq').status).toBe('ready');
-    expect(read(p.view.notices).map((n) => n.text.title)).toEqual(['Семейство по A: Счёт прерван.']);
+    expect(legend(p).slice(1).map((text) => /A = 0,\d.*$/.exec(text)?.[0])).toEqual(
+      ['0,2', '0,4', '0,6'].map((a) => `A = ${a}, W: K = 4,2`),
+    );
+    expect(read(p.view.notices)).toEqual([]);
   });
 
   it('пока семейство считается, вкладка занята', async () => {
     const p = open(example('uc-02.json'), 'freq');
     await show(p, 'magnitude');
     p.view.tab.family(['0.2', '0.4', '0.6', '0.8']);
-    expect(p.model('freq')).toMatchObject({ status: 'computing', progress: { done: 0, total: 3 } });
+    // Кривая при A = 0,2 уже на экране: её ответ снимку подходит, второй раз она не считается
+    expect(p.model('freq')).toMatchObject({ status: 'computing', progress: { done: 1, total: 3 } });
     expect(p.view.tab.busy).toBe(true);
     await p.live();
     expect(p.view.tab.busy).toBe(false);

@@ -131,7 +131,6 @@
 | Открепить вкладку | Detach tab |
 | Параметры счёта | Calculation settings |
 | Режим совместимости 1.1 | 1.1 compatibility mode |
-| Ширма | Backdrop |
 | Рисунок | Picture |
 | Вывод таблицы | Table output |
 

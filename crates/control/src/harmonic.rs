@@ -7,7 +7,6 @@
 
 use core::fmt;
 
-use tay4_core::Complex;
 use tay4_core::cancel::Cancel;
 use tay4_core::freq::{Channel as FreqChannel, Limit};
 use tay4_core::harmonic::{
@@ -16,6 +15,8 @@ use tay4_core::harmonic::{
 };
 use tay4_core::nonlin::Nonlinearity;
 use tay4_core::pade::PadeOrder;
+use tay4_core::poly::{Bounded, Poly};
+use tay4_core::{Complex, Dd, Tf};
 
 use crate::calc::Mode;
 use crate::error::{BadElement, BuildError};
@@ -223,6 +224,70 @@ fn law(variant: &Variant, letters: &LetterValues) -> Result<Nonlinearity> {
     })
 }
 
+/// N(a) закона схемы: линейная часть не нужна и может не собираться. FR-ANL-005.
+///
+/// # Errors
+/// MSG-007 с параметром N; MSG-035 — N не включена или N(a) не определён.
+pub fn describing(variant: &Variant, letters: &LetterValues) -> Result<Describing> {
+    let law = law(variant, letters)?;
+    if law.is_linear() {
+        return Err(HarmonicError::NotIncluded);
+    }
+    Describing::new(&law).ok_or(HarmonicError::Undefined)
+}
+
+/// Потерь в контуре нет: W_x = R(HW + G) — чётная функция p, запаздываний нет, а
+/// закон N без памяти. Уравнения такой схемы не меняются при обращении времени,
+/// поэтому колебания образуют непрерывное семейство: размах задают начальные условия
+/// и воздействия, а не сама схема. Это не автоколебания, какой бы ровной ни была
+/// кривая. Пример — 1/p² с насыщением. `links` — W, R, H, G. М-K-124.
+#[must_use]
+pub fn is_lossless(links: &[Tf; 4], law: &Nonlinearity) -> bool {
+    let memoryless = || Describing::new(law).is_some_and(|n| n.is_real());
+    if law.is_linear() || links.iter().any(|l| l.delay() != 0.0) || !memoryless() {
+        return false;
+    }
+    let part = |p: &Poly<Dd>| Bounded::from(p.clone());
+    let [w, r, h, g] = links.each_ref().map(|l| (part(l.num()), part(l.den())));
+    // N·D(−p) чётен тогда и только тогда, когда чётна дробь N/D: сокращать не нужно
+    let even = || -> tay4_core::Result<bool> {
+        let main = Bounded::product(&[&r.0, &h.0, &w.0, &g.1])?;
+        let own = Bounded::product(&[&r.0, &g.0, &h.1, &w.1])?;
+        let den = Bounded::product(&[&r.1, &h.1, &w.1, &g.1])?;
+        let all = main.add(&own)?.mul(&mirrored(&den)?)?;
+        let c = all.flush_noise();
+        let top = c.degree();
+        Ok(!all.is_zero()
+            && c.poly()
+                .coeffs()
+                .iter()
+                .enumerate()
+                .all(|(i, x)| (top - i).is_multiple_of(2) || x.is_zero()))
+    };
+    even().unwrap_or(false)
+}
+
+/// D(−p).
+fn mirrored(p: &Bounded) -> tay4_core::Result<Bounded> {
+    let top = p.degree();
+    let sign = |(i, x): (usize, &Dd)| if (top - i).is_multiple_of(2) { *x } else { -*x };
+    let c = p.poly().coeffs().iter().enumerate().map(sign).collect();
+    Bounded::new(Poly::new(c)?, Poly::new(p.majorant().to_vec())?)
+}
+
+/// Значения букв, у которых одна заменена числом `x`.
+fn with_letter(letters: &LetterValues, letter: Letter, x: f64) -> Result<LetterValues> {
+    let mut l = *letters;
+    let slot = match letter {
+        Letter::A => &mut l.a,
+        Letter::B => &mut l.b,
+        Letter::C => &mut l.c,
+        Letter::D => &mut l.d,
+    };
+    *slot = Scalar::try_from(x)?;
+    Ok(l)
+}
+
 /// Канал точки x: в основном режиме запаздывания точные.
 fn channel(
     variant: &Variant,
@@ -250,11 +315,7 @@ impl HarmonicModel {
         mode: Mode,
         pade: PadeOrder,
     ) -> Result<Self> {
-        let law = law(variant, letters)?;
-        if law.is_linear() {
-            return Err(HarmonicError::NotIncluded);
-        }
-        let describing = Describing::new(&law).ok_or(HarmonicError::Undefined)?;
+        let describing = describing(variant, letters)?;
         // C и D в звене линейная сборка заменяет нулём, а процесс — значением
         let letter = |v: &Value| matches!(v.letter(), Some(Letter::C | Letter::D));
         let other_scheme =
@@ -329,6 +390,28 @@ impl HarmonicModel {
         HarmonicCurves { gain, hodograph, radius }
     }
 
+    /// Та же схема с усилением линейной части в `k` раз больше: точка области по K,
+    /// чтобы спросить об устойчивости или о причине «не определено».
+    ///
+    /// # Errors
+    /// [`HarmonicError::Calc`] — усиление вне диапазона.
+    pub fn at_gain(&self, k: f64) -> Result<Self> {
+        Ok(Self { channel: self.channel.scaled(k)?, describing: self.describing.clone(), ..*self })
+    }
+
+    /// То же для области по букве: схема, где буква равна `x`.
+    ///
+    /// # Errors
+    /// Как у [`HarmonicModel::build`].
+    pub fn at_letter(
+        variant: &Variant,
+        letters: &LetterValues,
+        (letter, x): (Letter, f64),
+        (mode, pade): (Mode, PadeOrder),
+    ) -> Result<Self> {
+        Self::build(variant, &with_letter(letters, letter, x)?, mode, pade)
+    }
+
     /// При каких усилениях линейной части автоколебания есть: K меняется в
     /// `from`…`to` раз против схемы. Начало первого участка с автоколебаниями —
     /// наименьшее усиление (ДЗ-2). Ответ относится только к этому отрезку.
@@ -372,17 +455,7 @@ impl HarmonicModel {
         if variant.selected(Position::N).params().iter().any(|v| v.letter() == Some(letter)) {
             return Err(HarmonicError::LetterInNonlinearity);
         }
-        let at = |x: f64| {
-            let mut l = *letters;
-            let slot = match letter {
-                Letter::A => &mut l.a,
-                Letter::B => &mut l.b,
-                Letter::C => &mut l.c,
-                Letter::D => &mut l.d,
-            };
-            *slot = Scalar::try_from(x)?;
-            Ok::<_, HarmonicError>(l)
-        };
+        let at = |x: f64| with_letter(letters, letter, x);
         let first = Self::build(variant, &at(from)?, mode, pade)?;
         if first.shifts_mean() {
             return Err(HarmonicError::ShiftedMean);

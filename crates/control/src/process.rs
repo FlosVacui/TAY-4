@@ -27,6 +27,18 @@ pub mod study;
 pub mod twin;
 pub mod window;
 
+/// Событие самой нелинейности: переход на другую ветвь закона. Скачки воздействий и
+/// нули ошибки, по которым делится шаг, сюда не входят.
+#[must_use]
+pub fn is_switch(event: &tay4_core::ode::Event) -> bool {
+    use tay4_core::ode::Kind;
+    match event.kind {
+        Kind::Cross(surface) => surface.id != tay4_core::ode::WithIntegrals::<flow::Flow>::ZERO,
+        Kind::Sampled => true,
+        Kind::Start | Kind::Jump => false,
+    }
+}
+
 pub use curve::Curve;
 pub use dense::Dense;
 pub use error::{Halt, ProcessError};

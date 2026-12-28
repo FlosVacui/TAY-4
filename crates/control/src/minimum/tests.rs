@@ -379,6 +379,13 @@ fn m_g_011_remarks() {
     let slowest = Slowest { number: 1, index: [1, 0], letters: [2.0, 0.0], horizon: 3.0 };
     r.slowest = Some(slowest);
     assert_eq!(remarks(&r), [Remark::CommonHorizon(slowest)]);
+    // tрег на пределе: первый такой вариант, и только при трёх критериях
+    let slow = |a: f64| Record { letters: [a, 0.0], ..done([1.0, 1.0, 50.0], 0.0) };
+    let all = [good, slow(4.0), slow(5.0)];
+    assert_eq!(report(&all, 3, true).cut, Some([4.0, 0.0]));
+    assert_eq!((report(&all, 2, true).cut, report(&[good], 3, true).cut), (None, None));
+    let back = tally(&[(2, slow(5.0)), (0, good), (1, slow(4.0))]);
+    assert_eq!(back.report([2, 0], 3, None, true).cut, Some([4.0, 0.0]));
     // Расходящийся процесс — это неустойчивый вариант, а петля через N — непосчитанный
     let overflow = skipped(Skip::Process(Halt::Overflow));
     let r = report(&[overflow, bad, links, good], 2, true);

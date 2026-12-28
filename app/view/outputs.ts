@@ -29,9 +29,9 @@ export class Outputs {
     this.#refused = refused;
   }
 
-  #run(kind: OutputFile['kind'], formats: string[], study: Study, columns: Float64Array[]): void {
-    const { client, session } = this.#deps;
-    const request = { ...jobRequest(session.snapshot, study), columns };
+  #run(tab: Tab, kind: OutputFile['kind'], formats: string[], study: Study, columns: Float64Array[]): void {
+    const { client } = this.#deps;
+    const request = { ...jobRequest(tab.subject, study), columns };
     client.start({
       place: `output.${kind}`,
       priority: 'active',
@@ -47,10 +47,13 @@ export class Outputs {
     });
   }
 
-  /** F7: рисунок того, что на экране. Размер по умолчанию — 3.4, раздел 10. */
+  /**
+   * F7: рисунок выбранной серии. Размер по умолчанию — 3.4, раздел 10. Остальные серии
+   * (`held`) ядро примет вместе с самим выводом, 6.x.
+   */
   figure(tab: Tab, formats: FigureFormat[] = ['png', 'svg']): void {
     const words = this.#words();
-    const { source, viewport } = tab.plot;
+    const { chosen: source, viewport } = tab.plot;
     if (!source || !viewport) return;
     const { diagram, columns } = source;
     const label = (key: string, text: string, unit: Unit = 'none'): FigureLabel => ({ key, text, unit });
@@ -61,6 +64,7 @@ export class Outputs {
     ];
     const square = diagram.frame === 'equal';
     this.#run(
+      tab,
       'figure',
       formats,
       {
@@ -79,15 +83,15 @@ export class Outputs {
   }
 
   csv(tab: Tab): void {
-    const { source } = tab.plot;
+    const { chosen: source } = tab.plot;
     if (!source) return;
     const decimal = this.#deps.session.snapshot.settings.csvSign;
-    this.#run('csv', ['csv'], { kind: 'curvesCsv', diagrams: [source.diagram], decimal }, source.columns);
+    this.#run(tab, 'csv', ['csv'], { kind: 'curvesCsv', diagrams: [source.diagram], decimal }, source.columns);
   }
 
   table(tab: Tab): void {
-    const table = tab.runner.answer?.data.meta.tables[0];
+    const table = tab.chosen?.meta.tables[0];
     if (!table) return;
-    this.#run('table', ['tab'], { kind: 'tableText', table, lang: this.#words().lang }, []);
+    this.#run(tab, 'table', ['tab'], { kind: 'tableText', table, lang: this.#words().lang }, []);
   }
 }

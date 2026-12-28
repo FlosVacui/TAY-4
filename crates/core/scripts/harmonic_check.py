@@ -27,6 +27,7 @@ import math
 import random
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import mpmath as mp
@@ -521,34 +522,29 @@ def oracle(program, seed, count):
         tau = round(r.uniform(.05, .8), 2) if i % 4 == 3 else 0
         # закон с полосой: выключение у зоны на c − δ, у гистерезиса на −(c + δ)
         on, off = c + BAND, c - BAND if dead else -(c + BAND)
-        relay = {"type": "general", "b": str(b), "c_on": f"{on:.4f}", "c_off": f"{off:.4f}"}
-        scheme = {"W": {"num": [str(k)], "den": [str(x) for x in den], "tau": str(tau)}}
+        # те же f64, что у ядра, без десятичного округления: у самого порога реле
+        # оно сдвигает ω сильнее, чем ошибается ядро
+        exact = lambda x: str(Fraction(x))
+        relay = {"type": "general", "b": exact(b), "c_on": exact(on), "c_off": exact(off)}
+        scheme = {"W": {"num": [exact(k)], "den": [exact(x) for x in den], "tau": exact(tau)}}
         s = System(5 if dead else 3, [b, c, c] if dead else [b, c], [(tau, [[k]])], [(0, [den])], 100.0)
         jobs.append((s, {"scheme": scheme, "relay": relay, "dps": 30, "wmin": "0.001", "wmax": "100"}))
-    bad = checked = extra = 0
+    bad = checked = 0
     for (s, q), x in zip(jobs, run(program, [s for s, _ in jobs])):
         want = [w for w in ask("harmonic", q)["solutions"] if float(w["omega"]) < x["checked"][1]]
         want.sort(key=lambda w: (float(w["omega"]), float(w["a"])))
         def is_near(w, f):
             return all(abs(float(w[k]) - v) <= e + 1e-15 * v for k, v, e in (("a", f[0], f[1]), ("omega", f[2], f[3])))
         pairs = [(w, f, d) for w in want for f, d in zip(x["found"], x["details"]) if is_near(w, f)]
-        same = len(pairs) == len(want)
+        same = len(pairs) == len(want) == len(x["found"])
         for w, f, d in pairs:
             checked += 1
             stable = w["stability"] and w["stability"]["stable"]
             same &= stable is None or stable == (d[0] == "Stable")
-        # сетка оракула не видит цикла у самого порога реле: такое решение ядра
-        # подтверждает свой счёт в mpmath
-        for f in x["found"]:
-            if not any(f is g for _, g, _ in pairs):
-                z = s.refine(f[0], f[2])
-                own = z is not None and abs(z[0] - f[0]) <= f[1] + 1e-15 * f[0] and abs(z[1] - f[2]) <= f[3] + 1e-15 * f[2]
-                extra += own
-                same &= own
         if not same:
             bad += 1
             print("ОРАКУЛ", s.line(), [(w["a"], w["omega"]) for w in want], x["found"], x["details"])
-    print(f"оракул harmonic: схем {len(jobs)}, решений {checked}, сверх оракула и верных {extra}, расхождений {bad}")
+    print(f"оракул harmonic: схем {len(jobs)}, решений {checked}, расхождений {bad}")
     for tau in ("1", "2.15", "4"):
         den = np.polymul([2.2, 1], [1.5, 1])
         s = System(5, [2.1, 1.8, 1.8], [(0, [[15.0]])], [(0, [[2.2, 1], [1.5, 1], [float(tau), 1]])])

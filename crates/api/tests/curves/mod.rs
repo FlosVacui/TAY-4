@@ -833,31 +833,86 @@ fn crossings_are_named_and_classified() {
     near(value(&r, I::CriticalA), 10.189582440688, 1e-9, "Kкр по узлам");
 }
 
-/// М-K-022, М-K-023.
-/// Корень ушёл через бесконечность: Kкр не назван, участок назван, отметки в нуле
-/// нет. R-4.3c-17.
+/// Корень ушёл через бесконечность: на оси отметки нет, а событие названо вместе с
+/// тем, что дальше с системой. Kкр, если он есть, назван тоже. R-4.3c-17, R-4.3c-22.
 #[test]
-fn a_root_through_infinity_is_not_a_crossing() {
+fn a_root_through_infinity_is_its_own_event() {
     let locus = |text: &str, grid: StepGrid| {
         let mut own = formula(text);
         own.letters.a = Some("1".into());
         ask(own, Study::RootLocus { a: grid }).unwrap()
     };
+    let text = |p: &Problem, k: &str| match &p.args[k] {
+        ArgValue::Text(t) => t.clone(),
+        ArgValue::Number(n) => n.to_string(),
+    };
     let r = locus("2/((A*p+1)*(0.73*p+1)*(0.37*p+1))", step("-1", "1", "0.25"));
-    assert_eq!(absent(&r, I::CriticalA), ReasonCode::CriticalUnresolved);
     assert!(marks(&r.meta.diagrams[0], MarkKind::Critical).is_empty());
-    let place = named(&r, ReasonCode::CriticalUnresolvedAt);
-    let ends = ["from", "to"].map(|k| place.args[k].clone());
-    assert_eq!(ends, ["-0.25", "0"].map(|t| ArgValue::Text(t.into())));
-    // Два участка, между которыми есть решённый шаг, в один не сливаются: старший
-    // коэффициент — ноль при A = 1,5 и A = 3,5
-    let r = locus("1/((A-1.5)*(A-3.5)*p^2+3*p+1)", step("0", "5", "1"));
+    let event = named(&r, ReasonCode::RootEscapes);
+    let said = ["name", "value", "next", "right"].map(|k| text(event, k));
+    assert_eq!(said, ["A", "0", "stable", "0"]);
+    // «Корни не пересекают ось» было бы полуправдой: причина — та же, с числом
+    let reason = indicator(&r, I::CriticalA).reason.as_ref().unwrap();
+    assert_eq!(reason, event);
+    assert!(!reasons(&r.meta.notes).contains(&ReasonCode::CriticalUnresolvedAt));
+    // Пересечение после ухода корня — Kкр: пример ревью, √5 и √2
+    let r = locus("1/((A^2-4)*p^3+p^2+2*p+1)", step("0", "4", "0.5"));
+    near(value(&r, I::CriticalA), 5.0_f64.sqrt(), 1e-12, "Kкр");
+    near(value(&r, I::CriticalFrequency), 2.0_f64.sqrt(), 1e-12, "ω");
+    assert_eq!(text(named(&r, ReasonCode::RootEscapes), "value"), "2");
+    // Два события сразу не развести: старший и свободный коэффициенты — нули при
+    // A = 1,5 и A = 3,5. Участки разделены решённым шагом и в один не сливаются
+    let w = "1/((A-1.5)*(A-3.5)*p^2+3*p+(A-1.5)*(A-3.5)-1)";
+    let r = locus(w, step("0", "5", "1"));
+    assert_eq!(absent(&r, I::CriticalA), ReasonCode::CriticalUnresolved);
     let places = r.meta.notes.iter().filter(|n| n.reason == Some(ReasonCode::CriticalUnresolvedAt));
-    let ends: Vec<_> = places.map(|n| ["from", "to"].map(|k| n.args[k].clone())).collect();
-    let want = [["1", "2"], ["3", "4"]].map(|p| p.map(|t| ArgValue::Text(t.into())));
-    assert_eq!(ends, want);
+    let ends: Vec<_> = places.map(|n| ["from", "to"].map(|k| text(n, k))).collect();
+    assert_eq!(ends, [["1", "2"], ["3", "4"]]);
 }
 
+/// Редкий шаг по запаздыванию теряет пересечения молча: об этом сказано, и шаг
+/// подсказан. На сетках учебных сценариев слов нет. R-4.3c-23.
+#[test]
+fn coarse_delay_step_is_said() {
+    let locus = |own: SystemInput, grid: StepGrid| ask(own, Study::RootLocus { a: grid }).unwrap();
+    let has =
+        |r: &Envelope<StudyResult>| reasons(&r.meta.notes).contains(&ReasonCode::StepTooCoarse);
+    // Резонанс ω₀ = 20: на шаг 1 с приходится 21 рад
+    let own = |text: &str| {
+        let mut own = formula(text);
+        own.letters.a = Some("1".into());
+        own
+    };
+    let w = "112*exp(-A*p)/(p^2+4*p+400)";
+    let r = locus(own(w), step("0", "30", "1"));
+    let note = named(&r, ReasonCode::StepTooCoarse).clone();
+    let ArgValue::Text(advice) = &note.args["step"] else { panic!() };
+    let advice: f64 = advice.parse().unwrap();
+    assert!((0.1..0.16).contains(&advice), "{note:?}");
+    // У самого числа — та же оговорка: первым названо не обязательно первое
+    assert_eq!(indicator(&r, I::CriticalA).reason.as_ref(), Some(&note));
+    // С советом — уже без слов
+    let r = locus(own(w), step("0", "3", &advice.to_string()));
+    assert!(!has(&r) && indicator(&r, I::CriticalA).reason.is_none());
+    // τ = A²: считается наибольший шаг запаздывания, а не средний
+    let bent = "112*exp(-A*A*p)/(p^2+4*p+400)";
+    let r = locus(own(bent), step("0", "1", "0.1"));
+    let ArgValue::Text(turn) = &named(&r, ReasonCode::StepTooCoarse).args["turn"] else { panic!() };
+    // Последний шаг: 1 − 0,81 = 0,19 с
+    assert!((3.4..4.4).contains(&turn.parse::<f64>().unwrap()), "{turn}");
+    for (grid, what) in [
+        (step("0", "10", "1"), "сетка по умолчанию"),
+        (step("0", "1", "0.1"), "0…1"),
+        (step("0", "0.702", "0.0117"), "образец"),
+        (step("0", "20", "1"), "0…20"),
+    ] {
+        assert!(!has(&locus(uc04("0"), grid)), "{what}");
+    }
+    // A в усилении: возвратов по фазе нет, и признак ни к чему
+    assert!(!has(&locus(own("A*exp(-9*p)/(p^2+4*p+400)"), step("0", "900", "100"))));
+}
+
+/// М-K-022, М-K-023.
 #[test]
 fn gain_locus_names_the_critical_gain() {
     let study = |open| Study::RootLocusK { open };

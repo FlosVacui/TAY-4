@@ -118,7 +118,7 @@ fn item(id: IndicatorId, value: Value) -> Indicator {
 pub(crate) fn tail(y: f64) -> IndicatorGroup {
     let source = Some(IndicatorSource::Tail);
     let steady = Indicator { source, ..item(IndicatorId::SteadyState, five(y, Unit::None)) };
-    IndicatorGroup { subject: Vec::new(), items: vec![steady] }
+    IndicatorGroup { subject: Vec::new(), cycle: None, items: vec![steady] }
 }
 
 fn missing(id: IndicatorId, reason: ReasonCode) -> Indicator {
@@ -127,7 +127,7 @@ fn missing(id: IndicatorId, reason: ReasonCode) -> Indicator {
 }
 
 fn group(fx: &Fixture, items: Vec<Indicator>) -> Vec<IndicatorGroup> {
-    vec![IndicatorGroup { subject: subject(fx), items }]
+    vec![IndicatorGroup { subject: subject(fx), cycle: None, items }]
 }
 
 pub(crate) fn summary(fx: &Fixture) -> Envelope<StudyResult> {
@@ -295,7 +295,7 @@ pub(crate) fn hurwitz(fx: &Fixture) -> Envelope<StudyResult> {
     only_table(Table { kind: TableKind::Hurwitz, columns, rows, preamble: subject(fx) }, Vec::new())
 }
 
-fn letter_text(n: f64) -> String {
+pub(crate) fn letter_text(n: f64) -> String {
     // Узлы сетки CONTROL 2 накоплены в Extended; здесь — запись узла
     let value = Value::significant(n, Unit::None, 10);
     tay4_api::number::format_value(&value, tay4_api::number::Lang::En)
@@ -881,7 +881,8 @@ pub(crate) fn process_delayed(fx: &Fixture, s: &Linear) -> Envelope<StudyResult>
     finish_process(fx, d, c, items, letter_text(end))
 }
 
-/// UC-07: реле, автоколебания. `second` — добавить выход реле u.
+/// UC-07: реле, автоколебания. `second` — добавить выход реле: реле стоит первым,
+/// и это точка x.
 pub(crate) fn process_relay(fx: &Fixture, second: bool) -> Envelope<StudyResult> {
     use IndicatorId as I;
     let end = fx.one("cls", "T");
@@ -901,16 +902,16 @@ pub(crate) fn process_relay(fx: &Fixture, second: bool) -> Envelope<StudyResult>
             u.extend([LEVEL * state as f64; 2]);
         }
         let (t, u) = (c.add(t), c.add(u));
-        curves.push(Curve { jumps, ..line("second", CurveRole::Second, t, u) });
+        curves.push(Curve { jumps, ..line("x", CurveRole::Second, t, u) });
     }
     let mut d = diagram(DiagramKind::Process, curves, &c);
     let (at, top) = (fx.one("stepq", "tpeak"), fx.one("stepq", "ymax"));
     d.marks.push(process_mark(MarkKind::Peak, at, top));
     let items = vec![
-        missing(I::SteadyState, ReasonCode::NotSettled),
+        missing(I::SteadyState, ReasonCode::CycleLasts),
         on_process(item(I::Maximum, five(top, Unit::None)), at, top),
         on_process(seconds(I::PeakTime, at), at, top),
-        missing(I::SettlingTime, ReasonCode::NotSettled),
+        missing(I::SettlingTime, ReasonCode::CycleLasts),
         item(I::CycleAmplitude, five(fx.one("cycle", "amplitude"), Unit::None)),
         item(I::CycleFrequency, five(fx.one("cycle", "omega"), Unit::RadPerS)),
     ];
@@ -922,7 +923,10 @@ pub(crate) fn step_by_roots(s: &Linear, to: f64) -> Envelope<StudyResult> {
     let h = t.iter().map(|&t| s.step(t).0).collect();
     let mut c = Columns::default();
     let (x, y) = (c.add(t), c.add(h));
-    envelope(diagram(DiagramKind::StepByRoots, vec![line("step", CurveRole::Main, x, y)], &c), c)
+    envelope(
+        diagram(DiagramKind::StepByRoots, vec![line("stepRoots", CurveRole::Main, x, y)], &c),
+        c,
+    )
 }
 
 pub(crate) fn phase_portrait(s: &Linear, to: f64) -> Envelope<StudyResult> {
@@ -1006,7 +1010,14 @@ pub(crate) fn harmonic(s: &Linear) -> Envelope<StudyResult> {
         });
         indicators.push(IndicatorGroup {
             subject: Vec::new(),
+            cycle: Some(if kind == MarkKind::StableCycle {
+                CycleKind::Stable
+            } else {
+                CycleKind::Unstable
+            }),
             items: vec![
+                item(I::CycleInput, five(a, Unit::None)),
+                // H = 1, порядок N → R → W: y колеблется с той же амплитудой
                 item(I::CycleAmplitude, five(a, Unit::None)),
                 item(I::CycleFrequency, five(0.90803, Unit::RadPerS)),
             ],

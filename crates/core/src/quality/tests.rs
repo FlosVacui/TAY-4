@@ -1567,8 +1567,20 @@ fn m_k_113_root_through_infinity() {
         vec![1.0 - a, 3.0, 2.0]
     }
     let q = refined(lead, &[0.0, 0.7, 1.4, 2.0]);
-    assert_eq!((q.events.len(), &q.unresolved[..]), (0, &[(1, 2)][..]));
-    assert_eq!(q.first(), Err(Missing::Unresolved));
+    let [e] = escapes(&q)[..] else { panic!("{q:?}") };
+    assert!((e.0 - 1.0).abs() < 1e-14, "{e:?}");
+    // Уменьшать шаг незачем: корня на оси нет при любом
+    assert_eq!((e.1, q.events.len(), q.unresolved.len()), ((1, 2), 0, 0));
+    assert_eq!(q.first(), Err(Missing::NoCrossing));
+    // До A = 1 оба корня слева, после — один справа
+    let e = q.escapes[0];
+    assert_eq!((e.before, e.after), (count(0, 0), count(1, 0)));
+    assert_eq!(e.boundary(), Some(Boundary::Destabilizes));
+}
+
+/// Уходы корня через бесконечность: значение и узлы.
+fn escapes(q: &Critical) -> Vec<(f64, (usize, usize))> {
+    q.escapes.iter().map(|e| (e.value, e.nodes)).collect()
 }
 
 #[test]
@@ -1768,7 +1780,11 @@ fn m_k_114_root_passes_infinity_and_zero_in_one_step() {
         assert!((e.value - 0.579697517).abs() < 1e-9 && e.omega == 0.0, "{e:?}");
         assert_eq!((e.direction, e.boundary()), (Direction::Left, Some(Boundary::Stabilizes)));
         // уход через бесконечность — не событие на оси
-        assert_eq!((q.unresolved, q.undamped.len()), (vec![(0, 1)], 0));
+        let [e] = escapes(&q)[..] else { panic!("{q:?}") };
+        assert!((e.0 - 1.0 / 3.486_786_406_475_927).abs() < 1e-14 && e.1 == (0, 1), "{e:?}");
+        assert_eq!((q.unresolved.len(), q.undamped.len()), (0, 0));
+        // Kкр найден и назван: уход корня ему не мешает (R-4.3c-22)
+        assert_eq!(q.first().unwrap().value, q.events[0].value);
     }
 }
 
@@ -1788,10 +1804,9 @@ fn m_k_114_unseen_round_trip_in_a_later_step() {
         let q = refined(family, &steps(-2, 4));
         let [e] = q.events[..] else { panic!("{q:?}") };
         assert!((e.value - 1.0 / 2.2).abs() < 1e-15 && e.omega == 0.0, "{e:?}");
-        assert_eq!(
-            (e.nodes, e.direction, &q.unresolved[..]),
-            ((2, 3), Direction::Right, &[(2, 3)][..])
-        );
+        assert_eq!((e.nodes, e.direction, q.unresolved.len()), ((2, 3), Direction::Right, 0));
+        let [e] = escapes(&q)[..] else { panic!("{q:?}") };
+        assert!((e.0 - 0.5).abs() < 1e-14 && e.1 == (2, 3), "{e:?}");
     }
 }
 
@@ -1840,7 +1855,9 @@ fn m_k_114_undamped_pair_leaves_through_infinity() {
     let q = refined(away, &steps(0, 5));
     assert!(q.events.is_empty(), "{q:?}");
     // до ухода пара стоит на оси и в части шага (2; 3)
-    assert_eq!((q.undamped, q.unresolved), (vec![(0, 1), (1, 2), (2, 3)], vec![(2, 3)]));
+    assert_eq!((&q.undamped[..], q.unresolved.len()), (&[(0, 1), (1, 2), (2, 3)][..], 0));
+    let [e] = escapes(&q)[..] else { panic!("{q:?}") };
+    assert!((e.0 - 2.5).abs() < 1e-14 && e.1 == (2, 3), "{e:?}");
 }
 
 /// K (М-K-020): 0, 400 значений от 10⁻³ до 10³ и ровно 1.
@@ -1896,6 +1913,7 @@ fn m_k_114_first_respects_earlier_gaps() {
             events: vec![found],
             unresolved: unresolved.to_vec(),
             undamped: undamped.to_vec(),
+            escapes: Vec::new(),
         }
         .first()
     };

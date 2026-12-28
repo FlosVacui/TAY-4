@@ -1,45 +1,25 @@
-# Приложение (app, crates/api, crates/node, crates/wasm): типы контракта и
-# образцы свежие, слои, сеанс, диспетчер, витрина без окна, Electron с
-# невидимым окном. Команды те же, что в docs/architecture/dev-setup.md.
+# Приложение (app, crates/api, crates/node, crates/wasm, crates/py): типы
+# контракта и образцы свежие, слои, сеанс, диспетчер, витрина без окна, Electron
+# с невидимым окном, колесо модуля Python. Команды те же, что в
+# docs/architecture/dev-setup.md. Чему хватает одной машины — app-once.yml.
+# Сам не запускается: его зовут check.yml, macos.yml. ОС приходят параметром,
+# поэтому проверка на всех трёх одна и та же.
 name: app
 
 on:
-  push:
-    paths:
-      - 'app/**'
-      - 'crates/**'
-      - 'fixtures/delphi/UC*.json'
-      - 'oracle/**'
-      - 'schemas/**'
-      - 'docs/design/tokens/**'
-      - 'docs/requirements/fr/output-shell.md'
-      - 'Cargo.*'
-      - 'rust-toolchain.toml'
-      - 'clippy.toml'
-      - 'rustfmt.toml'
-      - '.github/workflows/app.yml'
-  pull_request:
-    paths:
-      - 'app/**'
-      - 'crates/**'
-      - 'fixtures/delphi/UC*.json'
-      - 'oracle/**'
-      - 'schemas/**'
-      - 'docs/design/tokens/**'
-      - 'docs/requirements/fr/output-shell.md'
-      - 'Cargo.*'
-      - 'rust-toolchain.toml'
-      - 'clippy.toml'
-      - 'rustfmt.toml'
-      - '.github/workflows/app.yml'
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      os:
+        description: Метки машин, список JSON
+        type: string
+        required: true
+      spare:
+        description: Машины может не найтись — запуск из-за этого не падает
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: app-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: never
@@ -50,54 +30,73 @@ defaults:
 
 jobs:
   contract:
-    name: контракт (${{ matrix.os }})
+    name: контракт и модуль Python (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(inputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    continue-on-error: ${{ inputs.spare }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install && rustc -vV
+      - uses: ./.github/actions/setup
+        id: setup
       - name: Clippy со всеми признаками сборки
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: generated.ts и образцы свежие, проверки api
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cargo test --locked -p tay4-api -p tay4-wasm --features tay4-api/ts
-      - uses: actions/setup-python@v5
-        if: matrix.os == 'ubuntu-latest'
-        with:
-          python-version: '3.13'
       - name: Числа оракула для образцов свежие
-        if: matrix.os == 'ubuntu-latest'
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.os == 'ubuntu-latest' }}
         run: |
-          pip install -r tools/requirements.txt
+          python -m pip install -r tools/ci/requirements.txt
           python crates/api/scripts/staged_oracle.py --check
+
+      # Одно колесо abi3 на все Python от 3.13; проверяется установленным
+      - name: Колесо модуля Python и его тесты на 3.13
+        id: wheel
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          python tools/ci/wheel.py build wheel
+          python tools/ci/wheel.py test wheel
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        with:
+          python-version: '3.14'
+      - name: То же колесо на Python 3.14
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        run: python tools/ci/wheel.py test wheel
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.wheel.outcome == 'success' }}
+        with:
+          name: python-wheel-${{ matrix.os }}
+          path: wheel/*.whl
+          if-no-files-found: error
+          retention-days: 14
 
   app:
     name: приложение (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(inputs.os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 45
+    continue-on-error: ${{ inputs.spare }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install && rustup target add wasm32-unknown-unknown
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: app/.nvmrc
-
-      - name: Пакеты по замку
-        working-directory: app
-        run: npm ci --no-audit --no-fund
+          target: wasm32-unknown-unknown
+          packages: 'true'
 
       - name: Ядро с проверочными задачами и свежий WASM
+        id: core
         working-directory: app
         run: |
           npm run core:probe
@@ -105,23 +104,33 @@ jobs:
           mv contract/tay4.wasm native/stored.wasm
           npm run core:wasm
 
-      - name: Линтер и типы
+      # Дальше шаги независимы: сломанный не прячет остальные
+      - name: Линтер
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
         working-directory: app
-        run: |
-          npm run lint
-          npm run types
+        run: npm run lint
+
+      - name: Типы
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
+        working-directory: app
+        run: npm run types
 
       - name: Тесты модулей, N-API и WASM
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
         working-directory: app
         run: npm test
 
+      # Системные пакеты нужны только Linux. На Windows ключ --with-deps две
+      # минуты ставит компонент сервера, который Chromium без окна не требует
       - name: Витрина в безоконном Chromium
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
         working-directory: app
         run: |
-          npx playwright install --with-deps chromium-headless-shell
+          npx playwright install $([ "$RUNNER_OS" = Linux ] && echo --with-deps) chromium-headless-shell
           npm run test:e2e
 
       - name: Electron с невидимым окном
+        if: ${{ !cancelled() && steps.core.outcome == 'success' }}
         working-directory: app
         run: |
           node node_modules/electron/install.js
@@ -131,35 +140,15 @@ jobs:
             npm run test:electron
           fi
 
-      # Последним и на одной ОС: ветка с правкой ядра не должна терять остальные шаги
+      # На одной ОС: байты WASM зависят от машины, где он собран
       - name: WASM в репозитории собран из этих исходников
-        if: matrix.os == 'windows-latest'
+        if: ${{ !cancelled() && steps.core.outcome == 'success' && matrix.os == 'windows-latest' }}
         working-directory: app
         run: node scripts/check-wasm.mjs native/stored.wasm contract/tay4.wasm
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: app-${{ matrix.os }}
           path: app/test-results/
           if-no-files-found: ignore
-
-  release-module:
-    name: модуль для поставки без проверочных задач
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: app/.nvmrc
-      - run: |
-          cd app
-          npm run core:native
-          node -e "
-            const names = Object.keys(require('./native/tay4_node.node')).sort().join();
-            if (names !== 'CancelFlag,start,sync,version') throw new Error(names);
-          "

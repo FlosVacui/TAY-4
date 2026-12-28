@@ -452,6 +452,18 @@ fn journal_of_bad_arguments() {
     assert_eq!(text(&dir.join("bad.json")), "испорчен");
 }
 
+/// Сетевой путь к файлу своего же диска. Только Windows, и скрытая папка диска
+/// есть не у всех.
+fn network_path(file: &Path, whole: &[u8]) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let full = fs::canonicalize(file).unwrap();
+    let full = full.to_str().unwrap().trim_start_matches(r"\\?\").replacen(':', "$", 1);
+    let network = format!(r"\\localhost\{full}");
+    fs::read(&network).is_ok_and(|data| data == whole).then_some(network)
+}
+
 /// Вариант не заменяется и не дописывается никогда: ни под другим именем того же
 /// файла, ни чужой, ни с -force. FR-CLI-016.
 #[test]
@@ -465,18 +477,10 @@ fn variant_is_never_overwritten() {
     let newer = newer.replacen("\"version\": 3", "\"version\": 4", 1);
     fs::write(dir.join("newer.txt"), &newer).unwrap();
     fs::write(dir.join("old.tab"), b"*W 1\r\n*R 1\r\n").unwrap();
-    let mut targets = vec!["link.csv".into(), "newer.txt".into(), "old.tab".into()];
-    // Сетевой путь к тому же файлу; скрытая папка диска есть не у всех
-    #[cfg(windows)]
-    {
-        let full = fs::canonicalize(&v).unwrap();
-        let full = full.to_str().unwrap().trim_start_matches(r"\\?\").replacen(':', "$", 1);
-        let network = format!(r"\\localhost\{full}");
-        if fs::read(&network).is_ok_and(|data| data == whole) {
-            targets.push(network);
-        } else {
-            eprintln!("сетевой путь {network} недоступен: не проверен");
-        }
+    let mut targets: Vec<String> = ["link.csv", "newer.txt", "old.tab"].map(String::from).to_vec();
+    match network_path(&v, &whole) {
+        Some(network) => targets.push(network),
+        None => eprintln!("сетевого пути нет: не проверен"),
     }
     for target in &targets {
         let before = fs::read(dir.join(target)).unwrap();
