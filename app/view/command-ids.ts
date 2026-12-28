@@ -36,7 +36,6 @@ export type CommandId =
   | 'output.print'
   | 'output.csv'
   | 'output.table'
-  | 'output.screen'
   | 'output.screenshot'
   | 'output.windowshot'
   | 'edit.undo'

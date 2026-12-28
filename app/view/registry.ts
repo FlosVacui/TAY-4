@@ -135,7 +135,7 @@ const MENU: [Key, Entry[][]][] = [
     [
       [{ title: 'menu.pair', items: TAB_IDS.map((id): CommandId => `pair.${id}`) }, 'layout.pair', 'window.detach', 'window.restore'],
       ['layout.left', 'layout.right', 'layout.presentation', 'layout.reset'],
-      ['focus.indicators', 'focus.values', 'output.screen'],
+      ['focus.indicators', 'focus.values'],
       ['show.keep', 'show.grid', 'show.thick', 'show.marks'],
       ['plot.back', 'plot.home', 'plot.crossover'],
       [

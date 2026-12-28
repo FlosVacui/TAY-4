@@ -49,7 +49,7 @@ describe('клавиши (3.2, раздел 6)', () => {
       ['help.context', 'F1', 'F1'],
       ['help.keys', 'F2', 'F2'],
       ['help.contents', 'F3', 'F3'],
-      ['output.screen', 'F4', 'F4'],
+      ['layout.presentation', 'F4', 'F4'],
       ['output.screenshot', 'F5', 'F5'],
       ['output.windowshot', 'F6', 'F6'],
       ['output.picture', 'F7', 'F7'],
@@ -115,6 +115,22 @@ describe('клавиши (3.2, раздел 6)', () => {
   });
 });
 
+describe('F4 (ОВ-В-11)', () => {
+  it('включает и выключает презентацию, и из поля A тоже; удержание не мигает', () => {
+    const { view } = windowFor(false);
+    const on = () => read(view.layout).presentation;
+    view.press(pressOf('F4'), 'values');
+    expect(on()).toBe(true);
+    view.press({ ...pressOf('F4'), repeat: true }, 'values');
+    expect(on()).toBe(true);
+    // Esc в поле — о тексте поля
+    view.press(pressOf('Escape'), 'values');
+    expect(on()).toBe(true);
+    view.press(pressOf('F4'), 'values');
+    expect(on()).toBe(false);
+  });
+});
+
 describe('меню (3.2, раздел 5)', () => {
   it('недоступная команда называет причину, доступная — нет; на двух языках', async () => {
     const p = timed(UC03, 10);
@@ -147,7 +163,7 @@ describe('меню (3.2, раздел 5)', () => {
     const { view } = windowFor(false);
     const soon: CommandId[] = [
       'file.recent', 'file.examples', 'output.picture', 'output.export', 'output.print', 'output.csv', 'output.table',
-      'output.screen', 'output.screenshot', 'output.windowshot', 'edit.copyMathcad', 'window.detach', 'window.restore',
+      'output.screenshot', 'output.windowshot', 'edit.copyMathcad', 'window.detach', 'window.restore',
       'scale.in', 'scale.out', 'scale.reset', 'help.context', 'help.contents', 'help.cli',
     ];
     const all = read(view.commands);
@@ -158,7 +174,7 @@ describe('меню (3.2, раздел 5)', () => {
     const keys = dialog?.kind === 'keys' ? dialog.list.map((k) => k.key) : [];
     view.show(null);
     expect(keys).toEqual(expect.arrayContaining(['F2', 'F9', 'Ctrl+S']));
-    for (const key of ['F1', 'F4', 'F5', 'F7', 'Ctrl+P']) expect(keys).not.toContain(key);
+    for (const key of ['F1', 'F5', 'F7', 'Ctrl+P']) expect(keys).not.toContain(key);
     // Нажатие занято программой и отвечает уведомлением, а не молчит
     expect(view.press(pressOf('F7'), 'plot')).toBe(true);
     expect(read(view.notices).map((n) => [n.kind, n.text.title])).toEqual([['info', why]]);
@@ -315,13 +331,30 @@ describe('уведомления (R-ui1-18)', () => {
     say(view, 'error', 'e4');
     say(view, 'error', 'e5');
     expect(names(read(view.notices))).toEqual(['e1', 'e2', 'e3', 'e4', 'e5']);
-    // Успеху места нет: ошибок он не теснит, но в списке есть
-    say(view, 'ok', 'o3');
-    expect(names(read(view.notices))).toEqual(['e1', 'e2', 'e3', 'e4', 'e5']);
-    // Среди одних ошибок уходит давняя
+    // Новое видно всегда: с экрана уходит давняя ошибка, в списке она есть (R-6.0c-7)
+    say(view, 'info', 'i2');
+    expect(names(read(view.notices))).toEqual(['e2', 'e3', 'e4', 'e5', 'i2']);
+    // Следующим уйдёт уже это сведение
     say(view, 'error', 'e6');
     expect(names(read(view.notices))).toEqual(['e2', 'e3', 'e4', 'e5', 'e6']);
-    expect(names(read(view.noticeLog))).toEqual(['e1', 'o1', 'w1', 'i1', 'o2', 'e2', 'e3', 'e4', 'e5', 'o3', 'e6']);
+    expect(names(read(view.noticeLog))).toEqual(['e1', 'o1', 'w1', 'i1', 'o2', 'e2', 'e3', 'e4', 'e5', 'i2', 'e6']);
+  });
+
+  it('ошибка, о которой напомнили сведением, остаётся ошибкой — с действиями (R-6.0c-7)', () => {
+    const { view } = windowFor(false);
+    const same = problem('MSG-021', undefined, { args: { name: 'e1' } });
+    const seen = () => read(view.notices).map((n) => [n.kind, n.actions]);
+    view.notify(same, 'error', ['help.log']);
+    view.notify(same, 'info');
+    expect(seen()).toEqual([['error', ['help.log']]]);
+    // И с экрана она уже ушла, а в списке ещё есть
+    read(view.notices)[0]?.hide();
+    view.notify(same, 'ok');
+    expect(seen()).toEqual([['error', ['help.log']]]);
+    // Важнее стать можно
+    say(view, 'ok', 'o1');
+    say(view, 'warn', 'o1');
+    expect(seen().at(-1)).toEqual(['warn', []]);
   });
 
   it('ушло по времени — осталось в списке; закрыли — нет нигде', () => {

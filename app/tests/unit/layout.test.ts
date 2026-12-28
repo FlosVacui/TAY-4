@@ -94,6 +94,19 @@ describe('колонки', () => {
     expect([layout(p).right, wishes.at(-1)?.areas]).toEqual(['closed', ['values']]);
   });
 
+  it('колонку открыли кнопкой — после Esc фокус в диаграмму, а не в строку состояния (R-6.0c-5)', () => {
+    const p = sized(800, 400);
+    const wishes: FocusWish[] = [];
+    p.view.onFocus((wish) => wishes.push(wish));
+    // Прежнее место не помнится
+    key(p, 'Digit1', 'tabs', { alt: true });
+    key(p, 'Escape', 'scheme');
+    expect(wishes.at(-1)?.areas).toEqual(['tabs', 'plot', 'table', 'tabs']);
+    p.view.run('layout.right');
+    key(p, 'Escape', 'other');
+    expect(wishes.at(-1)).toMatchObject({ areas: ['plot', 'table', 'tabs'], lost: true });
+  });
+
   it('«Исходная раскладка» возвращает всё', () => {
     const p = sized(1920, 1080);
     for (const id of ['layout.left', 'layout.right', 'pair.roots', 'layout.presentation'] as const) p.view.run(id);
@@ -310,8 +323,53 @@ describe('соседнее исследование', () => {
     p.view.recalc();
     await p.live(100);
     p.view.selectView('freq', 'bode');
-    await p.live(350);
+    await p.live(50);
+    // Чего ждут — сказано, и это можно прервать (R-6.0c-6)
+    expect(p.model('freq')).toMatchObject({ status: 'computing', statusText: 'Ждёт, пока закончится расчёт «Минимум»' });
+    expect(p.model('minimum').waiting).toBeUndefined();
+    await p.live(300);
     expect([p.model('minimum').status, p.model('freq').status]).toEqual(['ready', 'computing']);
+    // Место освободилось: теперь считается само
+    expect(p.model('freq')).toMatchObject({ statusText: 'Идёт счёт' });
+    expect(p.model('freq').waiting).toBeUndefined();
+  });
+
+  it('«Стоп» у ожидания прерывает чужой поиск, а своё начинается (R-6.0c-6)', async () => {
+    const p = sized(1280, 640, timed(UC03, 400, 0, true));
+    p.session.run({ t: 'params.set', patch: { settling: '10', minimumA: { from: '1', to: '2', step: '1' } } });
+    await p.live(900);
+    p.view.selectTab('minimum');
+    p.view.recalc();
+    await p.live(50);
+    // Поиск не рядом, а на закрытой вкладке: ждут его так же
+    p.view.selectTab('freq');
+    p.view.selectView('freq', 'bode');
+    await p.live(50);
+    p.model('freq').waiting?.stop();
+    expect(p.model('freq').waiting).toBeUndefined();
+    await p.live(420);
+    expect([p.model('freq').status, p.model('minimum').status]).toEqual(['ready', 'empty']);
+  });
+
+  it('ждут и другого вида той же вкладки: назван вид, «Стоп» прерывает его, а не свой счёт', async () => {
+    const p = sized(1280, 640, timed(UC03, 400, 0, ['dPartition1', 'poleZero']));
+    p.view.selectView('analysis', 'dPartition1');
+    p.view.selectTab('analysis');
+    p.view.recalc();
+    await p.live(50);
+    p.view.selectView('analysis', 'poleZero');
+    await p.live(50);
+    expect(p.model('analysis').statusText).toBe('Ждёт, пока закончится расчёт «D-разбиение по одной букве»');
+    // Быстрому счёту долгий не мешает: он идёт, а не ждёт
+    p.view.selectView('analysis', 'nichols');
+    await p.live(50);
+    expect(p.model('analysis')).toMatchObject({ status: 'computing', statusText: 'Идёт счёт' });
+    p.view.selectView('analysis', 'poleZero');
+    p.model('analysis').waiting?.stop();
+    await p.live(420);
+    expect(p.model('analysis').status).toBe('ready');
+    p.view.selectView('analysis', 'dPartition1');
+    expect(p.model('analysis').status).toBe('empty');
   });
 
   it('прежний отказ долгого расчёта рядом ползунка не откатывает', async () => {
@@ -424,11 +482,16 @@ describe('настройки раскладки приходят извне', ()
 
   it('смена настроек доходит до всех сеансов и до владельца', () => {
     const saved: unknown[] = [];
-    const host = new SessionHost(core, DEFAULT_SETTINGS, (settings) => saved.push(settings));
+    const host = new SessionHost(core, DEFAULT_SETTINGS, (patch) => saved.push(patch));
     const [a, b] = [host.open()?.id ?? 0, host.open()?.id ?? 0];
     host.run(a, { t: 'settings.set', patch: { rightColumn: 'closed' } });
     host.run(a, { t: 'edit.swap' });
     expect(host.get(b)?.snapshot.settings.rightColumn).toBe('closed');
-    expect(saved).toEqual([{ ...DEFAULT_SETTINGS, rightColumn: 'closed' }]);
+    expect(saved).toEqual([{ rightColumn: 'closed' }]);
+    // Прочитанное с опозданием получают все, но сменённое за это время остаётся
+    host.adopt({ ...DEFAULT_SETTINGS, rightColumn: 'open', theme: 'dark' });
+    for (const id of [a, b]) expect(host.get(id)?.snapshot.settings).toMatchObject({ rightColumn: 'closed', theme: 'dark' });
+    expect(host.settings.theme).toBe('dark');
+    expect(saved).toHaveLength(1);
   });
 });

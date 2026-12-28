@@ -126,9 +126,10 @@ async function start(): Promise<void> {
   if (hello.mac) {
     let sent = '';
     window.tay4.onMenu((id) => {
-      // Cmd+Z в недописанном поле отменяет текст, а не правку варианта (ADR-0005, раздел 2, п. 6)
+      // Cmd+Z и Cmd+Shift+Z в недописанном поле — о тексте, а не о варианте (ADR-0005, раздел 2, п. 6)
       const field = document.activeElement as HTMLElement | null;
-      if (id === 'edit.undo' && field?.dataset.draft === 'true') document.execCommand('undo');
+      const text = field?.dataset.draft === 'true' ? { 'edit.undo': 'undo', 'edit.redo': 'redo' }[id] : undefined;
+      if (text) document.execCommand(text);
       else opened.run(id as CommandId);
     });
     opened.menu.subscribe(() => {

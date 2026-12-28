@@ -1,74 +1,115 @@
-// Файл настроек (FR-UI-003; ADR-0005, раздел 4): читается при запуске, пишется после каждой
-// смены. Ни его отсутствие, ни порча, ни папка «только для чтения» работе не мешают.
-import { mkdirSync, readFileSync, renameSync } from 'node:fs';
+// Файл настроек (FR-UI-003; ADR-0005, раздел 4): читается при запуске, после смены в него
+// пишется только то, что сменил пользователь. Ни порча файла, ни папка «только для чтения»,
+// ни замолчавший диск программу не держат.
+import { mkdir, rename } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { Problem } from '../contract';
+import type { Clock, Problem } from '../contract';
 import { problem } from '../contract';
 import type { Settings } from '../session';
-import { readSettings } from '../session';
-import { diskProblem, writeAtomic } from './disk';
+import type { Task } from './disk';
+import { ask, diskProblem, readBytes, writeAtomic } from './disk';
+import { patient } from './pulse';
 
 const VERSION = 1;
+/**
+ * Сколько запуск ждёт настройки, мс. Живой диск отвечает за единицы, а чтение начинается
+ * раньше, чем готов Electron: ждать обычно нечего. Столько же даётся диску и при выходе.
+ */
+export const FIRST_WAIT = 1000;
+
+type Raw = Record<string, unknown>;
 
 export class Preferences {
   readonly #path: string;
+  readonly #clock: Clock;
   readonly #failed: (reason: Problem) => void;
-  /** Что было в файле: незнакомые поля возвращаются в него как есть. */
-  #raw: Record<string, unknown> = {};
-  #next: Settings | null = null;
+  /** Сменил пользователь, а в файле этого ещё нет. */
+  #changes: Partial<Settings> | null = null;
   #writing: Promise<void> | null = null;
   #told = false;
 
   /** `failed` — записать не удалось: один раз за запуск. */
-  constructor(path: string, failed: (reason: Problem) => void) {
+  constructor(path: string, clock: Clock, failed: (reason: Problem) => void) {
     this.#path = path;
+    this.#clock = clock;
     this.#failed = failed;
   }
 
-  read(defaults: Settings): Settings {
-    let text: string;
+  /** Что в файле, как есть; `null` — его нет или он не прочитался. */
+  async read(): Promise<Raw | null> {
     try {
-      text = readFileSync(this.#path, 'utf8');
+      return await patient(this.#clock, (task) => this.#load(task).then(({ raw }) => raw));
     } catch {
-      return defaults;
+      return null;
     }
-    try {
-      const raw: unknown = JSON.parse(text);
-      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('не настройки');
-      this.#raw = raw as Record<string, unknown>;
-    } catch {
-      try {
-        renameSync(this.#path, `${this.#path}.bad`);
-      } catch {
-        // Не переименовать: первая же запись заменит файл
-      }
-    }
-    return readSettings(this.#raw, defaults);
   }
 
-  /** Записать. Записи идут по одной, из ждущих остаётся последняя. */
-  write(settings: Settings): void {
-    this.#next = settings;
+  /** Записать смену. Записи идут по одной; неудавшаяся ждёт следующей смены. */
+  write(patch: Partial<Settings>): void {
+    this.#changes = { ...this.#changes, ...patch };
     this.#writing ??= this.#drain().finally(() => (this.#writing = null));
   }
 
-  /** Идущая запись: перед выходом её дожидаются. */
-  get writing(): Promise<void> | null {
-    return this.#writing;
+  /** Всё записано или отклонено. Сколько ждать, решает тот, кто спрашивает. */
+  async idle(): Promise<void> {
+    while (this.#writing) await this.#writing;
   }
 
   async #drain(): Promise<void> {
-    while (this.#next) {
-      const data = { ...this.#raw, version: this.#raw.version ?? VERSION, ...this.#next };
-      this.#next = null;
+    while (this.#changes) {
+      const own = this.#changes;
+      this.#changes = null;
       try {
-        mkdirSync(dirname(this.#path), { recursive: true });
-        await writeAtomic(this.#path, new TextEncoder().encode(`${JSON.stringify(data, null, 2)}\n`));
+        await patient(this.#clock, (task) => this.#save(own, task));
       } catch (error) {
         const { reason, args } = diskProblem(error);
         if (!this.#told) this.#failed(problem('MSG-066', reason, { args, severity: 'warning' }));
         this.#told = true;
+        const newer = this.#changes as Partial<Settings> | null;
+        this.#changes = { ...own, ...newer };
+        if (!newer) return;
       }
     }
+  }
+
+  /**
+   * Файл перечитывается перед каждой записью: незнакомые поля, значения новой версии и
+   * смены другой запущенной программы остаются. Не прочитался — не пишется.
+   */
+  async #save(own: Partial<Settings>, task: Task): Promise<void> {
+    const folder = dirname(this.#path);
+    await ask(task, folder, () => mkdir(folder, { recursive: true }));
+    for (;;) {
+      const { raw, text } = await this.#load(task);
+      const data = { ...raw, version: raw.version ?? VERSION, ...own };
+      const bytes = new TextEncoder().encode(`${JSON.stringify(data, null, 2)}\n`);
+      const unchanged = async () => (await this.#text(task)) === text;
+      if (await writeAtomic(this.#path, bytes, { task, unchanged })) return;
+    }
+  }
+
+  /** `text: null` — файла нет. Битый отложен в `.bad`, и его тоже уже нет. */
+  async #load(task: Task): Promise<{ raw: Raw; text: string | null }> {
+    const text = await this.#text(task);
+    if (text === null) return { raw: {}, text };
+    const raw = parse(text);
+    if (raw) return { raw, text };
+    await ask(task, this.#path, () => rename(this.#path, `${this.#path}.bad`));
+    return { raw: {}, text: null };
+  }
+
+  /** Метку порядка байт ставит Блокнот: `TextDecoder` её пропускает. */
+  async #text(task: Task): Promise<string | null> {
+    const bytes = await readBytes(this.#path, undefined, task);
+    return bytes && new TextDecoder().decode(bytes);
+  }
+}
+
+function parse(text: string): Raw | null {
+  try {
+    const raw: unknown = JSON.parse(text);
+    return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Raw) : null;
+  } catch {
+    return null;
   }
 }

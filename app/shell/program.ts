@@ -11,7 +11,7 @@ import { Supervisor } from '../core-host';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
 import type { CommandReply, CoreState, FileCommand, ShellCommand, SystemMenu, Variant } from '../session';
-import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand } from '../session';
+import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand, readSettings } from '../session';
 import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
 import { nodeClock } from './clock';
@@ -21,7 +21,7 @@ import { Documents } from './documents';
 import { folders, programFolder } from './folders';
 import { Journal, faultName } from './journal';
 import { menuTemplate } from './menu';
-import { Preferences } from './preferences';
+import { FIRST_WAIT, Preferences } from './preferences';
 import { harden, lockContents, registerScheme } from './security';
 import { senderOf } from './trust';
 import type { Reopen } from './windows';
@@ -49,9 +49,11 @@ app.setPath('sessionData', chromium);
 const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal, nodeClock);
 // «Документы» пользователя проверка не трогает
 const variants = hidden ? join(chromium, 'documents') : place.variants;
-const preferences = new Preferences(hidden ? join(chromium, 'settings.json') : place.settings, (reason) =>
+const preferences = new Preferences(hidden ? join(chromium, 'settings.json') : place.settings, nodeClock, (reason) =>
   tellAll({ problem: reason, kind: 'warn', actions: [] }),
 );
+/** Читаются, пока готовится Electron. */
+const saved = preferences.read();
 /** Меню рисует система. Проверка включает это и на Windows. */
 const mac = process.platform === 'darwin' || (hidden && process.env.TAY4_MAC === '1');
 
@@ -59,11 +61,12 @@ const mac = process.platform === 'darwin' || (hidden && process.env.TAY4_MAC ===
 const LAST_WAIT = 1000;
 /** Дождаться дела, но не дольше срока. */
 const within = (work: () => Promise<void>): Promise<void> =>
-  Promise.race([work(), new Promise<void>((done) => void setTimeout(done, LAST_WAIT))]);
-/** Диск ответил на всё, и журнал записан. */
+  Promise.race([work(), pause(LAST_WAIT)]);
+const pause = (ms: number): Promise<void> => new Promise((done) => void setTimeout(done, ms));
+/** Диск ответил на всё, журнал и настройки записаны. */
 async function lastCalls(): Promise<void> {
-  await journal.idle();
-  while (unanswered() > 0) await new Promise((done) => void setTimeout(done, 10));
+  await Promise.all([journal.idle(), preferences.idle()]);
+  while (unanswered() > 0) await pause(10);
 }
 
 /** Хоть одно окно открылось: до этого сбой запуска заканчивает программу. */
@@ -635,7 +638,7 @@ function language(): 'ru' | 'en' {
   return system.find((name) => name === 'ru' || name === 'en') ?? 'ru';
 }
 
-const whenReady = () => {
+const whenReady = async () => {
   // Без меню у Electron нет своих сочетаний (Ctrl+R, F11). На macOS без него не
   // работают Cmd+C и Cmd+V в полях: своё меню пришлёт окно, до него — это
   const menu =
@@ -645,8 +648,12 @@ const whenReady = () => {
   Menu.setApplicationMenu(menu);
   harden(session.fromPartition('tay4'), join(here, '../renderer'));
   const wasm = new WasmCore(new WebAssembly.Module(readFileSync(join(here, 'tay4.wasm'))));
-  const settings = preferences.read({ ...DEFAULT_SETTINGS, lang: language() });
-  host = new SessionHost(wasm, settings, (changed) => preferences.write(changed));
+  // Диск молчит — окно открывается с умолчаниями, а прочитанное позже догоняет его
+  const defaults = { ...DEFAULT_SETTINGS, lang: language() };
+  const late = Symbol('поздно');
+  const found = await Promise.race([saved, pause(FIRST_WAIT).then(() => late)]);
+  host = new SessionHost(wasm, readSettings(found, defaults), (patch) => preferences.write(patch));
+  if (found === late) void saved.then((raw) => raw && host.adopt(readSettings(raw, defaults)));
   documents = createDocuments(wasm);
   journal.write({
     e: 'start',
@@ -671,14 +678,7 @@ app.on('before-quit', (event) => {
     return;
   }
   // Окон нет — нет и вопросов
-  if (quitting === 'agreed' || windows.size === 0) {
-    const { writing } = preferences;
-    if (!writing) return;
-    // Настройки сменили перед самым выходом: их дописывают
-    event.preventDefault();
-    void writing.then(() => app.quit());
-    return;
-  }
+  if (quitting === 'agreed' || windows.size === 0) return;
   event.preventDefault();
   quit().catch(caught);
 });
@@ -688,7 +688,7 @@ app.on('will-quit', (event) => {
   if (failing) return event.preventDefault();
   // Обычный выход Node ждёт все потоки, а поток с повисшим вызовом не кончится
   // никогда. Electron на Windows не ждёт, про другие ОС не обещано: остался бы
-  // процесс без окон. Варианты к этому времени записаны, остались журнал и уборка
+  // процесс без окон. Варианты к этому времени записаны, остались журнал, настройки и уборка
   // временных файлов: им — секунда, потом процесс снимается
   if (!waited) {
     event.preventDefault();

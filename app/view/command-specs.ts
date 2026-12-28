@@ -101,7 +101,6 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     soon('output.print', 'cmd.print', 'Mod+KeyP'),
     soon('output.csv', 'cmd.csv'),
     soon('output.table', 'cmd.tableOut'),
-    soon('output.screen', 'cmd.screen', 'F4'),
     soon('output.screenshot', 'cmd.screenshot', 'F5'),
     soon('output.windowshot', 'cmd.windowshot', 'F6'),
     {
@@ -376,6 +375,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     layout({
       id: 'layout.presentation',
       label: 'cmd.presentation',
+      keys: ['F4'],
       checked: () => view.arrangement.presentation,
       run: () => view.present(!view.arrangement.presentation),
     }),

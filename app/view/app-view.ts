@@ -123,12 +123,15 @@ const SIDE: readonly Area[] = ['scheme', 'properties', 'values', 'indicators'];
 export const NOTICES = { shown: 5, listed: 100 } as const;
 const WEIGHT: Record<NoticeModel['kind'], number> = { ok: 0, info: 1, warn: 2, error: 3 };
 
-/** Оставить `limit` уведомлений: сначала уходит успех, ошибка — последней; среди равных — давнее (R-ui1-18). */
-function keep(all: NoticeModel[], limit: number): NoticeModel[] {
-  if (all.length <= limit) return all;
-  const least = Math.min(...all.map(({ kind }) => WEIGHT[kind]));
-  const gone = all.findIndex(({ kind }) => WEIGHT[kind] === least);
-  return keep(all.filter((_, i) => i !== gone), limit);
+/**
+ * Добавить уведомление, оставив не больше `limit`. Новое видно всегда. Из прежних сначала
+ * уходит успех, ошибка — последней; среди равных — давнее (R-ui1-18, R-6.0c-7).
+ */
+function add(before: NoticeModel[], own: NoticeModel, limit: number): NoticeModel[] {
+  if (before.length < limit) return [...before, own];
+  const least = Math.min(...before.map(({ kind }) => WEIGHT[kind]));
+  const gone = before.findIndex(({ kind }) => WEIGHT[kind] === least);
+  return add(before.filter((_, i) => i !== gone), own, limit);
 }
 
 /** Больше стольких байт ответы снимков не занимают: давние забываются. */
@@ -188,7 +191,7 @@ export class AppView {
   /** Фокус — в теле соседнего исследования. */
   #aside = false;
   /** Откуда раскрыли колонку поверх поля: туда вернётся фокус. */
-  #coveredFrom: Area = 'other';
+  #coveredFrom: Area | null = null;
   readonly #start: Store<StartModel | null>;
   #words: Words;
   #snapshot: Snapshot;
@@ -244,6 +247,7 @@ export class AppView {
     const shifted = () => this.#shifted;
     const leading = () => this.#tabs.get(this.#active)?.counting ?? false;
     const neighbour = () => this.#pair;
+    const longRuns = () => [...this.#tabs.values()].flatMap((tab) => tab.longRuns);
     const owner: TabOwner = {
       get summing() {
         return pinSummary.busy;
@@ -253,6 +257,9 @@ export class AppView {
       },
       get leading() {
         return leading();
+      },
+      get longRuns() {
+        return longRuns();
       },
       get crowded() {
         return neighbour()?.long ?? false;
@@ -479,7 +486,8 @@ export class AppView {
   /** Показать закрытую правую колонку поверх поля. `from` — куда потом вернуть фокус. */
   reveal(from: Area): void {
     if (this.#dialog.value || this.arrangement.right !== 'closed') return;
-    this.#coveredFrom = from;
+    // Кнопка вне областей места не называет: тогда фокус вернётся в диаграмму
+    this.#coveredFrom = from === 'other' ? null : from;
     this.cover(true);
   }
 
@@ -487,7 +495,7 @@ export class AppView {
   cover(on: boolean): void {
     this.#layout.cover(on);
     this.#publish();
-    if (!on) this.#wish(this.#stops([this.#coveredFrom, 'plot', 'table', 'tabs']), true);
+    if (!on) this.#wish(this.#stops([...(this.#coveredFrom ? [this.#coveredFrom] : []), 'plot', 'table', 'tabs']), true);
   }
 
   /** Исходная раскладка: колонки и ширины, без соседнего исследования и презентации. */
@@ -617,11 +625,14 @@ export class AppView {
       hide();
       this.#publish();
     };
-    const own: NoticeModel = { id, kind, text, actions, hide, close };
-    const add = (all: NoticeModel[], limit: number) =>
-      keep([...all.filter((n) => n.text.title !== text.title || n.text.text !== text.text), own], limit);
-    this.#noticeLog.update((all) => add(all, NOTICES.listed));
-    this.#notices.update((all) => add(all, NOTICES.shown));
+    const repeats = (n: NoticeModel) => n.text.title === text.title && n.text.text === text.text;
+    const known = this.#noticeLog.value.find(repeats);
+    // Ошибка, о которой напомнили сведением, остаётся ошибкой
+    const own = known && WEIGHT[known.kind] > WEIGHT[kind] ? known : { kind, actions };
+    const notice: NoticeModel = { id, kind: own.kind, text, actions: own.actions, hide, close };
+    const others = (all: NoticeModel[]) => all.filter((n) => !repeats(n));
+    this.#noticeLog.update((all) => add(others(all), notice, NOTICES.listed));
+    this.#notices.update((all) => add(others(all), notice, NOTICES.shown));
     // Идёт обмен — команды обновит он
     if (!this.#busy) this.#publish();
   }

@@ -104,6 +104,14 @@ function processOf({ system, calc, study }: JobRequest): string | null {
   return JSON.stringify([system, calc, from, to, second]);
 }
 
+/** Долгий счёт одного вида. `id` растёт: меньше — начат раньше. */
+interface LongRun {
+  id: number;
+  tab: Tab;
+  view: Key;
+  stop(): void;
+}
+
 export interface TabOwner {
   readonly core: SyncCore;
   readonly client: CoreClient;
@@ -126,6 +134,8 @@ export interface TabOwner {
   readonly crowded: boolean;
   /** Соседнему — уступить долгое место текущему. */
   makeRoom(): void;
+  /** Все долгие счёты: место для них одно, раньше начатый — впереди. */
+  readonly longRuns: LongRun[];
   /** Устойчивость снимка; `null` — ещё не известна. */
   stability(id: string): SeriesModel['stability'];
   explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
@@ -163,6 +173,8 @@ export class Tab {
   #shown: Plotted[] = [];
   #faded: { from: PlotModel; to: PlotModel } | null = null;
   #selected = CURRENT;
+  /** Долгий ли последний спрошенный запрос. */
+  readonly #lanes = new Map<string, boolean>();
   /** «Осторожное» окно: пользователь уже попросил считать. */
   #forced = false;
   #view: ViewId;
@@ -366,8 +378,27 @@ export class Tab {
   /** Долгий счёт, о котором не просили: начатый по F9 места не уступает. */
   get long(): boolean {
     const { running } = this.runner;
-    const own = running !== null && !this.onDemand && this.#lane(JSON.parse(running.key) as JobRequest) === 'long';
-    return own || this.#pins.long;
+    return (running !== null && !this.onDemand && this.#isLong(running.key)) || this.#pins.long;
+  }
+
+  /** Виды, чей долгий счёт идёт или ждёт места: и те, что сейчас не открыты. */
+  get longRuns(): LongRun[] {
+    return this.spec.views.flatMap(({ place, label }) => {
+      const runner = this.#runners.get(place);
+      if (!runner?.running || !this.#isLong(runner.running.key)) return [];
+      return [{ id: runner.running.id, tab: this, view: label, stop: () => runner.stop() }];
+    });
+  }
+
+  /** Очередь запроса спрашивают на каждом куске счёта, а запрос всё тот же. */
+  #isLong(key: string): boolean {
+    let long = this.#lanes.get(key);
+    if (long === undefined) {
+      long = this.#lane(JSON.parse(key) as JobRequest) === 'long';
+      this.#lanes.clear();
+      this.#lanes.set(key, long);
+    }
+    return long;
   }
 
   /** Уступить долгое место. Своё продолжит ближайшее `sync`. */
@@ -647,14 +678,17 @@ export class Tab {
     const series = this.#series(status, refused, titled);
     const progress = this.#family ?? runner.progress;
     const subject = words.subject(chosen?.meta.subject ?? chosen?.meta.tables[0]?.preamble ?? []);
-    const statusText =
-      status === 'empty'
+    const waiting = this.#waiting(words);
+    const statusText = waiting
+      ? waiting.text
+      : status === 'empty'
         ? words.t(refused ? idle(refused) : demand ? 'state.emptyDemand' : 'state.empty')
         : words.t(`state.${status}`);
     return {
       id: this.spec.id,
       status,
       statusText,
+      ...(waiting && { waiting }),
       ...(progress &&
         progress.total > 0 && { progress: { ...progress, text: words.t('state.progress', progress) } }),
       ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? remedy(refused) : []) }),
@@ -712,6 +746,16 @@ export class Tab {
       onDemand: demand,
       kept: this.kept,
     };
+  }
+
+  /** Место для долгих занято: чего ждёт открытый вид. */
+  #waiting(words: Words): TabModel['waiting'] | null {
+    const { running } = this.runner;
+    if (!running || !this.#isLong(running.key)) return null;
+    const [first] = this.#owner.longRuns.sort((a, b) => a.id - b.id);
+    if (!first || first.id >= running.id) return null;
+    const name = words.t(first.tab === this ? first.view : first.tab.spec.label);
+    return { text: words.t('state.waiting', { name }), stop: first.stop };
   }
 
   /** Диаграммы снимков. Тот же состав — тот же массив: модель поля не строится заново. */

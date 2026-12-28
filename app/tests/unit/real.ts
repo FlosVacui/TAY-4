@@ -73,12 +73,15 @@ export function example(name: string): Variant {
   return reply.variant as unknown as Variant;
 }
 
+type Kind = JobRequest['study']['kind'];
+
 /** Окно на общем сеансе; `delay` — сколько «считает» каждая задача, `extra` — байт к ответу. */
-export function windowOf(session: Session, delay = 0, extra = 0, long = false) {
-  // Всё, кроме сводки, — долгое: так отвечает ядро о тяжёлом годографе
+export function windowOf(session: Session, delay = 0, extra = 0, long: boolean | Kind[] = false) {
+  // `true` — всё, кроме сводки, долгое: так отвечает ядро о тяжёлом годографе
+  const isLong = ({ study: { kind } }: JobRequest) => (typeof long === 'boolean' ? long && kind !== 'summary' : long.includes(kind));
   const slow: SyncCore = {
     ask: (request, ...rest) =>
-      long && request.kind === 'lane' ? ({ ok: true, reply: { kind: 'lane', lane: 'long' } } as never) : core.ask(request, ...rest),
+      request.kind === 'lane' && isLong(request.request) ? ({ ok: true, reply: { kind: 'lane', lane: 'long' } } as never) : core.ask(request, ...rest),
   };
   const clock = new FakeClock();
   const seen: JobRequest[] = [];
@@ -87,7 +90,7 @@ export function windowOf(session: Session, delay = 0, extra = 0, long = false) {
   const dispatcher = new Dispatcher(
     {
       ...real,
-      lane: ({ meta }) => (long && meta.study.kind !== 'summary' ? 'long' : 'fast'),
+      lane: ({ meta }) => (isLong(meta) ? 'long' : 'fast'),
       start(request: Envelope<JobRequest>, emit) {
         seen.push(request.meta);
         let timer: unknown = null;
@@ -133,6 +136,6 @@ export function windowOf(session: Session, delay = 0, extra = 0, long = false) {
   };
 }
 
-export function timed(variant: Variant = DEFAULT_VARIANT, delay = 0, extra = 0, long = false) {
+export function timed(variant: Variant = DEFAULT_VARIANT, delay = 0, extra = 0, long: boolean | Kind[] = false) {
   return windowOf(new Session(1, core, { variant }), delay, extra, long);
 }

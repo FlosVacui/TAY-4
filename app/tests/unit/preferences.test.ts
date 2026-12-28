@@ -2,74 +2,164 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Problem } from '../../contract';
 import { LATENCY, createStand, latencyOf } from '../../dev/stand';
-import { DEFAULT_SETTINGS } from '../../session';
+import { DEFAULT_SETTINGS, readSettings } from '../../session';
 import { folders } from '../../shell/folders';
 import { Preferences } from '../../shell/preferences';
+import { SILENCE } from '../../shell/pulse';
 import { core } from './real';
+import { disk } from './silent-disk';
 import { FakeClock } from './tools';
+
+vi.mock('node:fs/promises', async (load) => (await import('./silent-disk')).wrap(await load()));
 
 describe('файл настроек (FR-UI-003, ADR-0005)', () => {
   let folder: string;
   let path: string;
+  let clock: FakeClock;
   let failures: Problem[];
-  const open = (at = path) => new Preferences(at, (reason) => failures.push(reason));
-  const saved = () => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  const open = (at = path) => new Preferences(at, clock, (reason) => failures.push(reason));
+  const text = () => readFileSync(path, 'utf8');
+  const saved = () => JSON.parse(text()) as Record<string, unknown>;
+  const put = (content: string) => {
+    mkdirSync(join(folder, 'own'), { recursive: true });
+    writeFileSync(path, content);
+  };
+  /** Настоящий диск отвечает не за микрозадачи: дождаться, пока делать станет нечего. */
+  const rest = async () => {
+    for (let i = 0; i < 5 || disk.busy(folder) > 0; i += 1) await new Promise((done) => setTimeout(done, 5));
+  };
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), 'tay4-settings-'));
     path = join(folder, 'own', 'settings.json');
+    clock = new FakeClock();
     failures = [];
   });
-  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+  afterEach(async () => {
+    await disk.revive(folder);
+    await rest();
+    disk.clear();
+    rmSync(folder, { recursive: true, force: true });
+  });
 
-  it('нет файла — умолчания; записанное читает следующий запуск', async () => {
-    const first = open();
-    expect(first.read(DEFAULT_SETTINGS)).toEqual(DEFAULT_SETTINGS);
-    expect(first.writing).toBeNull();
-    const own = { ...DEFAULT_SETTINGS, leftColumn: 'icons', rightWidth: 400 } as const;
-    first.write({ ...own, rightWidth: 350 });
-    first.write({ ...own, rightWidth: 390 });
-    first.write(own);
-    await first.writing;
-    expect(saved()).toEqual({ version: 1, ...own });
-    expect(open().read(DEFAULT_SETTINGS)).toEqual(own);
+  it('нет файла — читать нечего; в новый идёт только сменённое', async () => {
+    const own = open();
+    expect(await own.read()).toBeNull();
+    own.write({ leftColumn: 'icons', rightWidth: 350 });
+    own.write({ rightWidth: 390 });
+    own.write({ rightWidth: 400 });
+    await own.idle();
+    expect(saved()).toEqual({ version: 1, leftColumn: 'icons', rightWidth: 400 });
+    expect(await open().read()).toEqual(saved());
     expect(failures).toEqual([]);
     // Временных файлов не осталось
     expect(readdirSync(join(folder, 'own'))).toEqual(['settings.json']);
   });
 
-  it('битый файл — умолчания, сам он отложен в .bad', () => {
-    mkdirSync(join(folder, 'own'));
-    for (const text of ['{ "theme": ', '[]', 'null', '7', '']) {
-      writeFileSync(path, text);
-      expect(open().read(DEFAULT_SETTINGS), text).toEqual(DEFAULT_SETTINGS);
-      expect([existsSync(path), readFileSync(`${path}.bad`, 'utf8')], text).toEqual([false, text]);
+  it('битый файл отложен в .bad, запись идёт в новый', async () => {
+    for (const bad of ['{ "theme": ', '[]', 'null', '7', '']) {
+      put(bad);
+      expect(readSettings(await open().read(), DEFAULT_SETTINGS), bad).toEqual(DEFAULT_SETTINGS);
+      expect([existsSync(path), readFileSync(`${path}.bad`, 'utf8')], bad).toEqual([false, bad]);
     }
+    put('{');
+    const own = open();
+    own.write({ grid: false });
+    await own.idle();
+    expect(saved()).toEqual({ version: 1, grid: false });
   });
 
-  it('старый и будущий файл: своё прочитано, незнакомое возвращается как было', async () => {
-    mkdirSync(join(folder, 'own'));
-    writeFileSync(path, JSON.stringify({ version: 3, theme: 'dark', rightWidth: 'широко', recent: ['a.json'] }));
-    const own = open();
-    const settings = own.read(DEFAULT_SETTINGS);
-    expect(settings).toEqual({ ...DEFAULT_SETTINGS, theme: 'dark' });
-    own.write({ ...settings, grid: false });
-    await own.writing;
-    expect(saved()).toEqual({ version: 3, recent: ['a.json'], ...DEFAULT_SETTINGS, theme: 'dark', grid: false });
+  it('метка порядка байт файла не портит (R-6.0c-3)', async () => {
+    put('\uFEFF{"theme":"dark"}');
+    expect(await open().read()).toEqual({ theme: 'dark' });
+    expect(existsSync(`${path}.bad`)).toBe(false);
   });
 
-  it('записать нельзя: MSG-066 один раз, программа работает', async () => {
-    // На месте папки — файл
-    writeFileSync(join(folder, 'own'), '');
+  it('незнакомое, значения новой версии и смены другой программы остаются (R-6.0c-2)', async () => {
+    put(JSON.stringify({ version: 3, theme: 'sepia', rightWidth: 'широко', recent: ['a.json'] }));
     const own = open();
-    expect(own.read(DEFAULT_SETTINGS)).toEqual(DEFAULT_SETTINGS);
-    for (let i = 0; i < 2; i += 1) {
-      own.write(DEFAULT_SETTINGS);
-      await own.writing;
-    }
+    expect(readSettings(await own.read(), DEFAULT_SETTINGS)).toEqual(DEFAULT_SETTINGS);
+    // Тем временем вторая программа сменила язык
+    put(JSON.stringify({ ...saved(), lang: 'en' }));
+    own.write({ grid: false });
+    await own.idle();
+    expect(saved()).toEqual({ version: 3, theme: 'sepia', rightWidth: 'широко', recent: ['a.json'], lang: 'en', grid: false });
+  });
+
+  it('файл изменили, пока писался временный: пишется поверх новой версии (R-6.0c-2)', async () => {
+    put('{"theme":"dark"}');
+    disk.slow(async (name) => {
+      if (name !== 'chmod') return;
+      disk.slow(null);
+      writeFileSync(path, '{"theme":"dark","lang":"en"}');
+    });
+    const own = open();
+    own.write({ grid: false });
+    await own.idle();
+    expect(saved()).toEqual({ version: 1, theme: 'dark', lang: 'en', grid: false });
+  });
+
+  it('файл не прочитался: он цел, причина названа раз, смена уходит со следующей (R-6.0c-2)', async () => {
+    // Вместо файла — папка: прочитать её нельзя, как и занятый файл
+    mkdirSync(path, { recursive: true });
+    const own = open();
+    expect(await own.read()).toBeNull();
+    own.write({ theme: 'dark' });
+    await own.idle();
+    own.write({ grid: false });
+    await own.idle();
+    expect(readdirSync(join(folder, 'own'))).toEqual(['settings.json']);
     expect(failures).toMatchObject([{ msg: 'MSG-066', severity: 'warning' }]);
+    rmSync(path, { recursive: true });
+    put('{"lang":"en"}');
+    own.write({ leftWidth: 120 });
+    await own.idle();
+    expect(saved()).toEqual({ version: 1, lang: 'en', theme: 'dark', grid: false, leftWidth: 120 });
+  });
+
+  it('диск молчит при чтении: через срок — «не прочиталось», файл не тронут (R-6.0c-1)', async () => {
+    put('{"theme":"dark"}');
+    disk.hang(folder);
+    const reading = open().read();
+    await rest();
+    clock.tick(SILENCE - 1);
+    expect(await Promise.race([reading, rest().then(() => 'ждёт')])).toBe('ждёт');
+    clock.tick(1);
+    expect(await reading).toBeNull();
+    expect(failures).toEqual([]);
+  });
+
+  it('диск замолчал на любом шаге записи: отказ через срок, а оживший диск снова пишется (R-6.0c-1)', async () => {
+    for (let step = 0; step < 14; step += 1) {
+      put('{"lang":"en"}');
+      failures = [];
+      const own = open();
+      disk.hang(folder, step);
+      own.write({ theme: 'dark' });
+      await rest();
+      expect(disk.stuck(folder), `шаг ${step}`).toHaveLength(1);
+      // Смена, сделанная за это время, второго вызова в молчащий диск не добавляет
+      own.write({ rightColumn: 'closed' });
+      await rest();
+      expect(disk.stuck(folder)).toHaveLength(1);
+      expect(text(), `шаг ${step}`).toBe('{"lang":"en"}');
+      clock.tick(SILENCE);
+      await rest();
+      expect(failures, `шаг ${step}`).toMatchObject([{ msg: 'MSG-066', reason: 'disk_silent' }]);
+      await disk.revive(folder);
+      await rest();
+      own.write({ grid: false });
+      await own.idle();
+      expect(saved(), `шаг ${step}`).toEqual({ version: 1, lang: 'en', theme: 'dark', rightColumn: 'closed', grid: false });
+      expect(failures).toHaveLength(1);
+    }
+  });
+
+  it('синхронных вызовов диска нет: ни один не остановил бы весь процесс (R-6.0c-1)', () => {
+    const source = readFileSync(new URL('../../shell/preferences.ts', import.meta.url), 'utf8');
+    expect(source).not.toMatch(/Sync\b|'node:fs'/);
   });
 
   it('место — рядом с программой у переносной, иначе в профиле', () => {

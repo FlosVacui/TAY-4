@@ -122,6 +122,8 @@ export interface TabModel {
   /** Состояние словами. */
   statusText: string;
   progress?: { done: number; total: number; text: string };
+  /** Счёт ещё не начат: единственное место для долгих занято другим исследованием. `stop` прерывает его. */
+  waiting?: { text: string; stop(): void };
   /** Показать на месте диаграммы; прежний ответ остаётся под пометкой. */
   problem?: ProblemModel;
   /** Замечания к ответу: «запаздывание заменено дробью Паде». */
