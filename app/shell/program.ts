@@ -577,6 +577,9 @@ ipcMain.on(CHANNELS.fault, (event, raw: unknown) => {
 
 /** Язык системы, если он есть в программе. */
 function language(): 'ru' | 'en' {
+  // Проверки идут на обоих языках, какой бы ни был у системы
+  const asked = hidden ? process.env.TAY4_LANG : undefined;
+  if (asked === 'ru' || asked === 'en') return asked;
   const system = app.getPreferredSystemLanguages().map((name) => name.slice(0, 2));
   return system.find((name) => name === 'ru' || name === 'en') ?? 'ru';
 }

@@ -908,6 +908,14 @@ const system = (buttons: RegExp[], paths: (string | null)[] = []) =>
   );
 const asked = () => program.evaluate(() => (globalThis as unknown as { asked: string[] }).asked.length);
 const SAVE_AS = /^(Сохранить как|Save as)/;
+/** Щелчок, после которого окно закрывается: ответ о нём может уже не прийти. */
+const lastClick = (window: Page, name: RegExp) =>
+  window
+    .getByRole('button', { name })
+    .dispatchEvent('click')
+    .catch((error: unknown) => {
+      if (!String(error).includes('has been closed')) throw error;
+    });
 const DONT_SAVE = /^(Не сохранять|Don.t save)/;
 const CANCEL = /^(Отмена|Cancel)$/;
 const setFirst = async (window: Page, text: string) => {
@@ -1042,7 +1050,7 @@ test('выход из двух окон: правка в уже отпущенн
   await letterA().fill('7.25');
   await letterA().press('Enter');
   const gone = program.waitForEvent('close');
-  await other.getByRole('button', { name: DONT_SAVE }).dispatchEvent('click');
+  await lastClick(other, DONT_SAVE);
   await gone;
   expect(readFileSync(path, 'utf8')).toContain('"A": "7.25"');
   await again();
@@ -1171,7 +1179,7 @@ test('выход, когда поверх записанного легла чу
   await program.evaluate(({ app: a }) => a.quit());
   await expect(dialog()).toContainText(/изменён другой программой|changed by another/);
   const gone = program.waitForEvent('close');
-  await page.getByRole('button', { name: /^(Перечитать|Reread)$/ }).dispatchEvent('click');
+  await lastClick(page, /^(Перечитать|Reload)$/);
   await gone;
   expect(readFileSync(path, 'utf8')).toBe(foreign);
   const kept = readdirSync(profile).find((name) => /^a — (моя правка|my edit)\.json$/.test(name)) ?? '';
