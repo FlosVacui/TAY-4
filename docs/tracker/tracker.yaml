@@ -270,7 +270,7 @@ items:
     owner: "Sonnet medium"
     review: "Sonnet high"
     plan: {start: 2026-12-17, end: 2026-12-30}
-    fact: {8: "Выполнено"}
+    fact: {8: "Выполнено", 9: "Выполнено"}
     comment: "Ворота 1.8 (12.12.2026): план 30.11–08.12 → 17.12–30.12; ждёт Р-2 (CI набросков 2.4 ждёт согласия на push); срез 4.6 — после праздников."
   - id: "4.4"
     title: "Полный CI: Windows, Linux, macOS; ночные установщики"
@@ -963,6 +963,13 @@ history:
     rounds: 2
     tokens: 798676
     link: "docs/reviews/RV-ui-b-2.md"
+  - date: 2026-12-28
+    item: "4.3"
+    what: "4.3г: «Минимум» и «Анализ» приняты, 4.3 закрыт"
+    who: "Opus high; ревью Opus high"
+    rounds: 1
+    tokens: 1024463
+    link: "docs/reviews/RV-4.3d-1.md"
 
 reviews:
   - id: "R-0.2-1"
