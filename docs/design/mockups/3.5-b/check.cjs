@@ -67,7 +67,7 @@ async function check(){
     return [box.x+pt.x,box.y+pt.y]
   })
   await p.mouse.click(...hit);await checkSelected('7')
-  await click('dismiss')
+  assert.equal(await p.locator('#notifications>div').count(),0)
   await click('actions:7');await click('drop:7')
   assert.equal(await p.locator('.series').count(),1)
   await click('prop:W')
@@ -117,7 +117,7 @@ async function check(){
   await click('discard:scene:gain')
   await click('states');await click('state:empty');await click('recalc')
   await p.waitForFunction(()=>document.querySelector('progress')?.value>0)
-  await shot('progress')
+  if(complete)await p.screenshot({path:path.join(dir,'progress.png')})
   await click('states');const paused=await p.locator('progress').getAttribute('value')
   await p.waitForTimeout(500)
   assert.equal(await p.locator('progress').getAttribute('value'),paused);await key('Escape')

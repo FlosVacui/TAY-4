@@ -49,6 +49,7 @@
    </svg>`
  }
  function symbol(i,x,y){
+   if(i==='Family')return `<path class="familyMark" d="M${x-3} ${y-4}l5 4-5 4"/>`
    const parts=['<circle r="4"/>','<rect x="-3.6" y="-3.6" width="7.2" height="7.2"/>','<path d="M0 -4.8L4.6 3.4H-4.6Z"/>','<path d="M0 -5L5 0L0 5L-5 0Z"/>','<path d="M-3.5 -3.5L3.5 3.5M-3.5 3.5L3.5 -3.5"/>',
      '<path d="M-5 0H5M0 -5V5"/>','<path d="M0 5L4.6 -3.4H-4.6Z"/>',
      '<path d="M0 -5V5M-4.3 2.5L4.3 -2.5M-4.3 -2.5L4.3 2.5"/>','<path d="M-4 -4L4 4V-4L-4 4Z"/>']

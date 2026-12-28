@@ -9,7 +9,8 @@ function draw(box,kind,rows,active){
     [0,shortTime?10:long?40:12,delayed?-3:0,delayed?4:1.3,shortTime?[0,2,4,6,8,10]:long?[0,10,20,30,40]:[0,2,4,6,8,10,12],delayed?[-3,-2,-1,0,1,2,3,4]:[0,.2,.4,.6,.8,1,1.2]]:
     poles?[-4.5,1,-2,2,[-4,-3,-2,-1,0,1],[-2,-1,0,1,2]]:
     [-2.5,4.6,-3.65,1.45,[-2,-1,0,1,2,3,4],[-3,-2,-1,0,1]]
-  const l=41,t=20,w=width-l-(step?40:25),h=height-t-30
+  const family=!poles&&S.family
+  const l=41,t=20,w=width-l-(family?106:step?40:25),h=height-t-30
   if(w<80||h<50)return
   const scale=Math.min(w/(x1-x0),h/(y1-y0))
   const x=a=>l+w/2+(a-(x0+x1)/2)*(step?w/(x1-x0):scale)
@@ -39,18 +40,43 @@ function draw(box,kind,rows,active){
       if(g.kind==='level')under+=line(l,y(g.y),l+w,y(g.y),'ref')
     }
   }
-  const segments=[]
+  const segments=[],ends=[]
   if(!poles)for(const r of rows.filter(r=>r.key!==active.key).concat(active)){
     const curve=r.v[kind],i=r.color
     const points=curve.x.map((u,j)=>[x(u),y(curve.y[j])])
     for(let j=1;j<points.length;j++)segments.push([...points[j-1],...points[j]])
+    if(family&&(r.family||r.key==='now'&&r.v===variants[family.indices.at(-1)])){
+      // У годографов с разным τ начало совпадает. Якорь на первой различимой ветви.
+      const start=curve.marks.find(mark=>mark.kind==='frequency')
+      const a=step?points.findLast(p=>p[0]<=l+w&&p[1]>=t&&p[1]<=t+h):
+        start?[x(start.x),y(start.y)]:points[0]
+      if(a)ends.push({r,a})
+    }
     const pts=points.join(' ')
     const marker=curve.marks.find(k=>k.kind===(step?'peak':'frequency'))||curve.marks[0]
     const signs=curve.marks.filter(k=>k.kind==='frequency'||k===marker)
     traces+=`<g data-act="select:${r.key}" class="series ${r===active?'chosen':''} ${r.key==='now'&&['stale','error'].includes(S.status)?'old':''}">
       <title>${description(r.v)}</title><polyline class="hit" points="${pts}"/>
       <polyline class="trace c${i}" points="${pts}"/>
-      ${signs.map(k=>symbol(i,x(k.x),y(k.y))).join('')}</g>`
+      ${r.family?'':signs.map(k=>symbol(i,x(k.x),y(k.y))).join('')}</g>`
+  }
+  // Подписи группы размещены за полем. Линии привязки не закрывают подписи.
+  let edgeLabels=''
+  if(ends.length&&!S.drag){
+    ends.sort((a,b)=>a.a[1]-b.a[1])
+    const gap=Math.min(23,(h-12)/Math.max(1,ends.length-1))
+    let previous=t+6-gap
+    ends.forEach(({r,a:[px,py]},j)=>{
+      const right=l+w
+      const row=Math.min(t+h-6-(ends.length-1-j)*gap,Math.max(previous+gap,py))
+      previous=row
+      const color='c'+r.color
+      const activeClass=r.key===active.key?' chosen':''
+      edgeLabels+=`<g class="familyEnd ${color}${activeClass}" data-act="select:${r.key}">
+        <path d="M${px} ${py}L${right} ${py}L${right+11} ${row}"/>
+        <circle cx="${px}" cy="${py}" r="2.5"/>
+        ${text(right+15,row,'A '+num(r.v.A),'start')}</g>`
+    })
   }
   // Выноски для демонстрации. Позиции проверяются по отрезкам и занятым местам.
   const occupied=[]
@@ -80,7 +106,7 @@ function draw(box,kind,rows,active){
   box.innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
   <defs><clipPath id="${id}"><rect x="${l}" y="${t}" width="${w}" height="${h}"/></clipPath></defs>
   <rect width="100%" height="100%" class="paper"/><rect x="${l}" y="${t}" width="${w}" height="${h}" class="frame"/>
-  ${grid}<g clip-path="url(#${id})">${under}${traces}${front}</g></svg>`
+  ${grid}<g clip-path="url(#${id})">${under}${traces}${front}</g>${edgeLabels}</svg>`
 }
 
 function saveFigure(){

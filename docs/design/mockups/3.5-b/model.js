@@ -2,9 +2,61 @@
 function manualRows(){
  return S.pins.map(i=>({key:String(i),v:variants[i],color:S.colors[i]}))
 }
+// Последняя запись диапазона занимает место текущей серии.
 function familyRows(){
  if(!S.family)return []
- return variants.map((v,i)=>({key:'f'+i,v,color:1+i%8,family:true})).filter(r=>r.v.id===S.family).slice(0,12)
+ return S.family.indices.slice(0,-1)
+   .map(i=>({key:'f'+i,v:variants[i],color:'Family',family:true}))
+}
+function familyLabel(){
+ const items=S.family.indices
+ const first=num(variants[items[0]].A),last=num(variants[items.at(-1)].A)
+ const unit=T(items.length<5?'кривые':'кривых','curves')
+ return T('Семейство','Family')+' A = '+first+'…'+last+' · '+items.length+' '+unit
+}
+function familyDialog(){
+ const id=current().id
+ const indices=variants.flatMap((v,i)=>v.id===id?[i]:[])
+ const options=indices.map(i=>`<option value="${i}">${num(variants[i].A)}</option>`).join('')
+ const field=(key,label,values)=>`<label>${label}<select id="${key}">${values}</select></label>`
+ const steps=indices.slice(1).map((_,j)=>`<option value="${j+1}">${j+1}</option>`).join('')
+ dialog(T('Семейство по A','Family by A'),`<div class="range">
+   ${field('from',T('От','From'),options)}
+   ${field('to',T('До','To'),options)}
+   ${field('stride',T('Шаг по записям','Record stride'),steps)}
+ </div><p>${T('Шаг 1 берёт каждую запись, шаг 2 — каждую вторую. Последнее значение станет текущим A.','Stride 1 uses every record, stride 2 every other one. The final value becomes the current A.')}</p>
+ <output id="familyValues" aria-live="polite"></output>
+ ${btn('applyFamily',T('Показать семейство','Show family'),'','class="apply"')}`)
+ const from=$('#from'),to=$('#to'),stride=$('#stride'),apply=$('[data-act=applyFamily]')
+ to.value=String(indices.at(-1))
+ const update=()=>{
+   const range=indices.slice(from.selectedIndex,to.selectedIndex+1)
+   const chosen=range.filter((_,j)=>j%Number(stride.value)===0)
+   const valid=chosen.length>=2&&chosen.length<=12&&chosen.at(-1)===Number(to.value)
+   apply.disabled=!valid
+   $('#familyValues').textContent=valid?'A = '+chosen.map(i=>num(variants[i].A)).join(' · '):
+     T('Выберите от 2 до 12 записей. Шаг должен привести к границе «До».','Select 2–12 records. The stride must reach the final record.')
+   if(valid)apply.dataset.indices=chosen.join(',')
+ }
+ for(const field of [from,to,stride])field.onchange=update
+ update()
+ from.focus()
+}
+function applyFamily(){
+ const button=$('[data-act=applyFamily]')
+ if(!button||button.disabled||S.locked)return
+ const indices=button.dataset.indices.split(',').map(Number)
+ closeModal()
+ recordChange()
+ if(!seriesTab()){S.tab='freq';S.view.freq='nyquist'}
+ S.right=true
+ S.panel=tight()||S.screen?'open':''
+ S.family={indices};S.expanded=false
+ S.index=indices.at(-1)
+ S.letters.A=current().A
+ refreshModel()
+ render('[data-act="expand"]')
+ $('.scroll').scrollTop=0
 }
 function pinReason(){
  if(S.pins.length>=8)return T('Уже закреплено 8 снимков. Снимите один, чтобы добавить новый.','Eight snapshots pinned. Unpin one to add another.')
@@ -14,7 +66,8 @@ function pinReason(){
 }
 function variantState(){
  const {index,letters,swap,nonlinear,compat,loops,dirty,selected,unsupported,states}=S
- return {index,letters:{...letters},swap,nonlinear,compat,loops:{...loops},dirty,selected,unsupported,
+ return {pins:[...S.pins],colors:{...S.colors},pinLoops:structuredClone(S.pinLoops),family:structuredClone(S.family),expanded:S.expanded,
+   index,letters:{...letters},swap,nonlinear,compat,loops:{...loops},dirty,selected,unsupported,
    states:Object.fromEntries(Object.entries(states).map(([k,s])=>[k,s==='computing'?'partial':s]))}
 }
 function recordChange(){
@@ -37,7 +90,7 @@ function restoreVariant(key){
  recordChange()
  cancelJobs()
  Object.assign(S,{index:variants.indexOf(r.v),letters:{A:r.v.A,B:'0',C:'0',D:'0'},swap:false,nonlinear:false,
-   compat:false,loops:{},states:{},selected:'now',unsupported:false})
+   compat:false,loops:{...S.pinLoops[key]},states:{},selected:'now',unsupported:false})
  render('#A')
  $('#A').select()
  notice(T('Текущий вариант восстановлен. Отмена — ','Current variant restored. Undo with ')+keyText('undo'))
@@ -92,10 +145,10 @@ function stopJob(k){
  clearInterval(S.jobs[k].timer)
  S.states[k]='partial'
 }
-function run(resume=false){
+function run(resume=false,keepFocus=false){
  const k=view(S.tab)
  if(resume&&k!=='process')return
- if(S.bad)return act('focus:'+S.bad)
+ if(S.bad)return keepFocus?notice(error(badLetters().join(', ')),true):act('focus:'+S.bad)
  if(S.unsupported||S.loops[k]==='x'||S.tab==='minimum'&&!current().minimum)
    return notice(T('Для этой комбинации нет образца','No sample for this combination'),true)
  if(resume&&S.status==='ready')return notice(T('Продолжение за пределы записанного интервала требует ядра.','Extending the recorded interval requires the core.'),true)
@@ -103,7 +156,7 @@ function run(resume=false){
  const job={progress:resume?S.jobs[k]?.progress||0:0}
  S.jobs[k]=job
  S.status='computing'
- render('header .primary')
+ render(keepFocus?anchor():'header .primary')
  job.timer=setInterval(()=>{
    if(modal.open)return
    job.progress+=5
@@ -125,6 +178,7 @@ function anchor(el=document.activeElement){
  if(!el||el===document.body)return ''
  if(el.id)return '#'+CSS.escape(el.id)
  if(el.matches('header .primary'))return 'header .primary'
+ if(el.matches('.sheet'))return '.sheet'
  if(el.matches('.canvas,.diagram'))return el.matches('.canvas')?'.canvas':'.diagram'
  if(el.dataset.act){
    const region=el.closest('footer,header,aside,main,nav,.mac')

@@ -29,7 +29,7 @@ function cmd(a){
    slider:T('Ползунок по параметру…','Parameter slider…'),positions:T('Выбрать позицию','Select position'),
    openLoop:T('Размыкание','Open loop'),nonlinear:T('Нелинейность','Nonlinearity'),states:T('Состояния','States'),
    side:T('Рядом с…','Side by side…'),detach:T('Открепить вкладку','Detach tab'),restore:T('Вернуть все окна','Restore all windows'),
-   metrics:T('Показатели','Metrics'),values:T('Значения','Values'),screen:T('Ширма','Presentation'),
+   metrics:T('Показатели','Metrics'),values:T('Значения','Values'),screen:T('Презентация','Presentation'),
    themes:T('Тема','Theme'),language:T('Язык','Language'),scale:T('Масштаб интерфейса','Interface scale'),
    mac:T('Меню macOS','macOS menu'),context:T('Справка по месту','Context help'),control:T('Справка по CONTROL','CONTROL help'),
    cli:T('Командная строка','Command line'),start:T('Стартовый экран','Start screen')
@@ -73,7 +73,7 @@ function examples(){
  dialog(T('ТАУ-4 · Начало работы','TAU-4 · Start'),`<p>${T('Прототип Б • Записанные данные','Prototype B • Recorded data')}</p>`+
  ['delay','gain','fix','nine','compare'].map((key,i)=>item('scene:'+key,[title(4),title(5),T('Контур · ошибка ввода','Loop · input error'),T('Девять кривых','Nine curves'),T('Семь процессов','Seven responses')][i])).join('')+item('new')+item('open'))
 }
-function act(action,force=false){
+function act(action,force=false,keyboard=false){
  const [a,k]=action.split(':')
  const list=(name,body,wide)=>dialog(name,'<div class="list">'+body+'</div>',wide)
  const setTab=id=>{
@@ -100,6 +100,14 @@ function act(action,force=false){
      (r.family?item('removeFamily',T('Снять семейство целиком','Remove entire family')):item('drop:'+k,T('Снять снимок','Unpin'))))
  }
  case 'positions':return list(cmd(a),DATA.links[current().id].map(link=>item('prop:'+link.position)).join(''))
+ case 'family':
+   if(S.locked||S.bad||S.unsupported||S.open==='x'){
+     closeModal()
+     return notice(S.locked?cmd('lock'):T('Нужны параметры записанного варианта','Recorded variant settings required'),true)
+   }
+   return familyDialog()
+ case 'applyFamily':return applyFamily()
+ case 'shownProp':return props(k,selected().v)
  case 'prop':if(!modal.open&&document.activeElement===document.body)focus('.diagram');return props(k)
  case 'openLoop':return list(cmd(a),['h','x'].map(id=>item('loop:'+id,id,S.open===id)).join(''))
  case 'metrics':{
@@ -129,7 +137,7 @@ function act(action,force=false){
  case 'scene':return loadScene(k)
  case 'new':loadScene('delay');S.status='empty';break
  case 'quit':S.dirty=false;return examples()
- case 'screen':S.screen=!S.screen;S.panel='';return render($('.canvas')?'.canvas':'nav [aria-pressed=true]')
+ case 'screen':S.screen=!S.screen;S.panel='';return render($('.canvas')?'.canvas':'.sheet')
  case 'tab':return setTab(k)
  case 'prevView':case 'nextView':{
    const list=tabs[S.tab],i=list.indexOf(view(S.tab))
@@ -157,34 +165,32 @@ function act(action,force=false){
  case 'choose':S.selected=k;return render('.studyDetails button')
  case 'select':return select(k,'row')
  case 'make':return restoreVariant(k)
- case 'family':
-   if(!seriesTab()){S.tab='freq';S.view.freq='nyquist'}
-   S.right=true
-   if(tight()||S.screen)S.panel='open'
-   S.family=current().id;S.expanded=false
-   if(S.selected.startsWith('f'))S.selected='now'
-   render('[data-act="expand"]');if($('.scroll'))$('.scroll').scrollTop=0;return
  case 'expand':S.expanded=!S.expanded;break
  case 'removeFamily':
+   recordChange()
    if(S.selected.startsWith('f'))S.selected='now'
    S.family=null;S.expanded=false;return render('.compare [data-act="family"]')
  case 'hold':{
    if(pinReason())return notice(pinReason(),true)
+   recordChange()
+   S.pinLoops[S.index]={...S.loops}
    S.colors[S.index]=[1,2,3,4,5,6,7,8].find(c=>!S.pins.some(i=>S.colors[i]===c))
-   S.pins.unshift(S.index);notice(T('Закреплено','Pinned')+' · '+short(current()));break
+   S.pins.unshift(S.index);break
  }
  case 'drop':{
    const i=S.pins.indexOf(Number(k))
    if(i<0)return
+   recordChange()
    S.pins.splice(i,1)
+   delete S.pinLoops[k]
    const next=String(S.pins[i]??S.pins[i-1]??'now')
    if(S.selected===k)S.selected=next
    return render(`.sample[data-act="select:${next}"]`)
  }
- case 'unhold':S.pins=[];S.family=null;S.expanded=false;S.selected='now';break
- case 'recalc':case 'restart':case 'resume':return run(a==='resume')
- case 'stopAll':Object.keys(S.jobs).forEach(stopJob);return render('header .primary')
- case 'stop':stopJob(view(S.tab));return render('header .primary')
+ case 'unhold':if(S.pins.length||S.family)recordChange();S.pins=[];S.pinLoops={};S.family=null;S.expanded=false;S.selected='now';break
+ case 'recalc':case 'restart':case 'resume':return run(a==='resume',keyboard)
+ case 'stopAll':Object.keys(S.jobs).forEach(stopJob);return render(keyboard?anchor():'header .primary')
+ case 'stop':stopJob(view(S.tab));return render(keyboard?anchor():'header .primary')
  case 'state':
    stopJob(view(S.tab))
    if(k==='computing')return run()

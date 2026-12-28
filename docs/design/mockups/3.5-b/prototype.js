@@ -1,6 +1,7 @@
 'use strict'
 const $=q=>document.querySelector(q),all=q=>Array.from(document.querySelectorAll(q))
 const params=new URLSearchParams(location.search)
+const notices=$('#notifications')
 const app=$('#app'),modal=$('dialog')
 const tabs={
  system:['tf'],roots:['rootTable','rootLocus'],routh:['routhGrid','hurwitz'],
@@ -42,19 +43,26 @@ const tight=()=>innerWidth<960||innerHeight<495
 const focus=q=>$(q)?.focus({preventScroll:true})
 function loadScene(key){
   cancelJobs()
+  clearNotices()
   const gain=key==='gain'||key==='compare'
   const index=gain?7:1
   const pins=key==='nine'?[0,2,3,4,5,6,7,8]:key==='compare'?[5,6,8,9,10,11]:key==='delay'||gain||key==='fix'?[]:[0,2,3,4]
-  Object.assign(S,{index,pins,colors:Object.fromEntries(pins.map((p,j)=>[p,j+1])),selected:'now',
+  Object.assign(S,{index,pins,pinLoops:{},colors:Object.fromEntries(pins.map((p,j)=>[p,j+1])),selected:'now',
     tab:gain?'process':'freq',view:{},states:{},side:'',panel:'',family:null,expanded:false,unsupported:false,
     letters:{A:variants[index].A,B:'0',C:'0',D:'0'},dirty:false,history:[],redo:[],swap:false,locked:false,nonlinear:false,loops:{},compat:false})
   if(key==='fix'){S.letters.A='1x'}
   render()
 }
+function originBadge(tab){
+ const r=selected()
+ if(r.key==='now'||['nyquist','process','rootLocusK'].includes(view(tab)))return ''
+ return `<span class="originBadge">${keyLine(r.color)}${seriesName(r)}</span>`
+}
 function heading(tab){
  const k=view(tab),list=tabs[tab]
  const name=k==='nyquist'?T('Годограф Найквиста','Nyquist plot'):tr('view.'+k)
  return `<div class="heading">${list.length>1?btn('views',name+icon('down'),'','class="title"'):'<h1>'+name+'</h1>'}
+ ${originBadge(tab)}
  <div class="tools">${tool('side','layers',T('Рядом с…','Side by side…'))}${tool('grid','grid')}${tool('options','tune',T('Настройки и состояния','Settings and states'))}</div></div>`
 }
 const stability=v=>v.summary.state==='stable'?T('Устойчива','Stable'):T('Неустойчива','Unstable')
@@ -81,11 +89,11 @@ function allMetrics(group){
 }
 function content(tab,other=false){
  const k=view(tab),v=['nyquist','process'].includes(k)?current():selected().v
- const head=other?`<div class="heading"><b>${tr('tab.'+tab)}</b>${tool('removeSide','close',tr('cmd.close'))}</div>`:''
+ const head=other?`<div class="heading"><b>${tr('tab.'+tab)}</b>${originBadge(tab)}${tool('removeSide','close',tr('cmd.close'))}</div>`:''
  const panel=body=>head+'<section class="sheet" tabindex="0">'+body+'</section>'
  const state=statusFor(tab)
  if(state==='empty'||state==='error'&&!S.bad)return panel(`<h2>${statusText(state)}</h2>${state==='error'?btn('options',T('Посмотреть причину','Review issue')):tab==='minimum'&&!v.minimum?btn('scene:gain',title(5)):btn('recalc',cmd('recalc'))}`)
- if(k==='tf')return panel(structure()+DATA.links[v.id].map(link=>btn('prop:'+link.position,link.position+' · '+tr(link.name)+' '+math(link.formula))).join(''))
+ if(k==='tf')return panel(structure()+DATA.links[v.id].map(link=>btn('shownProp:'+link.position,link.position+' · '+tr(link.name)+' '+math(link.formula))).join(''))
  if(k==='rootLocusK')return panel(`<h2>${T('Отдельный образец усиления','Separate gain sample')} · A = ${DATA.critical.A}</h2>${allMetrics(DATA.critical.metrics)}`)
  const result=v[k==='minimumTable'?'minimum':k]
  if(['routhGrid','rootTable','freqTable','minimumTable','hurwitz'].includes(k)&&result){
@@ -96,11 +104,11 @@ function content(tab,other=false){
  return panel(`<h2>${tr('view.'+k)}</h2><p>${T('В прототипе нет этого представления для текущего набора.','This view is unavailable for this set in the prototype.')}</p>${['minimumTable','routhGrid'].includes(k)?btn('scene:gain',title(5)):btn('views',T('Выбрать вид','Choose view'))}`)
 }
 function strip(){
- if(!seriesTab()||['empty','error'].includes(S.status)&&S.selected==='now')return ''
+ if(!seriesTab()||S.status==='empty'&&S.selected==='now')return ''
  const r=active(),k=kindOf(S.tab),m=r.v[k].metrics
  const parts=k==='nyquist'?[['ωс','gainCrossover'],['ω₁₈₀','phaseCrossover'],['γ','phaseMargin']]:
  k==='process'?[['y∞','steadyState'],[T('tₚ','tₛ'),'settlingTime']]:[['η','stabilityDegree'],['μ','oscillationIndex']]
- return `<div class="strip">${btn('metrics',keyLine(r.color)+short(r.v),seriesTitle(r))}${parts.map(([label,id])=>`<span>${label} <b>${val(m[id])}</b></span>`).join('')}</div>`
+ return `<div class="strip ${S.status==='error'&&S.selected==='now'?'reserved':''}">${btn('metrics',keyLine(r.color)+short(r.v),seriesTitle(r))}${parts.map(([label,id])=>`<span>${label} <b>${val(m[id])}</b></span>`).join('')}</div>`
 }
 function main(){
  let banner=''
@@ -124,7 +132,7 @@ function fields(){
  <label class="slider">A = ${current().id===4?'τ':'K'}<input id="slider" type="range" min="0" max="${items.length-1}" value="${items.indexOf(current())}" aria-valuetext="${num(current().A)}" ${S.locked?'disabled':''}></label></section>`
 }
 function summary(){
- if(!seriesTab()||['empty','error'].includes(S.status)&&active().key==='now')return ''
+ if(!seriesTab()&&active().key==='now'||['empty','error'].includes(S.status)&&active().key==='now')return ''
  const r=active(),m=r.v[kindOf(S.tab)].metrics
  const pairs=S.tab==='freq'?[[T('Запас по фазе','Phase margin'),'phaseMargin'],[T('Запас по модулю','Gain margin'),'gainMargin']]:
  S.tab==='process'?[[T('Перерегулирование','Overshoot'),'overshoot'],[T('Время регулирования','Settling time'),'settlingTime']]:
@@ -163,7 +171,7 @@ function comparison(){
    ${tool(action,'more',hint)}</div>`
  }
  const family=familyRows()
- const group=family.length?`<div class="family">${btn('expand',icon(S.expanded?'up':'down')+T('Семейство по A','A family')+' · '+family.length+' / 12','','aria-expanded="'+S.expanded+'"')}
+ const group=S.family?`<div class="family">${btn('expand',icon(S.expanded?'up':'down')+familyLabel(),'','aria-expanded="'+S.expanded+'" aria-pressed="'+(!S.expanded&&S.selected.startsWith('f'))+'"')}
  ${tool('removeFamily','close',T('Снять семейство целиком','Remove entire family'))}</div>`:''
  return `<section class="compare"><div class="caption"><b>${T('Снимки','Snapshots')} · ${S.pins.length}/8</b>
  ${btn('family',T('Семейство','Family'),cmd('family'))}
@@ -206,7 +214,7 @@ function render(target=anchor(),preserveDraft=false){
  document.documentElement.dataset.theme=S.theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):S.theme
  if(!tight()&&!S.screen)S.panel=''
  const collapsed=!S.right||tight()||S.screen
- app.className=[!S.left||S.screen?'slim':'',collapsed?'compact':'',S.panel?'overlay':'',S.thick?'heavy':''].join(' ')
+ app.className=[!S.left||S.screen?'slim':'',collapsed?'compact':'',S.panel?'overlay':'',S.thick?'heavy':'',S.screen?'presentation':''].join(' ')
  const s=current().summary
  app.innerHTML=`${S.mac?macbar():''}${header()}<div class="workspace">${rail()}${main()}
  <aside>${structure()}${fields()}${summary()}${seriesTab()?comparison():studyDetails()}</aside></div>
@@ -216,6 +224,7 @@ function render(target=anchor(),preserveDraft=false){
  <span class="spacer"></span>${btn('options',T('Прототип Б','Prototype B'),'','class="proto"')}${btn('language',T('RU','EN'))}
  ${btn('themes',tr('cmd.theme'+({light:'Light',dark:'Dark',hc:'Hc',system:'System'})[S.theme]),'','class="theme"')}
  ${btn('right',(seriesTab()?T('Сравнение','Comparison'):T('Параметры','Parameters'))+icon('panel'))}</footer>`
+ $('footer .spacer').replaceWith(notices)
  if($('.scroll'))$('.scroll').scrollTop=scroll
  if(S.selected!=='now'&&target?.startsWith('nav '))revealSelection()
  plot()
@@ -242,19 +251,43 @@ function revealSelection(){
    if(a.top<pinned)scroll.scrollTop-=pinned-a.top
  }
 }
-function notice(message,warning=false){
+// Постоянная строка в подвале. Новые сообщения ждут закрытия предыдущего.
+const pendingNotices=[]
+let noticeTimer
+function clearNotices(){
+ clearInterval(noticeTimer)
+ pendingNotices.length=0
+ notices.replaceChildren()
+}
+function showNotice(){
+ clearInterval(noticeTimer)
+ notices.replaceChildren()
+ if(!pendingNotices.length)return
+ const {message,warning,origin}=pendingNotices[0]
  const el=document.createElement('div')
  el.setAttribute('role',warning?'alert':'status')
- el.innerHTML=`<span>${warning?'!':'✓'} ${esc(message)}</span>${tool('dismiss','close',tr('cmd.close'))}`
- const origin=anchor()||'header .primary'
- el.querySelector('button').onclick=()=>{el.remove();restoreFocus(origin)}
- $('#notifications').append(el)
+ el.innerHTML=`<span title="${esc(message)}">${warning?'!':'✓'} ${esc(message)}</span>${tool('dismiss','close',tr('cmd.close'))}`
+ notices.append(el)
+ el.querySelector('button').onclick=()=>{
+   pendingNotices.shift()
+   showNotice()
+   if(pendingNotices.length)focus('#notifications button')
+   else restoreFocus(origin)
+ }
  if(!warning){
    let ticks=80
-   const timer=setInterval(()=>{
-     if(!el.isConnected||(!modal.open&&!el.matches(':focus-within')&&!--ticks)){el.remove();clearInterval(timer)}
+   noticeTimer=setInterval(()=>{
+     if(!modal.open&&!el.matches(':focus-within')&&!--ticks){
+       pendingNotices.shift()
+       showNotice()
+     }
    },100)
  }
+}
+function notice(message,warning=false){
+ if(pendingNotices.some(n=>n.message===message))return
+ pendingNotices.push({message,warning,origin:anchor()||'header .primary'})
+ if(pendingNotices.length===1)showNotice()
 }
 function download(name,mime,text){
  const a=document.createElement('a')
@@ -273,8 +306,8 @@ function math(f){
  default:return esc(f.text||'—')
  }
 }
-function props(pos){
- const link=DATA.links[pos==='N'&&S.nonlinear?8:current().id].find(e=>e.position===pos)
+function props(pos,v=current()){
+ const link=DATA.links[pos==='N'&&v===current()&&S.nonlinear?8:v.id].find(e=>e.position===pos)
  dialog(pos+' · '+tr(link.name),`<div class="formula">${pos}(p) = ${math(link.formula)}</div>
  ${link.params.map((p,i)=>`<label class="param"><b>${rich(p.name)}</b> <span>${rich(tr(p.hint))}</span><input readonly value="${num(link.values[i]||'—')}"></label>`).join('')}
  <p>${T('Параметры образца доступны для просмотра. Значение A меняется в рабочем окне.','Sample parameters are read-only. Edit A in the workspace.')}</p>
@@ -304,7 +337,7 @@ document.addEventListener('click',e=>{
  const action=e.target.closest('[data-act]')?.dataset.act
  if(action)flushField()
  if(action==='dismiss')return
- if(action?.startsWith('select:')&&e.target.closest('.series')){
+ if(action?.startsWith('select:')&&e.target.closest('.series,.familyEnd')){
    if(!seriesTab()&&S.side)act('tab:'+S.side)
    select(action.slice(7),'chart')
  }
@@ -343,10 +376,11 @@ document.addEventListener('keydown',e=>{
  if(el.closest('#notifications')&&key==='Escape'){el.click();return}
  const dispatch=id=>{
    e.preventDefault()
-   if(el.matches('.letters input')&&el.value!==num(S.letters[el.id]))accept(el.id,el.value,false)
-   act(id)
+   if(el.matches('.letters input')&&el.value!==num(S.letters[el.id]))accept(el.id,el.value,true)
+   act(id,false,true)
  }
  if(modal.open){
+   if(el.matches('select')&&key!=='Escape')return
    if(key==='Escape')return dispatch('close')
    if(['ArrowDown','ArrowUp'].includes(key)){
      const items=all('dialog button')
@@ -386,7 +420,7 @@ document.addEventListener('keydown',e=>{
  if(key==='Escape'){
    if(S.panel)return dispatch('right')
    if(S.screen)return dispatch('screen')
-   if(S.status==='computing')return dispatch('stop')
+   if(S.status==='computing'&&el.closest('.canvas,.sheet,.settings,.compare'))return dispatch('stop')
    return
  }
  if(S.mac&&e.metaKey&&['Tab','F6','PageDown','PageUp'].includes(key))return
