@@ -4,9 +4,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
 import { access, chmod, constants, open, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Problem, ReasonCode } from '../contract';
+import type { Asker, Call } from './gate';
+import { Gate } from './gate';
 
 /** Предел файла варианта: читается на байт больше, чтобы отказать (variant-v3, раздел 11). */
 export const MAX_FILE = 4 * 1024 * 1024;
@@ -24,17 +26,15 @@ const PART = 256 * 1024;
 const SYNC = 1024 * 1024;
 
 /** Дело, ради которого трогают диск. */
-export interface Task {
+export interface Task extends Asker {
   /** Диск ответил. */
   beat(): void;
   /** Результат ещё нужен. Нет — дело прекращается, за собой убирает. */
   readonly needed: boolean;
-  /** Диск молчит: ответа на последний вопрос нет дольше срока. */
-  readonly silent: boolean;
   /** Сколько раз диск молчал. */
   readonly silences: number;
 }
-const ANY: Task = { beat: () => undefined, needed: true, silent: false, silences: 0 };
+const ANY: Task = { beat: () => undefined, needed: true, silent: false, silences: 0, now: () => performance.now() };
 
 /** Дело бросили, не дождавшись диска. */
 class Dropped extends Error {}
@@ -42,75 +42,34 @@ const check = (task: Task): void => {
   if (!task.needed) throw new Dropped();
 };
 
-/** Вызов диска, на который ещё нет ответа. */
-interface Call {
-  readonly task: Task;
-  /** Путь по частям: `/сеть/a.json` — «», «сеть», «a.json». */
-  readonly parts: readonly string[];
-  /** Столько первых частей общие с путём, который ответил позже: там диск жив. */
-  alive: number;
-}
-const calls = new Set<Call>();
+const gate = new Gate();
 /** Сколько вызовов диска ещё без ответа. Каждый занимает поток, и выйти обычным путём с ними нельзя. */
-export const unanswered = (): number => calls.size;
+export const unanswered = (): number => gate.size;
 
-/** Столько повисших вызовов диску прощается: он мог ожить, а старые ответы ещё в пути. */
-const CHANCES = 4;
-
-const partsOf = (path: string): string[] => resolve(path).split(sep);
-function common(a: readonly string[], b: readonly string[]): number {
-  let n = 0;
-  while (n < a.length && n < b.length && a[n] === b[n]) n += 1;
-  return n;
-}
-
-/**
- * Молчит ли диск этого пути. Какие папки лежат на одном диске, система скажет,
- * только если спросить сам диск. Поэтому судят по повисшим вызовам: молчит папка,
- * внутри которой их уже четыре по разным путям и с тех пор никто не ответил.
- */
-function mute(parts: readonly string[]): boolean {
-  const hung = [...calls].filter(({ task }) => task.silent).map((call) => ({ ...call, shared: common(call.parts, parts) }));
-  for (let depth = parts.length; depth > 0 && hung.length >= CHANCES; depth -= 1) {
-    const inside = hung.filter(({ alive, shared }) => shared >= depth && alive < depth);
-    if (inside.length < CHANCES) continue;
-    // Все повисли в одной вложенной папке — молчит она, а про соседние неизвестно
-    const branches = new Set(inside.map((call) => call.parts[depth]));
-    if (depth === parts.length || branches.size > 1 || branches.has(undefined)) return true;
-  }
-  return false;
-}
-
-/**
- * Вызов диска: на счету, пока не ответит. Диску, который молчит, вызов не
- * достаётся: повисшие заняли бы все потоки, и встал бы и живой диск.
- */
+/** Вызов диска: на счету, пока не ответит. Диску, который молчит, вызов не достаётся. */
 export async function ask<T>(task: Task, path: string, run: () => Promise<T>): Promise<T> {
-  const parts = partsOf(path);
-  if (mute(parts)) throw new DiskError('disk_silent');
-  return finish(task, path, run);
+  const call = gate.enter(task, path);
+  if (!call) throw new DiskError('disk_silent');
+  return answer(call, task, run);
 }
 
 /** То же для уборки за собой: закрыть файл и убрать временный нужно всегда. */
 async function finish<T>(task: Task, path: string, run: () => Promise<T>): Promise<T> {
-  const call: Call = { task, parts: partsOf(path), alive: 0 };
-  calls.add(call);
-  try {
-    const answer = await run();
-    answered(call);
-    return answer;
-  } catch (error) {
-    // «Сеть недоступна» — ответ системы, а не диска
-    if (diskProblem(error).reason !== 'folder_unavailable') answered(call);
-    throw error;
-  } finally {
-    calls.delete(call);
-    task.beat();
-  }
+  return answer(gate.enter(task, path, true) as Call, task, run);
 }
 
-function answered(call: Call): void {
-  for (const other of calls) if (other !== call) other.alive = Math.max(other.alive, common(other.parts, call.parts));
+async function answer<T>(call: Call, task: Task, run: () => Promise<T>): Promise<T> {
+  let alive = true;
+  try {
+    return await run();
+  } catch (error) {
+    // «Сеть недоступна» — ответ системы, а не диска
+    alive = diskProblem(error).reason !== 'folder_unavailable';
+    throw error;
+  } finally {
+    gate.leave(call, alive);
+    task.beat();
+  }
 }
 
 /** Операции, которые проверка подменяет: переполненный диск на машине не сделать. */

@@ -2,7 +2,7 @@ import { appendFile, copyFile, mkdir, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Clock, MsgCode, ReasonCode, Study } from '../contract';
 import { ask } from './disk';
-import { Pulse } from './pulse';
+import { Pulse, patient } from './pulse';
 
 /**
  * Что можно записать в журнал (ADR-0005, раздел 7). Список закрыт, свободной
@@ -68,11 +68,13 @@ export class Journal {
     while (this.#writing) await this.#writing;
   }
 
-  /** «Сохранить журнал…». */
-  async copyTo(path: string): Promise<void> {
-    await this.idle();
-    const pulse = new Pulse(this.#clock);
-    await pulse.run(() => ask(pulse, path, () => copyFile(this.#path, path)));
+  /** «Сохранить журнал…». Молчит диск журнала или новой копии — отказ через обычный срок. */
+  copyTo(path: string): Promise<void> {
+    return patient(this.#clock, async (task) => {
+      await this.idle();
+      // Срок вышел, и об этом сказано: поздняя копия не нужна
+      if (task.needed) await ask(task, path, () => copyFile(this.#path, path));
+    });
   }
 
   async #drain(): Promise<void> {

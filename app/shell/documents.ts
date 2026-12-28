@@ -239,7 +239,8 @@ export class Documents {
         continue;
       }
       // Правку сделали, пока шла запись: файл есть, помех нет — дописать
-      if (file.path !== undefined && !file.problem && held.autosave.pending) continue;
+      const writes = held.autosave.pending && !held.autosave.stopped && !held.document.silent;
+      if (file.path !== undefined && !file.problem && writes) continue;
       const why = held.document.silent ? 'disk_silent' : undefined;
       const reason = problem('MSG-062', why, { args: { name: this.#nameOf(id) } });
       const answer = await this.#screen.ask(id, reason, buttons);
@@ -356,6 +357,8 @@ export class Documents {
       const dirty = session.snapshot.variant !== variant;
       session.setFile({ dirty, problem: undefined });
       if (!dirty) held.autosave.settled();
+      // О прежней чужой версии могла узнать и вторая запись, пока на вопрос уже отвечали
+      if (held.autosave.stopped) held.autosave.resume();
       if (saved.moved) this.#say(id, problem('MSG-029', undefined, { args: { name }, severity: 'info' }), 'info');
       if (saved.losses.length > 0) this.#say(id, this.#lossesOf(saved.losses), 'warn', ['file.saveAs']);
       for (const note of saved.notes) this.#say(id, note, 'warn');
@@ -761,6 +764,7 @@ export class Documents {
     export2: boolean,
   ): Promise<Saved | { t: 'taken'; owner: number }> {
     const { opened } = session.snapshot;
+    let chosenOwn = false;
     const confirm = async (losses: Problem[]) =>
       (await this.#screen.ask(id, this.#lossesOf(losses))) === 'dlg.save';
     for (;;) {
@@ -773,7 +777,9 @@ export class Documents {
         if (owner !== null && owner !== id) return { t: 'taken', owner };
         // Вариант — нынешний: пока спрашивали диск, его могли поправить
         const { variant } = session.snapshot;
-        const done = await held.document.saveAs(path, format, variant, confirm, { keep: export2, own: owner === id });
+        const own = owner === id;
+        chosenOwn ||= own;
+        const done = await held.document.saveAs(path, format, variant, confirm, { keep: export2, own, chosenOwn });
         if (done.t !== 'saved') return done;
         if (export2) {
           this.#screen.log('write', 'ok');

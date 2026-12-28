@@ -95,7 +95,7 @@ type Fs = typeof import('node:fs/promises');
 
 export function wrap(fs: Fs): Fs {
   const pass =
-    (name: 'access' | 'chmod' | 'mkdir' | 'readdir' | 'realpath' | 'rename' | 'rm' | 'stat' | 'unlink') =>
+    (name: 'access' | 'appendFile' | 'chmod' | 'mkdir' | 'readdir' | 'realpath' | 'rename' | 'rm' | 'stat' | 'unlink') =>
     (...args: unknown[]) =>
       guard(name, String(args[0]), () => (fs[name] as (...args: unknown[]) => Promise<unknown>)(...args));
   const stat = async (path: string, options?: { bigint: true }) => {
@@ -106,8 +106,10 @@ export function wrap(fs: Fs): Fs {
   return {
     ...fs,
     ...Object.fromEntries(
-      (['access', 'chmod', 'mkdir', 'readdir', 'realpath', 'rename', 'rm', 'stat', 'unlink'] as const).map((name) => [name, pass(name)]),
+      (['access', 'appendFile', 'chmod', 'mkdir', 'readdir', 'realpath', 'rename', 'rm', 'stat', 'unlink'] as const).map((name) => [name, pass(name)]),
     ),
+    // Молчит папка, куда пишут
+    copyFile: (from: string, to: string) => guard('copyFile', to, () => fs.copyFile(from, to)),
     stat: (path: string, options?: { bigint: true }) => guard('stat', String(path), () => stat(String(path), options)),
     open: (path: string, flags?: string) =>
       guard('open', String(path), async () => handle(await fs.open(path, flags), String(path))),

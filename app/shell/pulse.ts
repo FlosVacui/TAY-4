@@ -4,13 +4,9 @@
 import type { Clock } from '../contract';
 import type { Task } from './disk';
 import { DiskError } from './disk';
+import { SILENCE } from './gate';
 
-/**
- * Сколько диск может молчать на один вопрос, мс. Уснувший диск раскручивается до
- * десяти секунд, и это ещё не отказ. Долгое дело (большой файл, медленная сеть)
- * сроком не ограничено: каждый ответ отсчёт начинает снова.
- */
-export const SILENCE = 10_000;
+export { SILENCE };
 /** Опоздание таймера, после которого ясно: спал сам компьютер, а не диск, мс. */
 const OVERSLEPT = 2000;
 
@@ -38,6 +34,10 @@ export class Pulse implements Task {
 
   get silent(): boolean {
     return this.#silent;
+  }
+
+  now(): number {
+    return this.#clock.now();
   }
 
   get silences(): number {

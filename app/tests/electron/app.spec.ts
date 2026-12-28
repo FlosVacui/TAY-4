@@ -281,6 +281,19 @@ test('исключение в главном процессе после зап�
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
 });
 
+test('сбой главного процесса, и сразу выход: запись о сбое до журнала доходит', async () => {
+  const gone = program.waitForEvent('close');
+  await program.evaluate(({ app: a }) => {
+    setTimeout(() => {
+      setTimeout(() => a.quit());
+      throw new RangeError('перед выходом');
+    });
+  });
+  await gone;
+  expect(journal()).toMatch(/"e":"fault","where":"main","name":"RangeError"[\s\S]*"e":"quit"/);
+  await again();
+});
+
 test('живое ядро команда «Перезапустить расчёт» не трогает', async () => {
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   const pid = await corePid();
@@ -1156,6 +1169,14 @@ test('замолчал диск журнала: окно работает, ва�
     await letterA().press('Enter');
     await expect.poll(() => readFileSync(path, 'utf8')).toContain(`"A": "${value}"`);
   }
+  // «Сохранить журнал…» ждёт обычный срок и говорит, почему не вышло
+  const copy = join(profile, 'копия.log');
+  await pick('save', copy);
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'shell.saveLog' }),
+  );
+  await expect(part(page, 'notices')).toContainText(/Диск не отвечает|disk is not responding/, { timeout: 30_000 });
+  expect(existsSync(copy)).toBe(false);
   await quits();
   expect(journal()).not.toContain('"e":"quit"');
   await again();
@@ -1290,6 +1311,7 @@ test('вид сломался, а правка есть: программа не
   );
   await gone;
   expect(readFileSync(path, 'utf8')).toContain('"6"');
+  expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
   await again();
 });
 

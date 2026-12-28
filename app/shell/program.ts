@@ -16,7 +16,7 @@ import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
 import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
-import { unanswered } from './disk';
+import { diskProblem, unanswered } from './disk';
 import { Documents } from './documents';
 import { folders, programFolder } from './folders';
 import { Journal, faultName } from './journal';
@@ -517,6 +517,18 @@ const sender = (event: IpcMainInvokeEvent | IpcMainEvent) => senderOf(event, win
 
 const refused: CommandReply = { ok: false, problem: problem('MSG-067', 'badRequest') };
 
+/** «Сохранить журнал…»: не вышло — причина уведомлением. */
+async function saveLog(window: BrowserWindow): Promise<void> {
+  const answer = await dialog.showSaveDialog(window, { defaultPath: 'control.log' });
+  if (answer.canceled) return;
+  try {
+    await journal.copyTo(answer.filePath);
+  } catch (error) {
+    const notice: Notice = { problem: { ...diskProblem(error), severity: 'error' }, kind: 'error', actions: [] };
+    if (!window.isDestroyed()) window.webContents.send(CHANNELS.notice, notice);
+  }
+}
+
 function outside(command: FileCommand | ShellCommand, from: Opened): CommandReply | Promise<CommandReply> {
   switch (command.t) {
     case 'shell.answer':
@@ -544,9 +556,7 @@ function outside(command: FileCommand | ShellCommand, from: Opened): CommandRepl
       break;
     }
     case 'shell.saveLog':
-      void dialog.showSaveDialog(from.window, { defaultPath: 'control.log' }).then((answer) => {
-        if (!answer.canceled) return journal.copyTo(answer.filePath);
-      });
+      void saveLog(from.window);
       break;
     default:
       return documents.run(from.session, command);

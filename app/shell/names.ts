@@ -12,7 +12,7 @@ import { DiskError, ask, realPath } from './disk';
 export const LIMIT = 1000;
 
 /** За этими вопросами следит свой срок, `LIMIT`: он и отмечает, что диск молчит. */
-const quiet = () => ({ beat: () => undefined, needed: true, silent: false, silences: 0 });
+const quiet = (now = () => performance.now()) => ({ beat: () => undefined, needed: true, silent: false, silences: 0, now });
 
 /** Место файла: по папке его узнают и до первой записи, и после замены новым. */
 export interface Place {
@@ -118,7 +118,7 @@ export class Names {
     // Диск молчит с самого начала, места не узнать: одинаковые имена считаются одним файлом
     if (!here || !there) return loose(basename(path)) === loose(basename(name));
     return samePlace(here, there, (file) => {
-      const task = quiet();
+      const task = quiet(() => this.#clock.now());
       return this.#within(entry(file, task), task);
     });
   }
@@ -127,7 +127,7 @@ export class Names {
   async #ask(path: string): Promise<Place | undefined> {
     let question = this.#asked.get(path);
     if (!question) {
-      const task = quiet();
+      const task = quiet(() => this.#clock.now());
       const answer = this.#look(path, task).then(
         (place) => {
           this.#asked.delete(path);

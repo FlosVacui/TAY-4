@@ -71,6 +71,10 @@ export class Autosave {
     await this.#writing;
   }
 
+  get stopped(): boolean {
+    return this.#stopped;
+  }
+
   /** Есть незаписанное. */
   get pending(): boolean {
     return this.#changed;

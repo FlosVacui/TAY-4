@@ -348,7 +348,8 @@ export class Document {
   /**
    * «Сохранить как». `confirm` получает список потерь до записи. `keep` — разовая
    * выгрузка: текущий файл остаётся прежним. `own` — это файл самого сеанса:
-   * если в нём чужая версия, она сначала копируется (MSG-068). Повисшей записи в
+   * если в нём чужая версия, она сначала копируется (MSG-068). `chosenOwn` — своим он
+   * был, когда его выбирали: копия нужна, даже если вариант уже ушёл в другой файл. Повисшей записи в
    * прежний файл не ждёт; а свой файл сразу двумя записями не трогают.
    */
   async saveAs(
@@ -356,7 +357,7 @@ export class Document {
     format: FileFormat,
     variant: Variant,
     confirm: (losses: Problem[]) => Promise<boolean>,
-    { keep = false, own = false }: { keep?: boolean; own?: boolean } = {},
+    { keep = false, own = false, chosenOwn = own }: { keep?: boolean; own?: boolean; chosenOwn?: boolean } = {},
   ): Promise<Saved> {
     try {
       const saved = await this.#run(own ? 'once' : 'beside', path, async (job): Promise<Saved> => {
@@ -366,7 +367,7 @@ export class Document {
         if (plan.losses.length > 0 && !(await pulse.pause(() => confirm(plan.losses)))) return { t: 'cancelled' };
         const data = Buffer.from(plan.text, 'utf8');
         const to = plan.newJson ? await this.#fresh(beside(path), data, job) : path;
-        const copy = plan.backup || (own && !same(current, state.known));
+        const copy = plan.backup || (chosenOwn && !same(current, state.known));
         if (own) state.tried = digestOf(data);
         if (!plan.newJson && !same(current, data) && !(await this.#put(path, data, current, copy, pulse))) {
           // Замену разрешили другому содержимому
@@ -459,7 +460,7 @@ export class Document {
       return await writeAtomic(path, data, { task, unchanged, ...(this.#hooks && { hooks: this.#hooks }) });
     } catch (error) {
       // Пустышка пользователю не нужна; чужое содержимое не трогаем
-      const rest: Task = { beat: () => task.beat(), needed: true, silent: false, silences: 0 };
+      const rest: Task = { beat: () => task.beat(), needed: true, silent: false, silences: 0, now: () => task.now() };
       const left = await readBytes(path, MAX_FILE, rest).catch(() => null);
       if (same(left, EMPTY)) await ask(rest, path, () => unlink(path)).catch(() => undefined);
       throw error;
