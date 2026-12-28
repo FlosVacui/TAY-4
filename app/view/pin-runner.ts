@@ -57,8 +57,8 @@ export class PinRunner {
    */
   want(wishes: readonly PinWish[], priority: Priority | null, wait: boolean, own: Answer | null): void {
     this.#wait = wait;
-    this.idle(new Set(wishes.map((wish) => wish.id)));
-    this.#priority = priority;
+    this.#keep(new Set(wishes.map((wish) => wish.id)));
+    this.#rank(priority);
     for (const wish of wishes) {
       const state = this.#states.get(wish.id);
       if (state?.key === wish.key) continue;
@@ -80,9 +80,20 @@ export class PinRunner {
     this.#pump();
   }
 
-  /** Вид закрыли: начатое досчитается, новое не начинается; снятые снимки забыты. */
+  /** Вид закрыли: начатое досчитается, но место уступит открытым; новое не начинается, снятые снимки забыты. */
   idle(ids: ReadonlySet<string>): void {
-    this.#priority = null;
+    this.#keep(ids);
+    this.#rank(null);
+  }
+
+  /** Вид открыли или закрыли: его задачи, которые ещё ждут, становятся важнее или уступают. */
+  #rank(priority: Priority | null): void {
+    if (priority === this.#priority) return;
+    this.#priority = priority;
+    for (const { task } of this.#states.values()) if (task) this.#host.client.setPriority(task.ticket, priority ?? 'held');
+  }
+
+  #keep(ids: ReadonlySet<string>): void {
     for (const [id, state] of this.#states) {
       if (ids.has(id)) continue;
       this.#states.delete(id);
@@ -127,8 +138,25 @@ export class PinRunner {
     return [...this.#states.values()].some((state) => state.task !== null || (this.#priority !== null && this.#open(state)));
   }
 
+  /** Хоть один снимок считается прямо сейчас. */
+  get running(): boolean {
+    return [...this.#states.values()].some((state) => state.task !== null);
+  }
+
   get bytes(): number {
     return [...this.#states.values()].reduce((n, { answer }) => n + (answer ? bytesOf(answer) : 0), 0);
+  }
+
+  /** Прервать снимок с такой задачей; `null` — она не отсюда. */
+  stopper(id: number): (() => void) | null {
+    const state = [...this.#states.values()].find(({ task }) => task?.ticket.id === id);
+    if (!state) return null;
+    return () => {
+      if (state.task?.ticket.id !== id) return;
+      this.#drop(state);
+      state.halted = true;
+      this.#host.changed();
+    };
   }
 
   /** Esc. Сами задачи места прерывает вкладка. */
@@ -193,7 +221,7 @@ export class PinRunner {
       request,
       on: (event) => {
         // Снимок сняли или спросили о другом: этот ответ уже ничей
-        if (state.task !== task || event.t === 'progress' || event.t === 'partial') return;
+        if (state.task !== task || event.t === 'progress' || event.t === 'partial' || event.t === 'waits') return;
         state.task = null;
         if (event.t === 'done') state.answer = { key, data: event.result as Envelope<StudyResult> };
         else if (event.t === 'cancelled') state.halted = true;

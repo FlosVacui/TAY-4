@@ -1,32 +1,23 @@
 // Серия: снимок — вариант системы. Ядро настоящее, сеанс — тот же, что в программе.
 import { describe, expect, it } from 'vitest';
-import type { Envelope, JobRequest, SyncCore, SyncReply } from '../../contract';
-import { CoreClient } from '../../contract';
+import type { JobRequest } from '../../contract';
 import { createStand } from '../../dev/stand';
 import { STATES } from '../../dev/states';
-import { Dispatcher } from '../../core-host';
 import type { SessionParams, Variant } from '../../session';
-import { DEFAULT_VARIANT, POSITIONS, DirectClient, Session, parseCommand } from '../../session';
+import { POSITIONS, Session, parseCommand } from '../../session';
 import type { ParamModel, SeriesModel, TabId } from '../../view';
-import { AppView, CURRENT, richText } from '../../view';
+import { CURRENT, richText } from '../../view';
 import { HELD_BYTES } from '../../view/app-view';
 import { typeInfo } from '../../view/elements';
 import { paramOf } from '../../view/params';
 import { PINS_AT_ONCE } from '../../view/pin-runner';
 import { COMPARED } from '../../view/series';
 import { TABS } from '../../view/studies';
-import { UC03, core, engine, open, read } from './real';
+import { UC03, core, example, open, read, timed, windowOf } from './real';
 import { EXAMPLES } from './schemas';
-import { FakeClock, channel } from './tools';
+import { FakeClock } from './tools';
 
 type Page = ReturnType<typeof open>;
-
-function example(name: string): Variant {
-  const answer = core.ask({ kind: 'parseVariant', name }, [], [EXAMPLES.get(name) ?? new Uint8Array()]);
-  const reply = (answer.ok ? answer.reply : null) as SyncReply | null;
-  if (reply?.kind !== 'parseVariant') throw new Error(`пример ${name} не прочитан`);
-  return reply.variant as unknown as Variant;
-}
 
 const letter = async (p: Page, text: string) => {
   p.session.run({ t: 'letters.set', letter: 'A', text });
@@ -1347,66 +1338,3 @@ describe('команды сеанса', () => {
     expect(ok({ t: 'pins.remove', id: 7 })).toBe(false);
   });
 });
-
-/** Окно на общем сеансе; `delay` — сколько «считает» каждая задача, `extra` — байт к ответу. */
-function windowOf(session: Session, delay = 0, extra = 0, long = false) {
-  // Всё, кроме сводки, — долгое: так отвечает ядро о тяжёлом годографе
-  const slow: SyncCore = {
-    ask: (request, ...rest) =>
-      long && request.kind === 'lane' ? ({ ok: true, reply: { kind: 'lane', lane: 'long' } } as never) : core.ask(request, ...rest),
-  };
-  const clock = new FakeClock();
-  const seen: JobRequest[] = [];
-  const real = engine(core);
-  const [near, far] = channel();
-  const dispatcher = new Dispatcher(
-    {
-      ...real,
-      lane: ({ meta }) => (long && meta.study.kind !== 'summary' ? 'long' : 'fast'),
-      start(request: Envelope<JobRequest>, emit) {
-        seen.push(request.meta);
-        let timer: unknown = null;
-        real.start(request, (event) => {
-          if (extra > 0 && event.t === 'done') event.result.columns.push({ byteLength: extra } as Float64Array);
-          // Сводка быстрая и в программе
-          timer = clock.setTimeout(() => emit(event), request.meta.study.kind === 'summary' ? 0 : delay);
-        });
-        return {
-          cancel: () => {
-            clock.clearTimeout(timer);
-            emit({ t: 'cancelled' });
-          },
-        };
-      },
-    },
-    clock,
-    () => undefined,
-  );
-  dispatcher.connect(far);
-  const client = new CoreClient();
-  client.connect(near);
-  const refuse = () => ({ ok: true as const, version: 0 });
-  const view = new AppView({ session: new DirectClient(session, refuse), core: slow, client, clock, mac: false, version: '' });
-  view.setCore({ t: 'ready' });
-  const live = async (ms: number) => {
-    for (let left = ms; left > 0; left -= 10) {
-      for (let i = 0; i < 10; i += 1) await Promise.resolve();
-      clock.tick(10);
-    }
-    for (let i = 0; i < 10; i += 1) await Promise.resolve();
-  };
-  return {
-    session,
-    view,
-    live,
-    model: (id: TabId) => read(view.model(id)),
-    /** При каких A спрашивали этот вид. */
-    asked: (kind: JobRequest['study']['kind']) => seen.filter((r) => r.study.kind === kind).map((r) => r.system.letters.A ?? ''),
-    seen,
-    count: () => seen.length,
-    load: () => dispatcher.load,
-  };
-}
-function timed(variant: Variant = DEFAULT_VARIANT, delay = 0, extra = 0, long = false) {
-  return windowOf(new Session(1, core, { variant }), delay, extra, long);
-}

@@ -155,7 +155,16 @@ export interface Settings {
   readonly thickLines: boolean;
   readonly indicatorMarks: boolean;
   readonly csvSign: DecimalSign;
+  /** Колонки окна. Раскрытая поверх поля, соседнее исследование и презентация — не здесь: они у окна. */
+  readonly leftColumn: 'full' | 'icons';
+  readonly rightColumn: 'open' | 'closed';
+  /** Ширина в точках CSS; ноль — по размеру окна. */
+  readonly leftWidth: number;
+  readonly rightWidth: number;
 }
+
+/** Пределы ширины колонок. Окну в 960 точек хватает и самых широких левой и узкой правой. */
+export const COLUMN = { left: { min: 94, max: 160 }, right: { min: 320, max: 560 } } as const;
 
 /** Что отменяет запись истории. Слова подбирает `view`. */
 export type HistoryLabel =
@@ -334,4 +343,8 @@ export const DEFAULT_SETTINGS: Settings = {
   thickLines: false,
   indicatorMarks: true,
   csvSign: 'comma',
+  leftColumn: 'full',
+  rightColumn: 'open',
+  leftWidth: 0,
+  rightWidth: 0,
 };

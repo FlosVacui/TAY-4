@@ -85,10 +85,11 @@ function section(tab: Tab, held: boolean, words: Words): Section {
   };
 }
 
-export function indicatorsModel(active: Tab, kept: Tab[], words: Words): IndicatorsModel {
+/** Раздел на каждое исследование с экрана, текущее — первым, и на закреплённые «на виду». */
+export function indicatorsModel(shown: Tab[], kept: Tab[], words: Words): IndicatorsModel {
   const sections = [
-    section(active, false, words),
-    ...kept.filter((tab) => tab !== active).map((tab) => section(tab, true, words)),
+    ...shown.map((tab) => section(tab, false, words)),
+    ...kept.filter((tab) => !shown.includes(tab)).map((tab) => section(tab, true, words)),
   ];
   // Для Word и Mathcad: таблица с табуляциями
   const copyText = sections

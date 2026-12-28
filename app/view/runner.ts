@@ -62,7 +62,8 @@ export class Runner {
   answer: Answer | null = null;
   /** Последний отказ и запрос, на который он пришёл. */
   failure: { key: string; problem: Problem } | null = null;
-  running: { key: string; id: number } | null = null;
+  /** `waits` — кто держит единственное долгое место: см. `Waits`; `null` — счёт идёт. */
+  running: { key: string; id: number; waits: number | null } | null = null;
   progress: { done: number; total: number } | null = null;
   /** Прервано пользователем: этот запрос сам снова не считается. */
   #halted: string | null = null;
@@ -189,6 +190,16 @@ export class Runner {
     this.#changed();
   }
 
+  /** Уступить долгое место: этот же счёт начнётся заново, в конце очереди. */
+  yield(): void {
+    const { running } = this;
+    if (!running) return;
+    // Раньше отмены: её ответ уже ничей и счёт прерванным не пометит
+    this.running = null;
+    this.progress = null;
+    this.#client.cancel(running);
+  }
+
   /**
    * Ядро снова работает. Отказ «расчёты выключены» к нему не относится: до ядра
    * задача не дошла, и сделать с этим сообщением уже нечего.
@@ -219,7 +230,7 @@ export class Runner {
     this.progress = null;
     // Отказ до отправки приходит внутри start: билета ещё нет
     let refused = false;
-    const mine = { key, id: -1 };
+    const mine = { key, id: -1, waits: null };
     this.running = mine;
     const ticket = this.#client.start({
       place: this.place,
@@ -240,7 +251,7 @@ export class Runner {
     return this.#clock.now() - last >= this.#pace;
   }
 
-  #receive(key: string, mine: { key: string; id: number }, event: TaskEvent, sliding: boolean): void {
+  #receive(key: string, mine: NonNullable<Runner['running']>, event: TaskEvent, sliding: boolean): void {
     const last = event.t === 'done' || event.t === 'cancelled' || event.t === 'failed';
     if (last && this.running === mine) {
       this.#unmark();
@@ -249,6 +260,9 @@ export class Runner {
       this.progress = null;
     }
     switch (event.t) {
+      case 'waits':
+        mine.waits = event.by;
+        break;
       case 'progress':
         if (this.running === mine) this.progress = { done: event.done, total: event.total };
         if (!this.#due(this.#told)) return;

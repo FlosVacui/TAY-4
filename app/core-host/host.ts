@@ -1,4 +1,4 @@
-import type { Clock, FromCore, PortLike, ToCore } from '../contract';
+import type { Clock, PortLike, ToCore, ToWindow } from '../contract';
 import { Dispatcher } from './dispatcher';
 import type { Engine } from './engine';
 
@@ -13,7 +13,7 @@ export type ControlOut =
 
 export interface HostControl {
   post(message: ControlOut): void;
-  listen(receive: (message: ControlIn, port?: PortLike<FromCore, ToCore>) => void): void;
+  listen(receive: (message: ControlIn, port?: PortLike<ToWindow, ToCore>) => void): void;
 }
 
 /**

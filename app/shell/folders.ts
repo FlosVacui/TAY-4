@@ -6,6 +6,7 @@ export interface Folders {
   /** Рядом с программой лежит вариант: всё своё — рядом (FR-FIL-008). */
   portable: boolean;
   journal: string;
+  settings: string;
   /** Варианты, рисунки, таблицы (FR-FIL-008). */
   variants: string;
   /** Служебные данные Chromium: во временной папке, имя — хеш папки настроек. */
@@ -33,6 +34,7 @@ export function folders(
   return {
     portable,
     variants: portable ? program : join(documents, 'TAY-4'),
+    settings: join(own, portable ? 'CONTROL.settings.json' : 'settings.json'),
     journal: portable ? join(own, 'CONTROL.log') : join(own, 'logs', 'control.log'),
     chromium: join(temp, `tay4-${name}`),
   };

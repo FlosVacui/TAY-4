@@ -2,12 +2,12 @@
 // пользователя он не получает и на диск не пишет (ADR-0003, раздел 1).
 import { createRequire } from 'node:module';
 import type { MessagePortMain } from 'electron';
-import type { FromCore, PortLike, ToCore } from '../contract';
+import type { PortLike, ToCore, ToWindow } from '../contract';
 import type { ControlIn, ControlOut, NativeModule } from '../core-host';
 import { nativeEngine, serve } from '../core-host';
 import { nodeClock } from './clock';
 
-const wrap = (port: MessagePortMain): PortLike<FromCore, ToCore> => ({
+const wrap = (port: MessagePortMain): PortLike<ToWindow, ToCore> => ({
   post: (message) => port.postMessage(message),
   listen(receive) {
     port.on('message', (event) => receive(event.data as ToCore));

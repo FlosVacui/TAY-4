@@ -1,7 +1,6 @@
 import { Acceptance } from './acceptance';
 import type {
   Envelope,
-  FromCore,
   JobRequest,
   Priority,
   Problem,
@@ -11,12 +10,14 @@ import type {
 } from './generated';
 import { CONTRACT_HASH } from './hash';
 import { PartialResult } from './partial';
-import type { PortLike } from './ports';
+import type { PortLike, ToWindow } from './ports';
 import { problem } from './problem';
 
 /** Событие задачи, которое прошло правило приёма. */
 export type TaskEvent =
   | { t: 'progress'; done: number; total: number }
+  /** Место для долгих занято: см. `Waits`. */
+  | { t: 'waits'; by: number | null }
   /** Кривая по ходу счёта: `begin` и куски, собранные вместе. */
   | { t: 'partial'; result: Envelope<StudyResult> }
   | { t: 'done'; coreMs: number; result: Envelope<StudyResult> }
@@ -51,7 +52,7 @@ const keyOf = (place: string, part = '') => `${place}\n${part}`;
  * Транспорт — любой `PortLike`: порт Electron, Worker или подставное ядро.
  */
 export class CoreClient {
-  #port: PortLike<ToCore, FromCore> | null = null;
+  #port: PortLike<ToCore, ToWindow> | null = null;
   #open = false;
   #refusal: Problem | null = null;
   #outbox: ToCore[] = [];
@@ -68,7 +69,7 @@ export class CoreClient {
    * дольше новости о падении. Настоящему перезапуску предшествует `expect`. Чужая
    * версия — другое дело: ядро живо, и новый порт может быть своим.
    */
-  connect(port: PortLike<ToCore, FromCore>): void {
+  connect(port: PortLike<ToCore, ToWindow>): void {
     if (this.#refusal && this.#refusal.reason !== 'contractMismatch') {
       port.close();
       return;
@@ -177,7 +178,7 @@ export class CoreClient {
     else this.#outbox.push(message);
   }
 
-  #receive(message: FromCore): void {
+  #receive(message: ToWindow): void {
     if (message.t === 'ready') {
       if (message.version.hash !== CONTRACT_HASH) {
         this.lose(problem('MSG-064', 'contractMismatch'), true);
@@ -191,6 +192,7 @@ export class CoreClient {
     }
     const task = this.#live.get(message.id);
     if (!task) return;
+    if (message.t === 'waits') return task.on({ t: 'waits', by: message.by });
     const last = message.t === 'done' || message.t === 'cancelled' || message.t === 'failed';
     if (last) this.#live.delete(message.id);
     if (message.t === 'begin') task.partial = new PartialResult(message.frame);
@@ -206,7 +208,7 @@ export class CoreClient {
 }
 
 function toEvent(
-  message: Exclude<FromCore, { t: 'ready' }>,
+  message: Exclude<ToWindow, { t: 'ready' | 'waits' }>,
   partial: PartialResult | undefined,
 ): TaskEvent {
   switch (message.t) {

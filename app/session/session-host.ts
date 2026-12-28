@@ -18,15 +18,26 @@ export class SessionHost {
    */
   readonly #paths = new Map<string, number>();
   #settings: Settings;
+  readonly #changed: (patch: Partial<Settings>) => void;
+  /** Что пользователь сменил за этот запуск. */
+  #own: Partial<Settings> = {};
   #next = 1;
 
-  constructor(core: SyncCore, settings = DEFAULT_SETTINGS) {
+  /** `changed` — что сменил пользователь: владелец это запишет. */
+  constructor(core: SyncCore, settings = DEFAULT_SETTINGS, changed: (patch: Partial<Settings>) => void = () => undefined) {
     this.#core = core;
     this.#settings = settings;
+    this.#changed = changed;
   }
 
   get settings(): Settings {
     return this.#settings;
+  }
+
+  /** Настройки прочитались позже, чем открылось окно: то, что уже сменили, остаётся. */
+  adopt(settings: Settings): void {
+    this.#settings = { ...settings, ...this.#own };
+    for (const session of this.#sessions.values()) session.setSettings(this.#settings);
   }
 
   /** Новый сеанс. Файл уже открыт — `null`: владелец активирует то окно. */
@@ -98,6 +109,8 @@ export class SessionHost {
       for (const other of this.#sessions.values()) {
         if (other !== session) other.setSettings(this.#settings);
       }
+      this.#own = { ...this.#own, ...command.patch };
+      this.#changed(command.patch);
     }
     return reply;
   }

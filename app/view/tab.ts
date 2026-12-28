@@ -104,6 +104,15 @@ function processOf({ system, calc, study }: JobRequest): string | null {
   return JSON.stringify([system, calc, from, to, second]);
 }
 
+/** Счёт, который держит долгое место. */
+interface Job {
+  tab: Tab;
+  view: Key;
+  /** Считается снимок, а не текущая серия. */
+  pin: boolean;
+  stop(): void;
+}
+
 export interface TabOwner {
   readonly core: SyncCore;
   readonly client: CoreClient;
@@ -120,6 +129,14 @@ export interface TabOwner {
   readonly summing: boolean;
   /** Окно процесса, если его сдвинули «Продолжить». */
   readonly shifted: ProcessPath | null;
+  /** Текущее исследование считается: снимки соседнего ждут, быстрых мест всего три. */
+  readonly leading: boolean;
+  /** У соседнего исследования идёт долгий счёт, а долгое место одно. */
+  readonly crowded: boolean;
+  /** Соседнему — уступить долгое место текущему. */
+  makeRoom(): void;
+  /** Чей это счёт среди всех исследований окна. */
+  jobOf(id: number): Job | null;
   /** Устойчивость снимка; `null` — ещё не известна. */
   stability(id: string): SeriesModel['stability'];
   explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
@@ -157,6 +174,8 @@ export class Tab {
   #shown: Plotted[] = [];
   #faded: { from: PlotModel; to: PlotModel } | null = null;
   #selected = CURRENT;
+  /** Долгий ли последний спрошенный запрос. */
+  readonly #lanes = new Map<string, boolean>();
   /** «Осторожное» окно: пользователь уже попросил считать. */
   #forced = false;
   #view: ViewId;
@@ -345,11 +364,55 @@ export class Tab {
   }
 
   /** «Повторить»: посчитать заново, процесс — с начала. */
-  repeat(snapshot: Snapshot): void {
+  repeat(snapshot: Snapshot, priority: Priority): void {
     this.#resumes.delete(this.view.place);
     this.#forced = true;
     this.#pins.retry();
-    this.sync(snapshot, 'active', true);
+    this.sync(snapshot, priority, true);
+  }
+
+  /** Считается прямо сейчас: вид или его снимки. */
+  get counting(): boolean {
+    return this.runner.running !== null || this.#pins.running;
+  }
+
+  /** Долгий счёт, о котором не просили: начатый по F9 места не уступает. */
+  get long(): boolean {
+    const { running } = this.runner;
+    return (running !== null && !this.onDemand && this.#isLong(running.key)) || this.#pins.long;
+  }
+
+  /** Чей это счёт и как его прервать: вида, даже закрытого, или снимка; `null` — не отсюда. */
+  jobOf(id: number): Job | null {
+    for (const { place, label } of this.spec.views) {
+      const runner = this.#runners.get(place);
+      if (runner?.running?.id === id) return { tab: this, view: label, pin: false, stop: () => runner.stop() };
+      const stop = this.#held.get(place)?.stopper(id);
+      if (stop) return { tab: this, view: label, pin: true, stop };
+    }
+    return null;
+  }
+
+  /** Очередь запроса спрашивают на каждом куске счёта, а запрос всё тот же. */
+  #isLong(key: string): boolean {
+    let long = this.#lanes.get(key);
+    if (long === undefined) {
+      long = this.#lane(JSON.parse(key) as JobRequest) === 'long';
+      this.#lanes.clear();
+      this.#lanes.set(key, long);
+    }
+    return long;
+  }
+
+  /** Уступить долгое место. Своё продолжит ближайшее `sync`. */
+  makeRoom(): void {
+    this.#pins.yield();
+    if (this.long) this.runner.yield();
+  }
+
+  /** Долгий расчёт сам не запускается: движение ползунка его не касается. */
+  get onDemand(): boolean {
+    return this.view.demand?.(this.#snapshot.params) ?? false;
   }
 
   /**
@@ -364,14 +427,18 @@ export class Tab {
       const wanted = this.#wanted();
       const { runner, view } = this;
       const same = wanted !== null && runner.answer?.data.meta.complete === true && sameSearch(runner.answer.key, wanted.request.meta);
-      const demand = !same && (view.demand?.(snapshot.params) ?? false);
+      const demand = !same && this.onDemand;
       const manual =
         demand ||
         this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
       if (wanted && (force || !manual)) {
         const sliding = snapshot.sliding !== null;
         const pins = this.#pins;
-        if (pins.long && !runner.settled(wanted.key) && this.#lane(wanted.request.meta) === 'long') pins.yield();
+        const crowded = priority === 'active' && this.#owner.crowded;
+        if ((pins.long || crowded) && (force || !runner.settled(wanted.key)) && this.#lane(wanted.request.meta) === 'long') {
+          pins.yield();
+          if (crowded) this.#owner.makeRoom();
+        }
         const held = runner.answer && (JSON.parse(runner.answer.key) as JobRequest);
         const other = held !== null && shape(held) !== shape(wanted.request.meta);
         runner.want({ ...wanted, priority: priority ?? 'active', sliding, force, other, pace: view.pace ?? 0 });
@@ -392,8 +459,8 @@ export class Tab {
     for (const [place, held] of this.#held) if (place !== open) held.idle(ids);
     if (open === null || (pins.length === 0 && !this.#held.has(open))) return;
     const { runner } = this;
-    const { summing, careful } = this.#owner;
-    const wait = runner.running !== null || summing || this.#snapshot.sliding !== null || (careful && !this.#forced);
+    const { summing, careful, leading } = this.#owner;
+    const wait = runner.running !== null || summing || (priority === 'visible' && leading) || this.#snapshot.sliding !== null || (careful && !this.#forced);
     const wishes = this.#questions.flatMap(({ pin, request, key, refused }) =>
       refused ? [] : [{ id: pin.id, key, request: envelope(request) }],
     );
@@ -596,7 +663,7 @@ export class Tab {
     const status = this.status;
     const study = view.study(params, this.#snapshot.variant);
     const refused = isProblem(study) ? study : status === 'error' ? runner.failure?.problem : undefined;
-    const demand = view.demand?.(params) ?? false;
+    const demand = this.onDemand;
     const data = runner.answer?.data;
 
     plot.setOptions({
@@ -614,14 +681,17 @@ export class Tab {
     const series = this.#series(status, refused, titled);
     const progress = this.#family ?? runner.progress;
     const subject = words.subject(chosen?.meta.subject ?? chosen?.meta.tables[0]?.preamble ?? []);
-    const statusText =
-      status === 'empty'
+    const waiting = this.#waiting(words);
+    const statusText = waiting
+      ? waiting.text
+      : status === 'empty'
         ? words.t(refused ? idle(refused) : demand ? 'state.emptyDemand' : 'state.empty')
         : words.t(`state.${status}`);
     return {
       id: this.spec.id,
       status,
       statusText,
+      ...(waiting && { waiting }),
       ...(progress &&
         progress.total > 0 && { progress: { ...progress, text: words.t('state.progress', progress) } }),
       ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? remedy(refused) : []) }),
@@ -679,6 +749,17 @@ export class Tab {
       onDemand: demand,
       kept: this.kept,
     };
+  }
+
+  /** Место для долгих занято: чего ждёт открытый вид. Кто его держит, говорит диспетчер. */
+  #waiting(words: Words): TabModel['waiting'] | null {
+    const by = this.runner.running?.waits ?? null;
+    if (by === null) return null;
+    if (by === 0) return { text: words.t('state.waitingWindow') };
+    const job = this.#owner.jobOf(by);
+    if (!job) return null;
+    const name = words.t(job.tab === this ? job.view : job.tab.spec.label);
+    return { text: words.t(job.pin ? 'state.waitingPin' : 'state.waiting', { name }), stop: job.stop };
   }
 
   /** Диаграммы снимков. Тот же состав — тот же массив: модель поля не строится заново. */
