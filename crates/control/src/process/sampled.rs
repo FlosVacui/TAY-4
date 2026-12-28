@@ -250,6 +250,7 @@ impl Sampled for Grid11 {
         for (o, q) in out.iter_mut().zip(&self.outputs) {
             *o = match q {
                 Quantity::Error => w.error(),
+                Quantity::Drive => w.xi,
                 // Скорость — по правой части той же стороны узла (М-F-018).
                 Quantity::Rate => {
                     let mut ds = NO_RATES;

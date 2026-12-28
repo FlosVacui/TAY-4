@@ -208,8 +208,11 @@ describe('UC-04', () => {
     expect(margins).toEqual(['34,7°', '17,9°', '1,1°', '\u221215,7°', '\u221232,5°']);
     const m = p.model('freq');
     expect(m.plot?.curves).toHaveLength(5);
-    expect(m.plot?.guides.map((g) => g.kind)).toEqual(['criticalPoint', 'unitCircle', 'marginArc']);
-    expect(m.plot?.marks.filter((k) => k.kind === 'frequency')).toHaveLength(6);
+    const guides = m.plot?.guides.map((g) => g.kind).filter((kind) => kind !== 'leader');
+    expect(guides).toEqual(['criticalPoint', 'unitCircle', 'marginArc']);
+    // Сетка частот — на каждой кривой, подпись частоты — одна на всех
+    expect(m.plot?.marks.filter((k) => k.kind === 'frequency')).toHaveLength(30);
+    expect(labels(m).filter((text) => text === 'ω = 0,8357')).toHaveLength(1);
     // Запаздывание точное: о дроби Паде говорить нечего
     expect(m.notes.join()).not.toContain('Паде');
     p.session.run({ t: 'params.set', patch: { mode: 'compat11', pade: 2 } });
@@ -217,6 +220,34 @@ describe('UC-04', () => {
     expect(p.model('freq').notes.join()).toContain('дробью Паде порядка 2');
     p.view.run('curves.clear');
     expect(p.model('freq').plot?.curves).toHaveLength(1);
+  });
+
+  it('ползунок тянут — подписаны только срез и ω180, отпустили — вся сетка частот', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await letter(p, '0.1755');
+    await show(p, 'nyquist', { marks: { from: '0.27857', to: '1.6714', step: '0.27857' } });
+    const full = labels(p.model('freq'));
+    expect(full).toHaveLength(8);
+    p.slider().toggle();
+    p.slider().start();
+    expect(labels(p.model('freq'))).toHaveLength(2);
+    expect(p.model('freq').notes.join()).not.toContain('Не поместилось');
+    p.slider().end();
+    await p.live();
+    expect(labels(p.model('freq'))).toEqual(full);
+  });
+
+  it('подписи не вошли — сказано сколько', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    const marks = { from: '0.02', to: '2', step: '0.02' };
+    const m = await show(p, 'nyquist', { marks });
+    // Точка и запятая разной высоты: на другом языке может войти другое число
+    const lost = ({ plot }: TabModel) => (plot?.missed ?? []).reduce((n, one) => n + (one.count ?? 1), 0);
+    expect(lost(m)).toBeGreaterThan(50);
+    expect(m.notes).toContain(`Не поместилось подписей: ${lost(m)}.`);
+    p.view.run('lang.en');
+    const en = p.model('freq');
+    expect(en.notes).toContain(`Labels that did not fit: ${lost(en)}.`);
   });
 
   it('ползунок τ: видимое пересчитано, запасы следуют', async () => {

@@ -118,7 +118,7 @@ fn item(id: IndicatorId, value: Value) -> Indicator {
 pub(crate) fn tail(y: f64) -> IndicatorGroup {
     let source = Some(IndicatorSource::Tail);
     let steady = Indicator { source, ..item(IndicatorId::SteadyState, five(y, Unit::None)) };
-    IndicatorGroup { subject: Vec::new(), items: vec![steady] }
+    IndicatorGroup { subject: Vec::new(), cycle: None, items: vec![steady] }
 }
 
 fn missing(id: IndicatorId, reason: ReasonCode) -> Indicator {
@@ -127,7 +127,7 @@ fn missing(id: IndicatorId, reason: ReasonCode) -> Indicator {
 }
 
 fn group(fx: &Fixture, items: Vec<Indicator>) -> Vec<IndicatorGroup> {
-    vec![IndicatorGroup { subject: subject(fx), items }]
+    vec![IndicatorGroup { subject: subject(fx), cycle: None, items }]
 }
 
 pub(crate) fn summary(fx: &Fixture) -> Envelope<StudyResult> {
@@ -923,7 +923,10 @@ pub(crate) fn step_by_roots(s: &Linear, to: f64) -> Envelope<StudyResult> {
     let h = t.iter().map(|&t| s.step(t).0).collect();
     let mut c = Columns::default();
     let (x, y) = (c.add(t), c.add(h));
-    envelope(diagram(DiagramKind::StepByRoots, vec![line("step", CurveRole::Main, x, y)], &c), c)
+    envelope(
+        diagram(DiagramKind::StepByRoots, vec![line("stepRoots", CurveRole::Main, x, y)], &c),
+        c,
+    )
 }
 
 pub(crate) fn phase_portrait(s: &Linear, to: f64) -> Envelope<StudyResult> {
@@ -1007,7 +1010,14 @@ pub(crate) fn harmonic(s: &Linear) -> Envelope<StudyResult> {
         });
         indicators.push(IndicatorGroup {
             subject: Vec::new(),
+            cycle: Some(if kind == MarkKind::StableCycle {
+                CycleKind::Stable
+            } else {
+                CycleKind::Unstable
+            }),
             items: vec![
+                item(I::CycleInput, five(a, Unit::None)),
+                // H = 1, порядок N → R → W: y колеблется с той же амплитудой
                 item(I::CycleAmplitude, five(a, Unit::None)),
                 item(I::CycleFrequency, five(0.90803, Unit::RadPerS)),
             ],

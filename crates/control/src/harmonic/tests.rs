@@ -287,3 +287,57 @@ fn m_k_043_asymmetric_laws_are_refused() {
     let bent: &[&str] = &["-2", "-1", "0.5", "1", "2", "1"];
     assert!(build(12, bent, plant).shifts_mean());
 }
+
+/// Контур без потерь — по схеме, а не по кривой: чётная линейная часть, закон без
+/// памяти, запаздываний нет. М-K-124.
+#[test]
+fn m_k_124_a_loop_without_losses() {
+    const SAT: Cell<'static> = (N, 8, &["1", "0.3"]);
+    let lossless = |cells: &[Cell<'_>]| {
+        let m = crate::testing::process(cells).unwrap();
+        is_lossless(m.links(), m.nonlinearity())
+    };
+    for w in ["1/p^2", "3/(0.1*p^2+0.3)", "(p^2+2)/(p^2*(0.7*p^2+1.3))"] {
+        assert!(lossless(&[(W, 21, &[w]), SAT]), "{w}");
+        // Инерционность R — это потери
+        assert!(!lossless(&[(W, 21, &[w]), SAT, (R, 3, &["1", "0.01"])]), "{w}");
+    }
+    // Общий множитель сокращать не нужно
+    assert!(lossless(&[(W, 21, &["(p+1)/(p^2*(p+1))"]), SAT]));
+    // Чётна вся цепь, а не звенья: W·R = 1/(p²(1 − p²))
+    let pair: [Cell<'_>; 3] = [(W, 21, &["1/(p^2*(p+1))"]), SAT, (R, 21, &["1/(1-p)"])];
+    assert!(lossless(&pair) && !lossless(&pair[..2]));
+    for (w, n) in [
+        // Трение, даже малое
+        ("1/(p^2+0.001*p)", SAT),
+        ("4/(p*(0.5*p+1)^2)", SAT),
+        // Память закона и линейная система
+        ("1/p^2", (N, 3, &["1", "0.1"][..])),
+        ("1/p^2", (N, 11, &["1", "0.2", "0"][..])),
+        ("1/p^2", (N, 1, &[][..])),
+    ] {
+        assert!(!lossless(&[(W, 21, &[w]), n]), "{w} {n:?}");
+    }
+    // Запаздывание
+    assert!(!lossless(&[(W, 21, &["1/p^2"]), SAT, (H, 20, &["1", "0.1"])]));
+}
+
+/// Точка области — та же схема, что получилась бы правкой: и по усилению, и по букве.
+#[test]
+fn one_point_of_a_region() {
+    let m = model(&UC_08, "2.15", Mode::Main).unwrap();
+    let at = |m: &HarmonicModel| {
+        let r = m.report(&()).unwrap();
+        r.details.iter().map(|d| (d.cycle.amplitude, d.cycle.omega)).collect::<Vec<_>>()
+    };
+    let twice = [UC_08[0], UC_08[1], (W, 5, &["30", "0", "2.2", "1.5"])];
+    let (a, b) = (at(&m.at_gain(2.0).unwrap()), at(&model(&twice, "2.15", Mode::Main).unwrap()));
+    assert_eq!(a.len(), b.len());
+    for (x, y) in a.iter().zip(&b) {
+        near(x.0, y.0, 1e-10);
+        near(x.1, y.1, 1e-10);
+    }
+    let own = letters(["7", "0", "0", "0"]);
+    let m = HarmonicModel::at_letter(&variant(&UC_08), &own, (Letter::A, 2.15), (Mode::Main, P4));
+    assert_eq!(at(&m.unwrap()), at(&model(&UC_08, "2.15", Mode::Main).unwrap()));
+}

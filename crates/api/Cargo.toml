@@ -17,6 +17,7 @@ text = ["dep:serde_json"]
 [dependencies]
 tay4-control = { path = "../control" }
 tay4-core = { path = "../core" }
+tay4-figure = { path = "../figure" }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 serde_json = { version = "1", optional = true }
 ts-rs = { version = "=12.0.1", optional = true, features = ["no-serde-warnings"] }

@@ -100,7 +100,7 @@ reason: Problem, } | { "t": "blank", };
 /**
  * Клетка без числа.
  */
-export type CellCode = "border" | "degenerate" | "stable" | "unstable" | "best" | "doubtful";
+export type CellCode = "border" | "degenerate" | "stable" | "unstable" | "best" | "doubtful" | "byFormula" | "byLaw" | "cyclePresent" | "cycleUnstable" | "cycleAbsent" | "cycleAbsentPartly" | "cycleAbsentAtNodes" | "cycleBorder" | "cycleUnknown" | "cycleUndetermined";
 
 /**
  * Кусок долгого счёта: только прибавка к `begin`.
@@ -281,6 +281,11 @@ subject: Array<Subject>, };
 export type CurveRole = "main" | "second" | "branch" | "asymptote";
 
 /**
+ * Строка панели гармонической линеаризации. FR-ANL-006.
+ */
+export type CycleKind = "stable" | "unstable" | "undetermined" | "method" | "process";
+
+/**
  * Окно частот ЛАЧХ: четыре декады, правый край — 10, 100 или 1000 рад/с
  * (FR-FRQ-014).
  */
@@ -429,6 +434,40 @@ name: string,
  * Текст значения JSON, как в файле.
  */
 raw: string, };
+
+/**
+ * Точка поля.
+ */
+export type FieldPoint = { 
+/**
+ * Вправо от левого края.
+ */
+x: number, 
+/**
+ * Вниз от верхнего.
+ */
+y: number, };
+
+/**
+ * Прямоугольник поля.
+ */
+export type FieldRect = { 
+/**
+ * Левый край.
+ */
+x: number, 
+/**
+ * Верхний край.
+ */
+y: number, 
+/**
+ * Ширина.
+ */
+width: number, 
+/**
+ * Высота.
+ */
+height: number, };
 
 /**
  * Что допустимо в поле.
@@ -638,6 +677,10 @@ export type IndicatorGroup = {
  */
 subject: Array<Subject>, 
 /**
+ * Гармоническая линеаризация: что за строка.
+ */
+cycle?: CycleKind, 
+/**
  * Показатели, порядок — как на экране.
  */
 items: Array<Indicator>, };
@@ -645,7 +688,7 @@ items: Array<Indicator>, };
 /**
  * Показатель качества.
  */
-export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "peakModulus" | "peakLevel" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "criticalA" | "criticalGain" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency" | "cycleMean" | "sensitivityPeak" | "sensitivityFrequency" | "sensitivityLevel" | "complementaryPeak" | "complementaryLevel" | "complementaryFrequency" | "gainMarginBound" | "phaseMarginBound" | "stepEnd" | "weightArea" | "weightPeak" | "weightPeakTime" | "portraitScale";
+export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "peakModulus" | "peakLevel" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "criticalA" | "criticalGain" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency" | "cycleMean" | "sensitivityPeak" | "sensitivityFrequency" | "sensitivityLevel" | "complementaryPeak" | "complementaryLevel" | "complementaryFrequency" | "gainMarginBound" | "phaseMarginBound" | "stepEnd" | "weightArea" | "weightPeak" | "weightPeakTime" | "portraitScale" | "cycleInput" | "cycleDistortion" | "gainPeak" | "gainPeakAmplitude" | "stepAtZero" | "stepDeviation" | "stepDeviationTime";
 
 /**
  * Откуда взято значение: опора y∞, источник интегралов.
@@ -691,6 +734,333 @@ node: JumpNode, };
  * Какая из двух точек скачка — узел сетки выдачи.
  */
 export type JumpNode = "left" | "right" | "none";
+
+/**
+ * Строка полосы пояснений: номер и текст подписи. Отсчёт — от того же угла поля.
+ */
+export type LabelEntry = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Номер.
+ */
+number: number, 
+/**
+ * Начало номера на линии шрифта.
+ */
+numberAt: FieldPoint, 
+/**
+ * Начало текста.
+ */
+at: FieldPoint, };
+
+/**
+ * Кегль и вид индексов — те же, какими подпись рисуют. Шрифт один: Noto Sans.
+ */
+export type LabelFont = { 
+/**
+ * Кегль.
+ */
+size: number, 
+/**
+ * Кегль индекса.
+ */
+script: number, 
+/**
+ * На сколько нижний индекс ниже строки.
+ */
+sub: number, 
+/**
+ * На сколько верхний — выше.
+ */
+sup: number, };
+
+/**
+ * Отступы, логические точки.
+ */
+export type LabelGaps = { 
+/**
+ * От подписи до края поля.
+ */
+edge: number, 
+/**
+ * Между подписями.
+ */
+text: number, 
+/**
+ * До чужой линии и чужого маркера.
+ */
+data: number, 
+/**
+ * До края своей отметки.
+ */
+own: number, 
+/**
+ * Подложка по горизонтали: столько же от текста до выноски.
+ */
+padX: number, 
+/**
+ * Подложка по вертикали.
+ */
+padY: number, 
+/**
+ * От выноски до своей отметки.
+ */
+leader: number, 
+/**
+ * Горизонтальное плечо выноски.
+ */
+shoulder: number, 
+/**
+ * Предпочтительная длина выноски вместе с плечом.
+ */
+reach: number, };
+
+/**
+ * Прорежённая ломаная.
+ */
+export type LabelLine = { 
+/**
+ * Столбец обёртки: x₀, y₀, x₁, y₁…; пара NaN — разрыв.
+ */
+col: number, 
+/**
+ * Чья.
+ */
+kind: LabelLineKind, };
+
+/**
+ * Чья линия.
+ */
+export type LabelLineKind = "data" | "guide";
+
+/**
+ * Нарисованные отметки одного размера.
+ */
+export type LabelMarkers = { 
+/**
+ * Столбец обёртки: x₀, y₀, x₁, y₁…; нечисловая точка пропускается.
+ */
+col: number, 
+/**
+ * Радиус вместе с обводкой.
+ */
+radius: number, };
+
+/**
+ * Подпись, которая не вошла.
+ */
+export type LabelMissed = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Почему.
+ */
+reason: LabelReason, 
+/**
+ * Без неё рисунок неполон: приоритет 1 или 2.
+ */
+required: boolean, };
+
+/**
+ * Часть подписи с одним начертанием.
+ */
+export type LabelPart = { 
+/**
+ * Готовый текст.
+ */
+text: string, 
+/**
+ * Начертание.
+ */
+style: LabelStyle, };
+
+/**
+ * Место подписи.
+ */
+export type LabelPlace = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Начало строки на линии шрифта.
+ */
+at: FieldPoint, 
+/**
+ * Подложка.
+ */
+rect: FieldRect, 
+/**
+ * Выноска: от отметки к подписи, две или три точки. Пусто — не нужна.
+ */
+leader: Array<FieldPoint>, 
+/**
+ * Вместо текста стоит этот номер, текст — в полосе пояснений.
+ */
+number?: number, };
+
+/**
+ * Расстановка: каждая подпись запроса — в `placed` или в `missed`.
+ */
+export type LabelPlacement = { 
+/**
+ * Вошли, в порядке очереди.
+ */
+placed: Array<LabelPlace>, 
+/**
+ * Не вошли.
+ */
+missed: Array<LabelMissed>, 
+/**
+ * Полоса пояснений, если включена.
+ */
+strip?: LabelStripPlace, };
+
+/**
+ * Почему подпись не вошла.
+ */
+export type LabelReason = "outside" | "moving" | "tooLong" | "noRoom" | "stripFull" | "repeated";
+
+/**
+ * Что расставить.
+ */
+export type LabelRequest = { 
+/**
+ * Ширина поля.
+ */
+width: number, 
+/**
+ * Высота поля.
+ */
+height: number, 
+/**
+ * Кегль.
+ */
+font: LabelFont, 
+/**
+ * Отступы.
+ */
+gaps: LabelGaps, 
+/**
+ * Прорежённые ломаные.
+ */
+lines: Array<LabelLine>, 
+/**
+ * Все нарисованные отметки, со своими у подписей.
+ */
+markers: Array<LabelMarkers>, 
+/**
+ * Вертикали сетки.
+ */
+gridX: Array<number>, 
+/**
+ * Горизонтали сетки.
+ */
+gridY: Array<number>, 
+/**
+ * Занятые места: шкалы, предупреждения, область пользователя.
+ */
+busy: Array<FieldRect>, 
+/**
+ * Подписи.
+ */
+labels: Array<LabelSpec>, 
+/**
+ * Идёт жест: только приоритеты 1 и 2 и только вплотную.
+ */
+moving: boolean, 
+/**
+ * Полоса пояснений.
+ */
+strip: LabelStrip, };
+
+/**
+ * Свободная сторона экстремума.
+ */
+export type LabelSide = "above" | "below";
+
+/**
+ * Подпись, которой нужно место.
+ */
+export type LabelSpec = { 
+/**
+ * Имя для ответа; у каждой подписи своё.
+ */
+id: string, 
+/**
+ * 1 — критическое место, 2 — выбор пользователя, 3 — сравнение, 4 — прочее.
+ * Подписи 1 и 2 обязательны.
+ */
+priority: number, 
+/**
+ * Относится к активному курсору.
+ */
+active?: boolean, 
+/**
+ * Принадлежит выбранной серии.
+ */
+selected?: boolean, 
+/**
+ * Номер серии в легенде.
+ */
+series: number, 
+/**
+ * Номер точки вдоль серии.
+ */
+point: number, 
+/**
+ * Общее имя подписей об одном и том же: частота сетки у каждой серии. Из
+ * них на поле встаёт одна.
+ */
+event?: string, 
+/**
+ * Что подписано.
+ */
+at: FieldPoint, 
+/**
+ * Радиус своей отметки; отметки нет — 0.
+ */
+radius: number, 
+/**
+ * С какой стороны свободно; нет — не экстремум.
+ */
+free?: LabelSide, 
+/**
+ * Готовый текст.
+ */
+text: Array<LabelPart>, };
+
+/**
+ * Полоса нумерованных пояснений под полем.
+ */
+export type LabelStrip = { "kind": "off", } | { "kind": "auto", } | { "kind": "fixed", 
+/**
+ * Высота.
+ */
+height: number, };
+
+/**
+ * Полоса пояснений: лежит под полем, вплотную.
+ */
+export type LabelStripPlace = { 
+/**
+ * Высота.
+ */
+height: number, 
+/**
+ * Записи по номерам.
+ */
+entries: Array<LabelEntry>, };
+
+/**
+ * Начертание части подписи.
+ */
+export type LabelStyle = "normal" | "sub" | "sup" | "italic";
 
 /**
  * Очередь задачи (ADR-0003, раздел 3, п. 8).
@@ -769,7 +1139,7 @@ subject?: Array<Subject>, };
 /**
  * Что отмечено точкой.
  */
-export type MarkKind = "root" | "zero" | "pole" | "frequency" | "gainCrossover" | "phaseCrossover" | "resonance" | "bandwidth" | "peak" | "settling" | "critical" | "stableCycle" | "unstableCycle" | "current" | "start";
+export type MarkKind = "root" | "zero" | "pole" | "frequency" | "gainCrossover" | "phaseCrossover" | "resonance" | "bandwidth" | "peak" | "settling" | "critical" | "stableCycle" | "unstableCycle" | "doubtfulCycle" | "current" | "start";
 
 /**
  * Число у отметки.
@@ -823,7 +1193,15 @@ text: string, } | { "t": "mul",
 /**
  * Множители.
  */
-items: Array<MathNode>, } | { "t": "sum", 
+items: Array<MathNode>, } | { "t": "call", 
+/**
+ * Имя: латинские буквы.
+ */
+name: string, 
+/**
+ * Аргумент.
+ */
+arg: MathNode, } | { "t": "sum", 
 /**
  * Слагаемые.
  */
@@ -1059,7 +1437,7 @@ nodes: number, };
 /**
  * Величина. Обозначение и название — в словаре.
  */
-export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "rightRoots" | "coefficient" | "power" | "rootError" | "multiplicity" | "determinant" | "stabilityDegree" | "integral1" | "integral2" | "settlingTime";
+export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "criterion" | "variant" | "rightRoots" | "coefficient" | "power" | "rootError" | "multiplicity" | "determinant" | "stabilityDegree" | "integral1" | "integral2" | "settlingTime" | "harmonicGain" | "method" | "zoneFrom" | "zoneTo" | "zoneState";
 
 /**
  * Отрезок оси.
@@ -1077,7 +1455,12 @@ to: number, };
 /**
  * Уточнение к сообщению: почему отказ или почему значения нет.
  */
-export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "rootEscapes" | "stepTooCoarse" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "processOverflow" | "windowLimited" | "windowGuessed" | "stepUnchecked" | "shortPulse" | "curveSensitive" | "curveUnchecked" | "curveRounding" | "byWindow" | "tailUnsettled" | "tailDeviates" | "nearZeroSteady" | "levelNotReached" | "maximumAtEdge" | "zeroReference" | "noInputLimit" | "noCycle" | "cycleForced" | "cycleRepeats" | "cycleLasts" | "cycleJitters" | "cycleTooFew" | "cycleChanging" | "cycleLinear" | "onBoundary" | "feedbackNotUnit" | "weightNonlinear" | "portraitWindow" | "trackFailed" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "backup_failed" | "own_edit_kept";
+export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "settlingRequired" | "searchStep" | "variantsCounted" | "searchStoppedAt" | "variantsSkipped" | "skipOnThreshold" | "skipNoRoots" | "skipOutOfRange" | "skipNonlinearLoop" | "skipDelayBelowStep" | "skipStepLimit" | "skipMemory" | "skipStepAccuracy" | "skipSwitches" | "skipSliding" | "skipUnstableStep" | "skipOverflow" | "skipOther" | "onlyAmongCounted" | "searchTryCompat" | "commonHorizon" | "longestHorizon" | "ownHorizons" | "bestAtEdge" | "bestIsClose" | "variantsStepUnchecked" | "variantsShortPulse" | "variantsRounding" | "curvesShown" | "noSuchVariant" | "variantShown" | "variantUnstable" | "variantUncounted" | "rootEscapes" | "stepTooCoarse" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "processOverflow" | "windowLimited" | "windowGuessed" | "stepUnchecked" | "shortPulse" | "curveSensitive" | "curveUnchecked" | "curveRounding" | "byWindow" | "tailUnsettled" | "tailDeviates" | "nearZeroSteady" | "levelNotReached" | "maximumAtEdge" | "zeroReference" | "noInputLimit" | "noCycle" | "cycleForced" | "cycleRepeats" | "cycleLasts" | "cycleJitters" | "cycleTooFew" | "cycleChanging" | "cycleLinear" | "cycleLossless" | "onBoundary" | "feedbackNotUnit" | "weightNonlinear" | "gainPeakAtEdge" | "harmonicNotIncluded" | "harmonicUndefined" | "harmonicShifted" | "harmonicOtherScheme" | "harmonicZeroInput" | "cyclesAbsent" | "cyclesUndetermined" | "cyclesPartly" | "cyclesChecked" | "cyclesTouch" | "cyclesAtThreshold" | "cyclesContinuum" | "cyclesBudget" | "cyclesMany" | "cycleUnstablePlant" | "cycleOtherMode" | "cycleNoChange" | "cycleNoCount" | "cycleCrowded" | "cycleApproximate" | "cycleMeasureUseless" | "cycleProcessLong" | "cycleAroundZero" | "cycleMethodOnly" | "cycleCompared" | "cycleOnlyProcess" | "cycleUnresolved" | "cycleShiftedInput" | "cycleNotReached" | "regionLetterInLaw" | "regionNoLetter" | "regionGainPositive" | "regionLeast" | "regionLeastFound" | "regionLeastUnclear" | "regionUnstable" | "regionUnstableStart" | "regionAbsent" | "regionNotFound" | "regionUndetermined" | "regionLimits" | "regionZeroInput" | "stepNonlinear" | "stepDelay" | "stepImproper" | "stepPoleAtZero" | "stepClosePoles" | "pointsOnlyProcess" | "pointsNoError" | "portraitWindow" | "trackFailed" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "backup_failed" | "own_edit_kept";
+
+/**
+ * По чему ищется область автоколебаний.
+ */
+export type RegionBy = "K" | "A" | "B";
 
 /**
  * Что новая задача делает с прежней того же ключа (ADR-0003, раздел 3).
@@ -1251,7 +1634,11 @@ b?: StepGrid,
 /**
  * Заданное время регулирования; пусто или 0 — не задано.
  */
-settling: string, } | { "kind": "poleZero", 
+settling: string, 
+/**
+ * Номер варианта, чью кривую показать вместе с лучшими. На итог не влияет.
+ */
+show?: number, } | { "kind": "poleZero", 
 /**
  * Точка размыкания: та же, что у Найквиста (FR-ANL-002).
  */
@@ -1263,7 +1650,23 @@ open: OpenAt, } | { "kind": "nichols",
 /**
  * Точка размыкания.
  */
-open: OpenAt, } | { "kind": "describingFunction", } | { "kind": "harmonic", } | { "kind": "phasePortrait", } | { "kind": "dPartition2", 
+open: OpenAt, } | { "kind": "describingFunction", } | { "kind": "harmonic", 
+/**
+ * Правая граница окна процесса для сравнения; нет — 50 с.
+ */
+to?: string, } | { "kind": "cycleRegion", 
+/**
+ * Что меняется.
+ */
+by: RegionBy, 
+/**
+ * Начало отрезка.
+ */
+from: string, 
+/**
+ * Конец.
+ */
+to: string, } | { "kind": "phasePortrait", } | { "kind": "dPartition2", 
 /**
  * Диапазон A.
  */
@@ -1432,7 +1835,11 @@ recalc: boolean, } | { "kind": "fit",
 /**
  * Область.
  */
-view: Viewport, } | { "kind": "checkField", 
+view: Viewport, } | { "kind": "placeLabels", 
+/**
+ * Кто где и кто не вошёл.
+ */
+placement: LabelPlacement, } | { "kind": "checkField", 
 /**
  * Что хранить и чему равно.
  */
@@ -1618,7 +2025,11 @@ unitCircle: boolean,
 /**
  * Ширина поля к высоте при равном масштабе.
  */
-ratio?: number, } | { "kind": "checkField", 
+ratio?: number, } | { "kind": "placeLabels", 
+/**
+ * Поле, подписи и отступы.
+ */
+request: LabelRequest, } | { "kind": "checkField", 
 /**
  * Что набрано.
  */
@@ -1762,7 +2173,7 @@ preamble: Array<Subject>, };
 /**
  * Вид таблицы.
  */
-export type TableKind = "roots" | "zeros" | "routh" | "hurwitz" | "frequencies" | "minimum";
+export type TableKind = "roots" | "zeros" | "routh" | "hurwitz" | "frequencies" | "minimum" | "cycleRegion";
 
 /**
  * Слагаемое со знаком.

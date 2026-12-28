@@ -49,6 +49,10 @@ const CURVES: Record<string, Key> = {
   trackHalf: 'curve.trackHalf',
   trackOne: 'curve.trackOne',
   describing: 'curve.describing',
+  describingRe: 'curve.describingRe',
+  describingIm: 'curve.describingIm',
+  stepRoots: 'curve.stepRoots',
+  stepNumeric: 'curve.stepNumeric',
   boundary: 'curve.boundary',
   stableNodes: 'curve.stableNodes',
   eta: 'curve.eta',
@@ -65,6 +69,9 @@ const POINTS: ReadonlySet<PointCode> = new Set<NamedPoint>([
   'modulusUnreliable',
 ]);
 
+/** Критерии перебора по порядку строк таблицы. */
+const CRITERIA: readonly Key[] = ['q.integral1', 'q.integral2', 'q.settlingTime'];
+
 /** Подстановки, которые ядро присылает числом в виде текста. */
 const NUMBERS: ReadonlySet<string> = new Set([
   'from',
@@ -76,7 +83,11 @@ const NUMBERS: ReadonlySet<string> = new Set([
   'error',
   'mean',
   'drift',
+  'first',
+  'second',
+  'settling',
   'change',
+  'amplitude',
 ]);
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */
@@ -159,17 +170,26 @@ export class Words {
     }
   }
 
-  curve = (_: Diagram, { id, subject }: Curve): Rich => {
+  curve = ({ kind }: Diagram, { id, subject }: Curve): Rich => {
     const known = CURVES[id];
     if (known) {
       const values = this.subject(subject);
       return [...this.rich(known), ...(values ? parseRich(`, ${values}`) : [])];
     }
     const [head, n = ''] = id.split('-');
+    if (kind === 'minimumError') return this.#variant(head ?? '', n, this.subject(subject));
     if (head === 'branch') return this.rich('curve.branch', { n });
     if (subject.length > 0) return parseRich(this.subject(subject));
     return head === 'variant' ? this.rich('curve.variant', { n }) : parseRich(id);
   };
+
+  /** Кривая перебора: «№ 5: A = 1», «лучший по I₁, I₂: A = 4», «выбранный: A = 1». */
+  #variant(head: string, n: string, values: string): Rich {
+    const by = [...n].map((digit) => plainName(this.t(CRITERIA[Number(digit) - 1] ?? 'q.number'))).join(', ');
+    const name =
+      head === 'best' ? this.t('curve.best', { by }) : head === 'asked' ? this.t('curve.asked') : `№ ${n}`;
+    return parseRich(values ? `${name}: ${values}` : name);
+  }
 
   /** Слова диаграммы. */
   get plot(): PlotTexts {

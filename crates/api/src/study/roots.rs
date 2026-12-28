@@ -173,7 +173,7 @@ pub(super) fn table(task: &Task<'_>, of: RootsOf) -> Result<Envelope<StudyResult
         }
         if kind == TableKind::Roots && of == RootsOf::Closed {
             let items = quality(&roots);
-            indicators.push(IndicatorGroup { subject: task.subject(), items });
+            indicators.push(IndicatorGroup { subject: task.subject(), cycle: None, items });
         }
         tables.push(half(task, kind, &p, &roots));
     }
@@ -266,7 +266,7 @@ pub(super) fn pole_zero(task: &Task<'_>, open: OpenAt) -> Result<Envelope<StudyR
         if kind == MarkKind::Root {
             notes.extend(verdict(&roots));
             let items = quality(&roots);
-            indicators.push(IndicatorGroup { subject: task.subject(), items });
+            indicators.push(IndicatorGroup { subject: task.subject(), cycle: None, items });
         }
         marks.extend(
             all.iter().map(|r| Mark { curve: Some(id.into()), ..mark(kind, r.z.re, r.z.im) }),
@@ -885,7 +885,7 @@ fn letter_groups(
                 own.insert(0, subject(Letter::A, &shortest_text(a)));
             }
             items.extend(quality(roots));
-            IndicatorGroup { subject: own, items }
+            IndicatorGroup { subject: own, cycle: None, items }
         })
         .collect()
 }
@@ -958,7 +958,8 @@ pub(super) fn by_gain(task: &Task<'_>, open: OpenAt, sink: &mut dyn Sink) -> Out
             put(MarkKind::Root, roots.as_slice());
             let mut items = critical_items(&found, false);
             items.extend(quality(roots));
-            meta.indicators = vec![IndicatorGroup { subject: meta.subject.clone(), items }];
+            meta.indicators =
+                vec![IndicatorGroup { subject: meta.subject.clone(), cycle: None, items }];
             // «При K = 1 система…» — сразу после того, что такое K (М-K-023)
             if let Some(verdict) = verdict(roots) {
                 meta.notes.insert(0, verdict);

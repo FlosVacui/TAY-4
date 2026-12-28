@@ -106,6 +106,13 @@ fn remark(m: &Minimum, r: &Remark) -> String {
         Remark::TryCompat => {
             "Скользящий режим: посчитайте в режиме совместимости (-mode 1.1)".into()
         }
+        Remark::CommonHorizon(slowest) if let Some(at) = m.report().cut => format!(
+            "I1 и I2 всех вариантов посчитаны на отрезке [0; {}], длиннее не бывает. Вариант {} \
+             за это время не затухает или едва успевает. Другой отрезок — задайте время \
+             регулирования (-treg)",
+            show(slowest.horizon),
+            letters(m, at)
+        ),
         Remark::CommonHorizon(slowest) => format!(
             "I1 и I2 всех вариантов посчитаны на отрезке [0; {}]. Он выбран по самому медленному \
              варианту: n = {}, {}. Другой отрезок — задайте время регулирования (-treg)",
