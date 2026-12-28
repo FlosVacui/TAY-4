@@ -47,8 +47,46 @@ const launch = async (more?: Record<string, string>) => {
     env: envFor(more),
   });
   child = started.process();
+  watch(started);
   return started;
 };
+
+/** Что было с программой за проверку: окна по событиям и её собственный вывод. */
+let story: string[] = [];
+function watch(started: ElectronApplication): void {
+  const from = Date.now();
+  const note = (what: string) => void story.push(`+${Date.now() - from} мс  ${what}`);
+  let count = 0;
+  note(`программа запущена, процесс ${started.process().pid}`);
+  started.on('window', (window) => {
+    const n = (count += 1);
+    note(`окно ${n} создано`);
+    window.on('crash', () => note(`окно ${n} упало`));
+    window.on('close', () => note(`окно ${n} закрыто`));
+  });
+  started.on('close', () => note('программа закрыта'));
+  started.process().once('exit', (code, signal) => note(`процесс закончился: ${code ?? signal}`));
+  started.process().stderr?.on('data', (data: Buffer) => note(`вывод: ${data.toString().trimEnd()}`));
+}
+/** Страница могла зависнуть: ждать её без срока нельзя. */
+const soon = <T>(work: Promise<T>, other: T): Promise<T> =>
+  Promise.race([work.catch(() => other), new Promise<T>((done) => void setTimeout(() => done(other), 3000))]);
+
+/** Проверка упала: журнал, события окон и текст страниц — рядом с её отчётом, на CI это артефакт. */
+async function report(): Promise<void> {
+  const info = test.info();
+  if (info.status === info.expectedStatus) return;
+  const pages = await Promise.all(
+    program.windows().map((window) => soon(window.evaluate(() => document.body.innerText), 'страница не отвечает')),
+  );
+  const text = [
+    '# События', ...story,
+    '', '# Журнал программы', journal(),
+    ...pages.flatMap((page_, i) => ['', `# Окно ${i + 1} из открытых`, page_]),
+  ].join('\n');
+  writeFileSync(info.outputPath('программа.txt'), text);
+}
+
 const newProfile = () => mkdtempSync(join(tmpdir(), 'tay4-e2e-'));
 /** Chromium отпускает файлы профиля не сразу. */
 const remove = (folder: string) => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -73,6 +111,7 @@ test.beforeEach(async () => {
   // Первый запуск только что скачанного Electron: антивирус читает его целиком
   test.setTimeout(120_000);
   profile = newProfile();
+  story = [];
   program = await launch();
   page = await program.firstWindow();
   errors = [];
@@ -91,16 +130,19 @@ async function close(): Promise<void> {
       for (const window of program.windows()) {
         const button = window.getByRole('button', { name: /^(Не сохранять|Don.t save)$/ });
         // Кадры невидимого окна редки, и обычный щелчок ждал бы их секунды
-        if (await button.isVisible().catch(() => false)) await button.dispatchEvent('click').catch(() => undefined);
+        if (await soon(button.isVisible(), false)) await soon(button.dispatchEvent('click'), undefined);
       }
       await new Promise((done) => void setTimeout(done, 100));
     }
+    // Ждёт ответа на вопрос, которого здесь не знают: проверка уже упала, а следующим мешать нельзя
+    if (alive()) child.kill('SIGKILL');
   }
   await program.close();
 }
 
 test.afterEach(async () => {
   try {
+    await report().catch(() => undefined);
     await close();
   } finally {
     // Запуск мог и не удаться: папка всё равно своя
@@ -237,6 +279,19 @@ test('исключение в главном процессе после зап�
   await expect.poll(journal).toMatch(/"e":"fault","where":"main","name":"RangeError"/);
   expect(journal()).not.toContain('ivanov');
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+});
+
+test('сбой главного процесса, и сразу выход: запись о сбое до журнала доходит', async () => {
+  const gone = program.waitForEvent('close');
+  await program.evaluate(({ app: a }) => {
+    setTimeout(() => {
+      setTimeout(() => a.quit());
+      throw new RangeError('перед выходом');
+    });
+  });
+  await gone;
+  expect(journal()).toMatch(/"e":"fault","where":"main","name":"RangeError"[\s\S]*"e":"quit"/);
+  await again();
 });
 
 test('живое ядро команда «Перезапустить расчёт» не трогает', async () => {
@@ -1168,6 +1223,111 @@ test('только для чтения: строка состояния, а по
   chmodSync(path, 0o666);
 });
 
+/**
+ * Диск замолчал по-настоящему: вызов `open` к файлу с `mark` в пути занимает поток
+ * Node и не кончается. Ещё четыре потока заняты заранее: столько их всего обычно.
+ */
+const silence = (mark: string) =>
+  program.evaluate(
+    async (_, { mark: name, folder }) => {
+      const fs = process.getBuiltinModule('node:fs');
+      const files = process.getBuiltinModule('node:fs/promises');
+      const net = process.getBuiltinModule('node:net');
+      const { execFileSync } = process.getBuiltinModule('node:child_process');
+      let count = 0;
+      const block = async () => {
+        count += 1;
+        if (process.platform !== 'win32') {
+          // Канал, в который никто не пишет: open ждёт
+          const fifo = `${folder}/${count}.fifo`;
+          execFileSync('mkfifo', [fifo]);
+          fs.open(fifo, 'r', () => undefined);
+          return;
+        }
+        const pipe = `\\\\.\\pipe\\tay4-${process.pid}-${count}`;
+        await new Promise<void>((done) => void net.createServer(() => undefined).listen(pipe, done));
+        fs.read(fs.openSync(pipe, 'r'), Buffer.alloc(1), 0, 1, null, () => undefined);
+      };
+      for (let i = 0; i < 4; i += 1) await block();
+      const { open, appendFile } = files;
+      const hang = () => new Promise<never>(() => void block());
+      files.open = ((path: string, ...rest: [string]) =>
+        path.includes(name) ? hang() : open(path, ...rest)) as typeof open;
+      files.appendFile = ((path: string, ...rest: [string]) =>
+        path.includes(name) ? hang() : appendFile(path, ...rest)) as typeof appendFile;
+      process.getBuiltinModule('node:module').syncBuiltinESMExports();
+    },
+    { mark, folder: profile },
+  );
+
+/**
+ * Программа выходит сама, хотя часть вызовов повисла. Снимая себя, Node сперва ждёт,
+ * пока отключится отладчик, а это Playwright: на занятой машине — до полуминуты.
+ * Поэтому срок меряется до снятия, о нём Node сообщает сам.
+ */
+async function quits(): Promise<void> {
+  test.setTimeout(240_000);
+  const gone = program.waitForEvent('close', { timeout: 120_000 });
+  const alive = () => child.exitCode === null && child.signalCode === null;
+  await program.evaluate(({ app: a }) => void setTimeout(() => a.quit()));
+  await expect
+    .poll(() => !alive() || story.some((line) => line.includes('Waiting for the debugger')), { timeout: 10_000 })
+    .toBe(true);
+  await gone;
+  await expect.poll(alive).toBe(false);
+}
+
+test('диск замолчал: окно говорит об этом, вариант пишется на другой, программа закрывается', async () => {
+  const path = example('uc-03a.json', 'сеть.json');
+  const before = readFileSync(path, 'utf8');
+  await openFile(path);
+  await expect(status()).toContainText('сеть.json');
+  await silence('сеть.json');
+  await letterA().fill('3');
+  await letterA().press('Enter');
+  await expect(status()).toContainText(/Диск не отвечает|disk is not responding/, { timeout: 30_000 });
+  await expect(letterA()).toHaveValue('3');
+  // Живой диск отвечает, хотя повисших вызовов больше, чем потоков у Node обычно
+  const live = join(profile, 'живой.json');
+  await pick('save', live);
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'file.saveAs' }),
+  );
+  await expect(status()).toContainText('живой.json');
+  await expect(status()).not.toContainText(/Диск не отвечает|disk is not responding/);
+  expect(readFileSync(live, 'utf8')).toContain('"A": "3"');
+  await quits();
+  expect(readFileSync(path, 'utf8')).toBe(before);
+  expect(journal()).toContain('"e":"quit"');
+  // Дочерние процессы уходят следом, на занятой машине — через секунды
+  await expect.poll(leftovers, { timeout: 30_000 }).toEqual([]);
+  await again();
+});
+
+test('замолчал диск журнала: окно работает, вариант пишется, программа закрывается', async () => {
+  await expect.poll(journal).toContain('"e":"window"');
+  await silence('control.log');
+  const path = example('uc-03a.json', 'a.json');
+  await openFile(path);
+  await expect(status()).toContainText('a.json');
+  for (const value of ['3', '4']) {
+    await letterA().fill(value);
+    await letterA().press('Enter');
+    await expect.poll(() => readFileSync(path, 'utf8')).toContain(`"A": "${value}"`);
+  }
+  // «Сохранить журнал…» ждёт обычный срок и говорит, почему не вышло
+  const copy = join(profile, 'копия.log');
+  await pick('save', copy);
+  await page.evaluate(() =>
+    (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send({ t: 'shell.saveLog' }),
+  );
+  await expect(part(page, 'notices')).toContainText(/Диск не отвечает|disk is not responding/, { timeout: 30_000 });
+  expect(existsSync(copy)).toBe(false);
+  await quits();
+  expect(journal()).not.toContain('"e":"quit"');
+  await again();
+});
+
 test('выход с несохранённым вариантом спрашивает; «Отмена» оставляет окно', async () => {
   await input(page, FIRST).fill('5');
   await input(page, FIRST).press('Enter');
@@ -1297,6 +1457,7 @@ test('вид сломался, а правка есть: программа не
   );
   await gone;
   expect(readFileSync(path, 'utf8')).toContain('"6"');
+  expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
   await again();
 });
 

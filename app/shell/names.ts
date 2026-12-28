@@ -5,10 +5,14 @@ import { stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Clock } from '../contract';
-import { realPath } from './disk';
+import type { Task } from './disk';
+import { DiskError, ask, realPath } from './disk';
 
 /** Сколько ждать ответа диска, мс. Диск одного окна не держит остальные. */
 export const LIMIT = 1000;
+
+/** За этими вопросами следит свой срок, `LIMIT`: он и отмечает, что диск молчит. */
+const quiet = (now = () => performance.now()) => ({ beat: () => undefined, needed: true, silent: false, silences: 0, now });
 
 /** Место файла: по папке его узнают и до первой записи, и после замены новым. */
 export interface Place {
@@ -20,13 +24,15 @@ export interface Place {
   folder: string | null;
 }
 
-export async function locate(path: string): Promise<Place> {
-  const real = await realPath(path).catch(() => path);
+export async function locate(path: string, task: Task = quiet()): Promise<Place> {
+  const real = await realPath(path, task).catch(() => path);
   try {
     // bigint: номера файлов NTFS и ReFS в обычное число не помещаются
-    const { dev, ino } = await stat(dirname(real), { bigint: true });
+    const { dev, ino } = await ask(task, dirname(real), () => stat(dirname(real), { bigint: true }));
     return { path: real, volume: dev, folder: ino === 0n ? null : `${dev}:${ino}` };
-  } catch {
+  } catch (error) {
+    // Диск не спросили: он молчит. Это не «папки нет»
+    if (error instanceof DiskError) throw error;
     return { path: real, volume: null, folder: null };
   }
 }
@@ -34,19 +40,19 @@ export async function locate(path: string): Promise<Place> {
 /** Имена, которые какой-нибудь диск может счесть одним: решает потом он сам. */
 const loose = (name: string): string => name.normalize('NFC').toUpperCase();
 
-const entry = (path: string): Promise<string | null> =>
-  stat(path, { bigint: true }).then(
-    ({ dev, ino }) => `${dev}:${ino}`,
-    () => null,
-  );
-
 /** Номер файла; `null` — файла нет, `undefined` — диск молчит. */
 type Ask = (path: string) => Promise<string | null | undefined>;
 
+const entry = (path: string, task: Task = quiet()): Promise<string | null | undefined> =>
+  ask(task, path, () => stat(path, { bigint: true })).then(
+    ({ dev, ino }) => `${dev}:${ino}`,
+    (error: unknown) => (error instanceof DiskError ? undefined : null),
+  );
+
 /** Имена одной папки отличаются только регистром или записью букв. */
-export async function sameEntry(a: string, b: string, ask: Ask = entry): Promise<boolean> {
+export async function sameEntry(a: string, b: string, number: Ask = (path) => entry(path)): Promise<boolean> {
   for (const ms of [20, 50, 0]) {
-    const [x, y] = await Promise.all([ask(a), ask(b)]);
+    const [x, y] = await Promise.all([number(a), number(b)]);
     // Нет обоих или диск молчит. Лишний отказ безопасен, два окна на файл — нет
     if (x === y || x === undefined || y === undefined) return true;
     // Между двумя вопросами файл могли заменить новым: спросить ещё раз
@@ -55,17 +61,18 @@ export async function sameEntry(a: string, b: string, ask: Ask = entry): Promise
   return false;
 }
 
-export async function samePlace(a: Place, b: Place, ask: Ask = entry): Promise<boolean> {
+export async function samePlace(a: Place, b: Place, number: Ask = (path) => entry(path)): Promise<boolean> {
   if (a.path === b.path) return true;
   if (a.folder === null || b.folder === null) return loose(a.path) === loose(b.path);
   const [x, y] = [basename(a.path), basename(b.path)];
   if (a.folder !== b.folder || loose(x) !== loose(y)) return false;
-  return x === y || sameEntry(join(dirname(a.path), x), join(dirname(a.path), y), ask);
+  return x === y || sameEntry(join(dirname(a.path), x), join(dirname(a.path), y), number);
 }
 
 /** Вопрос диску, на который ещё нет ответа. */
 interface Question {
-  answer: Promise<Place>;
+  answer: Promise<Place | undefined>;
+  task: { silent: boolean };
   /** Срок вышел: больше не ждём и второй раз не спрашиваем. */
   late: boolean;
 }
@@ -78,7 +85,7 @@ interface Question {
  */
 export class Names {
   readonly #clock: Clock;
-  readonly #look: (path: string) => Promise<Place>;
+  readonly #look: (path: string, task?: Task) => Promise<Place>;
   readonly #known = new Map<string, Place>();
   readonly #asked = new Map<string, Question>();
 
@@ -110,31 +117,41 @@ export class Names {
     const there = now?.folder ? now : (known ?? now);
     // Диск молчит с самого начала, места не узнать: одинаковые имена считаются одним файлом
     if (!here || !there) return loose(basename(path)) === loose(basename(name));
-    return samePlace(here, there, (file) => this.#within(entry(file)));
+    return samePlace(here, there, (file) => {
+      const task = quiet(() => this.#clock.now());
+      return this.#within(entry(file, task), task);
+    });
   }
 
   /** Место пути; `undefined` — диск молчит. */
   async #ask(path: string): Promise<Place | undefined> {
     let question = this.#asked.get(path);
     if (!question) {
-      const answer = this.#look(path).then((place) => {
-        this.#asked.delete(path);
-        if (place.volume !== null) this.#known.set(path, place);
-        return place;
-      });
-      question = { answer, late: false };
+      const task = quiet(() => this.#clock.now());
+      const answer = this.#look(path, task).then(
+        (place) => {
+          this.#asked.delete(path);
+          if (place.volume !== null) this.#known.set(path, place);
+          return place;
+        },
+        () => void this.#asked.delete(path),
+      );
+      question = { answer, task, late: false };
       this.#asked.set(path, question);
     }
-    // Каждый зависший вопрос занимает один из четырёх потоков Node для диска
+    // Каждый зависший вопрос занимает поток Node для диска
     if (question.late) return undefined;
-    const place = await this.#within(question.answer);
+    const place = await this.#within(question.answer, question.task);
     if (!place) question.late = true;
     return place;
   }
 
-  #within<T>(answer: Promise<T>): Promise<T | undefined> {
+  #within<T>(answer: Promise<T>, task: { silent: boolean }): Promise<T | undefined> {
     return new Promise((resolve, reject) => {
-      const timer = this.#clock.setTimeout(() => resolve(undefined), LIMIT);
+      const timer = this.#clock.setTimeout(() => {
+        task.silent = true;
+        resolve(undefined);
+      }, LIMIT);
       answer.finally(() => this.#clock.clearTimeout(timer)).then(resolve, reject);
     });
   }

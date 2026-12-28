@@ -3,23 +3,26 @@
 // здесь нет: вопросы пользователю задаёт `documents.ts`.
 import { mkdir, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
-import type { FileFormat, Problem, SaveRule, SyncCore } from '../contract';
+import type { Clock, FileFormat, Problem, SaveRule, SyncCore } from '../contract';
 import { problem } from '../contract';
 import type { Variant } from '../session';
 import { dataOf } from '../session';
-import type { Hooks } from './disk';
+import type { Hooks, Task } from './disk';
 import {
   DiskError,
   MAX_FILE,
+  ask,
   backup,
   createNew,
   digest,
   digestOf,
   diskProblem,
+  fresh,
   readBytes,
   writable,
   writeAtomic,
 } from './disk';
+import { Pulse } from './pulse';
 
 /** Прочитанный файл. */
 export interface ReadFile {
@@ -41,6 +44,8 @@ export type Saved =
   | { t: 'external' }
   /** Пользователь отказался, узнав о потерях (MSG-059). */
   | { t: 'cancelled' }
+  /** Документ ушёл к другому файлу: этот итог к нему уже не относится. */
+  | { t: 'gone' }
   | { t: 'failed'; problem: Problem };
 
 const same = (a: Uint8Array | null, b: Uint8Array | null): boolean =>
@@ -54,10 +59,14 @@ export function fileProblem(msg: 'MSG-027' | 'MSG-060', path: string, error: unk
 }
 
 /** Прочитать и разобрать файл. Отказ — сообщение с причиной и местом. */
-export async function readVariant(core: SyncCore, path: string): Promise<ReadFile | { problem: Problem }> {
+export async function readVariant(
+  core: SyncCore,
+  path: string,
+  read: (path: string) => Promise<Uint8Array | null> = readBytes,
+): Promise<ReadFile | { problem: Problem }> {
   let data: Uint8Array | null;
   try {
-    data = await readBytes(path);
+    data = await read(path);
   } catch (error) {
     return { problem: fileProblem('MSG-027', path, error) };
   }
@@ -75,147 +84,305 @@ export async function readVariant(core: SyncCore, path: string): Promise<ReadFil
 
 type Hold = (path: string, work: () => Promise<boolean>) => Promise<boolean>;
 
-/** Файл сеанса. Действия идут строго по одному. */
+/** Что документ знает о своём файле. Ушёл к другому файлу — заводится новая запись. */
+interface State {
+  readonly path: string | null;
+  format: FileFormat;
+  /** Последнее известное содержимое; `null` — файл ещё не создан. */
+  known: Uint8Array | null;
+  /** Это содержимое записало окно, а не только прочитало. */
+  written: boolean;
+  /** Имя выбрала программа: занятое меняется на следующее. */
+  readonly numbered: boolean;
+  /** О потерях этого файла уже сказано. */
+  lossesSaid: boolean;
+  /** SHA-256 того, что писала сюда брошенная запись: окажется в файле — это не чужое. */
+  tried: string | null;
+}
+
+/** Дело, начатое документом. Итог меняет только ту запись, с которой оно начато. */
+interface Job {
+  readonly state: State;
+  readonly pulse: Pulse;
+  /** Файлы, которые дело пишет или вот-вот начнёт. */
+  readonly paths: Set<string>;
+  /** Больше не ждать: документ ушёл или, если есть причина, диск молчит. */
+  leave(why?: Error): void;
+}
+type How = 'wait' | 'beside' | 'once';
+
+/** Запись, которую бросили, а диск её ещё не закончил. */
+export interface Late {
+  /** Файлы, которые она ещё может изменить. */
+  readonly paths: ReadonlySet<string>;
+  readonly pulse: Pulse;
+  readonly done: Promise<unknown>;
+}
+
+/** Что документу нужно от окон и часов. */
+export interface Office {
+  readonly clock: Clock;
+  /** Сделать работу, пока имя занято этим окном. `false` — его держит другое. */
+  readonly hold: Hold;
+  /** Диск замолчал посреди записи (`true`) или снова ответил. */
+  silent(silent: boolean): void;
+  /** Запись брошена: пока она не кончится, её файл трогать нельзя. */
+  late(late: Late): void;
+  /** Дождаться, пока брошенные записи в этот файл кончатся. */
+  landed(path: string): Promise<void>;
+}
+
+const GONE = Symbol('gone');
+const nameless: State = {
+  path: null,
+  format: 'v3',
+  known: null,
+  written: false,
+  numbered: false,
+  lossesSaid: false,
+  tried: null,
+};
+
+/**
+ * Файл сеанса. Действия идут по одному. Исключение — диск, который замолчал:
+ * запись на другой диск его не ждёт, а итог брошенной записи состояние не меняет.
+ */
 export class Document {
   readonly #core: SyncCore;
   readonly #hooks: Hooks | undefined;
-  /** Сделать работу, пока имя занято этим окном. `false` — его держит другое. */
-  readonly #hold: Hold;
-  #path: string | null = null;
-  #format: FileFormat = 'v3';
-  /** Последнее известное содержимое; `null` — файл ещё не создан. */
-  #known: Uint8Array | null = null;
-  /** Это содержимое записало окно, а не только прочитало. */
-  #written = false;
+  readonly #office: Office;
+  #state: State = { ...nameless };
   /** SHA-256 всего, что окно записало: прочитав такое снова, оно узнаёт свою работу. */
   readonly #mine = new Set<string>();
-  /** Имя выбрала программа: занятое меняется на следующее. */
-  #numbered = false;
   /** Содержимое, у которого копия `.bak` уже есть. */
   readonly #copies = new Set<string>();
-  /** О потерях этого файла уже сказано. */
-  #lossesSaid = false;
   #queue: Promise<unknown> = Promise.resolve();
+  #closed = false;
+  /** Растёт, когда всё начатое и ждущее очереди бросают: см. `alone`. */
+  #round = 0;
+  /** Начатые дела: одно, а рядом с молчащим — ещё одно. */
+  readonly #jobs = new Set<Job>();
+  readonly #waiting = new Set<() => void>();
 
-  constructor(core: SyncCore, hold: Hold, hooks?: Hooks) {
+  constructor(core: SyncCore, office: Office, hooks?: Hooks) {
     this.#core = core;
-    this.#hold = hold;
+    this.#office = office;
     this.#hooks = hooks;
   }
 
   get path(): string | null {
-    return this.#path;
+    return this.#state.path;
   }
 
   /** Файл прочитан: он становится текущим. */
   opened({ path, format, data }: ReadFile): void {
-    this.#become(path, format, data, this.#mine.has(digestOf(data)));
+    this.#become({ path, format, known: data, written: this.#mine.has(digestOf(data)) });
   }
 
   /** «Новый вариант»: имя выбрано, файла ещё нет. `null` — «без имени». */
   assign(path: string | null): void {
-    this.#become(path, 'v3', null, false);
-    this.#numbered = path !== null;
+    this.#become({ path, numbered: path !== null });
   }
 
-  #become(path: string | null, format: FileFormat, known: Uint8Array | null, written: boolean): void {
-    this.#path = path;
-    this.#format = format;
-    this.#known = known;
-    this.#written = written;
-    if (written && known) this.#mine.add(digestOf(known));
-    this.#numbered = false;
-    this.#lossesSaid = false;
+  /** Окна больше нет: незаконченное бросить. */
+  close(): void {
+    this.#closed = true;
+    this.#become({});
   }
 
-  #next<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.#queue.then(work, work);
-    this.#queue = result.catch(() => undefined);
-    return result;
+  /** Уйти к другому файлу. Дела прежнего бросаются: их итог уже никому не нужен. */
+  #become(next: Partial<State>, own?: Job): void {
+    this.#state = { ...nameless, ...next };
+    if (next.written && next.known) this.#mine.add(digestOf(next.known));
+    for (const job of this.#jobs) if (job !== own) job.leave();
   }
 
-  /** Дождаться идущей записи. */
+  /**
+   * Сделать `work`, когда ничего своего в файл уже не пишется: начатые записи
+   * бросаются, новые ждут. Нужно, чтобы взять файл с диска: иначе запись, от
+   * которой отказались, легла бы поверх прочитанного. `use` получает прочитанное
+   * сразу, пока ни одна запись не началась. Диск молчит — отказ.
+   */
+  async alone<T, R>(read: (task: Task) => Promise<T>, use: (found: T) => R): Promise<R> {
+    this.#round += 1;
+    for (const job of this.#jobs) job.leave();
+    let used: { result: R } | null = null as { result: R } | null;
+    await this.#run('once', null, async ({ pulse }) => {
+      const found = await read(pulse);
+      // Окно закрыли, пока диск отвечал
+      if (pulse.needed) used = { result: use(found) };
+    });
+    if (used === null) throw new DiskError('disk_silent');
+    return used.result;
+  }
+
+  /** Дождаться всех дел. */
   async idle(): Promise<void> {
     await this.#queue;
+  }
+
+  /** Диск молчит посреди дела. */
+  get silent(): boolean {
+    return [...this.#jobs].some(({ pulse }) => pulse.silent);
+  }
+
+  /** Дождаться `work`, но не дольше, чем диск отвечает. `false` — диск замолчал. */
+  async patiently(work: Promise<unknown>): Promise<boolean> {
+    let stop: () => void = () => undefined;
+    const silence = new Promise<false>((done) => {
+      stop = () => done(false);
+      if (this.silent) stop();
+      else this.#waiting.add(stop);
+    });
+    try {
+      return await Promise.race([work.then(() => true), silence]);
+    } finally {
+      this.#waiting.delete(stop);
+    }
+  }
+
+  /**
+   * Дело в очередь. `how`: `wait` — ждать прежние, сколько придётся; `beside` —
+   * прежнее молчит, значит, идти рядом с ним; `once` — диск молчит, значит, отказ.
+   * `path` — какой файл оно пишет.
+   */
+  #run<T>(how: How, path: string | null, work: (job: Job) => Promise<T>): Promise<T | typeof GONE> {
+    const [state, round] = [this.#state, this.#round];
+    const before = this.#queue;
+    const ready = how === 'wait' ? before.then(() => true) : this.patiently(before);
+    const mine = ready.then((free) => {
+      // Две записи рядом — только в разные файлы
+      const twice = path !== null && [...this.#jobs].some(({ paths }) => paths.has(path));
+      if (!free && (how === 'once' || twice)) throw new DiskError('disk_silent');
+      // Пока ждали, документ ушёл к другому файлу: прежний вариант в него не пишут
+      return this.#state === state && this.#round === round ? this.#start(how, path, work) : GONE;
+    });
+    // Прошли мимо молчащего — следующие ждут и его: он ещё может закончить
+    this.#queue = mine.catch(() => undefined).then(() => before);
+    return mine;
+  }
+
+  #start<T>(how: How, path: string | null, work: (job: Job) => Promise<T>): Promise<T | typeof GONE> {
+    return new Promise((resolve, reject) => {
+      const pulse = new Pulse(this.#office.clock, (silent) => {
+        if (!this.#jobs.has(job)) return;
+        // Сначала причина в снимке, потом — те, кто ждёт: они её уже увидят
+        if (how === 'wait' && path !== null) this.#office.silent(silent);
+        if (!silent) return;
+        for (const done of this.#waiting) done();
+        // Пользователь ждёт ответа на команду — ответ будет
+        if (how !== 'wait') job.leave(new DiskError('disk_silent'));
+      });
+      const job: Job = {
+        state: this.#state,
+        pulse,
+        paths: new Set(path === null ? [] : [path]),
+        leave: (why) => {
+          if (!this.#jobs.delete(job)) return;
+          pulse.drop();
+          if (job.paths.size > 0) this.#office.late({ paths: job.paths, pulse, done });
+          if (why) reject(why);
+          else resolve(GONE);
+        },
+      };
+      this.#jobs.add(job);
+      const done = pulse
+        .run(() => work(job))
+        .then(resolve, reject)
+        .finally(() => this.#jobs.delete(job));
+    });
   }
 
   /**
    * Автозапись и «Сохранить». `replace` — пользователь решил заменить то, что
    * записала другая программа: её содержимое сначала копируется.
    */
-  save(variant: Variant, replace = false): Promise<Saved> {
-    return this.#next(async () => {
-      const path = this.#path;
-      if (path === null) return { t: 'unnamed' };
+  async save(variant: Variant, replace = false): Promise<Saved> {
+    const { path } = this.#state;
+    if (path === null) return { t: 'unnamed' };
+    const saved = await this.#run('wait', path, async (job): Promise<Saved> => {
+      const { state, pulse } = job;
       try {
-        const current = this.#known === null ? await readBytes(path).catch(absent) : await readBytes(path);
-        if (current !== null && !replace && !same(current, this.#known)) {
-          if (this.#known !== null || !this.#numbered) return { t: 'external' };
-          return await this.#aside(variant, numbered(path));
+        // Своё «Сохранить как» под этим же именем могли бросить: двух записей в файл не бывает
+        await this.#office.landed(path);
+        const current = await (state.known === null
+          ? readBytes(path, MAX_FILE, pulse).catch(absent)
+          : readBytes(path, MAX_FILE, pulse));
+        if (current && state.tried !== null && digestOf(current) === state.tried) this.#wrote(state, current);
+        state.tried = null;
+        if (current !== null && !replace && !same(current, state.known)) {
+          if (state.known !== null || !state.numbered) return { t: 'external' };
+          return await this.#aside(variant, numbered(path), job);
         }
-        const plan = this.#plan(variant, this.#format, path, 'keep', current);
-        if (plan.newJson) return await this.#aside(variant, beside(path));
+        const plan = this.#plan(variant, state.format, path, 'keep', current);
+        if (plan.newJson) return await this.#aside(variant, beside(path), job);
         const data = Buffer.from(plan.text, 'utf8');
-        const losses = this.#lossesSaid ? [] : plan.losses;
+        const losses = state.lossesSaid ? [] : plan.losses;
         if (!same(current, data)) {
           const copy = replace || plan.backup;
-          if (!(await this.#put(path, data, current, copy))) {
+          if (!(await this.#put(path, data, current, copy, pulse))) {
             // Имя нового варианта заняли между чтением и созданием
-            if (current === null && this.#known === null && this.#numbered) {
-              return await this.#aside(variant, numbered(path));
+            if (current === null && state.known === null && state.numbered) {
+              return await this.#aside(variant, numbered(path), job);
             }
             return { t: 'external' };
           }
         }
-        this.#format = plan.format;
-        this.#known = data;
-        this.#written = true;
-        this.#mine.add(digestOf(data));
-        this.#lossesSaid ||= losses.length > 0;
+        state.format = plan.format;
+        this.#wrote(state, data);
+        state.lossesSaid ||= losses.length > 0;
         return { t: 'saved', path, moved: false, losses, notes: [] };
       } catch (error) {
         return { t: 'failed', problem: failure(path, error) };
       }
     });
+    return saved === GONE ? { t: 'gone' } : saved;
+  }
+
+  #wrote(state: State, data: Uint8Array): void {
+    state.known = data;
+    state.written = true;
+    this.#mine.add(digestOf(data));
   }
 
   /**
    * «Сохранить как». `confirm` получает список потерь до записи. `keep` — разовая
    * выгрузка: текущий файл остаётся прежним. `own` — это файл самого сеанса:
-   * если в нём чужая версия, она сначала копируется (MSG-068).
+   * если в нём чужая версия, она сначала копируется (MSG-068). `chosenOwn` — своим он
+   * был, когда его выбирали: копия нужна, даже если вариант уже ушёл в другой файл. Повисшей записи в
+   * прежний файл не ждёт; а свой файл сразу двумя записями не трогают.
    */
-  saveAs(
+  async saveAs(
     path: string,
     format: FileFormat,
     variant: Variant,
     confirm: (losses: Problem[]) => Promise<boolean>,
-    { keep = false, own = false }: { keep?: boolean; own?: boolean } = {},
+    { keep = false, own = false, chosenOwn = own }: { keep?: boolean; own?: boolean; chosenOwn?: boolean } = {},
   ): Promise<Saved> {
-    return this.#next(async () => {
-      try {
-        const current = await readBytes(path);
+    try {
+      const saved = await this.#run(own ? 'once' : 'beside', path, async (job): Promise<Saved> => {
+        const { state, pulse } = job;
+        const current = await readBytes(path, MAX_FILE, pulse);
         const plan = this.#plan(variant, format, path, 'exact', current);
-        if (plan.losses.length > 0 && !(await confirm(plan.losses))) return { t: 'cancelled' };
+        if (plan.losses.length > 0 && !(await pulse.pause(() => confirm(plan.losses)))) return { t: 'cancelled' };
         const data = Buffer.from(plan.text, 'utf8');
-        const to = plan.newJson ? await this.#fresh(beside(path), data) : path;
-        const copy = plan.backup || (own && !same(current, this.#known));
-        if (!plan.newJson && !same(current, data) && !(await this.#put(path, data, current, copy))) {
+        const to = plan.newJson ? await this.#fresh(beside(path), data, job) : path;
+        const copy = plan.backup || (chosenOwn && !same(current, state.known));
+        if (own) state.tried = digestOf(data);
+        if (!plan.newJson && !same(current, data) && !(await this.#put(path, data, current, copy, pulse))) {
           // Замену разрешили другому содержимому
           return { t: 'external' };
         }
+        if (!pulse.needed) return { t: 'gone' };
         if (!keep) {
-          this.#become(to, plan.format, data, true);
-          this.#lossesSaid = true;
-        } else if (own) {
-          this.#known = data;
-          this.#written = true;
-          this.#mine.add(digestOf(data));
-        }
+          this.#become({ path: to, format: plan.format, known: data, written: true, lossesSaid: true }, job);
+        } else if (own) this.#wrote(state, data);
         return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes };
-      } catch (error) {
-        return { t: 'failed', problem: failure(path, error) };
-      }
-    });
+      });
+      return saved === GONE ? { t: 'gone' } : saved;
+    } catch (error) {
+      return { t: 'failed', problem: failure(path, error) };
+    }
   }
 
   /**
@@ -223,12 +390,14 @@ export class Document {
    * кроме окна. Файл удалён или не читается — не она. Если окно файл только
    * прочитало, терять ему нечего и спрашивать не о чем.
    */
-  replaced(): Promise<boolean> {
-    return this.#next(async () => {
-      if (this.#path === null || !this.#written) return false;
-      const current = await readBytes(this.#path).catch(() => null);
-      return current !== null && !same(current, this.#known);
-    });
+  async replaced(): Promise<boolean> {
+    const { path, written } = this.#state;
+    if (path === null || !written) return false;
+    const found = await this.#run('once', null, async ({ state, pulse }) => {
+      const current = await readBytes(path, MAX_FILE, pulse);
+      return current !== null && !same(current, state.known);
+    }).catch(() => false);
+    return found === true;
   }
 
   /** Один ли это вариант: сравнивается то, что хранит файл. */
@@ -249,19 +418,25 @@ export class Document {
   }
 
   /** Заменить `current` на `data`. `false` — тем временем файл изменился. */
-  async #put(path: string, data: Uint8Array, current: Uint8Array | null, copy: boolean): Promise<boolean> {
-    if (current === null) return this.#create(path, data);
+  async #put(
+    path: string,
+    data: Uint8Array,
+    current: Uint8Array | null,
+    copy: boolean,
+    task: Task,
+  ): Promise<boolean> {
+    if (current === null) return this.#create(path, data, task);
     // Файл «только для чтения» — отказ сразу, до копии
-    await writable(path);
+    await writable(path, task);
     // Файл больше предела прочитан не весь: сверять и копировать нужно целиком
     const large = current.length > MAX_FILE;
-    const seen = large ? await digest(path) : digestOf(current);
+    const seen = large ? await digest(path, task) : digestOf(current);
     if ((copy || large) && current.length > 0 && !this.#copies.has(`${path}|${seen}`)) {
       // Файл пропал, пока до него дошли: решать заново
       if (seen === null) return false;
       let made: string | null;
       try {
-        made = await backup(path, seen, this.#hooks);
+        made = await backup(path, seen, this.#hooks, task);
       } catch (error) {
         const { reason, args } = diskProblem(error);
         throw new Refused(problem('MSG-060', 'backup_failed', { args: { code: args.code ?? reason } }));
@@ -270,21 +445,24 @@ export class Document {
       this.#copies.add(`${path}|${seen}`);
     }
     return writeAtomic(path, data, {
-      unchanged: async () => (await digest(path)) === seen,
+      task,
+      unchanged: () => fresh(task, async () => (await digest(path, task)) === seen),
       ...(this.#hooks && { hooks: this.#hooks }),
     });
   }
 
   /** Первая запись: имя занимает пустой файл, затем обычная замена. */
-  async #create(path: string, data: Uint8Array): Promise<boolean> {
-    await mkdir(dirname(path), { recursive: true });
-    if (!(await createNew(path, EMPTY, this.#hooks))) return false;
+  async #create(path: string, data: Uint8Array, task: Task): Promise<boolean> {
+    await ask(task, dirname(path), () => mkdir(dirname(path), { recursive: true }));
+    if (!(await createNew(path, EMPTY, this.#hooks, task))) return false;
     try {
-      const unchanged = async () => same(await readBytes(path), EMPTY);
-      return await writeAtomic(path, data, { unchanged, ...(this.#hooks && { hooks: this.#hooks }) });
+      const unchanged = () => fresh(task, async () => same(await readBytes(path, MAX_FILE, task), EMPTY));
+      return await writeAtomic(path, data, { task, unchanged, ...(this.#hooks && { hooks: this.#hooks }) });
     } catch (error) {
       // Пустышка пользователю не нужна; чужое содержимое не трогаем
-      if (same(await readBytes(path).catch(() => null), EMPTY)) await unlink(path).catch(() => undefined);
+      const rest: Task = { beat: () => task.beat(), needed: true, silent: false, silences: 0, now: () => task.now() };
+      const left = await readBytes(path, MAX_FILE, rest).catch(() => null);
+      if (same(left, EMPTY)) await ask(rest, path, () => unlink(path)).catch(() => undefined);
       throw error;
     }
   }
@@ -293,36 +471,48 @@ export class Document {
    * Своя версия — в новый файл `<имя> — <метка>.json`, а файл сеанса остаётся
    * прежним: так «Перечитать» её не теряет. `like` — рядом с каким файлом.
    */
-  keepOwn(variant: Variant, label: string, like = this.#path ?? ''): Promise<{ path: string } | { problem: Problem }> {
-    return this.#next(async () => {
-      const path = like;
-      try {
-        const { text } = this.#plan(variant, 'v3', 'x.json', 'exact', null);
-        const stem = join(dirname(path), `${basename(path, extname(path))} — ${label}.json`);
-        return { path: await this.#fresh(beside(stem), Buffer.from(text, 'utf8')) };
-      } catch (error) {
-        return { problem: failure(path, error) };
+  async keepOwn(
+    variant: Variant,
+    label: string,
+    like = this.#state.path ?? '',
+  ): Promise<{ path: string } | { problem: Problem }> {
+    try {
+      const { text } = this.#plan(variant, 'v3', 'x.json', 'exact', null);
+      const stem = join(dirname(like), `${basename(like, extname(like))} — ${label}.json`);
+      const data = Buffer.from(text, 'utf8');
+      for (;;) {
+        const path = await this.#run('beside', null, (job) => this.#fresh(beside(stem), data, job));
+        if (path !== GONE) return { path };
+        // Документ перешёл к другому файлу, а эту версию просили сохранить всё равно
+        if (this.#closed) throw new DiskError('disk_silent');
       }
-    });
+    } catch (error) {
+      return { problem: failure(like, error) };
+    }
   }
 
   /** Первое свободное имя из списка: чужой файл не затирается. */
-  async #fresh(names: Iterable<string>, data: Uint8Array): Promise<string> {
+  async #fresh(names: Iterable<string>, data: Uint8Array, { pulse, paths }: Job): Promise<string> {
     for (const name of names) {
-      if (await this.#hold(name, () => this.#create(name, data))) return name;
+      const create = () => {
+        paths.add(name);
+        return this.#create(name, data, pulse);
+      };
+      if (await this.#office.hold(name, create)) return name;
+      paths.delete(name);
     }
     throw new DiskError('file_busy');
   }
 
   /** Записать v3 в новый файл рядом: он становится текущим, прежний цел. */
-  async #aside(variant: Variant, names: Iterable<string>): Promise<Saved> {
-    const first = this.#path ?? '';
-    const { text, losses, notes } = this.#plan(variant, 'v3', `${first}.json`, 'exact', null);
+  async #aside(variant: Variant, names: Iterable<string>, job: Job): Promise<Saved> {
+    const { state, pulse } = job;
+    const { text, losses, notes } = this.#plan(variant, 'v3', `${state.path ?? ''}.json`, 'exact', null);
     const data = Buffer.from(text, 'utf8');
-    const path = await this.#fresh(names, data);
-    const moved = !this.#numbered;
-    this.#become(path, 'v3', data, true);
-    return { t: 'saved', path, moved, losses, notes };
+    const path = await this.#fresh(names, data, job);
+    if (!pulse.needed) return { t: 'gone' };
+    this.#become({ path, known: data, written: true }, job);
+    return { t: 'saved', path, moved: !state.numbered, losses, notes };
   }
 }
 
