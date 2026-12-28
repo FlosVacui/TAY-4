@@ -158,7 +158,8 @@ pub enum StepCheck {
     /// Корни не переданы. Расходящаяся кривая может быть ошибкой метода: это
     /// обязано попасть в замечания ответа.
     NoPoles,
-    /// N включена или есть запаздывание: корни устойчивость шага не доказывают.
+    /// N включена или есть запаздывание: корни устойчивость шага не доказывают, и о
+    /// точности кривой режим 1.1 не судит (ограничение метода, М-F-016).
     /// Проверяет сгущение шага.
     NotProvable,
 }
@@ -437,13 +438,13 @@ impl Process {
     }
 
     /// Настройки, с которыми чувствительная кривая уложится в допуск траектории:
-    /// их берёт [`settle`]. `None` — и так уложилась или чисел f64 на это не хватит.
+    /// их берёт [`settle`]. `None` — и так уложилась, шаг держит запаздывание, а не
+    /// допуск, или чисел f64 не хватит.
     /// М-F-016.
     #[must_use]
     pub fn finer(&self) -> Option<Options> {
         let Engine::Main(solver) = &self.engine else { return None };
-        let (options, [_, top]) = each!(solver, s => (*s.options(), s.sizes()));
-        self.sensitivity()?.finer(&options, top)
+        self.twin.as_ref()?.finer(each!(solver, s => s.options()))
     }
 
     /// Точность y, если её ограничивает округление: большие воздействия
@@ -540,11 +541,10 @@ impl Process {
     /// Проверка чувствительности: после частых переключений и у полинома.
     fn check_twin(&mut self, halted: bool, cancel: &impl Cancel) -> Result<()> {
         let Engine::Main(solver) = &self.engine else { return Ok(()) };
-        let (time, [_, top], steps) =
-            each!(solver, s => (s.time(), s.sizes(), s.stats().accepted + s.stats().rejected));
+        let (time, steps) = each!(solver, s => (s.time(), s.stats().accepted + s.stats().rejected));
         match self.twin.as_mut().filter(|t| t.is_needed()) {
             Some(twin) => {
-                twin.run(time, top, steps, halted, cancel).map_err(|e| ProcessError::core(e, time))
+                twin.run(time, steps, halted, cancel).map_err(|e| ProcessError::core(e, time))
             }
             None => Ok(()),
         }

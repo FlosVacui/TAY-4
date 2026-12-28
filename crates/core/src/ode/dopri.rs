@@ -772,7 +772,7 @@ impl<S: System> Dopri5<S> {
                 continue;
             }
             let dense = Dense { t, t1, h, y0: &self.y, y1: &self.y1, r: &self.buf.r };
-            out.step(&Step::new(dense))?;
+            out.step(&Step::new(dense, self.sizes))?;
             let end = Point { t: t1, y: &self.y1, delayed: &self.buf.delayed, mode: &self.mode };
             for (top, x) in self.sizes.iter_mut().zip(self.system.sizes(&end)) {
                 *top = top.max(x);

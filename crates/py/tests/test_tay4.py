@@ -223,6 +223,38 @@ def test_process():
     assert (p["stop"].msg, p["stop"].reason) == ("MSG-065", "overflow")
 
 
+def test_sensitive_process_is_reported():
+    """Осциллятор с кубической силой: ошибка растёт сама. Замечание не теряется и рядом с отказом."""
+    v = tay4.Variant()
+    v.order = "N"
+    v.set("R", 1, [1])
+    v.set("H", 1, [0])
+    v.set("v", 3, ["0.5", "3.6"])
+    v.set_formula("W", "1/(p+1)")
+    v.set_formula("G", "9/(p^2+0.9p)")
+    v.set("N", 7, [-1, 0, 1])
+    v.set("f", 1, [0])
+    assert tay4.System(v).step(tmax=5, tpoints=50)["notes"] == []
+    note = tay4.System(v).step(tmax=41, tpoints=410)["notes"]
+    assert len(note) == 1 and note[0].startswith("sensitive after t=8.")
+    v.set("N", 7, [-1, 0, 1, 0, "-0.00000001"])
+    v.set("f", 6, [20000, 40])
+    p = tay4.System(v).step(tmax=45, tpoints=450)
+    kind, after, at, apart = p["notes"][0].split()
+    assert (p["stop"].reason, kind, after) == ("overflow", "sensitive", "after")
+    assert 8 < float(at.removeprefix("t=")) < 10 and float(apart.removeprefix("apart=")) > 1e-3
+    # Проверка не дошла до конца: скорости быстрее наименьшего шага
+    v = tay4.Variant()
+    v.order = "N"
+    for place, kind, values in (("W", 15, ["2.5", "2.66", "2.73", "0.054"]), ("R", 19, ["0.088", "0.081"]), ("H", 1, ["0.28"]),
+                                ("G", 3, ["0.065", "2.12"]), ("N", 7, ["1.81", "0.067", "0.009", "2.13", "1.5"]),
+                                ("f", 7, ["0.23", "-0.84", "0.059", "0.3", "0.53"]), ("g", 9, ["-197", "0.01", "0.008"]),
+                                ("v", 4, ["-0.5", "0"]), ("z", 6, ["0", "0.016"])):
+        v.set(place, kind, values)
+    note = tay4.System(v).step(tmax="1.5", tpoints=50)["notes"]
+    assert len(note) == 1 and note[0].startswith("unverified after t=0.0")
+
+
 def test_errors_have_codes():
     with pytest.raises(tay4.Error, match="MSG-007. Неверно задан элемент системы. Звено: W") as e:
         tay4.System(tay4.Variant())

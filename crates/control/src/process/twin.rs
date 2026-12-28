@@ -10,6 +10,8 @@ use tay4_core::ode::{Dopri5, Event, Kind, Options, Sink, Step, WithIntegrals};
 use tay4_core::{Error, Result};
 
 use crate::process::flow::Flow;
+use crate::scheme::Position;
+use crate::signal::Side;
 
 /// Столько пересечений порогов N — уже частые переключения. Повтор удваивает
 /// работу, поэтому обычным релейным схемам он не достаётся.
@@ -30,6 +32,9 @@ const RESERVE: f64 = 5.0;
 /// Наименьший rtol, при котором ошибка ещё убывает вместе с допуском: дальше её
 /// держит округление f64.
 const FINEST: f64 = 1e-14;
+/// Двойник сделал больше шагов хотя бы на эту долю — значит, шаг держит допуск.
+/// Меньше — его держат запаздывание, сетка или события, и пересчёт повторил бы то же.
+const HELD: f64 = 1e-3;
 
 /// С какого момента кривая расходится с проверочной. М-F-016.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,17 +51,6 @@ pub struct Sensitivity {
 fn allowed(top: f64) -> f64 {
     let Options { rtol, atol, .. } = Options::default();
     100.0 * (rtol * top + atol)
-}
-
-impl Sensitivity {
-    /// Настройки, с которыми кривая должна уложиться в допуск траектории: ошибка
-    /// пропорциональна допуску шага. `None` — разность неизвестна или чисел f64 на
-    /// это не хватит. М-F-016.
-    pub(crate) fn finer(&self, now: &Options, top: f64) -> Option<Options> {
-        let share = allowed(top) / (RESERVE * self.error?);
-        let options = Options { rtol: now.rtol * share, atol: now.atol * share, ..*now };
-        (options.rtol >= FINEST).then_some(options)
-    }
 }
 
 /// Интегратор основного режима — с интегралами или без них.
@@ -85,6 +79,8 @@ pub(crate) struct Samples {
     from: f64,
     to: f64,
     values: Vec<f64>,
+    /// Наибольший |y| от начала расчёта до шага, в котором лежит момент.
+    tops: Vec<f64>,
     /// Пересечений порогов и переключений скачком с начала расчёта.
     crossings: u32,
     switches: u32,
@@ -94,13 +90,13 @@ pub(crate) struct Samples {
 
 impl Samples {
     fn new((first, weights): (usize, &[f64]), from: f64, to: f64) -> Self {
-        let values = Vec::with_capacity(POINTS);
         Self {
             first,
             weights: weights.to_vec(),
             from,
             to,
-            values,
+            values: Vec::with_capacity(POINTS),
+            tops: Vec::with_capacity(POINTS),
             crossings: 0,
             switches: 0,
             many_at: 0.0,
@@ -116,6 +112,7 @@ impl Samples {
         while self.values.len() < POINTS && self.moment(self.values.len()) <= step.end() {
             let line = line.get_or_insert_with(|| step.combine(self.first, &self.weights));
             self.values.push(line.value(self.moment(self.values.len())));
+            self.tops.push(step.sizes()[1]);
         }
     }
 
@@ -160,6 +157,10 @@ pub(crate) struct Check {
     pub(crate) own: Samples,
     twin: Samples,
     found: Option<Sensitivity>,
+    /// Во сколько раз ошибка больше допуска траектории — наибольшее по моментам.
+    excess: f64,
+    /// Меньший допуск меняет шаги, а не только двоичные знаки.
+    held: bool,
 }
 
 impl Check {
@@ -173,7 +174,9 @@ impl Check {
         let from = each!(solver, s => s.time());
         let own = Samples::new(flow.output_weights(), from, to);
         let twin = own.clone();
-        Some(Self { solver: solver.clone(), runs: false, curved, own, twin, found: None })
+        let solver = solver.clone();
+        let (found, excess, held) = (None, 0.0, false);
+        Some(Self { solver, runs: false, curved, own, twin, found, excess, held })
     }
 
     /// Следующее окно до `to`. Двойник, если он уже есть, продолжает сам себя:
@@ -185,6 +188,7 @@ impl Check {
         }
         for all in [&mut self.own, &mut self.twin] {
             all.values.clear();
+            all.tops.clear();
             (all.from, all.to) = (from, to);
         }
     }
@@ -197,21 +201,32 @@ impl Check {
         self.found
     }
 
+    /// Настройки, с которыми кривая должна уложиться в допуск траектории: ошибка
+    /// пропорциональна допуску шага. `None` — разность неизвестна, шаг держит не допуск
+    /// или чисел f64 не хватит. М-F-016.
+    pub(crate) fn finer(&self, now: &Options) -> Option<Options> {
+        self.found?.error.filter(|_| self.held)?;
+        let share = 1.0 / (RESERVE * self.excess);
+        let options = Options { rtol: now.rtol * share, atol: now.atol * share, ..*now };
+        (options.rtol >= FINEST).then_some(options)
+    }
+
     /// Нужен ли двойник после счёта основного расчёта.
     pub(crate) fn is_needed(&self) -> bool {
         (self.curved || self.own.crossings >= MANY) && self.found.is_none_or(|f| f.error.is_some())
     }
 
     /// Довести двойника до `end` — времени основного расчёта — и сравнить.
-    /// `top` — наибольшее |y| основного расчёта, `steps` — его шаги, `halted` —
-    /// основной расчёт остановился раньше конца окна.
+    /// `steps` — шаги основного расчёта, `halted` — он остановился раньше конца окна.
+    ///
+    /// Ошибка в момент t сравнивается с допуском по наибольшему |y| **до** t. По всему
+    /// окну нельзя: рост в его конце спрятал бы ошибку, которая была раньше.
     ///
     /// # Errors
     /// Только отмена: остальные отказы двойника — тоже ответ.
     pub(crate) fn run(
         &mut self,
         end: f64,
-        top: f64,
         steps: u64,
         halted: bool,
         cancel: &impl tay4_core::cancel::Cancel,
@@ -236,14 +251,20 @@ impl Check {
         if result == Err(Error::Cancelled) {
             return Err(Error::Cancelled);
         }
-        let tolerance = allowed(top);
+        let twin = each!(&self.solver, s => s.stats());
+        self.held = (twin.accepted + twin.rejected) as f64 > (1.0 + HELD) * steps as f64;
+        let (line, _) = flow(&self.solver).disturbance();
         let mut worst = 0.0_f64;
         let mut from = None;
         for (i, (a, b)) in self.own.values.iter().zip(&self.twin.values).enumerate() {
             let apart = (a - b).abs();
             worst = worst.max(apart);
-            if apart > tolerance && from.is_none() {
-                from = Some(self.own.moment(i));
+            let t = self.own.moment(i);
+            let y = (a + line.value(Position::InG, t, Side::At)).abs();
+            let excess = apart / allowed(y.max(self.own.tops[i]));
+            self.excess = self.excess.max(excess);
+            if excess > 1.0 && from.is_none() {
+                from = Some(t);
             }
         }
         let error = self.found.and_then(|f| f.error).unwrap_or(0.0).max(worst);
@@ -263,7 +284,7 @@ impl Check {
     }
 
     pub(crate) fn bytes(&self) -> usize {
-        let samples = size_of_val(&self.own.values[..]) + size_of_val(&self.twin.values[..]);
+        let samples = 2 * (size_of_val(&self.own.values[..]) + size_of_val(&self.twin.values[..]));
         each!(&self.solver, s => s.snapshot_bytes()) + samples
     }
 }

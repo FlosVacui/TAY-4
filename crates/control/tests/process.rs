@@ -1191,6 +1191,69 @@ fn m_f_016_studies_say_that_the_curve_is_sensitive() {
     assert!(study(20_000).unwrap().error.unwrap() > 1e-4);
 }
 
+/// Осциллятор с кубической силой: слабое затухание, гармоническое v. Ошибка в нём
+/// растёт сама, y остаётся порядка единицы. `late` — что случится в конце.
+fn oscillator(delay: bool, law: &[&str], late: Cell<'_>) -> ProcessModel {
+    let w = if delay { "exp(-0.0005p)/(p+1)" } else { "1/(p+1)" };
+    let force = (InV, 3, &["0.5", "3.6", "0"][..]);
+    model_nr(&[(W, 21, &[w]), OPEN, (G, 21, &["9/(p^2+0.9p)"]), (N, 7, law), force, late])
+}
+
+#[test]
+fn m_f_016_late_growth_does_not_hide_an_early_error() {
+    // В 40 с y вырастает в тысячи раз или уходит в бесконечность. Допуск по |y| всего
+    // окна вырос бы вместе с ним, и ошибка до 40 с осталась бы без замечания
+    let cubic = &["-1", "0", "1"][..];
+    let weak = &["-1", "0", "1", "0", "-0.00000001"][..];
+    let calm = oscillator(false, cubic, (InF, 1, &["0"]));
+    let want = ok(&calm, &grid("0", "39.5", 79), &main_mode());
+    let found = want.process.sensitivity().unwrap();
+    assert!((8.0..10.0).contains(&found.from), "{found:?}");
+    for (law, late, end, halt) in [
+        (weak, (InF, 6, &["20000", "40"][..]), "45", Some(Halt::Overflow)),
+        (cubic, (InF, 6, &["300", "40"]), "41", None),
+        (cubic, (InF, 9, &["300", "0.05", "40"]), "41", None),
+    ] {
+        let r = run(&oscillator(false, law, late), &grid("0", end, 450), &main_mode());
+        assert_eq!(halted(&r.end), halt);
+        let late = r.process.sensitivity().unwrap();
+        // Моменты сравнения у окон свои
+        assert!((late.from - found.from).abs() < 0.5 && late.error.unwrap() > 1e-3, "{late:?}");
+        // К концу неверна первая цифра: пересчёту f64 не хватит
+        assert_eq!(r.process.finer(), None, "{late:?}");
+    }
+}
+
+#[test]
+fn m_f_016_finer_tolerance_is_useless_when_a_delay_holds_the_step() {
+    // Запаздывание 0,5 мс держит шаг: ошибка — от округления, и меньший допуск даёт тот
+    // же расчёт. Замечание остаётся, второго счёта нет
+    let m = oscillator(true, &["-1", "0", "1"], (InF, 1, &["0"]));
+    let r = ok(&m, &grid("0", "44", 44), &main_mode());
+    assert!(r.process.sensitivity().unwrap().error.is_some());
+    assert_eq!(r.process.finer(), None);
+}
+
+#[test]
+fn m_f_016_growth_in_a_later_window_raises_the_tolerance() {
+    // y = 0 до 6 с, потом 1000·(1 − cos): в третьем окне y проходит через ноль, а ошибка
+    // остаётся порядка 10⁻⁹ от размаха. Допуск — по размаху, замечания нет
+    let m = model(&[
+        (W, 21, &["1/(p^2+1)"]),
+        OPEN,
+        (N, 7, &["1", "0.000000001"]),
+        (InF, 6, &["1000", "6"]),
+    ]);
+    let mut p = Process::new(&m, &grid("0", "5", 5), &main_mode()).unwrap();
+    let mut out = Trajectory::new();
+    p.run(&(), &mut out).unwrap();
+    for _ in 0..2 {
+        p.resume(&m, &(), &mut out).unwrap();
+    }
+    assert!(out.column(Y).any(|y| y > 1900.0) && p.grid().to() == &q("15"));
+    assert_eq!(p.sensitivity(), None);
+}
+
 #[test]
 fn m_f_016_check_of_a_polynomial_survives_a_stop_and_a_new_window() {
     let m = runaway();

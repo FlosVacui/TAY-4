@@ -6,6 +6,7 @@ use super::tableau::Dense;
 /// границе шага: внутри него траектория гладкая. М-F-013, М-F-014.
 pub struct Step<'a> {
     dense: Dense<'a>,
+    sizes: [f64; 2],
 }
 
 /// Многочлен четвёртой степени на шаге [`start`; `end`]: линейная комбинация
@@ -21,8 +22,14 @@ pub struct Quartic {
 }
 
 impl<'a> Step<'a> {
-    pub(super) fn new(dense: Dense<'a>) -> Self {
-        Self { dense }
+    pub(super) fn new(dense: Dense<'a>, sizes: [f64; 2]) -> Self {
+        Self { dense, sizes }
+    }
+
+    /// Наибольшие [`super::System::sizes`] от начала расчёта до начала этого шага.
+    #[must_use]
+    pub fn sizes(&self) -> [f64; 2] {
+        self.sizes
     }
 
     /// Начало шага.

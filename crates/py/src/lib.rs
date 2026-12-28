@@ -586,6 +586,10 @@ impl System {
     /// Процесс от нулевого состояния: ряды t, y, dy_dt; stop — почему счёт
     /// остановился раньше конца окна (Error) или None; notes — оговорки.
     ///
+    /// «sensitive after t=… apart=…» — кривая чувствительна к точности счёта: после
+    /// этого момента два расчёта расходятся на столько. «unverified after t=…» —
+    /// дальше кривая не проверена.
+    ///
     /// tmax — число или строка, 0.1 и '0.1' — одно и то же; без него длина окна —
     /// как в программе.
     /// tpoints — от 10 до 2 000 000.
@@ -678,7 +682,10 @@ fn plan(tmax: Option<Bound<'_, PyAny>>, tpoints: i128) -> PyResult<StepPlan> {
 /// Оговорка к процессу: код и числа.
 fn note(n: &StepNote) -> String {
     match n {
-        StepNote::Sensitive { from, .. } => format!("sensitive after t={from}"),
+        StepNote::Sensitive { from, error: Some(e) } => {
+            format!("sensitive after t={from} apart={e}")
+        }
+        StepNote::Sensitive { from, error: None } => format!("unverified after t={from}"),
         StepNote::DefaultDuration => "defaultDuration".into(),
         StepNote::StepUnchecked => "stepUnchecked".into(),
         StepNote::ShortPulses(list) => {
