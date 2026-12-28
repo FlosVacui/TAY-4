@@ -6,14 +6,17 @@
 - экспонента сопровождающей матрицы — для кратных, почти кратных и нулевых
   полюсов (`--multiple`): о корнях она не знает;
 - неполные дроби в 400 знаков и больше по точным множителям — порядок до 60 (`--high`).
-  Здесь отказ CORE-082 — законный ответ: верные цифры double-double кончаются.
+  Здесь отказ CORE-082 — законный ответ: верные цифры double-double кончаются;
+- тот же эталон для растущих кривых (`--growing`): интеграторы и полюсы, разнесённые
+  на порядки. Мера — наибольшее к этому моменту, и ошибка в её долях не больше 10⁻⁹:
+  граница бывает честной и при этом огромной.
 
 Проверяется, что |значение − эталон| не больше заявленной ошибки, сама ошибка не
 раздута без причины, отказов (кроме `--high`) нет, а предел есть только у системы без правых и
 осевых полюсов.
 
     cargo build --release -p tay4-core --example response_dump
-    python crates/core/scripts/response_check.py target/release/examples/response_dump [--count N] [--seed S] [--multiple | --high]
+    python crates/core/scripts/response_check.py target/release/examples/response_dump [--count N] [--seed S] [--multiple | --high | --growing]
 
 Код 0 — расхождений нет.
 """
@@ -138,6 +141,22 @@ def high(r):
     return [1.0], factors
 
 
+def growing(r):
+    """Интеграторы, медленные полюсы и быстрые вдали: кривая растёт на много порядков."""
+    factors, base = [[1.0, 0.0]] * r.randint(0, 3), 10 ** r.uniform(-8, 2)
+    for _ in range(r.randint(1, 4)):
+        w, z = base * 10 ** r.uniform(-1, 1), r.choice([0, 1e-4, 1e-2, .3, .9])
+        one = [1.0, w] if r.random() < .5 else [1.0, 2 * z * w, w * w]
+        factors += [one] * r.choice([1, 1, 1, 2, 3])
+    for _ in range(r.randint(0, 2)):
+        factors.append([1.0, base * 10 ** r.uniform(2, 8)])
+    if sum(len(f) - 1 for f in factors) < 2:
+        factors.append([1.0, base])
+    size = [abs(f[-1]) ** (1 / (len(f) - 1)) for f in factors if f[-1]]
+    low, high = min(size), max(size)
+    return factors, [.05 / high * (200 * high / low) ** (k / 40) for k in range(41)]
+
+
 def fractions(factors, times, digits=400):
     """(h, w) для 1/∏ множителей: разложение на неполные дроби. У близких полюсов и
     малых t дроби уничтожаются почти целиком: если от разрядности осталось меньше
@@ -204,12 +223,15 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--multiple", action="store_true")
     ap.add_argument("--high", action="store_true")
+    ap.add_argument("--growing", action="store_true")
     o = ap.parse_args()
     r = random.Random(o.seed)
     cases = []
     for _ in range(o.count):
         num, den = high(r) if o.high else multiple(r) if o.multiple else system(r)
         t = [0.0] + [10 ** r.uniform(-3, 2) for _ in range(5)]
+        if o.growing:
+            num, (den, t) = [1.0], growing(r)
         cases.append((num, den, t))
     def show(p):
         if isinstance(p[0], list):
@@ -228,7 +250,7 @@ def main():
             bad += 1
             print("ОТКАЗ", x["error"], num, den)
             continue
-        near, dc, terms = (mp.mpf(0), None, []) if o.multiple or o.high else reference(num, den)
+        near, dc, terms = (mp.mpf(0), None, []) if o.multiple or o.high or o.growing else reference(num, den)
         by_roots = near > 0.999999e-3
         if by_roots:
             # у самой оси программа вправе не обещать предела, но не наоборот
@@ -237,9 +259,14 @@ def main():
                 bad += 1
                 print("ПРЕДЕЛ", den)
         else:
-            exact = fractions(den, times) if o.high else exponential(num, den, times)
+            exact = fractions(den, times) if o.high or o.growing else exponential(num, den, times)
+        top = [mp.mpf(0)] * 2
         for i, (t, node) in enumerate(zip(times, x["nodes"])):
             if node is None:
+                # верные цифры у растущей кривой есть всегда
+                if o.growing:
+                    bad += 1
+                    print("НЕТ ЧИСЛА", t, den)
                 continue
             if by_roots:
                 e = [mp.exp(p * mp.mpf(t)) for p, _ in terms]
@@ -251,8 +278,12 @@ def main():
                 h, w = exact[i]
                 # раздута ли граница, видно по самому значению
                 size = [abs(h), abs(w)]
-            for want, (value, error), s in zip((h, w), node, size):
+            for k, (want, (value, error), s) in enumerate(zip((h, w), node, size)):
                 far = abs(mp.mpf(value) - want)
+                top[k] = max(top[k], abs(want))
+                if o.growing and far > 1e-9 * top[k]:
+                    bad += 1
+                    print("НЕВЕРНО", t, value, mp.nstr(want, 20), den)
                 # у самого эталона 80 знаков от суммы модулей
                 far = mp.mpf(0) if far < mp.mpf(10) ** -70 * s else far
                 ratio = float(far / error) if error else (0.0 if far == 0 else 9e9)

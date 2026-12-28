@@ -27,6 +27,9 @@ use crate::{U, U_DD};
 const PER_POLE: usize = 3;
 /// Степеней не меньше: у скопления с заметным разбросом и у точки.
 const TERMS: (usize, usize) = (40, 16);
+/// Степеней, когда обычного числа мало. У широкого набора полюсов к моменту t нужно
+/// около 3rt степеней, а не e·m: быстрый полюс увеличивает r (R-5.6b-27).
+const MANY: usize = 192;
 /// Разброс, с которого скопление — уже не точка, в долях модуля.
 const POINT: f64 = 1e-3;
 /// Наибольшее число точек окружности.
@@ -131,9 +134,20 @@ fn shift(z: ComplexDd, k: i32) -> ComplexDd {
 /// Малые нужны при больших t: ошибка растёт как e^(rt). Но у кратности m счёт на
 /// радиусе r теряет цифры как r^(−m), поэтому чем больше m, тем чаще шаг: иначе
 /// между годным радиусом и негодным осталась бы дыра.
+///
+/// У полюса в нуле нет ни модуля, ни разброса: его масштаб — расстояние до ближайшего
+/// чужого полюса. Единица годилась бы только системе с секундами: у медленной нужных
+/// радиусов не нашлось бы (R-5.6b-28). Чужих нет — масштаба нет вовсе, и единица не хуже
+/// любого числа.
 fn radii(size: f64, reach: f64, gap: f64, count: usize) -> Vec<f64> {
     let own = size.max(reach);
-    let own = if own > 0.0 { own } else { 1.0 };
+    let own = if own > 0.0 {
+        own
+    } else if gap.is_finite() {
+        gap
+    } else {
+        1.0
+    };
     let far = gap / 1.2;
     let near = NEAR.iter().map(|s| far * exp(-s * LN_2)).filter(|r| r.is_finite());
     let step = (12.0 / count as f64).clamp(0.5, 6.0);
@@ -438,14 +452,25 @@ impl Moments {
         wheel: &Wheel,
         cancel: &dyn Cancel,
     ) -> Option<Self> {
-        Self::at_place(num, den, place, wheel, cancel, false)
+        Self::at_place(num, den, place, (0, wheel), cancel, false)
+    }
+
+    /// То же с [`MANY`] степенями.
+    pub(super) fn long(
+        num: &Bounded,
+        den: &Bounded,
+        place: Place,
+        wheel: &Wheel,
+        cancel: &dyn Cancel,
+    ) -> Option<Self> {
+        Self::at_place(num, den, place, (MANY, wheel), cancel, false)
     }
 
     fn at_place(
         num: &Bounded,
         den: &Bounded,
         place: Place,
-        wheel: &Wheel,
+        (asked, wheel): (usize, &Wheel),
         cancel: &dyn Cancel,
         refined: bool,
     ) -> Option<Self> {
@@ -455,7 +480,7 @@ impl Moments {
         let on_axis = center.re.abs().to_f64() < 1e-24 * size;
         let center = if on_axis { ComplexDd::new(Dd::ZERO, center.im) } else { center };
         let least = if reach <= POINT * size { TERMS.1 } else { TERMS.0 };
-        let length = (count * PER_POLE).max(least);
+        let length = (count * PER_POLE).max(least).max(asked);
         let mut circles: Vec<Circle> = Vec::new();
         let mut local: Option<Local> = None;
         let mut misses = 0;
@@ -496,7 +521,7 @@ impl Moments {
             if mean.abs() > 1e-15 * size.max(best.bound.r.value()) {
                 let im = if center.im.is_zero() { Dd::ZERO } else { center.im + mean.im };
                 let place = Place { center: ComplexDd::new(center.re + mean.re, im), ..place };
-                return Self::at_place(num, den, place, wheel, cancel, true);
+                return Self::at_place(num, den, place, (asked, wheel), cancel, true);
             }
         }
         let bounds: Vec<Bound> = circles.iter().map(|c| c.bound).collect();

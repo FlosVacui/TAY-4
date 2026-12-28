@@ -648,3 +648,196 @@ fn m_k_083_proven_multiplicity_is_not_doubtful() {
     let lost = RootResponse::new(&poly(&[1.0]), &power(&[1.0, 0.0, 1.0], 28), &());
     assert_eq!(lost.unwrap_err(), Refusal::ClosePoles);
 }
+
+/// h и w систем с медленными полюсами: mpmath, неполные дроби, 400 знаков.
+const H27: [f64; 4] =
+    [29_670.999_916_032_9, 4_004_900.869_043_957, 19_329_868.156_605_51, 19_631.610_996_876_72];
+const W27: [f64; 4] =
+    [4_078.999_982_717_1, 161_765.658_733_823_62, 2_362_222.364_925_425, 1_200.941_104_685_455];
+
+/// Кривая вырастает на много порядков, а начало остаётся верным: точность меряется
+/// наибольшим к этому моменту, а не за всё окно. Раньше h(30) ошибалась на 20 %, а
+/// второе число — в миллионы раз, и отказа не было. R-5.6b-27. Числа — mpmath.
+#[test]
+fn m_k_082_the_beginning_of_a_growing_curve() {
+    let (w, one) = (1e-5, poly(&[1.0, 1.0]));
+    let zero = |n| power(&[1.0, 0.0], n);
+    let slow = power(&[1.0, w], 2).mul(&power(&[1.0, 2.0 * w], 2)).unwrap();
+    let three = poly(&[1.0, 1e-6]).mul(&poly(&[1.0, 2e-6])).unwrap();
+    for (parts, t, h, v) in [
+        ([zero(2), poly(&[1.0, 0.0, w * w]), one.clone()], 30.0, H27[0], W27[0]),
+        ([zero(2), poly(&[1.0, 0.0, w * w]), one.clone()], 100.0, H27[1], W27[1]),
+        ([zero(2), slow, one.clone()], 50.0, H27[2], W27[2]),
+        ([zero(1), three, one], 50.0, H27[3], W27[3]),
+    ] {
+        let den = Bounded::product(&parts.each_ref()).unwrap();
+        let r = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+        for (x, want) in [(r.step(t).unwrap(), h), (r.weight(t).unwrap(), v)] {
+            assert!((x.value - want).abs() <= x.error + U * want, "{t}: {x:?} {want}");
+            assert!(x.error < 1e-10 * want, "{t}: {x:?} {want}");
+        }
+    }
+}
+
+/// Верность числа меряется наибольшим к этому моменту, а не за всё окно: иначе начало
+/// растущей кривой отдавалось бы без верных цифр. R-5.6b-27.
+#[test]
+fn m_k_082_accuracy_is_measured_up_to_the_moment() {
+    let mut r = RootResponse::new(&poly(&[1.0]), &power(&[1.0, 0.0, 1.0], 3), &()).unwrap();
+    // к 10⁸ верных цифр у h уже нет
+    assert_eq!(r.step(1e8), Err(Error::StepAccuracy));
+    // выросла бы кривая позже — это ничего не меняет, а раньше — ошибка уже мала
+    r.tops = vec![(1.0, [1.0; 2]), (2e8, [1.0; 2]), (1e9, [1e60; 2])];
+    assert_eq!(r.step(1e8), Err(Error::StepAccuracy));
+    r.tops[1].1 = [1e60; 2];
+    assert!(r.step(1e8).is_ok());
+}
+
+/// Ответ не зависит от единиц времени: та же система в секундах и в сутках. У полюса в
+/// нуле своего масштаба нет, его даёт ближайший сосед. R-5.6b-28.
+#[test]
+fn m_k_083_units_of_time_do_not_matter() {
+    for damping in [1e-2, 1e-3, 1e-4, 1e-5] {
+        // степени двойки: замена p → p/s точная
+        for power in [0, -10, -14, -20, 12] {
+            let s = ldexp(1.0, power);
+            let den = poly(&[1.0, 2.0 * damping * s, s * s]).mul(&poly(&[1.0, 0.0])).unwrap();
+            let num = poly(&[s * s]);
+            let r = RootResponse::new(&num, &den, &());
+            let r = r.unwrap_or_else(|e| panic!("{damping} {power}: {e:?}"));
+            // h(t/s)·s — одна и та же кривая; h ≈ τ − sin τ
+            let h = r.step(20.0 / s).unwrap();
+            let value = h.value * s;
+            assert!((value - (20.0 - sin(20.0))).abs() < 0.5 * damping * 200.0, "{value}");
+            assert!(h.error * s < 1e-13, "{damping} {power}: {h:?}");
+        }
+    }
+}
+
+/// Записей две — одним кратным и по отдельности, — и берётся та, что на деле ближе к
+/// кривым, а не по оценке сверху. R-5.6b-29.
+#[test]
+fn m_k_083_the_closer_formula_is_shown() {
+    for (count, gap, most) in [(4_u32, 1e-3, 1e-6), (12, 0.03, 0.02)] {
+        let one = |k: u32| poly(&[1.0, 1.0 + gap * f64::from(k)]);
+        let den = (1..count).fold(one(0), |d, k| d.mul(&one(k)).unwrap());
+        let r = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+        assert!(r.formula_error() < most, "{count} {gap}: {:e}", r.formula_error());
+        assert!(r.is_formula_approximate());
+    }
+}
+
+/// Поиск корней не сошёлся, и уточнение простого полюса дошло до точного нуля: 0/0 — это
+/// потеря цифр, а не выход за диапазон. R-5.6b-30.
+#[test]
+fn m_k_083_a_nan_residue_is_not_a_range_refusal() {
+    let pair = [1.0, 4.2e-4, 4.41];
+    for n in 8..=10 {
+        let parts = [power(&pair, n), poly(&[1.0, 0.0, 7.4]), poly(&[1.0, 0.0])];
+        let den = Bounded::product(&parts.each_ref()).unwrap();
+        match RootResponse::new(&poly(&[1.0]), &den, &()) {
+            Ok(r) => assert!(r.final_value().is_none()),
+            Err(e) => assert_eq!(e, Refusal::ClosePoles, "{n}"),
+        }
+    }
+    // только нули и одна степень рядом
+    let r = make(&[1.0], &[1.0, 0.0, 0.0]).unwrap();
+    assert_eq!((r.modes().len(), r.modes()[0].multiplicity), (1, 2));
+}
+
+/// Узел без верных цифр не отменяет сверку остальных. R-5.6b-31.
+#[test]
+fn m_k_084_a_node_without_digits_is_skipped() {
+    let r = RootResponse::new(&poly(&[1.0]), &power(&[1.0, 0.0, 1.0], 3), &()).unwrap();
+    let h = |t| r.step(t).unwrap().value;
+    let d = r.deviation(&[1.0, 1e8, 2.0], &[h(1.0), 7.0, h(2.0) + 0.5]).unwrap();
+    assert_eq!((d.at, d.max), (2.0, 0.5));
+    assert_eq!(r.deviation(&[1e8, 1e9], &[0.0, 0.0]), Err(Error::StepAccuracy));
+}
+
+/// Обычные системы порядка до 18 на частой сетке: число есть в любой момент, и ошибка
+/// мала против наибольшего к этому моменту. Худшее место — где ряд у нуля сменяется
+/// суммой по корням: между узлами проверки его пропускали. R-5.6b-27.
+#[test]
+fn m_k_082_no_gap_between_the_series_and_the_roots() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut uniform = |a: f64, b: f64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        a + (b - a) * ((seed >> 11) as f64 / 9_007_199_254_740_992.0)
+    };
+    for i in 0..60 {
+        let mut one = |_| {
+            let (a, b) = (uniform(0.05, 5.0), uniform(0.1, 3.0));
+            if i % 2 == 0 { poly(&[a, 1.0]) } else { poly(&[a, b, 1.0]) }
+        };
+        let parts: Vec<Bounded> = (0..=i % 9).map(&mut one).collect();
+        let den = Bounded::product(&parts.iter().collect::<Vec<_>>()).unwrap();
+        let r = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+        let mut top = [0.0_f64; 2];
+        for k in 1..=160 {
+            let t = 0.02 * exp(0.05 * f64::from(k));
+            for (j, x) in [r.step(t), r.weight(t)].into_iter().enumerate() {
+                let x = x.unwrap_or_else(|e| panic!("{i} {t} {j}: {e:?}"));
+                top[j] = top[j].max(x.value.abs());
+                assert!(x.error <= tree::VISIBLE * top[j], "{i} {t} {j}: {x:?} {:e}", top[j]);
+            }
+        }
+    }
+}
+
+/// Девять звеньев второго порядка, одно с быстрым полюсом −14,7: пока t от 1,8 до 4,
+/// h ≈ 10⁻¹²…10⁻⁸, а сумма по корням уничтожается почти целиком. Ряд у нуля
+/// быстрый полюс обрывает раньше, и в середине кривой была дыра. R-5.6b-27. Числа — mpmath.
+#[test]
+fn m_k_082_long_expansion_fills_the_middle() {
+    let parts: Vec<Bounded> = [
+        [1.186_473_742_603_381_1, 2.080_387_375_783_856],
+        [2.348_160_835_132_557, 1.392_412_421_541_389_8],
+        [0.173_037_504_390_714_44, 1.301_697_895_641_131_6],
+        [0.190_134_258_856_284_93, 2.858_455_068_413_845_4],
+        [4.515_742_391_422_757, 2.016_490_938_224_867_7],
+        [1.497_994_632_448_825_4, 1.286_649_420_967_772_4],
+        [0.704_048_561_652_299_9, 2.359_253_550_324_305],
+        [3.554_086_422_916_344_5, 2.415_494_656_366_440_6],
+        [1.532_673_845_810_462_3, 0.131_937_369_550_724_16],
+    ]
+    .iter()
+    .map(|&[a, b]| poly(&[a, b, 1.0]))
+    .collect();
+    let den = Bounded::product(&parts.iter().collect::<Vec<_>>()).unwrap();
+    let num = poly(&[0.730_590_704_150_353_4, -2.507_281_819_142_955]);
+    let r = RootResponse::new(&num, &den, &()).unwrap();
+    for (t, h, w) in [
+        (1.82, 1.238_026_320_674_454_3e-12, 9.721_839_214_553_004e-12),
+        (2.6, 1.621_988_683_657_847_6e-10, 8.023_129_595_693_624e-10),
+        (4.0, 8.830_942_568_539_484e-09, -1.288_326_005_230_139_6e-08),
+    ] {
+        for (x, want) in [(r.step(t).unwrap(), h), (r.weight(t).unwrap(), w)] {
+            let want: f64 = want;
+            assert!((x.value - want).abs() <= x.error + U * want.abs(), "{t}: {x:?} {want}");
+            assert!(x.error < tree::ROUGH * want.abs(), "{t}: {x:?}");
+        }
+    }
+}
+
+/// Точный полюс в нуле снят до поиска корней. С лишней степенью поиск разбивал здесь одно
+/// из двух сопряжённых скоплений на восемь отдельных корней, и вместо кривой был отказ,
+/// хотя без интегратора та же система считается. R-5.6b-30.
+#[test]
+fn m_k_083_an_integrator_does_not_spoil_the_rest() {
+    let parts = [
+        power(&[1.0, 0.083_322_368_385_755_35, 0.173_565_426_835_288_08], 3),
+        power(&[1.0, 0.066_221_772_690_860_6, 0.109_633_079_458_000_28], 8),
+        poly(&[1.0, 0.0]),
+    ];
+    let den = Bounded::product(&parts.each_ref()).unwrap();
+    let r = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+    assert!(r.final_value().is_none());
+    // без интегратора — та же кривая, но для скорости: h′ = w
+    let den = Bounded::product(&parts.each_ref()[..parts.len() - 1]).unwrap();
+    let rest = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+    for t in [1.0, 10.0, 60.0] {
+        let (w, h) = (r.weight(t).unwrap(), rest.step(t).unwrap());
+        assert!((w.value - h.value).abs() <= w.error + h.error, "{t}: {w:?} {h:?}");
+    }
+}

@@ -23,7 +23,7 @@ use crate::complex::{Complex, ComplexDd};
 use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::math::{cos, exp, expm1, exponent, ldexp, ln, sin};
-use crate::poly::Bounded;
+use crate::poly::{Bounded, Poly};
 use crate::roots::{self, Group};
 use crate::{U, U_DD};
 
@@ -208,8 +208,8 @@ pub struct RootResponse {
     constant: f64,
     modes: Vec<Mode>,
     formula_error: f64,
-    /// Наибольшие |w| и |h| на окне движения.
-    top: [f64; 2],
+    /// Узлы окна движения и наибольшие |w| и |h| к каждому из них.
+    tops: Vec<(f64, [f64; 2])>,
     settles: bool,
     /// w — вычеты N/D, h — вычеты N/(p·D).
     weight: Tree,
@@ -238,8 +238,7 @@ impl RootResponse {
         if n.degree() >= d.degree() {
             return Err(Refusal::ImproperFraction);
         }
-        let found = roots::find(&d, cancel)?;
-        let points = tree::points(found.groups());
+        let points = tree::points(&poles(&d, cancel)?);
         let simples = tree::simples(&n, &d, &points)?;
         let shared = (&Wheel::default(), cancel);
         let weight = Tree::weight(&n, &d, &points, &simples, shared);
@@ -256,7 +255,7 @@ impl RootResponse {
             constant: 0.0,
             modes: Vec::new(),
             formula_error: 0.0,
-            top: [0.0; 2],
+            tops: Vec::new(),
             settles,
             weight,
             step,
@@ -279,9 +278,27 @@ impl RootResponse {
         let top = curves.iter().fold([0.0_f64; 2], |[w, h], c| {
             [w.max(c[1].0.to_f64().abs()), h.max(c[0].0.to_f64().abs())]
         });
-        (out.modes, out.constant) = out.weight.modes(out.step.constant(), &points, times, top)?;
-        out.top = top;
+        let dc = out.step.constant();
+        (out.modes, out.constant) = out.weight.modes(dc, &points, times, top, false)?;
         out.formula_error = out.compare_formula(times, curves);
+        // Потери обеих записей оценены сверху, а кривые уже есть: если выбранная заметно
+        // от них отходит, решает само расхождение (R-5.6b-29)
+        if out.formula_error > tree::VISIBLE
+            && let Ok((modes, constant)) = out.weight.modes(dc, &points, times, top, true)
+            && modes.len() > out.modes.len()
+        {
+            let other = Self { modes, constant, ..out.clone() };
+            let error = other.compare_formula(times, curves);
+            if error < out.formula_error {
+                out = Self { formula_error: error, ..other };
+            }
+        }
+        let mut most = [0.0_f64; 2];
+        let running = |(&t, c): (&f64, &[(Dd, f64); 2])| {
+            most = [most[0].max(c[1].0.to_f64().abs()), most[1].max(c[0].0.to_f64().abs())];
+            (t, most)
+        };
+        out.tops = times.iter().zip(curves).map(running).collect();
         Ok(out)
     }
 
@@ -357,7 +374,7 @@ impl RootResponse {
     /// # Errors
     /// [`Error::OutOfDomain`] — t < 0 или не число; [`Error::RangeHigh`] —
     /// значение не помещается в f64; [`Error::StepAccuracy`] — граница ошибки в этот
-    /// момент больше 10⁻⁶ и от самого значения, и от наибольшего на окне движения.
+    /// момент больше 10⁻⁶ и от самого значения, и от наибольшего к этому моменту.
     pub fn step(&self, t: f64) -> Result<Estimate> {
         self.sum(t, false)
     }
@@ -378,23 +395,29 @@ impl RootResponse {
         let value = sum.to_f64();
         // MIN_POSITIVE: затухшая составляющая ниже диапазона f64 стала нулём
         let error = error + U * value.abs() + if t > 0.0 { f64::MIN_POSITIVE } else { 0.0 };
-        let top = self.top[usize::from(!weight)].max(value.abs());
+        // вместе с ближайшим узлом справа: в самом нуле h ещё нет
+        let next = self.tops.partition_point(|x| x.0 <= t);
+        let node = self.tops.get(next).or(self.tops.last());
+        let top = node.map_or(0.0, |x| x.1[usize::from(!weight)]);
+        let top = top.max(value.abs());
         if !value.is_finite() {
             Err(Error::RangeHigh)
         } else if error <= LOST * top + f64::MIN_POSITIVE {
             Ok(Estimate { value, error })
         } else {
-            // далеко за окном движения: числа без верных цифр не бывает (R-5.6b-19)
+            // число без верных цифр не выдаётся (R-5.6b-19, R-5.6b-27)
             Err(Error::StepAccuracy)
         }
     }
 
-    /// Расхождение с кривой h(t), посчитанной численно, по всем её узлам.
-    /// М-K-084.
+    /// Расхождение с кривой h(t), посчитанной численно, по всем её узлам. Узел, где
+    /// верных цифр у суммы нет, пропускается: сверку остальных он не отменяет.
+    /// М-K-084, R-5.6b-31.
     ///
     /// # Errors
     /// [`Error::LengthMismatch`] — узлов нет или массивы разной длины;
-    /// [`Error::NotFinite`]; отказы [`RootResponse::step`].
+    /// [`Error::NotFinite`]; [`Error::StepAccuracy`] — верных цифр нет ни в одном узле;
+    /// остальные отказы [`RootResponse::step`].
     pub fn deviation(&self, t: &[f64], h: &[f64]) -> Result<Deviation> {
         if t.is_empty() || t.len() != h.len() {
             return Err(Error::LengthMismatch);
@@ -404,15 +427,40 @@ impl RootResponse {
             if !h.is_finite() {
                 return Err(Error::NotFinite);
             }
-            let x = self.step(t)?;
+            let x = match self.step(t) {
+                Err(Error::StepAccuracy) => continue,
+                x => x?,
+            };
             let gap = (x.value - h).abs();
             if gap > worst.max {
                 (worst.max, worst.at) = (gap, t);
             }
             worst.error = worst.error.max(x.error);
         }
-        Ok(worst)
+        if worst.max < 0.0 { Err(Error::StepAccuracy) } else { Ok(worst) }
     }
+}
+
+/// Полюсы: точные нулевые корни сняты до поиска, и остальные те же, что без
+/// интегратора. С лишней степенью поиск иногда дробит широкое скопление. R-5.6b-30.
+fn poles(d: &Bounded, cancel: &dyn Cancel) -> Result<Vec<Group>> {
+    let (c, m) = (d.poly().coeffs(), d.majorant());
+    let zeros = c.iter().zip(m).rev().take_while(|(c, m)| c.is_zero() && **m == 0.0).count();
+    let rest = c.len() - zeros;
+    if zeros == 0 || rest < 2 {
+        return Ok(roots::find(d, cancel)?.groups().to_vec());
+    }
+    let left = Bounded::new(Poly::new(c[..rest].to_vec())?, Poly::new(m[..rest].to_vec())?)?;
+    let mut all = roots::find(&left, cancel)?.groups().to_vec();
+    all.push(Group {
+        center: Complex::ZERO,
+        center_error: 0.0,
+        radius: 0.0,
+        multiplicity: zeros,
+        sensitivity: 0.0,
+        doubtful: false,
+    });
+    Ok(all)
 }
 
 /// Скопление полюсов, у которого граница ошибки h или w больше 10⁻⁶ от
@@ -529,6 +577,10 @@ fn simple(num: &Bounded, den: &Bounded, g: &Group, gap: f64) -> Result<Option<Si
     let residue = step * pole;
     let residue_error = step_error * (pole.abs() + pole_error) + step.abs() * pole_error;
     let out = Simple { pole, step, residue, pole_error, step_error, residue_error };
+    // Ньютон дошёл до точного нуля: 0/0 — не «диапазон», а не простой полюс (R-5.6b-30)
+    if c.is_nan() {
+        return Ok(None);
+    }
     // p·c вне f64 — тот же отказ, что у коэффициентов
     let finite = step.is_finite() && residue.is_finite() && residue_error.is_finite();
     if finite { Ok(Some(out)) } else { Err(Error::RangeHigh) }

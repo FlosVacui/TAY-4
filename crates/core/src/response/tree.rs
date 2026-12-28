@@ -5,6 +5,8 @@
 //! ([`Moments`]) и сумма вкладов ветвей. Первое точнее, пока полюсы не успели
 //! разойтись по времени, второе — потом. Оба с доказанной ошибкой.
 
+use core::f64::consts::LN_2;
+
 use super::contour::{Moments, Place, Wheel};
 use super::start::Start;
 use super::{Error, Mode, Result, Simple, simple};
@@ -208,15 +210,15 @@ impl Node {
 pub(super) struct Tree {
     root: Node,
     start: Option<Start>,
+    /// Разложение всего набора с большим числом степеней — только для значений.
+    long: Option<Moments>,
     weight: bool,
 }
 
 /// Доля наибольшего значения к этому моменту, с которой ошибка суммы ветвей
 /// заставляет считать узел целиком.
-const ROUGH: f64 = 1e-11;
-/// То же против наибольшего на всём окне: около точности самого f64.
-const CLOSE: f64 = 8.0 * crate::U;
-/// Узлов окна, на которых это проверяется.
+pub(super) const ROUGH: f64 = 1e-11;
+/// Узлов окна, на которых это проверяется, не меньше.
 const CHECKS: u32 = 24;
 
 /// Ошибка в допуске. Растущая составляющая вышла из f64 —
@@ -339,32 +341,27 @@ impl Builder<'_> {
 
     /// Моменты окна и допустимая ошибка в каждый из них. Второе — хватает ли
     /// точности и без своих разложений.
+    ///
+    /// Мера — наибольшее значение к этому моменту, а не за всё окно: растущая на много
+    /// порядков кривая иначе теряла бы начало, а на него тоже смотрят (R-5.6b-27).
     fn profile(&self, tree: &Tree) -> (Vec<(f64, f64)>, bool) {
-        let moving = || self.points.iter().map(|p| p.z).filter(|&z| z != Complex::ZERO);
-        let size = moving().map(Complex::abs);
+        let size = self.points.iter().map(|p| p.z.abs()).filter(|&z| z > 0.0);
         let (slow, fast) = size.fold((f64::INFINITY, 0.0_f64), |(a, b), z| (a.min(z), b.max(z)));
         let ratio = if fast > 0.0 { ln(100.0 * fast / slow) } else { ln(1e3) };
         let first = if fast > 0.0 { 0.3 / fast } else { 0.1 };
+        // у широкого разброса полюсов окно длиннее: узел — не реже чем вдвое
+        let count = (ratio / LN_2).ceil().clamp(f64::from(CHECKS), 64.0) as u32;
+        let (mut top, mut fine) = (0.0_f64, tree.root.split);
         let at = |k: u32| {
-            let t = first * exp(ratio * f64::from(k) / f64::from(CHECKS));
-            (t, tree.at(t))
-        };
-        let curve: Vec<_> = (0..=CHECKS).map(at).collect();
-        // без ошибки, то есть снизу
-        let least = |(v, e): (Dd, f64)| v.to_f64().abs() - e;
-        // у растущей начало против конца не видно, хотя смотрят и на него
-        let grows = moving().any(|z| z.re > 1e-6 * z.abs());
-        let whole = curve.iter().map(|c| least(c.1)).fold(0.0, f64::max);
-        let whole = if grows { 0.0 } else { whole };
-        let mut top = 0.0_f64;
-        let mut fine = tree.root.split;
-        let limit = |(t, x): (f64, (Dd, f64))| {
-            top = top.max(least(x));
-            let limit = (ROUGH * top).max(CLOSE * whole);
-            fine &= is_enough(x, limit);
+            let t = first * exp(ratio * f64::from(k) / f64::from(count));
+            let (v, e) = tree.at(t);
+            // без ошибки, то есть снизу
+            top = top.max(v.to_f64().abs() - e);
+            let limit = ROUGH * top;
+            fine &= is_enough((v, e), limit);
             (t, limit)
         };
-        (curve.into_iter().map(limit).collect(), fine)
+        ((0..=count).map(at).collect(), fine)
     }
 
     /// Сумма ветвей не теряет цифр ни в один момент окна: своё разложение не нужно.
@@ -392,11 +389,18 @@ impl Builder<'_> {
             return None;
         }
         let start = Start::new(self.num, &self.den);
-        let mut tree = Tree { root, start, weight: self.weight };
+        let mut tree = Tree { root, start, long: None, weight: self.weight };
         // у обычной системы на этом всё: сумма по корням и ряд в начале
         let (profile, fine) = self.profile(&tree);
         if !fine {
             self.enrich(&mut tree.root, &profile);
+            // между рядом и суммой по ветвям осталась дыра — разложение всего набора
+            // длиннее (R-5.6b-27)
+            let scale = self.profile(&tree).0;
+            if !scale.iter().all(|&(t, limit)| is_enough(tree.at(t), limit)) {
+                let place = tree.root.place;
+                tree.long = Moments::long(self.num, &self.den, place, self.wheel, self.cancel);
+            }
         }
         tree.root.disks().is_some().then_some(tree)
     }
@@ -464,7 +468,14 @@ impl Tree {
             return first;
         }
         let later = self.root.at(t, self.weight);
-        if first.1 < later.1 { first } else { later }
+        let best = if first.1 < later.1 { first } else { later };
+        // сумма по корням точнее f64: длинное разложение не нужно
+        let Some(long) = self.long.as_ref().filter(|_| best.1 > crate::U * best.0.abs().to_f64())
+        else {
+            return best;
+        };
+        let whole = long.at(t);
+        if whole.1 < best.1 { whole } else { best }
     }
 
     /// Φ(0), если полюса в нуле нет.
@@ -511,14 +522,16 @@ impl Tree {
 
     /// Составляющие для показа и свободный член переходной. `dc` — Φ(0); `times` —
     /// моменты, в которые сравниваются записи, `top` — наибольшие |w| и |h| в них.
+    /// `apart` — по одному везде, где полюсы разделены.
     pub(super) fn modes(
         &self,
         dc: Option<Dd>,
         points: &[Point],
         times: &[f64],
         top: [f64; 2],
+        apart: bool,
     ) -> Result<(Vec<Mode>, f64)> {
-        let parts = choose(&self.root, points, times, top).parts;
+        let parts = choose(&self.root, points, times, top, apart).parts;
         // h(0) = 0. Свободный член, неотличимый от нуля, — ноль
         let free = parts.iter().fold((Dd::ZERO, 0.0), |(v, e), p| {
             let twice = if p.pair { 2.0 } else { 1.0 };
@@ -670,7 +683,7 @@ impl Part {
 /// Запись узла для формулы: одним кратным полюсом или по ветвям — та, что теряет
 /// меньше цифр. У близких полюсов коэффициенты растут как d^(−(m − 1)) и почти
 /// уничтожаются, а одним полюсом не учесть разницу между ними (R-5.6b-18).
-fn choose(node: &Node, points: &[Point], times: &[f64], top: [f64; 2]) -> Choice {
+fn choose(node: &Node, points: &[Point], times: &[f64], top: [f64; 2], apart_only: bool) -> Choice {
     let doubtful = node.members.iter().any(|&i| points[i].group.doubtful);
     if let Leaf::Simple(s) = &node.leaf {
         let part = Part::simple(s, node, doubtful);
@@ -678,13 +691,16 @@ fn choose(node: &Node, points: &[Point], times: &[f64], top: [f64; 2]) -> Choice
     }
     let apart = node.split.then(|| {
         let nothing = Choice { parts: Vec::new(), loss: vec![[0.0; 2]; times.len()] };
-        node.kids.iter().map(|k| choose(k, points, times, top)).fold(nothing, |mut all, one| {
-            all.parts.extend(one.parts);
-            for (a, b) in all.loss.iter_mut().zip(one.loss) {
-                *a = [a[0] + b[0], a[1] + b[1]];
-            }
-            all
-        })
+        node.kids.iter().map(|k| choose(k, points, times, top, apart_only)).fold(
+            nothing,
+            |mut all, one| {
+                all.parts.extend(one.parts);
+                for (a, b) in all.loss.iter_mut().zip(one.loss) {
+                    *a = [a[0] + b[0], a[1] + b[1]];
+                }
+                all
+            },
+        )
     });
     // скопление вокруг нуля одним полюсом не показывается: при больших t это не
     // степени t
@@ -711,7 +727,7 @@ fn choose(node: &Node, points: &[Point], times: &[f64], top: [f64; 2]) -> Choice
     });
     match (joined, apart) {
         (Some(one), Some(many)) => {
-            if one.worst(top) <= many.worst(top) {
+            if !apart_only && one.worst(top) <= many.worst(top) {
                 one
             } else {
                 many
