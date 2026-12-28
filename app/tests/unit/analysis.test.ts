@@ -187,8 +187,14 @@ describe('«Анализ» на настоящем ядре', () => {
     }
     // Близкие полюсы записаны одним: пометка словами
     const close = '1/((p+1)*(1.0001*p+1)*(1.0002*p+1)*(1.0003*p+1))';
-    expect((await formula(close, 'ru')).notes.join('\n')).toMatch(/Формула приближённая.*2,5E−6 %/);
-    expect((await formula(close, 'en')).notes.join('\n')).toMatch(/The formula is approximate.*2\.5E−6 %/);
+    expect((await formula(close, 'ru')).notes.join('\n')).toMatch(/Формула приближённая.*примерно на 2,5E−6 %/);
+    expect((await formula(close, 'en')).notes.join('\n')).toMatch(/The formula is approximate.*about 2\.5E−6 %/);
+    // От 1 % — уже не «приближённая»
+    const many = `1/(${Array.from({ length: 16 }, (_, k) => `(p+${(1 + 0.05 * k).toFixed(2)})`).join('*')})`;
+    const unfit = (await formula(many, 'ru')).notes.join('\n');
+    expect(unfit).toMatch(/Формула для этой системы не годится.*примерно на \d\d %.*Верна кривая/);
+    expect(unfit).not.toContain('приближённая');
+    expect((await formula(many, 'en')).notes.join('\n')).toMatch(/The formula is unusable.*about \d\d %.*The curve is correct/);
     // Верных цифр не остаётся — отказ со своей причиной
     const crowd = '1/(p^2+0.02*p+1)^12';
     expect((await formula(crowd, 'ru')).problem).toContain('Слишком много полюсов рядом');

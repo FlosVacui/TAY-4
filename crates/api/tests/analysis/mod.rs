@@ -737,8 +737,16 @@ fn step_formula_says_when_it_is_approximate() {
     let unit = cell(&r, 0, I::StepAtZero).value.unwrap().unit;
     assert_eq!(unit, tay4_api::number::Unit::Percent);
     assert!(value(&r, 0, I::StepDeviation) < 1e-12);
-    let r = ask(alone("1/((p+1)*(p+1.00001))"), Study::StepByRoots {}).unwrap();
+    // Шестнадцать полюсов через 0,05: формула уже негодна, а кривая верна
+    let many: Vec<_> = (0..16).map(|k| format!("(p+{})", 1.0 + 0.05 * f64::from(k))).collect();
+    let r = ask(alone(&format!("1/({})", many.join("*"))), Study::StepByRoots {}).unwrap();
+    let note = r.meta.notes.iter().find(|n| n.reason == Some(ReasonCode::StepUnfit));
+    assert_eq!(note.expect("негодна").severity, Severity::Warning);
     assert!(!has(&r, ReasonCode::StepApproximate));
+    assert!(value(&r, 0, I::StepAtZero).abs() > 1.0);
+    assert!(value(&r, 0, I::StepDeviation) < 1e-9);
+    let r = ask(alone("1/((p+1)*(p+1.00001))"), Study::StepByRoots {}).unwrap();
+    assert!(!has(&r, ReasonCode::StepApproximate) && !has(&r, ReasonCode::StepUnfit));
     let want = "0.99999 - 100000·e^(-t) + 99999·e^(-1.00001·t)".replace('-', "\u{2212}");
     assert_eq!(text(&r), want);
 }

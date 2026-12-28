@@ -626,7 +626,7 @@
   "ind.stepAtZero": "h(0)",
   "ind.stepAtZero.info": "The formula at zero as a share of the largest h: must be 0",
   "ind.stepDeviation": "Δ",
-  "ind.stepDeviation.info": "Largest difference between the formula and the numerical result",
+  "ind.stepDeviation.info": "Largest difference between the curve by roots and the numerical result",
   "ind.stepDeviationTime": "t_{Δ}",
   "ind.stepDeviationTime.info": "When the difference is largest",
   "cycle.stable": "stable",

@@ -841,3 +841,27 @@ fn m_k_083_an_integrator_does_not_spoil_the_rest() {
         assert!((w.value - h.value).abs() <= w.error + h.error, "{t}: {w:?} {h:?}");
     }
 }
+
+/// Ноль, получившийся вычитанием, — тоже интегратор: у коэффициента есть мажоранта, а
+/// ответ тот же и граница верна. R-5.6b-34.
+#[test]
+fn m_k_083_a_zero_left_by_subtraction_is_an_integrator() {
+    let first = [1.0, 0.083_322_368_385_755_35, 0.173_565_426_835_288_08];
+    let second = [1.0, 0.066_221_772_690_860_6, 0.109_633_079_458_000_28];
+    let den = power(&first, 3).mul(&power(&second, 8)).unwrap();
+    let den = den.mul(&poly(&[1.0, 0.0])).unwrap();
+    let exact = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+    for size in [1e-3, 1.0, 30.0] {
+        let mut m = den.majorant().to_vec();
+        *m.last_mut().unwrap() = size;
+        let den = Bounded::new(den.poly().clone(), Poly::new(m).unwrap()).unwrap();
+        let r = RootResponse::new(&poly(&[1.0]), &den, &()).unwrap();
+        assert!(r.final_value().is_none(), "{size}");
+        for t in [1.0, 10.0, 60.0] {
+            for (x, y) in [(r.step(t), exact.step(t)), (r.weight(t), exact.weight(t))] {
+                let (x, y) = (x.unwrap(), y.unwrap());
+                assert!((x.value - y.value).abs() <= x.error + y.error, "{size} {t}: {x:?} {y:?}");
+            }
+        }
+    }
+}

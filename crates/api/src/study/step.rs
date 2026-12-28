@@ -76,6 +76,8 @@ fn scaled(x: f64, digits: u32, rest: Vec<MathNode>) -> MathNode {
     product(all)
 }
 
+/// С такого расхождения с кривой, в процентах, формулой пользоваться нельзя.
+const UNFIT: f64 = 1.0;
 /// Доля, меньше которой одно число рядом с другим — шум: в пяти цифрах формулы и на
 /// кривой её не видно.
 const NOISE: f64 = 1e-12;
@@ -167,6 +169,28 @@ fn enough(h: &RootResponse, t: &[f64], largest: f64) -> u32 {
         })
     };
     (DIGITS.0..DIGITS.1).find(same).unwrap_or(DIGITS.1)
+}
+
+/// Погрешность формулы в процентах — вверх до двух значащих цифр: она взята по узлам, и
+/// между ними бывает больше. R-5.6b-33.
+fn rough(x: f64) -> f64 {
+    let text = format!("{x:.1e}");
+    let near = text.parse().unwrap_or(x);
+    let up = || {
+        let (digits, order) = text.split_once('e')?;
+        let digits: u32 = digits.replace('.', "").parse().ok()?;
+        format!("{}e{}", digits + 1, order.parse::<i32>().ok()? - 1).parse().ok()
+    };
+    if near < x { up().unwrap_or(x) } else { near }
+}
+
+/// Слова о формуле, которая расходится с кривой. От [`UNFIT`] процентов она уже не
+/// приближённая, а негодная.
+fn formula_note(error: f64) -> Problem {
+    let percent = rough(100.0 * error);
+    let reason = if percent < UNFIT { ReasonCode::StepApproximate } else { ReasonCode::StepUnfit };
+    let note = Problem::note(reason).text("error", number_text(percent, 2));
+    note.severity(Severity::Warning)
 }
 
 /// Почему предела нет: неустойчива или на границе. Кратный полюс на самой
@@ -274,9 +298,7 @@ pub(super) fn step(task: &Task<'_>) -> Result<Envelope<StudyResult>, Problem> {
     }
     notes.extend(lost);
     if h.is_formula_approximate() {
-        let percent = number_text(100.0 * h.formula_error(), 2);
-        let note = Problem::note(ReasonCode::StepApproximate).text("error", percent);
-        notes.push(note.severity(Severity::Warning));
+        notes.push(formula_note(h.formula_error()));
     }
     if h.modes().iter().any(|m| m.doubtful) {
         notes.push(Problem::note(ReasonCode::RootDoubtful));
@@ -315,6 +337,28 @@ mod tests {
         let one = |c: &[f64]| Bounded::from(&Poly::new(c.to_vec()).unwrap());
         let den = factors.iter().fold(one(&[1.0]), |d, f| d.mul(&one(f)).unwrap());
         RootResponse::new(&one(&[1.0]), &den, &()).unwrap()
+    }
+
+    /// Погрешность округляется только вверх, и граница между «приближённая» и «не
+    /// годится» — по тому числу, которое показано. R-5.6b-33.
+    #[test]
+    fn the_error_of_the_formula_is_rounded_up() {
+        for (x, want) in [
+            (2.41e-6, 2.5e-6),
+            (2.5e-6, 2.5e-6),
+            (0.0991, 0.1),
+            (0.999, 1.0),
+            (0.15, 0.15),
+            (21.02, 22.0),
+            (168.0, 170.0),
+        ] {
+            assert_eq!(rough(x), want, "{x}");
+        }
+        let reason = |x| formula_note(x).reason.unwrap();
+        assert_eq!(reason(0.009_8), ReasonCode::StepApproximate);
+        // показано было бы «1 %»
+        assert_eq!(reason(0.009_95), ReasonCode::StepUnfit);
+        assert_eq!(reason(1.68), ReasonCode::StepUnfit);
     }
 
     /// Далеко за движением у (p² + 1)³ верных цифр нет: это разрыв с причиной, а
