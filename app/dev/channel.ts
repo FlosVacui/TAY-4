@@ -1,11 +1,11 @@
-import type { FromCore, PortLike, ToCore } from '../contract';
+import type { PortLike, ToCore, ToWindow } from '../contract';
 
 interface End<Out, In> extends PortLike<Out, In> {
   deliver(message: In): void;
 }
 
 /** Пара портов на одной странице: доставка — следующей микрозадачей, как в жизни. */
-export function localPorts(): [PortLike<ToCore, FromCore>, PortLike<FromCore, ToCore>] {
+export function localPorts(): [PortLike<ToCore, ToWindow>, PortLike<ToWindow, ToCore>] {
   let open = true;
   const make = <Out, In>(peer: () => End<In, Out>): End<Out, In> => {
     let receive: ((message: In) => void) | null = null;
@@ -34,7 +34,7 @@ export function localPorts(): [PortLike<ToCore, FromCore>, PortLike<FromCore, To
     };
     return end;
   };
-  const near: End<ToCore, FromCore> = make<ToCore, FromCore>(() => far);
-  const far: End<FromCore, ToCore> = make<FromCore, ToCore>(() => near);
+  const near: End<ToCore, ToWindow> = make<ToCore, ToWindow>(() => far);
+  const far: End<ToWindow, ToCore> = make<ToWindow, ToCore>(() => near);
   return [near, far];
 }

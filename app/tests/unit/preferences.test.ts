@@ -1,5 +1,5 @@
 // Файл настроек на настоящем диске и задержка сеанса на стенде.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -117,6 +117,55 @@ describe('файл настроек (FR-UI-003, ADR-0005)', () => {
     own.write({ leftWidth: 120 });
     await own.idle();
     expect(saved()).toEqual({ version: 1, lang: 'en', theme: 'dark', grid: false, leftWidth: 120 });
+  });
+
+  it('на выходе незаписанное пробуют ещё раз; после удачи новая неудача снова названа (R-6.0c-10)', async () => {
+    mkdirSync(path, { recursive: true });
+    const own = open();
+    own.write({ theme: 'dark' });
+    await own.idle();
+    expect(failures).toHaveLength(1);
+    rmSync(path, { recursive: true });
+    await own.finish();
+    expect(saved()).toEqual({ version: 1, theme: 'dark' });
+    // Писать нечего — диск не трогают
+    disk.hang(folder);
+    await own.finish();
+    expect(disk.asked(folder)).toEqual([]);
+    await disk.revive(folder);
+    rmSync(path);
+    mkdirSync(path);
+    own.write({ grid: false });
+    await own.idle();
+    expect(failures).toHaveLength(2);
+    // Не вышло и на выходе: по второму кругу не идут
+    await own.finish();
+    expect(failures).toHaveLength(2);
+  });
+
+  it('битый файл уже заменила другая программа: хороший в .bad не уходит (R-6.0c-13)', async () => {
+    put('{ битый');
+    let reads = 0;
+    disk.slow(async (name) => {
+      // Второй взгляд на файл — перед самым переносом
+      if (name === 'open' && (reads += 1) === 2) writeFileSync(path, '{"theme":"dark"}');
+    });
+    expect(await open().read()).toEqual({ theme: 'dark' });
+    expect(existsSync(`${path}.bad`)).toBe(false);
+    expect(saved()).toEqual({ theme: 'dark' });
+  });
+
+  it('старый временный файл убирается при запуске, свежий и чужой — нет (R-6.0c-14)', async () => {
+    put('{}');
+    const old = `${path}.0123456789abcdef.tmp`;
+    const recent = `${path}.fedcba9876543210.tmp`;
+    const alien = join(folder, 'own', 'a.json.0123456789abcdef.tmp');
+    const long = new Date(Date.now() - 48 * 3600 * 1000);
+    for (const file of [old, recent, alien]) writeFileSync(file, '');
+    for (const file of [old, alien]) utimesSync(file, long, long);
+    await open().read();
+    await rest();
+    expect([old, recent, alien].map((file) => existsSync(file))).toEqual([false, true, true]);
   });
 
   it('диск молчит при чтении: через срок — «не прочиталось», файл не тронут (R-6.0c-1)', async () => {

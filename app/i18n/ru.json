@@ -306,6 +306,8 @@
   "state.unsuitable": "Для этой схемы не строится",
   "state.computing": "Идёт счёт",
   "state.waiting": "Ждёт, пока закончится расчёт «{name}»",
+  "state.waitingPin": "Ждёт, пока посчитается снимок в исследовании «{name}»",
+  "state.waitingWindow": "Ждёт, пока закончится расчёт в другом окне",
   "state.ready": "Готово",
   "state.stale": "Устарело",
   "state.partial": "Прервано, показана готовая часть",

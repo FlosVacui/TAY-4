@@ -65,7 +65,7 @@ const within = (work: () => Promise<void>): Promise<void> =>
 const pause = (ms: number): Promise<void> => new Promise((done) => void setTimeout(done, ms));
 /** Диск ответил на всё, журнал и настройки записаны. */
 async function lastCalls(): Promise<void> {
-  await Promise.all([journal.idle(), preferences.idle()]);
+  await Promise.all([journal.idle(), preferences.finish()]);
   while (unanswered() > 0) await pause(10);
 }
 

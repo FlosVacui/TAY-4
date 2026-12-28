@@ -306,6 +306,8 @@
   "state.unsuitable": "Not available for this scheme",
   "state.computing": "Calculating",
   "state.waiting": "Waiting until “{name}” is finished",
+  "state.waitingPin": "Waiting for a held variant in the “{name}” study",
+  "state.waitingWindow": "Waiting for a calculation in another window",
   "state.ready": "Done",
   "state.stale": "Out of date",
   "state.partial": "Interrupted, the finished part is shown",

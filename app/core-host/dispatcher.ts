@@ -1,13 +1,13 @@
 import type {
   Clock,
   Envelope,
-  FromCore,
   JobRequest,
   Lane,
   PortLike,
   Priority,
   Replace,
   ToCore,
+  ToWindow,
 } from '../contract';
 import { problem } from '../contract';
 import type { Engine, EngineEvent } from './engine';
@@ -19,7 +19,7 @@ const RANK: Record<Priority, number> = { active: 0, visible: 1, held: 2, detache
 /** Ядро обязано ответить на отмену за это время, иначе процесс завершается. */
 export const CANCEL_LIMIT_MS = 2000;
 
-type Port = PortLike<FromCore, ToCore>;
+type Port = PortLike<ToWindow, ToCore>;
 
 interface Task {
   port: Port;
@@ -35,6 +35,8 @@ interface Task {
   handle: { cancel(): void } | null;
   cancelled: boolean;
   timer: unknown;
+  /** Кого, как сказано окну, ждёт эта задача; `null` — ничего не сказано. */
+  waits: number | null;
 }
 
 /**
@@ -129,6 +131,7 @@ export class Dispatcher {
       handle: null,
       cancelled: false,
       timer: null,
+      waits: null,
     });
   }
 
@@ -160,6 +163,20 @@ export class Dispatcher {
         this.#run(next);
       }
     }
+    this.#tellWaiting();
+  }
+
+  /** Долгое место занято: ждущим сказано кем. Повторно — только когда держатель сменился. */
+  #tellWaiting(): void {
+    const holder = [...this.#running].find((task) => task.lane === 'long');
+    if (!holder) return;
+    for (const task of this.#waiting) {
+      if (task.lane !== 'long') continue;
+      const by = holder.port === task.port ? holder.id : 0;
+      if (task.waits === by) continue;
+      task.waits = by;
+      task.port.post({ t: 'waits', id: task.id, by });
+    }
   }
 
   #pick(lane: Lane): Task | undefined {
@@ -177,6 +194,7 @@ export class Dispatcher {
   #run(task: Task): void {
     this.#waiting = this.#waiting.filter((other) => other !== task);
     this.#running.add(task);
+    if (task.waits !== null) task.port.post({ t: 'waits', id: task.id, by: null });
     // Признак «считается» — до запуска: ядро вправе ответить сразу.
     task.handle = { cancel: () => undefined };
     try {

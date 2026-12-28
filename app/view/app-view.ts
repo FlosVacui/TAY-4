@@ -247,7 +247,6 @@ export class AppView {
     const shifted = () => this.#shifted;
     const leading = () => this.#tabs.get(this.#active)?.counting ?? false;
     const neighbour = () => this.#pair;
-    const longRuns = () => [...this.#tabs.values()].flatMap((tab) => tab.longRuns);
     const owner: TabOwner = {
       get summing() {
         return pinSummary.busy;
@@ -258,8 +257,12 @@ export class AppView {
       get leading() {
         return leading();
       },
-      get longRuns() {
-        return longRuns();
+      jobOf: (id) => {
+        for (const tab of this.#tabs.values()) {
+          const job = tab.jobOf(id);
+          if (job) return job;
+        }
+        return null;
       },
       get crowded() {
         return neighbour()?.long ?? false;

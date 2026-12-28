@@ -133,6 +133,14 @@ export function windowOf(session: Session, delay = 0, extra = 0, long: boolean |
     seen,
     count: () => seen.length,
     load: () => dispatcher.load,
+    /** Другое окно той же программы: ядро и очередь общие. */
+    neighbour: () => {
+      const other = new CoreClient();
+      const [own, theirs] = channel();
+      dispatcher.connect(theirs);
+      other.connect(own);
+      return other;
+    },
   };
 }
 

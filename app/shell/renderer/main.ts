@@ -1,6 +1,6 @@
 // Точка входа окна: соединяет ui, сеанс через мост и ядро через порт.
 import { mount } from 'svelte';
-import type { FromCore, PortLike, ToCore } from '../../contract';
+import type { PortLike, ToCore, ToWindow } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
 import type { CommandReply, SessionClient, Snapshot } from '../../session';
@@ -42,10 +42,10 @@ class BridgeClient implements SessionClient {
   send: SessionClient['send'] = (command): Promise<CommandReply> => window.tay4.send(command);
 }
 
-const wrap = (port: MessagePort): PortLike<ToCore, FromCore> => ({
+const wrap = (port: MessagePort): PortLike<ToCore, ToWindow> => ({
   post: (message) => port.postMessage(message),
   listen(receive) {
-    port.onmessage = (event: MessageEvent<FromCore>) => receive(event.data);
+    port.onmessage = (event: MessageEvent<ToWindow>) => receive(event.data);
   },
   onClose: (run) => port.addEventListener('close', run),
   close: () => port.close(),

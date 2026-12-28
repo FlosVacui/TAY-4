@@ -7,7 +7,7 @@ import type { Clock, Problem } from '../contract';
 import { problem } from '../contract';
 import type { Settings } from '../session';
 import type { Task } from './disk';
-import { ask, diskProblem, readBytes, writeAtomic } from './disk';
+import { ask, diskProblem, readBytes, removeStale, writeAtomic } from './disk';
 import { patient } from './pulse';
 
 const VERSION = 1;
@@ -28,7 +28,7 @@ export class Preferences {
   #writing: Promise<void> | null = null;
   #told = false;
 
-  /** `failed` — записать не удалось: один раз за запуск. */
+  /** `failed` — записать не удалось: один раз, пока запись снова не удастся. */
   constructor(path: string, clock: Clock, failed: (reason: Problem) => void) {
     this.#path = path;
     this.#clock = clock;
@@ -37,6 +37,8 @@ export class Preferences {
 
   /** Что в файле, как есть; `null` — его нет или он не прочитался. */
   async read(): Promise<Raw | null> {
+    // Программу могли снять посреди записи: временный файл с того раза остался
+    void patient(this.#clock, (task) => removeStale(this.#path, Date.now(), task)).catch(() => undefined);
     try {
       return await patient(this.#clock, (task) => this.#load(task).then(({ raw }) => raw));
     } catch {
@@ -44,10 +46,17 @@ export class Preferences {
     }
   }
 
-  /** Записать смену. Записи идут по одной; неудавшаяся ждёт следующей смены. */
+  /** Записать смену. Записи идут по одной; неудавшаяся ждёт следующей смены или выхода. */
   write(patch: Partial<Settings>): void {
     this.#changes = { ...this.#changes, ...patch };
     this.#writing ??= this.#drain().finally(() => (this.#writing = null));
+  }
+
+  /** Перед выходом: что не записалось раньше, пробуется ещё раз. Срок — у того, кто ждёт. */
+  async finish(): Promise<void> {
+    await this.idle();
+    if (this.#changes) this.write({});
+    await this.idle();
   }
 
   /** Всё записано или отклонено. Сколько ждать, решает тот, кто спрашивает. */
@@ -61,6 +70,7 @@ export class Preferences {
       this.#changes = null;
       try {
         await patient(this.#clock, (task) => this.#save(own, task));
+        this.#told = false;
       } catch (error) {
         const { reason, args } = diskProblem(error);
         if (!this.#told) this.#failed(problem('MSG-066', reason, { args, severity: 'warning' }));
@@ -94,6 +104,8 @@ export class Preferences {
     if (text === null) return { raw: {}, text };
     const raw = parse(text);
     if (raw) return { raw, text };
+    // Другая программа могла успеть отложить его сама и записать хороший
+    if ((await this.#text(task)) !== text) return this.#load(task);
     await ask(task, this.#path, () => rename(this.#path, `${this.#path}.bad`));
     return { raw: {}, text: null };
   }

@@ -104,11 +104,12 @@ function processOf({ system, calc, study }: JobRequest): string | null {
   return JSON.stringify([system, calc, from, to, second]);
 }
 
-/** Долгий счёт одного вида. `id` растёт: меньше — начат раньше. */
-interface LongRun {
-  id: number;
+/** Счёт, который держит долгое место. */
+interface Job {
   tab: Tab;
   view: Key;
+  /** Считается снимок, а не текущая серия. */
+  pin: boolean;
   stop(): void;
 }
 
@@ -134,8 +135,8 @@ export interface TabOwner {
   readonly crowded: boolean;
   /** Соседнему — уступить долгое место текущему. */
   makeRoom(): void;
-  /** Все долгие счёты: место для них одно, раньше начатый — впереди. */
-  readonly longRuns: LongRun[];
+  /** Чей это счёт среди всех исследований окна. */
+  jobOf(id: number): Job | null;
   /** Устойчивость снимка; `null` — ещё не известна. */
   stability(id: string): SeriesModel['stability'];
   explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
@@ -381,13 +382,15 @@ export class Tab {
     return (running !== null && !this.onDemand && this.#isLong(running.key)) || this.#pins.long;
   }
 
-  /** Виды, чей долгий счёт идёт или ждёт места: и те, что сейчас не открыты. */
-  get longRuns(): LongRun[] {
-    return this.spec.views.flatMap(({ place, label }) => {
+  /** Чей это счёт и как его прервать: вида, даже закрытого, или снимка; `null` — не отсюда. */
+  jobOf(id: number): Job | null {
+    for (const { place, label } of this.spec.views) {
       const runner = this.#runners.get(place);
-      if (!runner?.running || !this.#isLong(runner.running.key)) return [];
-      return [{ id: runner.running.id, tab: this, view: label, stop: () => runner.stop() }];
-    });
+      if (runner?.running?.id === id) return { tab: this, view: label, pin: false, stop: () => runner.stop() };
+      const stop = this.#held.get(place)?.stopper(id);
+      if (stop) return { tab: this, view: label, pin: true, stop };
+    }
+    return null;
   }
 
   /** Очередь запроса спрашивают на каждом куске счёта, а запрос всё тот же. */
@@ -748,14 +751,15 @@ export class Tab {
     };
   }
 
-  /** Место для долгих занято: чего ждёт открытый вид. */
+  /** Место для долгих занято: чего ждёт открытый вид. Кто его держит, говорит диспетчер. */
   #waiting(words: Words): TabModel['waiting'] | null {
-    const { running } = this.runner;
-    if (!running || !this.#isLong(running.key)) return null;
-    const [first] = this.#owner.longRuns.sort((a, b) => a.id - b.id);
-    if (!first || first.id >= running.id) return null;
-    const name = words.t(first.tab === this ? first.view : first.tab.spec.label);
-    return { text: words.t('state.waiting', { name }), stop: first.stop };
+    const by = this.runner.running?.waits ?? null;
+    if (by === null) return null;
+    if (by === 0) return { text: words.t('state.waitingWindow') };
+    const job = this.#owner.jobOf(by);
+    if (!job) return null;
+    const name = words.t(job.tab === this ? job.view : job.tab.spec.label);
+    return { text: words.t(job.pin ? 'state.waitingPin' : 'state.waiting', { name }), stop: job.stop };
   }
 
   /** Диаграммы снимков. Тот же состав — тот же массив: модель поля не строится заново. */

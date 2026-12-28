@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS, Session, SessionHost, parseCommand, readSettings } fr
 import type { Area, FocusWish, LayoutModel, TabId } from '../../view';
 import { CURRENT } from '../../view';
 import { UC03, core, example, read, timed, windowOf } from './real';
-import { FakeClock } from './tools';
+import { FakeClock, MINIMUM, job } from './tools';
 
 type Page = ReturnType<typeof timed>;
 
@@ -345,7 +345,7 @@ describe('соседнее исследование', () => {
     p.view.selectTab('freq');
     p.view.selectView('freq', 'bode');
     await p.live(50);
-    p.model('freq').waiting?.stop();
+    p.model('freq').waiting?.stop?.();
     expect(p.model('freq').waiting).toBeUndefined();
     await p.live(420);
     expect([p.model('freq').status, p.model('minimum').status]).toEqual(['ready', 'empty']);
@@ -365,11 +365,71 @@ describe('соседнее исследование', () => {
     await p.live(50);
     expect(p.model('analysis')).toMatchObject({ status: 'computing', statusText: 'Идёт счёт' });
     p.view.selectView('analysis', 'poleZero');
-    p.model('analysis').waiting?.stop();
+    p.model('analysis').waiting?.stop?.();
     await p.live(420);
     expect(p.model('analysis').status).toBe('ready');
     p.view.selectView('analysis', 'dPartition1');
     expect(p.model('analysis').status).toBe('empty');
+  });
+
+  it('три долгих: названо то, что считается, а начатое никого не ждёт (R-6.0c-11)', async () => {
+    const p = sized(1280, 640, timed(UC03, 400, 0, ['dPartition1', 'minimum', 'nyquist']));
+    p.session.run({ t: 'params.set', patch: { settling: '10', minimumA: { from: '1', to: '2', step: '1' } } });
+    await p.live(900);
+    p.view.selectView('analysis', 'dPartition1');
+    p.view.selectTab('analysis');
+    p.view.recalc();
+    await p.live(20);
+    p.view.selectTab('freq');
+    p.view.run('pair.minimum');
+    p.view.focusTab('minimum');
+    p.view.recalc();
+    p.view.focusTab('freq');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    await p.live(20);
+    const says = () => [p.model('freq').statusText, p.model('minimum').statusText];
+    const wait = 'Ждёт, пока закончится расчёт';
+    expect(says()).toEqual([`${wait} «Анализ»`, `${wait} «Анализ»`]);
+    // D-разбиение кончилось: место взяло текущее, хотя поиск начат раньше
+    await p.live(400);
+    expect(says()).toEqual(['Идёт счёт', `${wait} «Частотные»`]);
+    expect(p.model('freq').waiting).toBeUndefined();
+    p.model('minimum').waiting?.stop?.();
+    await p.live(420);
+    expect([p.model('freq').status, p.model('minimum').status]).toEqual(['stale', 'ready']);
+  });
+
+  it('место держит снимок закрытой вкладки: назван, «Стоп» прерывает его одного (R-6.0c-12)', async () => {
+    const p = sized(1280, 640, timed(UC03, 400, 0, ['process', 'nyquist']));
+    await p.live(500);
+    p.view.selectView('freq', 'magnitude');
+    p.view.selectTab('process');
+    for (const text of ['2', '3']) {
+      p.view.run('curves.hold');
+      p.session.run({ t: 'letters.set', letter: 'A', text });
+    }
+    await p.live(500);
+    expect(p.model('process').series.map((s) => s.pending)).toEqual([false, true, true]);
+    p.view.selectView('freq', 'nyquist');
+    p.view.selectTab('freq');
+    await p.live(20);
+    expect(p.model('freq').statusText).toBe('Ждёт, пока посчитается снимок в исследовании «Процесс»');
+    p.model('freq').waiting?.stop?.();
+    expect(p.model('freq').statusText).toBe('Идёт счёт');
+    p.view.selectTab('process');
+    const problems = () => p.model('process').series.map((s) => s.problem?.problem.reason);
+    expect(problems()).toEqual([undefined, 'interrupted', undefined]);
+  });
+
+  it('место держит другое окно: сказано, но остановить его отсюда нельзя (R-6.0c-12)', async () => {
+    const p = sized(1280, 640, timed(UC03, 400, 0, ['minimum', 'bode']));
+    await p.live(500);
+    p.neighbour().start({ place: 'x', priority: 'visible', replace: 'cancel', request: job(MINIMUM), on: () => undefined });
+    p.view.selectView('freq', 'bode');
+    await p.live(20);
+    expect(p.model('freq').waiting).toEqual({ text: 'Ждёт, пока закончится расчёт в другом окне' });
+    await p.live(400);
+    expect(p.model('freq').statusText).toBe('Идёт счёт');
   });
 
   it('прежний отказ долгого расчёта рядом ползунка не откатывает', async () => {
