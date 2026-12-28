@@ -305,7 +305,7 @@ export interface IndicatorsModel {
   sections: {
     tab: TabId;
     title: string;
-    /** Держится на виду, хотя вкладка не активна. */
+    /** Держится на виду, хотя вкладка не активна. У соседнего исследования — `false`. */
     held: boolean;
     stale: boolean;
     /** Почему раздел пуст. */
@@ -332,12 +332,41 @@ export interface IndicatorsModel {
   copyText: string;
 }
 
+/**
+ * Раскладка окна. Колонки и ширины — из настроек программы: одни на все окна. Остальное —
+ * этого окна, и между запусками не помнится.
+ */
+export interface LayoutModel {
+  /** Исследования: с подписями или одни значки. */
+  left: 'full' | 'icons';
+  /** `overlay` — поверх поля; `closed` — внизу окна остаются A и кнопка колонки. */
+  right: 'open' | 'overlay' | 'closed';
+  /** Сколько точек CSS занимает колонка сейчас. */
+  leftWidth: number;
+  rightWidth: number;
+  /** Пределы ширины при нынешнем размере окна. */
+  limits: { left: { min: number; max: number }; right: { min: number; max: number } };
+  /** Соседнее исследование: его модель — тот же `useTab(id)`. */
+  pair: TabId | null;
+  /** Где его поставить: справа от текущего или под ним; `null` — окно мало. */
+  pairAt: 'beside' | 'below' | null;
+  /** Чьи клавиши, главная кнопка и команды: текущее исследование или соседнее. */
+  focused: TabId;
+  /** Вид для показа: без колонок, крупным кеглем. A остаётся внизу. */
+  presentation: boolean;
+  /** Новая ширина — когда границу отпустили. За пределы не выходит. */
+  resize(column: 'left' | 'right', width: number): void;
+}
+
 export interface NoticeModel {
   id: number;
   kind: 'info' | 'ok' | 'warn' | 'error';
   text: MessageText;
   /** Подпись, клавиша и доступность — в хранилище `commands`. */
   actions: CommandId[];
+  /** Убрать с экрана: в списке `noticeLog` остаётся. Так уходит по времени. */
+  hide(): void;
+  /** Закрыть совсем. */
   close(): void;
 }
 
@@ -365,7 +394,7 @@ export interface CommandModel {
   /** Сочетание для показа: «Ctrl+S». */
   key: string;
   enabled: boolean;
-  /** Почему недоступна, если это не очевидно: предел снимков. */
+  /** Почему недоступна: есть у каждой недоступной команды. */
   reason?: string;
   checked?: boolean;
   run(): void;
@@ -374,7 +403,21 @@ export interface CommandModel {
 /** Все команды по имени, вместе с теми, которых нет в меню и на панели. */
 export type CommandsModel = Readonly<Record<CommandId, CommandModel>>;
 
+/** Подменю: «Рядом с… ▸». Глубже меню не бывает. */
+export interface SubmenuModel {
+  title: string;
+  items: CommandModel[];
+}
+
 export interface MenuModel {
-  sections: { title: string; groups: CommandModel[][] }[];
+  sections: {
+    title: string;
+    /** Всё меню 3.2; между группами — черта. */
+    items: (CommandModel | SubmenuModel)[][];
+    /** Для прежнего вида: без подменю и без команд, которых ещё нет. */
+    groups: CommandModel[][];
+  }[];
   toolbar: CommandModel[][];
+  /** Главная кнопка: «Стоп», пока идёт счёт, «Продолжить» прерванный процесс, иначе «Пересчитать». */
+  main: CommandModel;
 }

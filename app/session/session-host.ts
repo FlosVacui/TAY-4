@@ -18,11 +18,14 @@ export class SessionHost {
    */
   readonly #paths = new Map<string, number>();
   #settings: Settings;
+  readonly #changed: (settings: Settings) => void;
   #next = 1;
 
-  constructor(core: SyncCore, settings = DEFAULT_SETTINGS) {
+  /** `changed` — настройки сменились: владелец их запишет. */
+  constructor(core: SyncCore, settings = DEFAULT_SETTINGS, changed: (settings: Settings) => void = () => undefined) {
     this.#core = core;
     this.#settings = settings;
+    this.#changed = changed;
   }
 
   get settings(): Settings {
@@ -98,6 +101,7 @@ export class SessionHost {
       for (const other of this.#sessions.values()) {
         if (other !== session) other.setSettings(this.#settings);
       }
+      this.#changed(this.#settings);
     }
     return reply;
   }

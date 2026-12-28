@@ -15,7 +15,8 @@
   const groups = [...new Set(STATES.map((s) => s.group))];
 
   $effect(() => {
-    if (!bare) history.replaceState(null, '', `?${new URLSearchParams({ id, lang, theme })}`);
+    const latency = query.get('latency');
+    if (!bare) history.replaceState(null, '', `?${new URLSearchParams({ id, lang, theme, ...(latency && { latency }) })}`);
   });
 </script>
 

@@ -20,6 +20,8 @@ export const CHANNELS = {
   notice: 'tay4:notice',
   /** Вопрос о файле: ответ — командой `shell.answer`. */
   ask: 'tay4:ask',
+  /** Нажат пункт системного меню: имя команды окна. */
+  menu: 'tay4:menu',
   /** Порт к ядру; им же помечено сообщение внутри окна. */
   port: 'tay4:port',
 } as const;
@@ -71,5 +73,6 @@ export interface Bridge {
   onCore(run: (news: CoreNews) => void): void;
   onNotice(run: (notice: Notice) => void): void;
   onAsk(run: (question: Question) => void): void;
+  onMenu(run: (id: string) => void): void;
   fault(fault: Fault): void;
 }

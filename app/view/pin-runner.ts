@@ -127,6 +127,11 @@ export class PinRunner {
     return [...this.#states.values()].some((state) => state.task !== null || (this.#priority !== null && this.#open(state)));
   }
 
+  /** Хоть один снимок считается прямо сейчас. */
+  get running(): boolean {
+    return [...this.#states.values()].some((state) => state.task !== null);
+  }
+
   get bytes(): number {
     return [...this.#states.values()].reduce((n, { answer }) => n + (answer ? bytesOf(answer) : 0), 0);
   }

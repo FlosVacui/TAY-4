@@ -133,7 +133,7 @@ test('правка идёт через главный процесс и возв
   await expect(k).toHaveValue('');
 });
 
-test('песочница: в окне нет Node, моста хватает только на семь вызовов', async () => {
+test('песочница: в окне нет Node, моста хватает только на восемь вызовов', async () => {
   const inside = await page.evaluate(() => ({
     require: typeof (globalThis as Record<string, unknown>).require,
     process: typeof (globalThis as Record<string, unknown>).process,
@@ -142,7 +142,7 @@ test('песочница: в окне нет Node, моста хватает т�
   expect(inside).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['fault', 'hello', 'onAsk', 'onCore', 'onNotice', 'onSnapshot', 'send'],
+    bridge: ['fault', 'hello', 'onAsk', 'onCore', 'onMenu', 'onNotice', 'onSnapshot', 'send'],
   });
   const prefs = await program.evaluate(({ webContents }) => {
     const [contents] = webContents.getAllWebContents();
@@ -678,6 +678,108 @@ test('снимок — вариант: закреплён в «Найквист�
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   await page.keyboard.press('Control+Digit5');
   await expect(quality('overshoot', 1)).toContainText('%');
+});
+
+/** Набрать числа подряд, не дожидаясь ни сеанса, ни счёта. `select` — выделять прежнее самому. */
+const typeInRow = async (texts: readonly string[], select: boolean) => {
+  await letterA().focus();
+  await page.keyboard.press('ControlOrMeta+KeyA');
+  for (const [i, text] of texts.entries()) {
+    if (select && i > 0) await page.keyboard.press('ControlOrMeta+KeyA');
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+  }
+};
+const ROW = ['-1', '2', '4,0740', '1', '0,50'];
+
+test('числа подряд без пауз: приняты все, отмена возвращает их по одному', async () => {
+  await openExample('uc-04.json');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await typeInRow(ROW, true);
+  await expect(letterA()).toHaveValue(/^0[,.]5$/);
+  await expect(letterA()).toBeFocused();
+  // Из поля без черновика Ctrl+Z отменяет правку варианта
+  for (const text of [/^1$/, /^4[,.]074$/, /^2$/, /^\u22121$/, /^0[,.]1755$/]) {
+    await page.keyboard.press('Control+KeyZ');
+    await expect(letterA()).toHaveValue(text);
+  }
+  // И так же подряд, без ожидания
+  await typeInRow(ROW, true);
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('Control+KeyZ');
+  await expect(letterA()).toHaveValue(/^2$/);
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  expect(errors).toEqual([]);
+});
+
+// R-ui1-17: прежнее поле теряет выделение, когда приходит ответ сеанса. Исправлено в PR №2 (`Field.svelte`)
+test.fixme('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
+  await openExample('uc-04.json');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await typeInRow(ROW, false);
+  await expect(letterA()).toHaveValue(/^0[,.]5$/);
+  for (const text of [/^1$/, /^4[,.]074$/, /^2$/, /^\u22121$/]) {
+    await page.keyboard.press('Control+KeyZ');
+    await expect(letterA()).toHaveValue(text);
+  }
+});
+
+test('раскладка — в настройках программы: переживает запуск, а испорченный файл запуску не мешает', async () => {
+  const settings = () =>
+    page.evaluate(async () => {
+      type Tay4 = { tay4: { hello(): Promise<{ snapshot: { settings: Record<string, unknown> } }> } };
+      return (await (window as unknown as Tay4).tay4.hello()).snapshot.settings;
+    });
+  const again = async () => {
+    await close();
+    program = await launch();
+    page = await program.firstWindow();
+    await expect(part(page, 'window')).toBeAttached();
+  };
+  const own = { leftColumn: 'icons', rightColumn: 'closed', rightWidth: 400 };
+  expect(await settings()).toMatchObject({ leftColumn: 'full', rightColumn: 'open', rightWidth: 0 });
+  // Негодное до сеанса не доходит
+  for (const patch of [{ rightWidth: 10 }, { leftColumn: 'overlay' }, { presentation: true }]) {
+    expect(await send({ t: 'settings.set', patch })).toMatchObject({ ok: false });
+  }
+  // Сразу за сменой — выход: запись он дожидается
+  expect(await send({ t: 'settings.set', patch: own })).toMatchObject({ ok: true });
+  await again();
+  expect(await settings()).toMatchObject(own);
+  const file = join(profile, 'settings.json');
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 1, ...own });
+  writeFileSync(file, '{"leftColumn": "ico');
+  await again();
+  expect(await settings()).toMatchObject({ leftColumn: 'full', rightColumn: 'open' });
+  expect(existsSync(`${file}.bad`)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('системное меню macOS: из реестра окна, пункт исполняет окно', async () => {
+  // На Windows и Linux меню рисует окно, системе его не отдают
+  if (process.platform !== 'darwin') {
+    expect(await send({ t: 'shell.menu', sections: [] })).toMatchObject({ ok: false });
+    await close();
+    program = await launch({ TAY4_MAC: '1' });
+    page = await program.firstWindow();
+    await expect(part(page, 'window')).toBeAttached();
+  }
+  await expect(area(page, 'menu')).toHaveCount(0);
+  const titles = () => program.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((i) => i.label) ?? []);
+  await expect.poll(async () => (await titles()).length).toBe(9);
+  /** Нажать пункт раздела по началу подписи. */
+  const click = (section: number, label: string) =>
+    program.evaluate(
+      ({ Menu }, [n, text]) => {
+        const item = Menu.getApplicationMenu()?.items[n]?.submenu?.items.find((i) => i.label.startsWith(text));
+        item?.click();
+        return item ? { enabled: item.enabled, accelerator: item.accelerator, checked: item.checked } : null;
+      },
+      [section, label] as const,
+    );
+  const roots = /^ru/.test((await page.locator('html').getAttribute('lang')) ?? '') ? 'Вкладка «Корни»' : '“Roots” tab';
+  expect(await click(4, roots)).toMatchObject({ enabled: true, accelerator: 'Cmd+2' });
+  await expect(page.locator('[data-tab="roots"]')).toHaveAttribute('aria-selected', 'true');
+  expect(errors).toEqual([]);
 });
 
 test('UC-05: σ, tр, ε, M, η и μ при семи K; полоса ±2 % и обратно', async () => {

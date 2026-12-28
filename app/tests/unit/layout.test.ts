@@ -1,0 +1,434 @@
+// Раскладка А2: колонки, соседнее исследование, презентация (3.2 и 3.4, «Правила А2»).
+import { describe, expect, it } from 'vitest';
+import { problem } from '../../contract';
+import { NORMAL } from '../../dev/fake-core';
+import { createStand } from '../../dev/stand';
+import { DEFAULT_SETTINGS, Session, SessionHost, parseCommand, readSettings } from '../../session';
+import type { Area, FocusWish, LayoutModel, TabId } from '../../view';
+import { CURRENT } from '../../view';
+import { UC03, core, example, read, timed, windowOf } from './real';
+import { FakeClock } from './tools';
+
+type Page = ReturnType<typeof timed>;
+
+/** Окно с размером: без него команд раскладки нет. */
+const sized = (width = 1280, height = 640, page: Page = timed(example('uc-04.json'), 20)) => {
+  page.view.resize(width, height);
+  return page;
+};
+const layout = (p: Page): LayoutModel => read(p.view.layout);
+const seen = (p: Page) => {
+  const { left, right, pair } = layout(p);
+  return [left, right, pair];
+};
+const command = (p: Page, id: 'layout.left' | 'layout.right' | 'layout.pair' | `pair.${TabId}`) => read(p.view.commands)[id];
+const key = (p: Page, code: string, area: Area, more = {}) =>
+  p.view.press({ code, mod: false, shift: false, alt: false, repeat: false, ...more }, area);
+
+describe('колонки', () => {
+  it('сворачиваются и возвращаются; помнят их настройки программы, а не вариант', () => {
+    const p = sized();
+    const { variant, file, params } = p.session.snapshot;
+    expect(seen(p)).toEqual(['full', 'open', null]);
+    p.view.run('layout.left');
+    p.view.run('layout.right');
+    expect(seen(p)).toEqual(['icons', 'closed', null]);
+    expect(p.session.snapshot.settings).toMatchObject({ leftColumn: 'icons', rightColumn: 'closed' });
+    expect(p.session.snapshot).toMatchObject({ variant, file, params, undo: null });
+    p.view.run('layout.left');
+    p.view.run('layout.right');
+    expect(seen(p)).toEqual(['full', 'open', null]);
+  });
+
+  it('ширина по умолчанию — по размеру окна (3.4), своя — в пределах', () => {
+    const p = sized();
+    const widths = (): [number, number] => [layout(p).leftWidth, layout(p).rightWidth];
+    expect(widths()).toEqual([94, 356]);
+    p.view.resize(1920, 1080);
+    expect(widths()).toEqual([110, 420]);
+    layout(p).resize('left', 130.4);
+    layout(p).resize('right', 5000);
+    expect(widths()).toEqual([130, 560]);
+    layout(p).resize('left', -7);
+    expect(widths()[0]).toBe(94);
+    // Окно сузили: диаграмме остаётся не меньше 480, а выбранная ширина не забыта
+    p.view.resize(1000, 640);
+    const [left, right] = widths();
+    expect([1000 - left - right, layout(p).limits.right.max]).toEqual([480, 426]);
+    p.view.resize(1920, 1080);
+    expect(widths()[1]).toBe(560);
+  });
+
+  it('уже 960 или ниже 495 колонка открывается поверх поля, слева — значки', () => {
+    const p = sized(959, 640);
+    expect(seen(p)).toEqual(['icons', 'closed', null]);
+    p.view.resize(960, 495);
+    expect(seen(p)).toEqual(['full', 'open', null]);
+    p.view.resize(960, 494);
+    p.view.run('layout.right');
+    expect(seen(p)).toEqual(['icons', 'overlay', null]);
+    // Настройку узкое окно не меняет: в широком колонка на прежнем месте
+    expect(p.session.snapshot.settings.rightColumn).toBe('open');
+    expect(command(p, 'layout.left')).toMatchObject({ enabled: false, reason: 'В узком окне и в презентации остаются одни значки.' });
+    p.view.resize(1280, 640);
+    expect(seen(p)).toEqual(['full', 'open', null]);
+    p.view.resize(700, 400);
+    expect(seen(p)[1]).toBe('closed');
+  });
+
+  it('Esc убирает колонку поверх поля раньше, чем прерывает счёт, и возвращает фокус', async () => {
+    const p = sized(800, 400);
+    await p.live(300);
+    const wishes: FocusWish[] = [];
+    p.view.onFocus((wish) => wishes.push(wish));
+    // К схеме из диаграммы: колонка закрыта, её надо показать
+    expect(key(p, 'Digit1', 'plot', { alt: true })).toBe(true);
+    expect([layout(p).right, wishes.at(-1)?.areas]).toEqual(['overlay', ['scheme']]);
+    p.view.recalc();
+    expect(p.model('freq').status).toBe('computing');
+    key(p, 'Escape', 'scheme');
+    expect([layout(p).right, p.model('freq').status]).toEqual(['closed', 'computing']);
+    expect(wishes.at(-1)).toMatchObject({ areas: ['plot', 'plot', 'table', 'tabs'], lost: true });
+    // A остаётся внизу окна: ради него колонку не открывают
+    key(p, 'Digit3', 'plot', { alt: true });
+    expect([layout(p).right, wishes.at(-1)?.areas]).toEqual(['closed', ['values']]);
+  });
+
+  it('«Исходная раскладка» возвращает всё', () => {
+    const p = sized(1920, 1080);
+    for (const id of ['layout.left', 'layout.right', 'pair.roots', 'layout.presentation'] as const) p.view.run(id);
+    layout(p).resize('right', 500);
+    p.view.run('layout.reset');
+    expect(layout(p)).toMatchObject({ left: 'full', right: 'open', leftWidth: 110, rightWidth: 420, pair: null, presentation: false });
+    expect(p.session.snapshot.settings).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('прежний вид размера не сообщает: команд раскладки у него нет, причина названа', () => {
+    const p = timed(UC03);
+    for (const id of ['layout.left', 'layout.right', 'layout.pair', 'pair.roots'] as const) {
+      p.view.run(id);
+      expect(command(p, id)).toMatchObject({ enabled: false, reason: 'В этом окне команда не действует.' });
+    }
+    expect(seen(p)).toEqual(['full', 'open', null]);
+    const groups = read(p.view.menu).sections.flatMap((s) => s.groups.flat()).map((c) => c.id);
+    expect(groups.filter((id) => /^(layout|pair|focus)\./.test(id))).toEqual([]);
+  });
+});
+
+describe('соседнее исследование', () => {
+  it('считается вместе с текущим; у каждого своя серия и свой раздел показателей', async () => {
+    const p = sized();
+    await p.live(300);
+    p.view.run('curves.hold');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.3' });
+    p.view.run('pair.process');
+    await p.live(500);
+    expect(p.model('process').status).toBe('ready');
+    p.view.selectSeries('process', 'pin-1');
+    expect([p.model('freq').selected, p.model('process').selected]).toEqual([CURRENT, 'pin-1']);
+    expect(read(p.view.indicators).sections.map((s) => [s.tab, s.held])).toEqual([['freq', false], ['process', false]]);
+    // Правка возвращает выбор в обоих и пересчитывает оба
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.4' });
+    await p.live(500);
+    expect([p.model('process').selected, p.model('process').status, p.model('freq').status]).toEqual([CURRENT, 'ready', 'ready']);
+    expect(p.asked('process')).toContain('0.4');
+    p.view.run('layout.pair');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.5' });
+    await p.live(500);
+    expect(p.asked('process')).not.toContain('0.5');
+  });
+
+  it('совпало с текущим: исследования меняются местами, ничего не считается заново', async () => {
+    const p = sized();
+    p.view.run('pair.process');
+    await p.live(500);
+    const count = p.count();
+    p.view.selectTab('process');
+    await p.live(300);
+    expect([read(p.view.tabs).active, layout(p).pair, p.count()]).toEqual(['process', 'freq', count]);
+    // Само с собой исследование рядом не встаёт
+    expect(command(p, 'pair.process')).toMatchObject({ enabled: false, reason: 'Это исследование уже на экране.' });
+    p.view.pair('process');
+    expect(layout(p).pair).toBe('freq');
+    // Другое исследование соседа не трогает
+    p.view.selectTab('roots');
+    expect([read(p.view.tabs).active, layout(p).pair]).toEqual(['roots', 'freq']);
+  });
+
+  it('команда без имени убирает соседа и возвращает прежнего', () => {
+    const p = sized();
+    p.view.run('layout.pair');
+    expect(layout(p).pair).toBe('process');
+    p.view.run('pair.roots');
+    p.view.run('pair.roots');
+    expect(layout(p).pair).toBeNull();
+    p.view.run('layout.pair');
+    expect(layout(p).pair).toBe('roots');
+    p.view.run('layout.pair');
+    p.view.selectTab('roots');
+    p.view.run('layout.pair');
+    expect(layout(p).pair).toBe('freq');
+  });
+
+  it('клавиши и команды достаются тому, что в фокусе', async () => {
+    const p = sized();
+    p.view.run('pair.process');
+    await p.live(500);
+    const status = () => [p.model('freq').status, p.model('process').status];
+    p.view.focusTab('process');
+    expect(layout(p).focused).toBe('process');
+    key(p, 'F9', 'plot');
+    expect(status()).toEqual(['ready', 'computing']);
+    expect(read(p.view.menu).main.id).toBe('calc.stop');
+    // Прервано тоже соседнее: на экране остаётся прежний ответ, а сводка досчитается
+    const { running } = p.load();
+    key(p, 'Escape', 'plot');
+    expect([...status(), p.load().running]).toEqual(['ready', 'ready', running - 1]);
+    await p.live(300);
+    p.view.focusTab('freq');
+    key(p, 'F9', 'plot');
+    expect(status()[0]).toBe('computing');
+    await p.live(300);
+    // Вид листает тоже тот, кто в фокусе
+    p.view.focusTab('freq');
+    const before = p.model('freq').activeView;
+    key(p, 'PageDown', 'plot', { mod: true });
+    expect(p.model('freq').activeView).not.toBe(before);
+    // Чужое исследование фокуса не получает
+    p.view.focusTab('minimum');
+    expect(layout(p).focused).toBe('freq');
+    // Соседа убрали: клавиши — снова у текущего
+    p.view.focusTab('process');
+    p.view.focusTab('minimum');
+    expect(layout(p).focused).toBe('process');
+    const wishes: FocusWish[] = [];
+    p.view.onFocus((wish) => wishes.push(wish));
+    p.view.run('layout.pair');
+    expect(layout(p).focused).toBe('freq');
+    expect(wishes).toMatchObject([{ stops: [{ area: 'plot', tab: 'freq' }, { area: 'table', tab: 'freq' }, { area: 'tabs' }], lost: true }]);
+  });
+
+  it('вкладку сменили клавишей из соседа: клавиши — у новой текущей', () => {
+    const p = sized();
+    p.view.run('pair.process');
+    p.view.focusTab('process');
+    key(p, 'Digit1', 'plot', { mod: true });
+    expect([read(p.view.tabs).active, layout(p).pair, layout(p).focused]).toEqual(['system', 'process', 'system']);
+  });
+
+  it('Ctrl+F6 обходит оба исследования и называет, чья область', () => {
+    const p = sized();
+    p.view.run('pair.process');
+    const wishes: FocusWish[] = [];
+    p.view.onFocus((wish) => wishes.push(wish));
+    const next = (area: Area) => {
+      key(p, 'F6', area, { mod: true });
+      return wishes.at(-1)?.stops.map(({ area: a, tab }) => (tab ? `${tab}.${a}` : a)) ?? [];
+    };
+    expect(next('tabs')).toEqual([
+      ...['settings', 'plot', 'table'].map((a) => `freq.${a}`),
+      ...['settings', 'plot', 'table'].map((a) => `process.${a}`),
+      'scheme', 'properties', 'values', 'indicators', 'tabs',
+    ]);
+    expect(next('table')[0]).toBe('process.settings');
+    p.view.focusTab('process');
+    expect(next('table')[0]).toBe('scheme');
+  });
+
+  it('узкое окно: одно под другим, а совсем малое соседа прячет, но помнит', async () => {
+    const p = sized(1920, 1080);
+    p.view.run('pair.process');
+    expect([layout(p).pair, layout(p).pairAt]).toEqual(['process', 'beside']);
+    p.view.resize(1280, 640);
+    expect([layout(p).pair, layout(p).pairAt]).toEqual(['process', 'below']);
+    p.view.focusTab('process');
+    p.view.resize(1280, 639);
+    expect([layout(p).pair, layout(p).pairAt, layout(p).focused]).toEqual([null, null, 'freq']);
+    expect(command(p, 'layout.pair')).toMatchObject({ enabled: false, reason: expect.stringContaining('Окно мало') as string });
+    // Спрятанное не считается
+    await p.live(300);
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.6' });
+    await p.live(300);
+    expect(p.asked('process')).not.toContain('0.6');
+    p.view.resize(1280, 640);
+    await p.live(300);
+    // Сосед вернулся, а фокус к нему сам — нет
+    expect([layout(p).pair, layout(p).focused]).toEqual(['process', 'freq']);
+    expect(p.asked('process')).toContain('0.6');
+  });
+
+  it('текущее считается первым: снимки соседа ждут, пока оно считается', async () => {
+    const p = sized(1280, 640, timed(example('uc-04.json'), 100));
+    for (const text of ['0.1', '0.2', '0.3']) {
+      p.session.run({ t: 'letters.set', letter: 'A', text });
+      p.view.run('curves.hold');
+    }
+    p.view.selectTab('process');
+    p.view.run('pair.roots');
+    p.view.selectView('roots', 'rootTable');
+    p.seen.length = 0;
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.4' });
+    const kinds = () => p.seen.map((r) => r.study.kind).filter((kind) => kind === 'process' || kind === 'rootTable');
+    await p.live(2000);
+    // Сначала текущая серия текущего, за ней — соседнего; снимки соседа — после всех снимков текущего
+    expect(kinds()).toEqual(['process', 'rootTable', 'process', 'process', 'process', 'rootTable', 'rootTable', 'rootTable']);
+    expect(p.model('roots').series.some((s) => s.pending)).toBe(false);
+  });
+
+  it('долгое место одно: сосед уступает его и досчитывает потом сам', async () => {
+    const p = sized(1280, 640, timed(example('uc-04.json'), 400, 0, true));
+    await p.live(900);
+    p.view.run('pair.process');
+    await p.live(100);
+    expect(p.model('process').status).toBe('computing');
+    // Текущему понадобилось то же место
+    p.view.selectView('freq', 'bode');
+    await p.live(450);
+    expect([p.model('freq').status, p.model('process').status]).toEqual(['ready', 'computing']);
+    await p.live(450);
+    expect(p.model('process').status).toBe('ready');
+  });
+
+  it('обоим нужно долгое место: первым его берёт текущее, сосед не начинает зря', async () => {
+    const p = sized(1280, 640, timed(example('uc-04.json'), 100, 0, true));
+    p.view.selectTab('process');
+    p.view.selectView('roots', 'rootTable');
+    p.view.run('pair.roots');
+    await p.live(600);
+    p.seen.length = 0;
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.4' });
+    await p.live(600);
+    expect(p.seen.map((r) => r.study.kind).filter((kind) => kind !== 'summary')).toEqual(['process', 'rootTable']);
+  });
+
+  it('начатый по F9 поиск соседа место не уступает', async () => {
+    const p = sized(1280, 640, timed(UC03, 400, 0, true));
+    p.session.run({ t: 'params.set', patch: { settling: '10', minimumA: { from: '1', to: '2', step: '1' } } });
+    await p.live(900);
+    p.view.run('pair.minimum');
+    p.view.focusTab('minimum');
+    p.view.recalc();
+    await p.live(100);
+    p.view.selectView('freq', 'bode');
+    await p.live(350);
+    expect([p.model('minimum').status, p.model('freq').status]).toEqual(['ready', 'computing']);
+  });
+
+  it('прежний отказ долгого расчёта рядом ползунка не откатывает', async () => {
+    const clock = new FakeClock();
+    const { view, engine, session } = createStand(core, clock, { scenario: 'uc-05', tab: 'freq' });
+    const live = async () => {
+      for (let i = 0; i < 30; i += 1) {
+        for (let n = 0; n < 20; n += 1) await Promise.resolve();
+        clock.tick(10);
+      }
+    };
+    view.resize(1280, 640);
+    view.run('pair.minimum');
+    await live();
+    engine.behaviour = { ...NORMAL, failure: problem('MSG-015') };
+    view.focusTab('minimum');
+    view.recalc();
+    await live();
+    expect(read(view.model('minimum')).status).toBe('error');
+    engine.behaviour = NORMAL;
+    session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    session.run({ t: 'slider.move', gesture: 1, text: '3' });
+    await live();
+    expect(session.snapshot.variant.letters.A).toBe('3');
+  });
+
+  it('два окна одного сеанса: сосед, фокус и показ — у каждого свои, колонки — общие', () => {
+    const session = new Session(1, core, { variant: UC03 });
+    const [a, b] = [sized(1920, 1080, windowOf(session)), sized(1920, 1080, windowOf(session))];
+    a.view.run('pair.roots');
+    a.view.focusTab('roots');
+    a.view.run('layout.presentation');
+    expect(layout(b)).toMatchObject({ pair: null, focused: 'freq', presentation: false });
+    a.view.run('layout.presentation');
+    a.view.run('layout.left');
+    expect([layout(a).left, layout(b).left]).toEqual(['icons', 'icons']);
+  });
+
+  it('другой вариант в том же окне соседа не закрывает', async () => {
+    const p = sized();
+    p.view.run('pair.process');
+    await p.live(300);
+    p.session.load({ variant: UC03, file: { name: 'b.json' } });
+    await p.live(300);
+    expect([layout(p).pair, p.model('process').status]).toEqual(['process', 'ready']);
+  });
+});
+
+describe('презентация', () => {
+  it('колонки свёрнуты, A вводится, выход — той же командой или Esc', async () => {
+    const p = sized(1920, 1080);
+    await p.live(300);
+    const presenting = () => [layout(p).presentation, ...seen(p).slice(0, 2)];
+    p.view.run('layout.presentation');
+    expect(presenting()).toEqual([true, 'icons', 'closed']);
+    const { settings } = p.session.snapshot;
+    read(p.view.values).letters[0]?.field.commit('0,5');
+    expect(p.session.snapshot.variant.letters.A).toBe('0.5');
+    // Колонка — поверх поля; первый Esc убирает её, второй — счёт, третий — показ
+    p.view.run('layout.right');
+    expect(presenting()).toEqual([true, 'icons', 'overlay']);
+    for (const next of [[true, 'icons', 'closed'], [true, 'icons', 'closed'], [false, 'full', 'open']]) {
+      key(p, 'Escape', 'plot');
+      expect(presenting()).toEqual(next);
+    }
+    expect(p.model('freq').status).toBe('stale');
+    // Между запусками не помнится: в настройках её нет
+    expect(p.session.snapshot.settings).toBe(settings);
+    expect(Object.keys(settings).filter((name) => /present/i.test(name))).toEqual([]);
+  });
+});
+
+describe('раскрытая колонка и презентация', () => {
+  it('колонка, раскрытая в презентации, после неё не остаётся', () => {
+    const p = sized();
+    for (const id of ['layout.presentation', 'layout.right', 'layout.presentation', 'layout.right'] as const) p.view.run(id);
+    expect(seen(p)).toEqual(['full', 'closed', null]);
+  });
+});
+
+describe('настройки раскладки приходят извне', () => {
+  it('негодные из окна не проходят', () => {
+    const ok = (patch: object) => parseCommand({ t: 'settings.set', patch }) !== null;
+    expect(ok({ leftColumn: 'icons', rightColumn: 'closed', leftWidth: 0, rightWidth: 400 })).toBe(true);
+    for (const patch of [
+      { leftColumn: 'overlay' },
+      { rightColumn: 'overlay' },
+      { leftWidth: 93 },
+      { leftWidth: 161 },
+      { rightWidth: 319 },
+      { rightWidth: 561 },
+      { rightWidth: 400.5 },
+      { rightWidth: '400' },
+      { rightWidth: Infinity },
+      { presentation: true },
+      { pair: 'roots' },
+    ])
+      expect(ok(patch), JSON.stringify(patch)).toBe(false);
+  });
+
+  it('старые и испорченные настройки: годное остаётся, остальное — по умолчанию', () => {
+    const own = { ...DEFAULT_SETTINGS, lang: 'en' as const };
+    expect(readSettings({ theme: 'dark', grid: false }, own)).toEqual({ ...own, theme: 'dark', grid: false });
+    expect(readSettings({ theme: 'pink', rightWidth: 9, leftColumn: 'icons', lang: 7, extra: 1 }, own)).toEqual({
+      ...own,
+      leftColumn: 'icons',
+    });
+    for (const bad of [null, undefined, 5, 'x', [], [1]]) expect(readSettings(bad, own)).toEqual(own);
+  });
+
+  it('смена настроек доходит до всех сеансов и до владельца', () => {
+    const saved: unknown[] = [];
+    const host = new SessionHost(core, DEFAULT_SETTINGS, (settings) => saved.push(settings));
+    const [a, b] = [host.open()?.id ?? 0, host.open()?.id ?? 0];
+    host.run(a, { t: 'settings.set', patch: { rightColumn: 'closed' } });
+    host.run(a, { t: 'edit.swap' });
+    expect(host.get(b)?.snapshot.settings.rightColumn).toBe('closed');
+    expect(saved).toEqual([{ ...DEFAULT_SETTINGS, rightColumn: 'closed' }]);
+  });
+});

@@ -5,6 +5,7 @@ import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
 import type { CommandReply, SessionClient, Snapshot } from '../../session';
 import App from '../../ui/App.svelte';
+import type { CommandId } from '../../view';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
 import type { CoreNews, Notice, Question } from '../bridge';
@@ -121,7 +122,23 @@ async function start(): Promise<void> {
     else opened.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info');
   };
   provideView(opened);
-  mount(App, { target: document.getElementById('app') as HTMLElement });
+  // На macOS меню рисует система: окно присылает ей своё, когда оно меняется
+  if (hello.mac) {
+    let sent = '';
+    window.tay4.onMenu((id) => {
+      // Cmd+Z в недописанном поле отменяет текст, а не правку варианта (ADR-0005, раздел 2, п. 6)
+      const field = document.activeElement as HTMLElement | null;
+      if (id === 'edit.undo' && field?.dataset.draft === 'true') document.execCommand('undo');
+      else opened.run(id as CommandId);
+    });
+    opened.menu.subscribe(() => {
+      const sections = opened.systemMenu;
+      const text = JSON.stringify(sections);
+      if (text !== sent) opened.send({ t: 'shell.menu', sections });
+      sent = text;
+    });
+  }
+  mount(App, { target: document.getElementById('app') as HTMLElement, props: { menu: !hello.mac } });
   view = opened;
   for (const run of early.splice(0)) run(view);
 }

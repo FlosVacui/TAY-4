@@ -120,6 +120,12 @@ export interface TabOwner {
   readonly summing: boolean;
   /** Окно процесса, если его сдвинули «Продолжить». */
   readonly shifted: ProcessPath | null;
+  /** Текущее исследование считается: снимки соседнего ждут, быстрых мест всего три. */
+  readonly leading: boolean;
+  /** У соседнего исследования идёт долгий счёт, а долгое место одно. */
+  readonly crowded: boolean;
+  /** Соседнему — уступить долгое место текущему. */
+  makeRoom(): void;
   /** Устойчивость снимка; `null` — ещё не известна. */
   stability(id: string): SeriesModel['stability'];
   explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
@@ -345,11 +351,34 @@ export class Tab {
   }
 
   /** «Повторить»: посчитать заново, процесс — с начала. */
-  repeat(snapshot: Snapshot): void {
+  repeat(snapshot: Snapshot, priority: Priority): void {
     this.#resumes.delete(this.view.place);
     this.#forced = true;
     this.#pins.retry();
-    this.sync(snapshot, 'active', true);
+    this.sync(snapshot, priority, true);
+  }
+
+  /** Считается прямо сейчас: вид или его снимки. */
+  get counting(): boolean {
+    return this.runner.running !== null || this.#pins.running;
+  }
+
+  /** Долгий счёт, о котором не просили: начатый по F9 места не уступает. */
+  get long(): boolean {
+    const { running } = this.runner;
+    const own = running !== null && !this.onDemand && this.#lane(JSON.parse(running.key) as JobRequest) === 'long';
+    return own || this.#pins.long;
+  }
+
+  /** Уступить долгое место. Своё продолжит ближайшее `sync`. */
+  makeRoom(): void {
+    this.#pins.yield();
+    if (this.long) this.runner.yield();
+  }
+
+  /** Долгий расчёт сам не запускается: движение ползунка его не касается. */
+  get onDemand(): boolean {
+    return this.view.demand?.(this.#snapshot.params) ?? false;
   }
 
   /**
@@ -364,14 +393,18 @@ export class Tab {
       const wanted = this.#wanted();
       const { runner, view } = this;
       const same = wanted !== null && runner.answer?.data.meta.complete === true && sameSearch(runner.answer.key, wanted.request.meta);
-      const demand = !same && (view.demand?.(snapshot.params) ?? false);
+      const demand = !same && this.onDemand;
       const manual =
         demand ||
         this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
       if (wanted && (force || !manual)) {
         const sliding = snapshot.sliding !== null;
         const pins = this.#pins;
-        if (pins.long && !runner.settled(wanted.key) && this.#lane(wanted.request.meta) === 'long') pins.yield();
+        const crowded = priority === 'active' && this.#owner.crowded;
+        if ((pins.long || crowded) && (force || !runner.settled(wanted.key)) && this.#lane(wanted.request.meta) === 'long') {
+          pins.yield();
+          if (crowded) this.#owner.makeRoom();
+        }
         const held = runner.answer && (JSON.parse(runner.answer.key) as JobRequest);
         const other = held !== null && shape(held) !== shape(wanted.request.meta);
         runner.want({ ...wanted, priority: priority ?? 'active', sliding, force, other, pace: view.pace ?? 0 });
@@ -392,8 +425,8 @@ export class Tab {
     for (const [place, held] of this.#held) if (place !== open) held.idle(ids);
     if (open === null || (pins.length === 0 && !this.#held.has(open))) return;
     const { runner } = this;
-    const { summing, careful } = this.#owner;
-    const wait = runner.running !== null || summing || this.#snapshot.sliding !== null || (careful && !this.#forced);
+    const { summing, careful, leading } = this.#owner;
+    const wait = runner.running !== null || summing || (priority === 'visible' && leading) || this.#snapshot.sliding !== null || (careful && !this.#forced);
     const wishes = this.#questions.flatMap(({ pin, request, key, refused }) =>
       refused ? [] : [{ id: pin.id, key, request: envelope(request) }],
     );
@@ -596,7 +629,7 @@ export class Tab {
     const status = this.status;
     const study = view.study(params, this.#snapshot.variant);
     const refused = isProblem(study) ? study : status === 'error' ? runner.failure?.problem : undefined;
-    const demand = view.demand?.(params) ?? false;
+    const demand = this.onDemand;
     const data = runner.answer?.data;
 
     plot.setOptions({

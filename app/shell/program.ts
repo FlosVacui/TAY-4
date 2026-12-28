@@ -10,7 +10,7 @@ import { WasmCore, problem } from '../contract';
 import { Supervisor } from '../core-host';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { CommandReply, CoreState, FileCommand, ShellCommand, Variant } from '../session';
+import type { CommandReply, CoreState, FileCommand, ShellCommand, SystemMenu, Variant } from '../session';
 import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand } from '../session';
 import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
@@ -19,6 +19,8 @@ import { CoreLink } from './core-link';
 import { Documents } from './documents';
 import { folders, programFolder } from './folders';
 import { Journal, faultName } from './journal';
+import { menuTemplate } from './menu';
+import { Preferences } from './preferences';
 import { harden, lockContents, registerScheme } from './security';
 import { senderOf } from './trust';
 import type { Reopen } from './windows';
@@ -46,6 +48,11 @@ app.setPath('sessionData', chromium);
 const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal);
 // «Документы» пользователя проверка не трогает
 const variants = hidden ? join(chromium, 'documents') : place.variants;
+const preferences = new Preferences(hidden ? join(chromium, 'settings.json') : place.settings, (reason) =>
+  tellAll({ problem: reason, kind: 'warn', actions: [] }),
+);
+/** Меню рисует система. Проверка включает это и на Windows. */
+const mac = process.platform === 'darwin' || (hidden && process.env.TAY4_MAC === '1');
 
 /** Хоть одно окно открылось: до этого сбой запуска заканчивает программу. */
 let started = false;
@@ -79,11 +86,13 @@ function caught(error: unknown): void {
   faults += 1;
   // Сбой в таймере повторялся бы без конца
   if (faults > 20) return;
+  tellAll({ problem: problem('MSG-067'), kind: 'error', actions: [] });
+}
+
+/** Уведомление во все открытые окна. */
+function tellAll(notice: Notice): void {
   for (const { window, greeted } of windows.values()) {
-    if (greeted && !window.isDestroyed()) {
-      const notice: Notice = { problem: problem('MSG-067'), kind: 'error', actions: [] };
-      window.webContents.send(CHANNELS.notice, notice);
-    }
+    if (greeted && !window.isDestroyed()) window.webContents.send(CHANNELS.notice, notice);
   }
 }
 
@@ -106,6 +115,8 @@ interface Opened {
   greeted: boolean;
   /** Уведомления, которые пришли раньше страницы. */
   late: Notice[];
+  /** macOS: меню этого окна. */
+  menu: SystemMenu;
   /** Страница не отвечает: ответа на вопрос от неё не дождаться. */
   hung: boolean;
   /** `asked` — идут вопросы перед закрытием, `agreed` — закрывать можно, `dead` —
@@ -418,6 +429,7 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
     careful: how === 'careful',
     greeted: false,
     late: [],
+    menu: [],
     hung: false,
     closing: 'no',
   };
@@ -431,6 +443,7 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   webContents.once('did-finish-load', () => {
     webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
   });
+  if (mac) window.on('focus', () => showMenu(opened));
   window.once('ready-to-show', () => {
     if (!hidden) window.show();
   });
@@ -499,6 +512,16 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   });
 }
 
+/** macOS: меню одно на программу и принадлежит окну в фокусе. */
+function showMenu(opened: Opened): void {
+  const { window, menu } = opened;
+  if (menu.length === 0) return;
+  const run = (id: string) => {
+    if (!window.isDestroyed()) window.webContents.send(CHANNELS.menu, id);
+  };
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(menu, words(), run)));
+}
+
 /** Окно, от которого пришло сообщение, или `null` — отправителю не верим. */
 const sender = (event: IpcMainInvokeEvent | IpcMainEvent) => senderOf(event, windows);
 
@@ -530,6 +553,12 @@ function outside(command: FileCommand | ShellCommand, from: Opened): CommandRepl
       }
       break;
     }
+    case 'shell.menu':
+      if (!mac) return refused;
+      from.menu = command.sections;
+      // Невидимое окно проверки фокуса не получает
+      if (from.window.isFocused() || windows.size === 1) showMenu(from);
+      break;
     case 'shell.saveLog':
       void dialog.showSaveDialog(from.window, { defaultPath: 'control.log' }).then((answer) => {
         if (!answer.canceled) journal.copyTo(answer.filePath);
@@ -549,7 +578,6 @@ ipcMain.handle(CHANNELS.hello, (event): Hello | null => {
   from.greeted = true;
   started = true;
   connect(from.window);
-  const mac = process.platform === 'darwin';
   const { careful, reopened, late } = from;
   for (const notice of late.splice(0)) from.window.webContents.send(CHANNELS.notice, notice);
   return { snapshot, core: news, version: app.getVersion(), mac, careful, reopened };
@@ -585,16 +613,17 @@ function language(): 'ru' | 'en' {
 }
 
 const whenReady = () => {
-  // Без меню у Electron нет своих сочетаний (Ctrl+R, F11); на macOS без него не
-  // работают Cmd+C и Cmd+V в полях. Меню из реестра команд — 6.1
+  // Без меню у Electron нет своих сочетаний (Ctrl+R, F11). На macOS без него не
+  // работают Cmd+C и Cmd+V в полях: своё меню пришлёт окно, до него — это
   const menu =
-    process.platform === 'darwin'
+    mac
       ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
       : null;
   Menu.setApplicationMenu(menu);
   harden(session.fromPartition('tay4'), join(here, '../renderer'));
   const wasm = new WasmCore(new WebAssembly.Module(readFileSync(join(here, 'tay4.wasm'))));
-  host = new SessionHost(wasm, { ...DEFAULT_SETTINGS, lang: language() });
+  const settings = preferences.read({ ...DEFAULT_SETTINGS, lang: language() });
+  host = new SessionHost(wasm, settings, (changed) => preferences.write(changed));
   documents = createDocuments(wasm);
   journal.write({
     e: 'start',
@@ -619,7 +648,14 @@ app.on('before-quit', (event) => {
     return;
   }
   // Окон нет — нет и вопросов
-  if (quitting === 'agreed' || windows.size === 0) return;
+  if (quitting === 'agreed' || windows.size === 0) {
+    const { writing } = preferences;
+    if (!writing) return;
+    // Настройки сменили перед самым выходом: их дописывают
+    event.preventDefault();
+    void writing.then(() => app.quit());
+    return;
+  }
   event.preventDefault();
   quit().catch(caught);
 });

@@ -1,13 +1,14 @@
 // Окно целиком на настоящем ядре: вид, сеанс, диспетчер и WASM. Подставного
 // здесь нет ничего, кроме часов.
 import { CoreClient, problem } from '../../contract';
-import type { WasmCore } from '../../contract';
+import type { Envelope, JobRequest, SyncCore, SyncReply, WasmCore } from '../../contract';
 import type { Engine, EngineEvent } from '../../core-host';
 import { Dispatcher } from '../../core-host';
 import type { Variant } from '../../session';
 import { DEFAULT_VARIANT, DirectClient, Session } from '../../session';
 import type { Readable, SliderModel, TabId, TabModel } from '../../view';
 import { AppView } from '../../view';
+import { EXAMPLES } from './schemas';
 import { FakeClock, channel } from './tools';
 import { loadWasm } from './wasm';
 
@@ -63,3 +64,75 @@ export function open(variant: Variant, tab: TabId) {
   return { session, view, live, model, slider };
 }
 export const cells = ({ table }: TabModel) => (table?.rows ?? []).map((r) => r.cells.map((c) => c.text));
+
+/** Пример `fixtures` варианта. */
+export function example(name: string): Variant {
+  const answer = core.ask({ kind: 'parseVariant', name }, [], [EXAMPLES.get(name) ?? new Uint8Array()]);
+  const reply = (answer.ok ? answer.reply : null) as SyncReply | null;
+  if (reply?.kind !== 'parseVariant') throw new Error(`пример ${name} не прочитан`);
+  return reply.variant as unknown as Variant;
+}
+
+/** Окно на общем сеансе; `delay` — сколько «считает» каждая задача, `extra` — байт к ответу. */
+export function windowOf(session: Session, delay = 0, extra = 0, long = false) {
+  // Всё, кроме сводки, — долгое: так отвечает ядро о тяжёлом годографе
+  const slow: SyncCore = {
+    ask: (request, ...rest) =>
+      long && request.kind === 'lane' ? ({ ok: true, reply: { kind: 'lane', lane: 'long' } } as never) : core.ask(request, ...rest),
+  };
+  const clock = new FakeClock();
+  const seen: JobRequest[] = [];
+  const real = engine(core);
+  const [near, far] = channel();
+  const dispatcher = new Dispatcher(
+    {
+      ...real,
+      lane: ({ meta }) => (long && meta.study.kind !== 'summary' ? 'long' : 'fast'),
+      start(request: Envelope<JobRequest>, emit) {
+        seen.push(request.meta);
+        let timer: unknown = null;
+        real.start(request, (event) => {
+          if (extra > 0 && event.t === 'done') event.result.columns.push({ byteLength: extra } as Float64Array);
+          // Сводка быстрая и в программе
+          timer = clock.setTimeout(() => emit(event), request.meta.study.kind === 'summary' ? 0 : delay);
+        });
+        return {
+          cancel: () => {
+            clock.clearTimeout(timer);
+            emit({ t: 'cancelled' });
+          },
+        };
+      },
+    },
+    clock,
+    () => undefined,
+  );
+  dispatcher.connect(far);
+  const client = new CoreClient();
+  client.connect(near);
+  const refuse = () => ({ ok: true as const, version: 0 });
+  const view = new AppView({ session: new DirectClient(session, refuse), core: slow, client, clock, mac: false, version: '' });
+  view.setCore({ t: 'ready' });
+  const live = async (ms: number) => {
+    for (let left = ms; left > 0; left -= 10) {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      clock.tick(10);
+    }
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+  return {
+    session,
+    view,
+    live,
+    model: (id: TabId) => read(view.model(id)),
+    /** При каких A спрашивали этот вид. */
+    asked: (kind: JobRequest['study']['kind']) => seen.filter((r) => r.study.kind === kind).map((r) => r.system.letters.A ?? ''),
+    seen,
+    count: () => seen.length,
+    load: () => dispatcher.load,
+  };
+}
+
+export function timed(variant: Variant = DEFAULT_VARIANT, delay = 0, extra = 0, long = false) {
+  return windowOf(new Session(1, core, { variant }), delay, extra, long);
+}
