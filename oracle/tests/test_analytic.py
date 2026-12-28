@@ -390,6 +390,80 @@ def test_harmonic_ideal_relay():
     assert sols[0]["stability"]["stable"]
 
 
+@pytest.mark.parametrize("share", ["1e-5", "1.56e-7", "1e-14"])
+@pytest.mark.parametrize("on, off", [("1/4", "1/8"), ("2501/10000", "2499/10000")])
+def test_harmonic_cycle_at_the_threshold(share, on, off):
+    """BUG-003: ветвь q(a) кончается на пороге реле между узлами сетки ω, и цикл
+    у самого порога терялся. Канал строится по заданному решению."""
+    b, on, off = F("1.07"), F(on), F(off)
+    with mp.workdps(60):
+        N = NL.Relay(b, on, off).N(mpf(on.numerator) / on.denominator * (1 + mpf(share)))
+        a = mpf(on.numerator) / on.denominator * (1 + mpf(share))
+        # −c·ω² + jω(1 − ω²) = −K·N, Im N < 0: ω < 1
+        w = mpf(2) / 3
+        K = -w * (1 - w ** 2) / N.imag
+        c = K * N.real / w ** 2
+        K, c = (F(int(mp.nint(x * mpf(10) ** 55)), 10 ** 55) for x in (K, c))
+    sch = Scheme(Link([K], [1, c, 1, 0], F(0)))
+    sols = NL.harmonic_balance(sch.open_x(), NL.Relay(b, on, off), dps=30)
+    near = [s for s in sols if abs(s["omega"] - w) < mpf(10) ** -20]
+    assert near and abs(near[0]["a"] - a) < mpf(10) ** -20, sols
+
+
+@pytest.mark.parametrize("share", ["1e-6", "-3e-11", "4.35e-12", "-2.4e-14", "5e-17"])
+@pytest.mark.parametrize("on, off", [("1.4", "0.9"), ("2.1", "-2.1"), ("0.8", "-0.3")])
+def test_harmonic_cycle_at_the_maximum(share, on, off):
+    """R-5.6b-24: у максимума q(a) обе ветви кончаются между узлами сетки ω, и корень
+    лежит между их концами. Канал строится по заданному решению."""
+    b, on, off = F("1.07"), F(on), F(off)
+    with mp.workdps(60):
+        con, coff = (mpf(x.numerator) / x.denominator for x in (on, off))
+        slope = lambda a: sum((2 * (c / a) ** 2 - 1) / mp.sqrt(1 - (c / a) ** 2)
+                              for c in (con, coff))
+        lo, hi = con * (1 + mpf(10) ** -40), 3 * con
+        for _ in range(190):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if slope(mid) > 0 else (lo, mid)
+        a = lo * (1 + mpf(share))
+        N = NL.Relay(b, on, off).N(a)
+        w = mpf(2) / 3
+        K = -w * (1 - w ** 2) / N.imag
+        c = K * N.real / w ** 2
+        K, c = (F(int(mp.nint(x * mpf(10) ** 55)), 10 ** 55) for x in (K, c))
+    sch = Scheme(Link([K], [1, c, 1, 0], F(0)))
+    sols = NL.harmonic_balance(sch.open_x(), NL.Relay(b, on, off), dps=30)
+    near = [s for s in sols if abs(s["omega"] - w) < mpf(10) ** -12]
+    assert near and abs(near[0]["a"] - a) < mpf(10) ** -9, sols
+
+
+def test_deadzone_amplitudes_at_small_gain():
+    """q → 0: большая амплитуда — 4b/(πq), а не деление на ноль. До этого конца
+    ветви доходит поиск автоколебаний."""
+    b, c = F("2.1"), F("1.8")
+    with mp.workdps(30):
+        for q in ("1e-3", "1e-12", "1e-25", "1e-60"):
+            big, small = NL.deadzone_amplitudes(mpf(q), b, c)
+            assert abs(big * mpf(q) * mp.pi / (4 * mpf("2.1")) - 1) < mpf(q) ** 2 * 10 + mpf(10) ** -28
+            assert abs(small - mpf("1.8")) < 4 * mpf(q)
+    # Re(−1/L) меняет знак внутри диапазона, а решений нет
+    sch = Scheme(Link([F(3)], P.mul(P.frac([1, 0]), P.frac([1, F("0.1"), 1])), F("0.3")))
+    NL.harmonic_balance(sch.open_x(), NL.Relay(b, c, c), wmin=F("0.01"), wmax=20, dps=20)
+
+
+def test_harmonic_bug_003():
+    """Схема, на которой потеря найдена: 33,01/(p(0,389172p² + 1,487p + 1))."""
+    sch = Scheme(Link([F("33.01")], [F("0.389172"), F("1.487"), 1, 0], F(0)))
+    relay = NL.Relay(F("1.07"), F("0.2501"), F("0.2499"))
+    sols = NL.harmonic_balance(sch.open_x(), relay, wmin=F("0.001"), wmax=100, dps=30)
+    assert len(sols) == 2
+    big, small = sols
+    assert abs(big["a"] - mpf("11.7674078186169765")) < mpf(10) ** -15
+    for s in sols:
+        assert abs(1 + relay.N(s["a"]) * sch.open_x().value(mpc(0, s["omega"]))) < mpf(10) ** -25
+    assert abs(small["a"] - mpf("0.250100039093052829")) < mpf(10) ** -17
+    assert abs(small["omega"] - mpf("1.56574808220024219")) < mpf(10) ** -16
+
+
 def test_relay_delay_exact_cycle():
     """Идеальное реле, K/(Tp+1)·e^{−τp}: точный цикл A = bK(1 − e^{−τ/T}),
     полупериод τ + T ln(2 − e^{−τ/T}). Проверка событий и запаздывания."""

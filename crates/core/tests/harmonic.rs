@@ -12,7 +12,7 @@ use tay4_core::harmonic::{
 };
 use tay4_core::math::exp10;
 use tay4_core::nonlin::{MAX_PARAMS, Nonlinearity};
-use tay4_core::response::{Refusal, RootResponse};
+use tay4_core::response::RootResponse;
 use tay4_core::roots::{self, Side};
 use tay4_core::{Bounded, Dd, Poly};
 
@@ -290,13 +290,7 @@ proptest! {
     /// по Симпсону даёт h.
     #[test]
     fn m_k_082_weight_is_the_derivative((num, den) in plant(), end in 0.1..5.0f64) {
-        let r = match RootResponse::new(&num, &den, &()) {
-            Ok(r) => r,
-            Err(e) => {
-                prop_assert!(matches!(e, Refusal::PoleAtZero | Refusal::ClosePoles), "{e:?}");
-                return Ok(());
-            }
-        };
+        let r = RootResponse::new(&num, &den, &()).unwrap();
         let h0 = r.step(0.0).unwrap();
         prop_assert!(h0.value.abs() <= h0.error, "{h0:?}");
         let fastest = r.modes().iter().map(|m| m.pole.abs()).fold(1.0, f64::max);
