@@ -7,6 +7,8 @@ import { access, chmod, constants, open, readdir, realpath, rename, rm, stat, un
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Problem, ReasonCode } from '../contract';
+import type { Asker, Call } from './gate';
+import { Gate } from './gate';
 
 /** Предел файла варианта: читается на байт больше, чтобы отказать (variant-v3, раздел 11). */
 export const MAX_FILE = 4 * 1024 * 1024;
@@ -14,6 +16,61 @@ export const MAX_FILE = 4 * 1024 * 1024;
 const STALE = 24 * 3600 * 1000;
 /** Антивирус и индексатор держат файл доли секунды: замена повторяется. */
 const RETRIES = [20, 50, 100, 200, 400];
+
+/** Больше за раз не пишется и не читается: ответы диска видны и на медленной сети. */
+const PART = 256 * 1024;
+/**
+ * Сбрасывать на диск каждые столько байт. Сброс — один вызов: большой файл разом
+ * медленная флешка сбрасывала бы дольше срока, и живой диск сошёл бы за молчащий.
+ */
+const SYNC = 1024 * 1024;
+
+/** Дело, ради которого трогают диск. */
+export interface Task extends Asker {
+  /** Диск ответил. */
+  beat(): void;
+  /** Результат ещё нужен. Нет — дело прекращается, за собой убирает. */
+  readonly needed: boolean;
+  /** Сколько раз диск молчал. */
+  readonly silences: number;
+}
+const ANY: Task = { beat: () => undefined, needed: true, silent: false, silences: 0, now: () => performance.now() };
+
+/** Дело бросили, не дождавшись диска. */
+class Dropped extends Error {}
+const check = (task: Task): void => {
+  if (!task.needed) throw new Dropped();
+};
+
+const gate = new Gate();
+/** Сколько вызовов диска ещё без ответа. Каждый занимает поток, и выйти обычным путём с ними нельзя. */
+export const unanswered = (): number => gate.size;
+
+/** Вызов диска: на счету, пока не ответит. Диску, который молчит, вызов не достаётся. */
+export async function ask<T>(task: Task, path: string, run: () => Promise<T>): Promise<T> {
+  const call = gate.enter(task, path);
+  if (!call) throw new DiskError('disk_silent');
+  return answer(call, task, run);
+}
+
+/** То же для уборки за собой: закрыть файл и убрать временный нужно всегда. */
+async function finish<T>(task: Task, path: string, run: () => Promise<T>): Promise<T> {
+  return answer(gate.enter(task, path, true) as Call, task, run);
+}
+
+async function answer<T>(call: Call, task: Task, run: () => Promise<T>): Promise<T> {
+  let alive = true;
+  try {
+    return await run();
+  } catch (error) {
+    // «Сеть недоступна» — ответ системы, а не диска
+    alive = diskProblem(error).reason !== 'folder_unavailable';
+    throw error;
+  } finally {
+    gate.leave(call, alive);
+    task.beat();
+  }
+}
 
 /** Операции, которые проверка подменяет: переполненный диск на машине не сделать. */
 export interface Hooks {
@@ -70,17 +127,17 @@ export function diskProblem(error: unknown): Pick<Problem, 'args'> & { reason: R
 const missing = (error: unknown): boolean => codeOf(error) === 'ENOENT';
 
 /** Настоящий путь: ссылка остаётся ссылкой, меняется её файл. Файла нет — сам путь. */
-export async function realPath(path: string): Promise<string> {
+export async function realPath(path: string, task = ANY): Promise<string> {
   try {
-    return await realpath(path);
+    return await ask(task, path, () => realpath(path));
   } catch (error) {
     if (!missing(error)) {
       // На виртуальных дисках имя не разрешается, а файл читается
-      await stat(path);
+      await ask(task, path, () => stat(path));
       return path;
     }
     // Папка настоящая и у нового файла: одно имя — один сеанс
-    const folder = await realpath(dirname(path)).catch(() => dirname(path));
+    const folder = await ask(task, dirname(path), () => realpath(dirname(path))).catch(() => dirname(path));
     return join(folder, basename(path));
   }
 }
@@ -89,38 +146,46 @@ export async function realPath(path: string): Promise<string> {
  * Байты файла, но не больше предела и ещё одного. `null` — файла нет, а папка
  * есть: пропавшая папка или флешка — это отказ, а не «файл удалён».
  */
-export async function readBytes(path: string, limit = MAX_FILE): Promise<Uint8Array | null> {
+export async function readBytes(path: string, limit = MAX_FILE, task = ANY): Promise<Uint8Array | null> {
   let file: FileHandle;
   try {
-    file = await open(path, 'r');
+    file = await ask(task, path, () => open(path, 'r'));
   } catch (error) {
     if (!missing(error)) throw error;
-    await stat(dirname(path));
+    await ask(task, dirname(path), () => stat(dirname(path)));
     return null;
   }
   try {
     // Канал или устройство читались бы без конца
-    if (!(await file.stat()).isFile()) throw new DiskError('file_not_regular');
+    if (!(await ask(task, path, () => file.stat())).isFile()) throw new DiskError('file_not_regular');
     const data = Buffer.alloc(limit + 1);
     let length = 0;
     while (length < data.length) {
-      const { bytesRead } = await file.read(data, length, data.length - length, null);
+      check(task);
+      const size = Math.min(PART, data.length - length);
+      const { bytesRead } = await ask(task, path, () => file.read(data, length, size, null));
       if (bytesRead === 0) break;
       length += bytesRead;
     }
     // Копия: большой буфер не живёт вместе с маленьким файлом
     return new Uint8Array(data.subarray(0, length));
   } finally {
-    await file.close();
+    await finish(task, path, () => file.close());
   }
 }
 
 /** Прочитать файл до конца кусками. */
-async function drain(file: FileHandle, take: (part: Uint8Array) => Promise<void> | void): Promise<void> {
-  if (!(await file.stat()).isFile()) throw new DiskError('file_not_regular');
-  const part = Buffer.alloc(1024 * 1024);
+async function drain(
+  file: FileHandle,
+  path: string,
+  task: Task,
+  take: (part: Uint8Array) => Promise<void> | void,
+): Promise<void> {
+  if (!(await ask(task, path, () => file.stat())).isFile()) throw new DiskError('file_not_regular');
+  const part = Buffer.alloc(PART);
   for (;;) {
-    const { bytesRead } = await file.read(part, 0, part.length, null);
+    check(task);
+    const { bytesRead } = await ask(task, path, () => file.read(part, 0, part.length, null));
     if (bytesRead === 0) return;
     await take(part.subarray(0, bytesRead));
   }
@@ -129,20 +194,20 @@ async function drain(file: FileHandle, take: (part: Uint8Array) => Promise<void>
 export const digestOf = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
 /** SHA-256 всего файла, какого бы размера он ни был. `null` — файла нет. */
-export async function digest(path: string): Promise<string | null> {
+export async function digest(path: string, task = ANY): Promise<string | null> {
   let file: FileHandle;
   try {
-    file = await open(path, 'r');
+    file = await ask(task, path, () => open(path, 'r'));
   } catch (error) {
     if (missing(error)) return null;
     throw error;
   }
   try {
     const hash = createHash('sha256');
-    await drain(file, (part) => void hash.update(part));
+    await drain(file, path, task, (part) => void hash.update(part));
     return hash.digest('hex');
   } finally {
-    await file.close();
+    await finish(task, path, () => file.close());
   }
 }
 
@@ -161,51 +226,84 @@ const temporaryFor = (path: string): string =>
   join(dirname(path), `${stem(basename(path))}.${randomBytes(8).toString('hex')}.tmp`);
 
 /** Права прежнего файла; `null` — его нет. «Только для чтения» — отказ до любых действий. */
-export async function writable(path: string): Promise<number | null> {
+export async function writable(path: string, task = ANY): Promise<number | null> {
   let mode: number;
   try {
-    ({ mode } = await stat(path));
+    ({ mode } = await ask(task, path, () => stat(path)));
   } catch (error) {
     if (missing(error)) return null;
     throw error;
   }
   if ((mode & 0o200) === 0) throw new DiskError('file_read_only');
-  await access(path, constants.W_OK);
+  await ask(task, path, () => access(path, constants.W_OK));
   return mode;
 }
 
 /** Новый файл целиком на диске; при сбое его не остаётся. */
-async function create(path: string, fill: (file: FileHandle) => Promise<void>): Promise<void> {
+async function create(path: string, task: Task, fill: (file: FileHandle) => Promise<void>): Promise<void> {
   fits(path);
+  check(task);
   // wx: чужой файл с таким именем не затирается
-  const file = await open(path, 'wx');
+  const file = await ask(task, path, () => open(path, 'wx'));
   try {
     try {
+      check(task);
       await fill(file);
-      await file.sync();
+      await ask(task, path, () => file.sync());
     } finally {
-      await file.close();
+      await finish(task, path, () => file.close());
     }
   } catch (error) {
-    await unlink(path).catch(() => undefined);
+    await finish(task, path, () => unlink(path)).catch(() => undefined);
     throw error;
   }
 }
 
-async function replace(from: string, to: string, hooks: Hooks): Promise<void> {
-  for (const ms of RETRIES) {
+/** Запись кусками с частым сбросом: диск отвечает хоть на что-то раньше срока. */
+function pourer(file: FileHandle, path: string, hooks: Hooks, task: Task): (part: Uint8Array) => Promise<void> {
+  let left = SYNC;
+  return async (part) => {
+    check(task);
+    await ask(task, path, () => hooks.write(file, part));
+    left -= part.length;
+    if (left > 0) return;
+    left = SYNC;
+    await ask(task, path, () => file.sync());
+  };
+}
+
+/** Записать данные кусками; пустые — одним пустым. */
+async function pour(file: FileHandle, path: string, data: Uint8Array, hooks: Hooks, task: Task): Promise<void> {
+  const write = pourer(file, path, hooks, task);
+  for (let from = 0; from === 0 || from < data.length; from += PART) await write(data.subarray(from, from + PART));
+}
+
+/**
+ * Замена с повторами. `unchanged` спрашивают перед каждой попыткой: файл мог быть
+ * занят как раз той программой, что его писала. `false` — он изменился.
+ */
+async function replace(
+  from: string,
+  to: string,
+  hooks: Hooks,
+  task: Task,
+  unchanged: () => Promise<boolean> = () => Promise.resolve(true),
+): Promise<boolean> {
+  for (let attempt = 0; ; attempt += 1) {
     try {
-      return await hooks.rename(from, to);
+      if (!(await unchanged())) return false;
+      // Последний безопасный шаг: замену уже не отозвать
+      check(task);
+      await ask(task, from, () => hooks.rename(from, to));
+      return true;
     } catch (error) {
-      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(codeOf(error))) throw error;
+      const code = codeOf(error);
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error;
+      const ms = RETRIES[attempt];
+      // Права проверены раньше: на Windows это значит, что файл держит другая программа
+      if (ms === undefined) throw code === 'EBUSY' ? error : new DiskError('file_busy');
       await pause(ms);
     }
-  }
-  try {
-    await hooks.rename(from, to);
-  } catch (error) {
-    // Права проверены раньше: на Windows это значит, что файл держит другая программа
-    throw ['EPERM', 'EACCES'].includes(codeOf(error)) ? new DiskError('file_busy') : error;
   }
 }
 
@@ -217,30 +315,43 @@ async function replace(from: string, to: string, hooks: Hooks): Promise<void> {
 export async function writeAtomic(
   path: string,
   data: Uint8Array,
-  { unchanged = () => Promise.resolve(true), hooks = HOOKS }: { unchanged?: () => Promise<boolean>; hooks?: Hooks } = {},
+  {
+    unchanged = () => Promise.resolve(true),
+    hooks = HOOKS,
+    task = ANY,
+  }: { unchanged?: () => Promise<boolean>; hooks?: Hooks; task?: Task } = {},
 ): Promise<boolean> {
-  const mode = await writable(path);
+  const mode = await writable(path, task);
   const temporary = temporaryFor(path);
-  await create(temporary, (file) => hooks.write(file, data));
+  await create(temporary, task, (file) => pour(file, temporary, data, hooks, task));
   try {
     // «Только для чтения» не переносится никогда: такой файл Windows не удалит
-    if (mode !== null) await chmod(temporary, (mode & 0o777) | 0o200);
-    if (!(await unchanged())) {
-      await unlink(temporary);
-      return false;
-    }
-    await replace(temporary, path, hooks);
-    return true;
+    if (mode !== null) await ask(task, temporary, () => chmod(temporary, (mode & 0o777) | 0o200));
+    if (await replace(temporary, path, hooks, task, unchanged)) return true;
+    await finish(task, temporary, () => unlink(temporary));
+    return false;
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined);
+    await finish(task, temporary, () => rm(temporary, { force: true })).catch(() => undefined);
     throw error;
   }
 }
 
+/**
+ * Верно ли `look`: ответ, посреди которого диск замолчал, мог устареть, и файл
+ * спрашивают снова.
+ */
+export async function fresh(task: Task, look: () => Promise<boolean>): Promise<boolean> {
+  for (;;) {
+    const { silences } = task;
+    if (!(await look())) return false;
+    if (task.silences === silences) return true;
+  }
+}
+
 /** Создать файл только как новый. `false` — имя уже занято. */
-export async function createNew(path: string, data: Uint8Array, hooks: Hooks = HOOKS): Promise<boolean> {
+export async function createNew(path: string, data: Uint8Array, hooks: Hooks = HOOKS, task = ANY): Promise<boolean> {
   try {
-    await create(path, (file) => hooks.write(file, data));
+    await create(path, task, (file) => pour(file, path, data, hooks, task));
     return true;
   } catch (error) {
     if (codeOf(error) === 'EEXIST') return false;
@@ -255,38 +366,36 @@ export async function createNew(path: string, data: Uint8Array, hooks: Hooks = H
  * сверяется с файлом до и после копирования. `seen` — SHA-256 того, что
  * копируют. `null` — файл тем временем изменился, копии нет.
  */
-export async function backup(path: string, seen: string, hooks: Hooks = HOOKS): Promise<string | null> {
+export async function backup(path: string, seen: string, hooks: Hooks = HOOKS, task = ANY): Promise<string | null> {
   const temporary = temporaryFor(path);
-  const source = await open(path, 'r');
+  const source = await ask(task, path, () => open(path, 'r'));
   try {
-    await create(temporary, (file) =>
-      drain(source, (part) => hooks.write(file, part)),
-    );
+    await create(temporary, task, (file) => drain(source, path, task, pourer(file, temporary, hooks, task)));
   } finally {
-    await source.close();
+    await finish(task, path, () => source.close());
   }
   try {
     // Смесь старого начала с новым хвостом копией не станет
-    if ((await digest(path)) !== seen) {
-      await unlink(temporary);
+    if ((await digest(path, task)) !== seen) {
+      await finish(task, temporary, () => unlink(temporary));
       return null;
     }
     // Файл прежний, а копия другая — подвёл диск
-    if ((await digest(temporary)) !== seen) throw new DiskError('io_error');
+    if ((await digest(temporary, task)) !== seen) throw new DiskError('io_error');
     for (let n = 1; ; n += 1) {
       const copy = `${path}.bak${n > 1 ? n : ''}`;
       // Имя занимает пустой файл: чужая копия не затирается
-      if (!(await createNew(copy, new Uint8Array()))) continue;
+      if (!(await createNew(copy, new Uint8Array(), hooks, task))) continue;
       try {
-        await replace(temporary, copy, hooks);
+        await replace(temporary, copy, hooks, task);
       } catch (error) {
-        await unlink(copy).catch(() => undefined);
+        await finish(task, copy, () => unlink(copy)).catch(() => undefined);
         throw error;
       }
       return copy;
     }
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => undefined);
+    await finish(task, temporary, () => rm(temporary, { force: true })).catch(() => undefined);
     throw error;
   }
 }
@@ -295,17 +404,17 @@ export async function backup(path: string, seen: string, hooks: Hooks = HOOKS): 
  * Временные файлы варианта, брошенные при снятии процесса: только точное имя
  * `<файл>.<16 hex>.tmp` (у длинного имени — `<16 hex от имени>.<16 hex>.tmp`), обычный файл, старше суток. Сбой уборки не мешает.
  */
-export async function removeStale(path: string, now = Date.now()): Promise<string[]> {
+export async function removeStale(path: string, now = Date.now(), task = ANY): Promise<string[]> {
   const [folder, name] = [dirname(path), stem(basename(path))];
   const own = (entry: string) =>
     entry.startsWith(`${name}.`) && /^[0-9a-f]{16}\.tmp$/.test(entry.slice(name.length + 1));
   const removed: string[] = [];
   try {
-    for (const entry of await readdir(folder, { withFileTypes: true })) {
+    for (const entry of await ask(task, folder, () => readdir(folder, { withFileTypes: true }))) {
       if (!entry.isFile() || !own(entry.name)) continue;
       const full = join(folder, entry.name);
-      if (now - (await stat(full)).mtimeMs <= STALE) continue;
-      await unlink(full);
+      if (now - (await ask(task, full, () => stat(full))).mtimeMs <= STALE) continue;
+      await ask(task, full, () => unlink(full));
       removed.push(entry.name);
     }
   } catch {

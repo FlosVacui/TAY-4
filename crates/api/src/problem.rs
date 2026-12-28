@@ -71,7 +71,7 @@ codes! {
     M056 = "MSG-056", M057 = "MSG-057", M058 = "MSG-058", M059 = "MSG-059", M060 = "MSG-060",
     M061 = "MSG-061", M062 = "MSG-062", M063 = "MSG-063", M064 = "MSG-064", M065 = "MSG-065",
     M066 = "MSG-066", M067 = "MSG-067", M068 = "MSG-068", M069 = "MSG-069", M070 = "MSG-070",
-    M071 = "MSG-071", M072 = "MSG-072",
+    M071 = "MSG-071", M072 = "MSG-072", M073 = "MSG-073",
 }
 
 macro_rules! reasons {
@@ -720,6 +720,8 @@ reasons! {
     FileNameTooLong = "file_name_too_long",
     /// Диск или сетевая папка недоступны.
     FolderUnavailable = "folder_unavailable",
+    /// Диск не ответил вовремя: дела с ним не ждут.
+    DiskSilent = "disk_silent",
     /// Копия прежнего файла не удалась: запись не шла.
     BackupFailed = "backup_failed",
     /// «Перечитать»: своя правка осталась в файле рядом.
@@ -956,7 +958,7 @@ mod tests {
 
     #[test]
     fn codes_are_consecutive() {
-        assert_eq!(MsgCode::ALL.len(), 72);
+        assert_eq!(MsgCode::ALL.len(), 73);
         for (i, code) in MsgCode::ALL.iter().enumerate() {
             assert_eq!(code.text(), format!("MSG-{:03}", i + 1));
             assert_eq!(serde_json::to_value(code).unwrap(), code.text());

@@ -541,5 +541,16 @@
     "buttons": [],
     "help": "msg-072",
     "args": []
+  },
+  "MSG-073": {
+    "kind": "window",
+    "buttons": [
+      "dlg.ok",
+      "dlg.saveAs"
+    ],
+    "help": "msg-073",
+    "args": [
+      "name"
+    ]
   }
 }
