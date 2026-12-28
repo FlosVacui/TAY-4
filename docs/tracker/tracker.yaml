@@ -998,6 +998,12 @@ history:
     who: "Opus / high, ревью Opus / high"
     rounds: 2
     link: "docs/reviews/RV-bug006-2.md"
+  - date: 2026-12-29
+    item: "5.6"
+    what: "Переходная по корням с кратными и близкими полюсами; влито в main"
+    who: "Opus / high, ревью Opus / high"
+    rounds: 3
+    link: "docs/reviews/RV-5.6b-5.md"
 
 reviews:
   - id: "R-0.2-1"
