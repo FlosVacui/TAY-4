@@ -39,6 +39,7 @@ const CHOICES: Record<string, Check> = {
   second: oneOf('none', 'y', 'f', 'g', 'h', 'u', 'v', 'x', 'z'),
   band: oneOf('five', 'two'),
   partitionLetter: letter,
+  cycleBy: oneOf('K', 'A', 'B'),
   lang: oneOf('ru', 'en'),
   theme: oneOf('light', 'dark', 'hc', 'system'),
   csvSign: oneOf('comma', 'dot'),

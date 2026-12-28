@@ -1,9 +1,11 @@
 import type {
   Cell,
+  CellCode,
   Clock,
   CoreClient,
   Envelope,
   JobRequest,
+  Letter,
   Priority,
   Problem,
   ProcessPath,
@@ -13,7 +15,7 @@ import type {
   Table,
 } from '../contract';
 import { envelope } from '../contract';
-import type { Rich } from '../i18n';
+import type { Key, Rich } from '../i18n';
 import { parseRich, richText } from '../i18n';
 import type { Plotted } from '../plot';
 import { PlotController, plotted } from '../plot';
@@ -49,6 +51,37 @@ const NO_PINS: Pin[] = [];
 
 /** Что нажать при отказе. Скользящий режим повтор не посчитает, а режим 1.1 — да (IMP-004). */
 const remedy = ({ reason }: Problem): CommandId[] => (reason === 'slidingMode' ? ['calc.compat'] : ['calc.recalc']);
+
+/**
+ * A и B перебор берёт из своих диапазонов, а область — свою букву: значения из
+ * «Значений» в запрос не идут, и «Принять» итога не отменяет.
+ */
+function sweeping(request: JobRequest): JobRequest {
+  const { study, system, calc } = request;
+  if (study.kind !== 'minimum' && study.kind !== 'cycleRegion') return request;
+  // Буква, которой в схеме нет, ответа не меняет и не старит его (R-4.3d-6)
+  const uses = (letter: string) =>
+    system.elements.some((e) => (e.type === 21 && (e.formula ?? '').includes(letter)) || e.params.includes(letter));
+  const letters = Object.fromEntries(Object.entries(system.letters).filter(([letter]) => uses(letter)));
+  if (study.kind === 'minimum') {
+    const { C, D } = letters;
+    return { ...request, system: { ...system, letters: { ...(C !== undefined && { C }), ...(D !== undefined && { D }) } } };
+  }
+  // Свою букву область меняет сама: ядру достаточно начала отрезка. Шаг процесса и
+  // число знаков в неё не входят
+  if (study.by !== 'K') letters[study.by] = study.from;
+  return { ...request, system: { ...system, letters }, calc: { ...calc, step: '0.01', digits: 5 } };
+}
+
+/** Тот же перебор: просят кривую другого варианта или другие знаки, а это сразу. */
+function sameSearch(held: string, wanted: JobRequest): boolean {
+  const search = (request: JobRequest): string | null => {
+    if (request.study.kind !== 'minimum') return null;
+    return JSON.stringify({ ...request, calc: { ...request.calc, digits: 0 }, study: { ...request.study, show: 0 } });
+  };
+  const own = search(wanted);
+  return own !== null && search(JSON.parse(held) as JobRequest) === own;
+}
 
 /** «Продолжить»: откуда и какой процесс. Другая схема или параметры его отменяют. */
 interface Resume {
@@ -121,6 +154,7 @@ export class Tab {
   readonly #plots = new Map<string, PlotController>();
   readonly #pins = new Map<string, Pin[]>();
   readonly #families = new Map<string, Family>();
+  #drawn: { data: Envelope<StudyResult>; plot: Plotted | null } | null = null;
   readonly #resumes = new Map<string, Resume>();
   /** Закрепления, которые сейчас пересчитываются на другую полосу. */
   readonly #bands = new Map<string, string>();
@@ -196,6 +230,7 @@ export class Tab {
     const study = this.#study();
     if (!study) return null;
     const request = jobRequest(this.#snapshot, study);
+    request.meta = sweeping(request.meta);
     const from = this.#resumes.get(this.view.place);
     if (from && study.kind === 'process' && from.base === processOf(request.meta)) {
       request.meta.study = { ...study, resume: from.path };
@@ -203,21 +238,36 @@ export class Tab {
     return { key: JSON.stringify(request.meta), request };
   }
 
-  /** Откуда процесс можно продолжить: ответ на экране — по нынешнему запросу. */
-  get resumable(): ProcessPath | null {
+  /** Ответ на экране — по нынешнему запросу, и счёт не идёт. */
+  get #settled(): StudyResult | null {
     const { answer, running, failure } = this.runner;
     const key = this.#wanted()?.key;
     if (!answer || running || answer.key !== key || failure?.key === key) return null;
-    return answer.data.meta.path ?? null;
+    return answer.data.meta;
+  }
+
+  /** Есть что продолжить: процесс — всегда, перебор — если его прервали. */
+  get resumable(): boolean {
+    const answer = this.#settled;
+    if (!answer) return false;
+    return answer.path !== undefined || (this.view.place === 'minimum' && !answer.complete);
+  }
+
+  /** Буквы лучшего варианта: по первому критерию, I₁. */
+  get best(): { letter: Letter; text: string }[] | null {
+    const table = this.view.place === 'minimum' ? this.#settled?.tables[0] : undefined;
+    const subject = table?.rows[0]?.subject ?? [];
+    return subject.length > 0 ? subject.map(({ letter, text }) => ({ letter, text })) : null;
   }
 
   /** «Продолжить»: досчитать прерванное окно или сдвинуть готовое (FR-PRC-006). */
   resume(): void {
-    const path = this.resumable;
+    if (!this.resumable) return;
+    const path = this.#settled?.path;
     const wanted = this.#wanted();
     const base = wanted && processOf(wanted.request.meta);
-    if (!path || !base) return;
-    this.#resumes.set(this.view.place, { base, path });
+    // Перебор ядро помнит само: тот же запрос досчитывает остаток
+    if (path && base) this.#resumes.set(this.view.place, { base, path });
     this.sync(this.#snapshot, 'active', true);
     this.#owner.changed();
   }
@@ -240,7 +290,8 @@ export class Tab {
     if (priority !== null || force) {
       const wanted = this.#wanted();
       const { runner, view } = this;
-      const demand = view.demand?.(snapshot.params) ?? false;
+      const same = wanted !== null && runner.answer?.data.meta.complete === true && sameSearch(runner.answer.key, wanted.request.meta);
+      const demand = !same && (view.demand?.(snapshot.params) ?? false);
       const manual =
         demand ||
         this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
@@ -248,7 +299,7 @@ export class Tab {
         const sliding = snapshot.sliding !== null;
         const held = runner.answer && (JSON.parse(runner.answer.key) as JobRequest);
         const other = held !== null && shape(held) !== shape(wanted.request.meta);
-        runner.want({ ...wanted, priority: priority ?? 'active', sliding, force, other });
+        runner.want({ ...wanted, priority: priority ?? 'active', sliding, force, other, pace: view.pace ?? 0 });
       } else if (runner.running && (!wanted || runner.running.key !== wanted.key)) {
         // Модель изменилась, а новый счёт не нужен: прежний прерывается
         runner.stop();
@@ -456,6 +507,12 @@ export class Tab {
     for (const plot of this.#plots.values()) plot.setTexts(this.#owner.words().plot);
   }
 
+  /** Диаграмма ответа: у того же ответа — та же, и ход счёта её не перерисовывает. */
+  #plotted(data: Envelope<StudyResult>): Plotted | null {
+    if (this.#drawn?.data !== data) this.#drawn = { data, plot: plotted(data) };
+    return this.#drawn.plot;
+  }
+
   refresh(): void {
     this.model.set(this.#build());
   }
@@ -491,7 +548,7 @@ export class Tab {
     const data = runner.answer?.data;
 
     plot.setOptions({ marginArc: params.marginArc, indicatorMarks: settings.indicatorMarks });
-    plot.show(data && view.show === 'plot' ? plotted(data) : null, this.pins);
+    plot.show(data && view.show === 'plot' ? this.#plotted(data) : null, this.pins);
     const drawing = view.show === 'plot' ? plot.model() : undefined;
     const pins = drawing ? this.named : [];
     const own = runner.answer?.data.meta.diagrams[0]?.curves.length ?? 0;
@@ -500,7 +557,7 @@ export class Tab {
     const subject = words.subject(data?.meta.subject ?? data?.meta.tables[0]?.preamble ?? []);
     const statusText =
       status === 'empty'
-        ? words.t(refused ? 'state.noLetters' : demand ? 'state.emptyDemand' : 'state.empty')
+        ? words.t(refused ? idle(refused) : demand ? 'state.emptyDemand' : 'state.empty')
         : words.t(`state.${status}`);
     return {
       id: this.spec.id,
@@ -511,7 +568,8 @@ export class Tab {
       ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? remedy(refused) : []) }),
       notes: [
         ...(subject ? [subject] : []),
-        ...(data?.meta.notes ?? []).map((note) => {
+        // Вид для этой схемы не строится: замечания прежнего ответа — не о ней
+        ...(isProblem(study) ? [] : (data?.meta.notes ?? [])).map((note) => {
           const { title, text } = words.problem(note);
           return [title, text].filter(Boolean).join('. ');
         }),
@@ -529,7 +587,9 @@ export class Tab {
       views: this.spec.views.map((v) => ({ id: v.id, label: words.t(v.label) })),
       activeView: this.#view,
       ...(drawing && { plot: drawing }),
-      legend: (drawing?.curves ?? []).map(({ style, caption, held }, i) => {
+      legend: (drawing?.curves ?? []).flatMap(({ style, caption, held, quiet }, i) => {
+        // Сотни вариантов перебора подписал бы только список длиннее окна
+        if (quiet) return [];
         const pin = held ? pinOf(pins, i - own) : null;
         // Подпись кривой уже может называть значения букв
         const text = richText(caption);
@@ -544,7 +604,10 @@ export class Tab {
       ...(data && view.show === 'table' && this.#table(data)),
       ...(data && view.show === 'formulas' && { formulas: this.#formulas(data) }),
       input: plot,
-      actions: this.resumable ? ['calc.continue'] : [],
+      actions: [
+        ...(this.resumable ? (['calc.continue'] as const) : []),
+        ...(this.best ? (['calc.acceptBest'] as const) : []),
+      ],
       onDemand: demand,
       kept: this.kept,
     };
@@ -641,8 +704,7 @@ export class Tab {
     if (cell.t === 'empty') return { text: '—', hint: why(cell.reason) };
     if (cell.t === 'code') {
       const { code, reason } = cell;
-      const known = code === 'border' || code === 'degenerate' || code === 'best' || code === 'doubtful';
-      const hint = reason ? why(reason) : known ? words.t(`table.${code}Hint`) : '';
+      const hint = reason ? why(reason) : HINTED.has(code) ? words.t(`table.${code as HintedCode}Hint`) : '';
       return { text: words.t(`table.${code}`), code, ...(hint && { hint }) };
     }
     const { code, near } = cell;
@@ -679,6 +741,22 @@ export class Tab {
     });
   }
 }
+
+/** Считать нечего: нет букв для перебора или схема исследованию не подходит. */
+const idle = ({ msg }: Problem): Key =>
+  msg === 'MSG-006' || msg === 'MSG-036' ? 'state.noLetters' : 'state.unsuitable';
+
+/** Знаки клеток, у которых есть пояснение. */
+type HintedCode = 'border' | 'degenerate' | 'best' | 'doubtful' | 'byFormula' | 'byLaw' | 'cycleAbsent';
+const HINTED: ReadonlySet<CellCode> = new Set<HintedCode>([
+  'border',
+  'degenerate',
+  'best',
+  'doubtful',
+  'byFormula',
+  'byLaw',
+  'cycleAbsent',
+]);
 
 function storedText(core: SyncCore, draft: string, spec: ViewSpec['settings'][number]): string | null {
   if (!spec.rule) return draft;

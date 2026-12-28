@@ -42,6 +42,8 @@ export interface Wish {
   sliding: boolean;
   /** F9: посчитать, даже если ответ свежий. */
   force?: boolean;
+  /** Не чаще раза в столько мс показывать готовую часть. */
+  pace?: number;
   /** Показанный ответ — от другой схемы: он устарел сразу, без срока `MARK_MS`. */
   other?: boolean;
 }
@@ -65,6 +67,10 @@ export class Runner {
   /** Последние времена счёта, мс. */
   #times: number[] = [];
   #started = -Infinity;
+  /** Не чаще раза в столько мс показывать готовую часть. */
+  #pace = 0;
+  #painted = -Infinity;
+  #told = -Infinity;
   #timer: unknown = null;
   #lag: unknown = null;
   /**
@@ -201,8 +207,11 @@ export class Runner {
     this.#unmark();
   }
 
-  #start({ key, request, priority, sliding }: Wish): void {
+  #start({ key, request, priority, sliding, pace = 0 }: Wish): void {
     this.#started = this.#clock.now();
+    this.#pace = pace;
+    this.#painted = -Infinity;
+    this.#told = -Infinity;
     this.#halted = null;
     this.progress = null;
     // Отказ до отправки приходит внутри start: билета ещё нет
@@ -223,6 +232,11 @@ export class Runner {
     if (!refused) this.#changed();
   }
 
+  /** Пора показать: прошлый показ был не меньше `pace` назад. */
+  #due(last: number): boolean {
+    return this.#clock.now() - last >= this.#pace;
+  }
+
   #receive(key: string, mine: { key: string; id: number }, event: TaskEvent, sliding: boolean): void {
     const last = event.t === 'done' || event.t === 'cancelled' || event.t === 'failed';
     if (last && this.running === mine) {
@@ -234,8 +248,13 @@ export class Runner {
     switch (event.t) {
       case 'progress':
         if (this.running === mine) this.progress = { done: event.done, total: event.total };
+        if (!this.#due(this.#told)) return;
+        this.#told = this.#clock.now();
         break;
       case 'partial':
+        // Куски копит сторона окна: пропущенный здесь придёт со следующим или с итогом
+        if (!this.#due(this.#painted)) return;
+        this.#painted = this.#clock.now();
         this.answer = { key, data: event.result };
         break;
       case 'done':

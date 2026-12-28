@@ -547,7 +547,10 @@ fn nodes(g: Option<&StepGrid>) -> usize {
 pub fn lane(request: &JobRequest) -> Lane {
     use crate::request::Study;
     match &request.study {
-        Study::Minimum { .. } | Study::DPartition2 { .. } | Study::DPartition1 { .. } => Lane::Long,
+        Study::Minimum { .. }
+        | Study::DPartition2 { .. }
+        | Study::DPartition1 { .. }
+        | Study::CycleRegion { .. } => Lane::Long,
         Study::RouthGrid { a, b } if nodes(a.as_ref()) * nodes(b.as_ref()) > FAST_CELLS => {
             Lane::Long
         }
@@ -791,7 +794,8 @@ mod tests {
         assert_eq!(lane(&job(Study::RouthGrid { a, b })), Lane::Long);
         assert_eq!(lane(&job(Study::RouthGrid { a: None, b: None })), Lane::Fast);
         assert_eq!(lane(&job(Study::Summary {})), Lane::Fast);
-        let minimum = Study::Minimum { a: grid("0", "1", "1"), b: None, settling: String::new() };
+        let minimum =
+            Study::Minimum { a: grid("0", "1", "1"), b: None, settling: String::new(), show: None };
         assert_eq!(lane(&job(minimum)), Lane::Long);
     }
 

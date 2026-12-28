@@ -976,6 +976,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tay4-api",
+ "tay4-control",
  "tay4-core",
 ]
 

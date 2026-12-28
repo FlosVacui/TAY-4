@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { requireShell } from '../../scripts/shell-ready.mjs';
 import { area, indicator, input, part } from '../e2e/tools';
@@ -616,6 +616,24 @@ const setWindow = async (to: string) => {
   await expect(input(page, 'timeTo')).toHaveValue(to);
   await expect(tab()).toHaveAttribute('data-status', 'ready');
 };
+const setWindow07 = async () => {
+  await page.keyboard.press('Control+Digit5');
+  await setWindow('50');
+};
+/** Дойти курсором стрелками до узла с такой амплитудой. */
+const reach = async (cursor: Locator, a: number) => {
+  const now = async () =>
+    Number((/a = (\S+)/.exec((await cursor.textContent()) ?? '')?.[1] ?? 'NaN').replace(',', '.'));
+  await area(page, 'plot').focus();
+  await page.keyboard.press('ArrowRight');
+  for (let i = 0; i < 1500; i += 1) {
+    const at = await now();
+    if (Math.abs(at - a) < 1e-6) return;
+    const far = Math.abs(at - a) > 0.05;
+    await page.keyboard.press(`${far ? 'Shift+' : ''}${at < a || Number.isNaN(at) ? 'ArrowRight' : 'ArrowLeft'}`);
+  }
+  throw new Error(`до a = ${a} не дойти: ${await now()}`);
+};
 /** Команда из меню: окна у неё нет, а клавиша есть. */
 const continued = () => page.keyboard.press('Shift+F9');
 /** Число клетки: `4,451` — 4.451. */
@@ -760,6 +778,154 @@ test('UC-07: автоколебания реле при шести τ; Esc, «П
   await page.keyboard.press('ArrowRight');
   // Курсор — на точке второго окна, 50…100 с
   await expect(part(page, 'cursor')).toContainText(/t = ([5-9]\d|100)([.,]\d+)?\s/);
+  expect(errors).toEqual([]);
+});
+
+test('UC-08: гармоническая линеаризация, процесс рядом и область по τ', async () => {
+  await openExample('uc-07.json');
+  await setWindow07();
+  await setA('2.15');
+  await page.keyboard.press('Control+Digit7');
+  // N(a): курсор по узлам доходит до a = 3 и показывает N(3)
+  await view(/Описывающая функция|Describing function/i);
+  await expect(quality('gainPeak')).toContainText(shown('0.74272'));
+  await expect(quality('gainPeakAmplitude')).toContainText(shown('2.5456'));
+  const cursor = part(page, 'cursor');
+  for (const [a, n] of [
+    ['3', '0.713014'],
+    ['4.425', '0.551998'],
+  ] as const) {
+    await reach(cursor, Number(a));
+    await expect(cursor).toContainText(shown(`a = ${a}\\D`));
+    const [, seen = ''] = /N = (\S+)/.exec((await cursor.textContent()) ?? '') ?? [];
+    expect(Math.abs(Number(seen.replace(',', '.')) - Number(n)), a).toBeLessThan(6e-5);
+  }
+  // Два решения: сначала меньшая частота, это неустойчивое
+  await view(/Гармоническая линеаризация|Harmonic linearization/i);
+  for (const [row, a, omega] of [
+    [0, '1.9703', '0.90794'],
+    [1, '4.4252', '0.90802'],
+  ] as const) {
+    await expect(quality('cycleInput', row)).toContainText(shown(`^${a}`));
+    await expect(quality('cycleFrequency', row)).toContainText(shown(`^${omega}`));
+  }
+  await expect(area(page, 'indicators')).toContainText(/неустойчивое|unstable/);
+  // Процесс — рядом и в пределах процента
+  const text = (await quality('cycleAmplitude', 2).textContent()) ?? '';
+  expect(Math.abs(Number(text.replace(',', '.')) / 4.4252 - 1)).toBeLessThan(0.01);
+  await expect(tab()).toContainText(/Метод против процесса|Method against process/);
+  // Область существования по τ
+  await tab().getByRole('tab', { name: /Область автоколебаний|Limit cycle region/ }).click();
+  await send({ t: 'params.set', patch: { cycleBy: 'A', cycleFrom: '0.01', cycleTo: '10' } });
+  await page.keyboard.press('F9');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  for (const border of ['0.5838', '5.6526', '0.58368', '5.6538']) {
+    await expect(rows().filter({ hasText: /граница|border/ }).filter({ hasText: shown(border) })).not.toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('UC-09: непрерывный аналог дискретного ПИ', async () => {
+  await openExample('uc-09.json');
+  await view(MAGNITUDE);
+  await expect(quality('resonancePeak')).toContainText(shown('1.0235'));
+  await expect(quality('resonanceFrequency')).toContainText(shown('0.37374'));
+  await page.keyboard.press('Control+Digit2');
+  await view(/Таблица корней|Root table/i);
+  await expect(quality('stabilityDegree')).toContainText(shown('0.52075'));
+  await expect(quality('oscillationIndex')).toContainText(shown('1.227'));
+  await page.keyboard.press('Control+Digit5');
+  // Опора — точный предел: на 10 с числа те же, что на 40 с
+  for (const to of ['40', '10']) {
+    await setWindow(to);
+    await expect(quality('overshoot')).toContainText(shown('^8.1\u00a0%'));
+    await expect(quality('maximum')).toContainText(shown('1.0809'));
+    await expect(quality('peakTime')).toContainText(shown('5.1672'));
+    await expect(quality('settlingTime')).toContainText(shown('6.552'));
+    await expect(quality('steadyState')).toHaveText('1');
+  }
+  expect(errors).toEqual([]);
+});
+
+test('поиск минимума: окно отвечает, Esc сразу, итог один, «Принять» отменяется', async () => {
+  const slack = process.env.CI ? 5 : 1;
+  await openExample('uc-05.json');
+  // Две буквы: K и постоянная времени
+  await send({ t: 'edit.param', position: 'W', type: 5, index: 2, text: 'B' });
+  await send({ t: 'letters.set', letter: 'B', text: '0.73' });
+  await page.keyboard.press('Control+Digit6');
+  const minimum = (step: string) =>
+    send({
+      t: 'params.set',
+      patch: { minimumA: { from: '1', to: '3', step }, minimumB: { from: '0.3', to: '2.3', step } },
+    });
+  const probe = (on: boolean) =>
+    page.evaluate((start) => {
+      const w = window as unknown as { probe?: { worst: number; last: number; on: boolean } };
+      if (!start) {
+        if (w.probe) w.probe.on = false;
+        return w.probe?.worst ?? 0;
+      }
+      const own = { worst: 0, last: performance.now(), on: true };
+      w.probe = own;
+      const step = () => {
+        const now = performance.now();
+        own.worst = Math.max(own.worst, now - own.last);
+        own.last = now;
+        if (own.on) setTimeout(step);
+      };
+      step();
+      return 0;
+    }, on);
+  await minimum('0.1');
+  await expect(tab()).toHaveAttribute('data-status', 'empty');
+  await area(page, 'settings').getByRole('textbox').first().focus();
+  await probe(true);
+  await page.keyboard.press('F9');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  const worst = await probe(false);
+  console.log(`441 вариант: поток окна занят не дольше ${worst.toFixed(0)} мс`);
+  expect(worst).toBeLessThan(150 * slack);
+  await expect(tab()).toContainText(/441 из 441|441 of 441/);
+  await expect(quality('integral1')).not.toHaveText('');
+  // Лучшие видны и в таблице; «Принять» — одна правка
+  await view(/Результаты|Results/);
+  await expect(rows()).toHaveCount(4);
+  await expect(rows().nth(1)).toContainText(shown('0.3'));
+  // Сетка на 10 201 вариант: Esc посреди счёта, затем «Продолжить»
+  await minimum('0.02');
+  await expect(tab()).toHaveAttribute('data-status', 'stale');
+  await probe(true);
+  await page.keyboard.press('F9');
+  await expect(tab()).toHaveAttribute('data-status', 'computing');
+  await page.waitForTimeout(300);
+  await area(page, 'settings').getByRole('textbox').first().focus();
+  const stopped = Date.now();
+  await page.keyboard.press('Escape');
+  await expect(tab()).toHaveAttribute('data-status', 'partial');
+  console.log(`Esc: ${Date.now() - stopped} мс вместе с проверкой`);
+  await expect(tab()).toContainText(/Счёт прерван на варианте|Stopped at variant/);
+  // Другая вкладка тем временем считает своё
+  await continued();
+  await page.keyboard.press('Control+Digit4');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await page.keyboard.press('Control+Digit6');
+  await expect(tab()).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+  const long = await probe(false);
+  console.log(`10 201 вариант: поток окна занят не дольше ${long.toFixed(0)} мс`);
+  expect(long).toBeLessThan(1000 * slack);
+  await expect(tab()).toContainText(/10[\s\u00a0]?201 (из|of) 10[\s\u00a0]?201/);
+  await send({ t: 'letters.accept', values: [{ letter: 'A', text: '3' }, { letter: 'B', text: '0.3' }] });
+  await expect(input(page, 'letter.B')).toHaveValue(/^0[.,]3$/);
+  // Перебор берёт A и B из диапазонов: итог не устарел
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await area(page, 'table').focus();
+  await page.keyboard.press('Control+Z');
+  await expect(input(page, 'letter.B')).toHaveValue(/^0[.,]73$/);
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  // Правка схемы — устарел
+  await send({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '1' });
+  await expect(tab()).toHaveAttribute('data-status', 'stale');
   expect(errors).toEqual([]);
 });
 

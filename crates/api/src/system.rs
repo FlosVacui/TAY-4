@@ -179,7 +179,7 @@ pub(crate) fn formula_field(error: &FormulaError) -> Problem {
     Problem::field(formula_reason(error.reason)).at(place)
 }
 
-fn loop_reason(reason: LoopReason) -> ReasonCode {
+pub(crate) fn loop_reason(reason: LoopReason) -> ReasonCode {
     match reason {
         LoopReason::ZeroCharacteristic => ReasonCode::LoopZeroCharacteristic,
         LoopReason::DegenerateLoop => ReasonCode::LoopDegenerate,

@@ -71,6 +71,8 @@ export interface SessionParams {
   readonly minimumB: StepGrid;
   /** t_рег поиска минимума; пусто — не задано. */
   readonly settling: string;
+  /** Номер варианта, чью кривую показать; пусто — только лучшие. */
+  readonly minimumVariant: string;
   readonly second: Signal | 'none';
   /** Длительность процесса; пусто — подбирает ядро. */
   readonly timeTo: string;
@@ -85,6 +87,10 @@ export interface SessionParams {
   readonly partitionBTo: string;
   readonly partitionNodes1: number;
   readonly partitionNodes2: number;
+  /** Область автоколебаний: по усилению K или букве, и отрезок (FR-ANL-006). */
+  readonly cycleBy: 'K' | 'A' | 'B';
+  readonly cycleFrom: string;
+  readonly cycleTo: string;
   /** Защита от правки. */
   readonly locked: boolean;
 }
@@ -169,10 +175,14 @@ export const NUMBER_RULES = {
   digits: { ...REQUIRED, number: { kind: 'integer', min: 1, max: 12 } },
   timeTo: { ...POSITIVE, empty: true },
   settling: { ...REQUIRED, number: { kind: 'nonNegative' }, empty: true },
+  // Узлов у буквы не больше 10 001
+  minimumVariant: { ...REQUIRED, number: { kind: 'integer', min: 0, max: 100_020_000 }, empty: true },
   partitionAFrom: REQUIRED,
   partitionATo: { ...REQUIRED, empty: true },
   partitionBFrom: REQUIRED,
   partitionBTo: { ...REQUIRED, empty: true },
+  cycleFrom: REQUIRED,
+  cycleTo: REQUIRED,
   partitionNodes1: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 400 } },
   partitionNodes2: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 60 } },
 } as const satisfies Partial<Record<keyof SessionParams, FieldRule>>;
@@ -238,6 +248,7 @@ export const DEFAULT_PARAMS: SessionParams = {
   minimumA: { from: '0', to: '10', step: '1' },
   minimumB: { from: '0', to: '0', step: '1' },
   settling: '',
+  minimumVariant: '',
   second: 'none',
   timeTo: '',
   band: 'five',
@@ -248,6 +259,9 @@ export const DEFAULT_PARAMS: SessionParams = {
   partitionBTo: '',
   partitionNodes1: 200,
   partitionNodes2: 40,
+  cycleBy: 'K',
+  cycleFrom: '0.1',
+  cycleTo: '10',
   locked: false,
 };
 

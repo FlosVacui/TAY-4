@@ -4,12 +4,15 @@
 mod cycle;
 mod frequency;
 mod functions;
+mod harmonic;
+mod minimum;
 mod partition;
 mod plot;
 mod process;
 mod response;
 mod roots;
 mod routh;
+mod step;
 mod summary;
 
 pub(crate) use functions::link_formula;
@@ -52,7 +55,16 @@ struct Task<'a> {
 }
 
 /// Посчитать подключённое исследование.
-pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel) -> Outcome {
+pub(crate) fn run(
+    request: &JobRequest,
+    columns: &[Vec<f64>],
+    sink: &mut dyn Sink,
+    cancel: &dyn Cancel,
+) -> Outcome {
+    // Готовая кривая: система не нужна
+    if let Study::CurveIndicators { diagram, band, steady } = &request.study {
+        return finished(process::of_points(*diagram, *band, *steady, columns));
+    }
     let connected = matches!(
         request.study,
         Study::Summary {}
@@ -75,6 +87,11 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
             | Study::Process { .. }
             | Study::Weight {}
             | Study::PhasePortrait {}
+            | Study::Minimum { .. }
+            | Study::DescribingFunction {}
+            | Study::Harmonic { .. }
+            | Study::CycleRegion { .. }
+            | Study::StepByRoots {}
     );
     if !connected {
         return Outcome::Failed(Problem::not_ready(), None);
@@ -105,6 +122,14 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
             let wish = process::Wish { window, second, band, resume: resume.as_ref() };
             return process::process(&task, request, &wish, sink);
         }
+        Study::Minimum { a, b, settling, show } => {
+            let wish = minimum::Wish { a, b: b.as_ref(), settling, show: *show };
+            return minimum::minimum(&task, request, &wish, sink);
+        }
+        Study::DescribingFunction {} => harmonic::describing_function(&task),
+        Study::Harmonic { to } => harmonic::harmonic(&task, to.as_deref()),
+        Study::CycleRegion { by, from, to } => harmonic::region(&task, *by, from, to),
+        Study::StepByRoots {} => step::step(&task),
         Study::Weight {} => response::weight(&task),
         Study::PhasePortrait {} => response::phase_portrait(&task),
         other => return frequency_answer(&task, other),

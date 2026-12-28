@@ -60,6 +60,19 @@ pub(super) fn compare(study: &Study, got: &Reply, wanted: &Reply, name: &str) {
             }
             return;
         }
+        Study::StepByRoots {} => {
+            close(got, wanted, "stepRoots", 1e-9, name);
+            return;
+        }
+        // Эталон — ручной расчёт без полосы реле: расходится в четвёртом знаке
+        Study::DescribingFunction {} => {
+            within(got, wanted, ("describingRe", "describing"), name, false, Some(2e-4));
+            return;
+        }
+        Study::Harmonic { .. } => {
+            cycles(got, wanted, name);
+            return;
+        }
         Study::PhasePortrait {} => {
             close(got, wanted, "trajectory", 1e-8, name);
             return;
@@ -73,6 +86,24 @@ pub(super) fn compare(study: &Study, got: &Reply, wanted: &Reply, name: &str) {
         }
     }
     indicators(got, wanted, name);
+}
+
+/// Те же автоколебания: устойчивость, амплитуда и частота. М-K-042.
+fn cycles(got: &Reply, wanted: &Reply, name: &str) {
+    for theirs in &wanted.meta.indicators {
+        let mine = got.meta.indicators.iter().find(|g| g.cycle == theirs.cycle);
+        let mine = mine.unwrap_or_else(|| panic!("{name}: нет {:?}", theirs.cycle));
+        for w in &theirs.items {
+            let g = mine.items.iter().find(|i| i.id == w.id).unwrap();
+            let (g, w_) = (g.value.unwrap().n, w.value.unwrap().n);
+            near(g, w_, 3e-4, &format!("{name}: {:?}", w.id));
+        }
+    }
+    for m in &wanted.meta.diagrams[0].marks {
+        let own = got.meta.diagrams[0].marks.iter().find(|o| o.kind == m.kind).unwrap();
+        near(own.x, m.x, 1e-3, name);
+        near(own.y, m.y, 1e-3, name);
+    }
 }
 
 fn number(cell: &Cell) -> Option<f64> {
@@ -312,6 +343,30 @@ fn indicators(got: &Reply, wanted: &Reply, name: &str) {
                 assert_eq!(why, Some(ReasonCode::NoOscillation), "{name}");
             }
             (None, Some(v)) => panic!("{name}: {:?} = {}, а в ядре {:?}", w.id, v.n, g.reason),
+        }
+    }
+}
+
+/// Лучшие по каждому критерию — те же варианты с теми же оценками, что пометил
+/// эталон среди всех.
+pub(super) fn minimum(got: &Reply, wanted: &Reply, name: &str) {
+    let (mine, all) = (&got.meta.tables[0], &wanted.meta.tables[0]);
+    let read = |row: &tay4_api::reply::Row, k: usize| number(&row.cells[k]).unwrap();
+    for (criterion, best) in mine.rows.iter().enumerate() {
+        let marked = |r: &&tay4_api::reply::Row| {
+            matches!(&r.cells[criterion + 1], Cell::Value { code: Some(_), .. })
+        };
+        let theirs = all.rows.iter().find(marked).unwrap();
+        // Столбцы: у ядра — критерий, вариант и буквы, у эталона — только A
+        let first = best.cells.len() - 3;
+        near(read(best, 2), read(theirs, 0), 0.0, &format!("{name}: A лучшего"));
+        // Delphi не доходит до конца отрезка один-пять шагов (Q-006): потеряно не больше
+        // пяти слагаемых по h·|e|, |e| ≤ 1, а отрезок длиннее tрег не больше чем в 1,7 раза
+        let settling = read(theirs, 3);
+        let lost = 5.0 * 1.7 * settling / 2000.0;
+        for (k, limit) in [(0, lost), (1, lost), (2, 0.0)] {
+            let (g, w) = (read(best, first + k), read(theirs, 1 + k));
+            near(g, w, limit, &format!("{name}: критерий {criterion}, столбец {k}"));
         }
     }
 }

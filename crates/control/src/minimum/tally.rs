@@ -1,6 +1,7 @@
 //! Итог перебора: лучшие варианты, пропуски, сообщение. М-G-008, М-G-009.
 
 use crate::error::LoopReason;
+use crate::minimum::plan::LONGEST;
 use crate::minimum::search::SearchError;
 use crate::minimum::variant::{Marks, Scores, Skip};
 
@@ -120,6 +121,10 @@ pub struct Report {
     /// Вариант, который задал общий отрезок: основной режим, три критерия. Другого
     /// отрезка можно добиться, задав tрег. М-G-005.
     pub slowest: Option<Slowest>,
+    /// Первый по обходу вариант, которому наибольшего отрезка, 50 с, мало или едва
+    /// хватает: значения A и B. У него tрег по корням упёрлось в предел, и конец
+    /// процесса в I₁ и I₂ мог не войти. Только при трёх критериях. М-G-004, М-G-005.
+    pub cut: Option<[f64; 2]>,
     /// Кривые по ходу перебора; `None` — не заказаны.
     pub curves: Option<Curves>,
     /// Замечания о посчитанных вариантах.
@@ -186,6 +191,8 @@ pub(crate) struct Tally {
     top: [[Option<(u64, Record, Scores)>; 2]; 3],
     skipped: Vec<SkipCount>,
     horizons: Option<[f64; 2]>,
+    /// Номер и буквы первого варианта с tрег на пределе.
+    cut: Option<(u64, [f64; 2])>,
     notes: Notes,
     last: Option<u64>,
     /// Отдано кривых.
@@ -205,6 +212,9 @@ impl Tally {
         self.last = self.last.max(Some(number));
         let t = scores.horizon;
         self.horizons = Some(self.horizons.map_or([t; 2], |[a, b]| [a.min(t), b.max(t)]));
+        if scores.values[2] >= LONGEST && self.cut.is_none_or(|c| number < c.0) {
+            self.cut = Some((number, record.letters));
+        }
         self.curves += u64::from(record.drawn);
         self.notes.step_unchecked += u64::from(record.marks.step_unchecked);
         self.notes.short_pulses += u64::from(record.marks.short_pulse);
@@ -266,6 +276,7 @@ impl Tally {
             skipped: self.skipped.clone(),
             horizons: self.horizons,
             slowest: None,
+            cut: self.cut.filter(|_| criteria == 3).map(|c| c.1),
             curves: None,
             notes: self.notes,
             failure,
