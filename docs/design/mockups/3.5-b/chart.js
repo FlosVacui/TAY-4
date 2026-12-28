@@ -47,7 +47,7 @@ function draw(box,kind,rows,active){
     const pts=points.join(' ')
     const marker=curve.marks.find(k=>k.kind===(step?'peak':'frequency'))||curve.marks[0]
     const signs=curve.marks.filter(k=>k.kind==='frequency'||k===marker)
-    traces+=`<g data-act="select:${r.key}" class="series ${r===active?'chosen':''} ${r.key==='now'&&S.status==='stale'?'old':''}">
+    traces+=`<g data-act="select:${r.key}" class="series ${r===active?'chosen':''} ${r.key==='now'&&['stale','error'].includes(S.status)?'old':''}">
       <title>${description(r.v)}</title><polyline class="hit" points="${pts}"/>
       <polyline class="trace c${i}" points="${pts}"/>
       ${signs.map(k=>symbol(i,x(k.x),y(k.y))).join('')}</g>`
@@ -86,7 +86,7 @@ function draw(box,kind,rows,active){
 function saveFigure(){
   const svg=$('.canvas svg')
   if(!svg||S.status!=='ready'||svg.parentElement.dataset.kind==='poleZero'||S.side)return notice(T('Нужна готовая диаграмма','A ready chart is required'),true)
-  const copy=svg.cloneNode(true),lines=all('.sample')
+  const copy=svg.cloneNode(true),lines=rows()
   const height=svg.clientHeight,width=Math.max(700,svg.clientWidth)
   function style(source,target){
     const computed=getComputedStyle(source)
@@ -97,18 +97,29 @@ function saveFigure(){
   style(svg,copy)
   copy.querySelector('.paper').setAttribute('width',svg.clientWidth)
   copy.querySelector('.paper').setAttribute('height',height)
-  const total=height+lines.length*28+14
+  const total=height+lines.length*48+16
   copy.setAttribute('width',width)
   copy.setAttribute('height',total)
   copy.setAttribute('viewBox',`0 0 ${width} ${total}`)
   copy.insertAdjacentHTML('afterbegin',`<rect width="100%" height="100%" fill="${getComputedStyle($('.paper')).fill}"/>`)
-  lines.forEach((node,i)=>{
-    const key=node.querySelector('svg'),clone=key.cloneNode(true)
+  const ink=getComputedStyle(svg).fill
+  lines.forEach((r,i)=>{
+    const y=height+i*48+10
+    const chosen=r.key===S.selected
+    const line=seriesName(r)+(chosen?T(' · выбрана',' · selected'):'')+' · '+stability(r.v)
+    const details=description(r.v).split(' · ').filter((_,j)=>j!==2).join(' · ')
+    const holder=document.createElement('span')
+    holder.innerHTML=keyLine(r.color)
+    holder.style.position='fixed'
+    document.body.append(holder)
+    const key=holder.firstChild,clone=key.cloneNode(true)
     style(key,clone)
-    const y=height+i*28+8
+    holder.remove()
     clone.setAttribute('x',14);clone.setAttribute('y',y);clone.setAttribute('width',32);clone.setAttribute('height',14)
     copy.append(clone)
-    copy.insertAdjacentHTML('beforeend',`<text x="55" y="${y+12}" fill="${getComputedStyle(node).color}" font-family="sans-serif" font-size="14">${esc(node.title)}</text>`)
+    for(const [j,label] of [line,details].entries()){
+      copy.insertAdjacentHTML('beforeend',`<text class="legend" x="55" y="${y+12+j*19}" fill="${ink}" font-family="sans-serif" font-weight="${chosen&&!j?700:400}" font-size="14">${esc(label)}</text>`)
+    }
   })
   download('TAU-4.svg','image/svg+xml',new XMLSerializer().serializeToString(copy))
 }

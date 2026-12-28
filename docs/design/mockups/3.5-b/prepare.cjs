@@ -39,9 +39,9 @@ async function prepare(){
       for(const a of s.answers.filter(a=>a.study.kind==='process')){
         const A=a.letters.A
         const variant={id,A}
-        for(const k of ['summary','nyquist','process','rootTable','freqTable','poleZero','hurwitz','routhGrid','minimum']){
+        for(const k of ['summary','nyquist','process','rootTable','freqTable','poleZero','hurwitz','routhGrid','minimum','magnitude']){
           const item=s.answers.find(x=>x.study.kind===k&&x.letters.A===A&&(id!==4||k!=='nyquist'||x.study.marks))
-          if(item)variant[k]=k==='summary'?item.result.summary:collect(item)
+          if(item)variant[k]=k==='summary'?item.result.summary:k==='magnitude'?{metrics:collect(item).metrics}:collect(item)
         }
         variants.push(variant)
       }
@@ -50,7 +50,7 @@ async function prepare(){
     const links={}
     for(const id of [4,5,8])links[id]=sample(id).system.elements.map(e=>({...e,values:e.params,...typeInfo(e.position,e.type)}))
     const dict=langs.map(lang=>Object.fromEntries(Object.entries(json('i18n/'+lang))
-      .filter(([k])=>/^(cmd|menu|view|tab|ind|link|nonlinear|signal|par|state|unit|status|pos)\./.test(k))))
+       .filter(([k])=>k!=='cmd.keepInView'&&/^(cmd|menu|view|tab|ind|link|nonlinear|signal|par|state|unit|status|pos)\./.test(k))))
     const data={variants,links,dict,critical:{A:critical.letters.A,metrics:collect(critical).metrics}}
     const out='const DATA='+JSON.stringify(data)+'\n'
     const file=path.join(__dirname,'samples.js')

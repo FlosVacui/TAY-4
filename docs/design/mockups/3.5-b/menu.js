@@ -2,24 +2,25 @@
 function mod(){return S.mac?'⌘':'Ctrl+'}
 function menus(){
  return {
-   file:'new open openWindow recent scenes save saveAs picture export screenshot windowshot print quit',
+   file:'new open openWindow recent scenes save saveAs saveControl2 picture export csv tableOut screenshot windowshot print quit',
    edit:'undo redo copy copyText copyLatex mathcad hold unhold',
-   scheme:'swap tf slider lock positions openLoop nonlinear',
+   scheme:'swap tf slider lock positions nonlinear',
    study:tabIds.map(id=>'tab:'+id).join(' ')+' view:nyquist view:bode view:magnitude view:freqTable rootTable family limits',
    analysis:tabs.analysis.map(id=>'view:'+id).join(' '),
-   calc:'recalc stop restart auto calcParams compat states',
-   view:'side detach restore metrics values screen grid thick marks themes language scale mac',
+   calc:'recalc stop stopAll restart auto calcParams compat states',
+   view:'side detach restore metrics values screen grid thick marks zoomBack zoomHome cursorCrossover themes language scale mac',
    help:'context keys control cli saveLog about'
  }
 }
 const keys={new:'Ctrl+N',open:'Ctrl+O',save:'Ctrl+S',saveAs:'Ctrl+Shift+S',picture:'F7',export:'Shift+F7',
  screenshot:'F5',windowshot:'F6',print:'Ctrl+P',quit:'F10',undo:'Ctrl+Z',redo:'Ctrl+Y / Ctrl+Shift+Z',copy:'Ctrl+C',
- hold:'Ctrl+Shift+P',recalc:'F9 / Ctrl+R',stop:'Shift+Esc',screen:'F4',context:'F1',keys:'F2',control:'F3',
+ hold:'Ctrl+Shift+P',recalc:'F9 / Ctrl+R',stop:'Esc',stopAll:'Shift+Esc',zoomBack:'Backspace',zoomHome:'Home',cursorCrossover:'C',screen:'F4',context:'F1',keys:'F2',control:'F3',
  focusScheme:'Alt+1',focusProperties:'Alt+2',focusValues:'Alt+3',focusNext:'Ctrl+F6',
  nextTab:'Ctrl+Tab',prevTab:'Ctrl+Shift+Tab',nextView:'Ctrl+PageDown',prevView:'Ctrl+PageUp',scale:'Ctrl+± / Ctrl+0',
  ...Object.fromEntries(['W','R','H','G','N','f','v','z','g'].map(l=>['prop:'+l,l==='g'?'Q':l.toUpperCase()]))}
 function cmd(a){
  const [prefix,id]=a.split(':')
+ if(a==='hold')return T('Закрепить вариант','Pin variant')
  if(['menu','tab','view'].includes(prefix))return prefix==='menu'&&id==='analysis'?tr('tab.analysis'):tr(prefix+'.'+id)
  if(prefix==='prop')return id+' · '+tr(DATA.links[current().id].find(e=>e.position===id).name)
  return ({
@@ -32,17 +33,22 @@ function cmd(a){
    themes:T('Тема','Theme'),language:T('Язык','Language'),scale:T('Масштаб интерфейса','Interface scale'),
    mac:T('Меню macOS','macOS menu'),context:T('Справка по месту','Context help'),control:T('Справка по CONTROL','CONTROL help'),
    cli:T('Командная строка','Command line'),start:T('Стартовый экран','Start screen')
- })[a]||tr('cmd.'+a)
+ })[a]||rich(tr('cmd.'+a))
 }
 function keyText(a){
  const binding=a.startsWith('tab:')?'Ctrl+'+(tabIds.indexOf(a.slice(4))+1):keys[a]||''
- return S.mac?binding.replaceAll('Ctrl+','⌘').replaceAll('Alt+','⌥')+(a==='quit'?' / ⌘Q':''):binding
+ if(!S.mac)return binding
+ const special={focusScheme:'Ctrl+1',focusProperties:'Ctrl+2',focusValues:'Ctrl+3',
+   redo:'⌘⇧Z',quit:'F10 / ⌘Q'}
+ if(special[a])return special[a]
+ if(['nextTab','prevTab','nextView','prevView','focusNext'].includes(a))return binding
+ return binding.replaceAll('Ctrl+Shift+','⌘⇧').replaceAll('Ctrl+','⌘')
 }
 function item(a,label=cmd(a),on=false){
  return btn(a,`<span>${on?'✓ ':''}${label}</span><kbd>${keyText(a)}</kbd>`)
 }
 function group(key){
- return menus()[key].split(' ').filter(a=>!S.mac||!['about','quit'].includes(a)).map(a=>item(a,cmd(a),!!S[a])).join('')
+ return menus()[key].split(' ').filter(a=>!S.mac||!['about','quit'].includes(a)).map(a=>item(a,cmd(a),['grid','thick','marks','compat','auto','mac','nonlinear','screen','lock'].includes(a)&&!!S[a==='lock'?'locked':a])).join('')
 }
 function macbar(){
  return '<div class="mac">'+btn('macapp','ТАУ-4')+Object.keys(menus()).map(k=>btn('menu:'+k,cmd('menu:'+k))).join('')+'</div>'
@@ -58,8 +64,10 @@ function dialog(title,body,wide=false){
  focus('dialog .body button,dialog .body input')
 }
 function closeModal(){
- if(modal.open)modal.close()
- if(opener?.isConnected)opener.focus()
+ if(!modal.open)return
+ modal.close()
+ if(opener?.isConnected&&opener!==document.body)opener.focus()
+ else if(document.activeElement===document.body)focus('header .primary')
 }
 function examples(){
  dialog(T('ТАУ-4 · Начало работы','TAU-4 · Start'),`<p>${T('Прототип Б • Записанные данные','Prototype B • Recorded data')}</p>`+
@@ -81,20 +89,29 @@ function act(action,force=false){
  case 'scenes':case 'start':return examples()
  case 'presets':return list(title(current().id),variants.filter(v=>v.id===current().id).map(v=>item('value:'+v.A,'A = '+num(v.A)+' · '+(v.id===4?'τ':'K'),v.A===S.letters.A)).join(''))
  case 'states':return list(cmd('states'),Object.keys(signs).map(id=>item('state:'+id,signs[id]+' '+statusText(id),S.status===id)).join(''))
- case 'themes':return list(cmd(a),['light','dark','hc'].map((v,i)=>item('theme:'+v,cmd(['themeLight','themeDark','themeHc'][i]),S.theme===v)).join(''))
+ case 'themes':return list(cmd(a),['light','dark','hc','system'].map((v,i)=>item('theme:'+v,cmd(['themeLight','themeDark','themeHc','themeSystem'][i]),S.theme===v)).join(''))
  case 'language':return list(cmd(a),item('lang:0','Русский')+item('lang:1','English'))
  case 'views':return list(tr('tab.'+S.tab),tabs[S.tab].map(v=>item('view:'+v,tr('view.'+v),v===view(S.tab))).join(''),S.tab==='analysis')
  case 'side':return list(cmd(a),tabIds.filter(id=>id!==S.tab).map(id=>item('beside:'+id,tr('tab.'+id),S.side===id)).join('')+item('removeSide',tr('cmd.close')))
+ case 'series':return list(T('Варианты системы','System variants'),rows().map(r=>item('choose:'+r.key,seriesName(r),S.selected===r.key)).join(''))
+ case 'actions':{
+   const r=rows().find(row=>row.key===k)
+   return list(seriesName(r),item('make:'+k,T('Сделать текущим','Make current'))+
+     (r.family?item('removeFamily',T('Снять семейство целиком','Remove entire family')):item('drop:'+k,T('Снять снимок','Unpin'))))
+ }
  case 'positions':return list(cmd(a),DATA.links[current().id].map(link=>item('prop:'+link.position)).join(''))
  case 'prop':if(!modal.open&&document.activeElement===document.body)focus('.diagram');return props(k)
  case 'openLoop':return list(cmd(a),['h','x'].map(id=>item('loop:'+id,id,S.open===id)).join(''))
  case 'metrics':{
    const r=active()
    if(r.key==='now'&&['empty','error'].includes(S.status))return notice(statusText(S.status),true)
-   return dialog(cmd(a),`<p>${seriesTitle(r)}</p>`+['nyquist','process','poleZero'].map(id=>`<h2>${tr('view.'+id)}</h2>${allMetrics(r.v[id].metrics)}`).join('')+item('view:rootLocusK',T('Критический коэффициент · отдельный образец','Critical gain · separate sample')),true)
+   return dialog(cmd(a),`<p>${seriesTitle(r)}</p>`+['nyquist','process','magnitude','poleZero'].map(id=>`<h2>${tr('view.'+id)}</h2>${allMetrics(r.v[id].metrics)}`).join('')+(r.v.minimum?'<h2>'+tr('tab.minimum')+'</h2>'+tableMarkup(r.v.minimum.tables[0]):'')+item('view:rootLocusK',T('Критический коэффициент · отдельный образец','Critical gain · separate sample')),true)
  }
+ case 'focusScheme':case 'focusProperties':case 'focusValues':case 'focusNext':
+   closeModal()
+   return focusArea(['focusScheme','focusProperties','focusValues','focusNext'].indexOf(a))
  case 'options':case 'calcParams':return list(T('Параметры и просмотр','Settings and display'),item('positions')+item('swap',cmd('swap')+' · '+(S.swap?'N → R':'R → N'))+
-   item('nonlinear',cmd('nonlinear'),S.nonlinear)+item('openLoop',cmd('openLoop')+' · '+S.open)+
+   item('nonlinear',cmd('nonlinear'),S.nonlinear)+
    ['lock','compat','auto','states','themes','language','mac','start'].map(id=>item(id,cmd(id),!!S[id==='lock'?'locked':id])).join(''),true)
  case 'keys':return dialog(cmd(a),Object.keys(keys).concat(tabIds.map(id=>'tab:'+id)).map(id=>item(id)).join('')+
    `<p>${T('Ввод и переход','Input and navigation')} · Enter · Tab · Shift+Tab · Esc</p>
@@ -112,7 +129,7 @@ function act(action,force=false){
  case 'scene':return loadScene(k)
  case 'new':loadScene('delay');S.status='empty';break
  case 'quit':S.dirty=false;return examples()
- case 'screen':S.screen=!S.screen;S.panel='';break
+ case 'screen':S.screen=!S.screen;S.panel='';return render($('.canvas')?'.canvas':'nav [aria-pressed=true]')
  case 'tab':return setTab(k)
  case 'prevView':case 'nextView':{
    const list=tabs[S.tab],i=list.indexOf(view(S.tab))
@@ -127,30 +144,49 @@ function act(action,force=false){
  case 'tf':return setTab('system')
  case 'rootTable':return act('view:rootTable')
  case 'beside':S.side=k;break
- case 'removeSide':case 'restore':S.side='';break
- case 'left':S.left=!S.left;break
+ case 'removeSide':case 'restore':S.side='';return render('.heading [data-act="side"]')
+ case 'left':S.left=!S.left;return render('footer [data-act="left"]')
  case 'right':
    if(tight()||S.screen)S.panel=S.panel?'':'open'
    else S.right=!S.right
-   break
+   return render(S.panel?'#A':'footer [data-act="right"]')
  case 'values':case 'slider':case 'focus':
    S.right=true
    if(tight()||S.screen)S.panel='open'
    render('#'+(k||'A'));if(k)$('#'+k).select();return
+ case 'choose':S.selected=k;return render('.studyDetails button')
  case 'select':return select(k,'row')
+ case 'make':return restoreVariant(k)
+ case 'family':
+   if(!seriesTab()){S.tab='freq';S.view.freq='nyquist'}
+   S.right=true
+   if(tight()||S.screen)S.panel='open'
+   S.family=current().id;S.expanded=false
+   if(S.selected.startsWith('f'))S.selected='now'
+   render('[data-act="expand"]');if($('.scroll'))$('.scroll').scrollTop=0;return
+ case 'expand':S.expanded=!S.expanded;break
+ case 'removeFamily':
+   if(S.selected.startsWith('f'))S.selected='now'
+   S.family=null;S.expanded=false;return render('.compare [data-act="family"]')
  case 'hold':{
-   if(!seriesTab())return notice(T('Закрепление доступно для Найквиста и процесса','Pinning is available for Nyquist and time response'),true)
-   if(S.status!=='ready'||S.pins.length>=8)return notice(T('Закрепить можно готовый вариант при наличии места','A ready variant and an empty slot are required'),true)
-   if(S.pins.includes(S.index))return notice(T('Этот вариант уже закреплён','Already pinned'))
+   if(pinReason())return notice(pinReason(),true)
    S.colors[S.index]=[1,2,3,4,5,6,7,8].find(c=>!S.pins.some(i=>S.colors[i]===c))
    S.pins.unshift(S.index);notice(T('Закреплено','Pinned')+' · '+short(current()));break
  }
- case 'drop':S.pins=S.pins.filter(i=>String(i)!==k);if(S.selected===k)S.selected='now';break
- case 'unhold':S.pins=[];S.selected='now';break
+ case 'drop':{
+   const i=S.pins.indexOf(Number(k))
+   if(i<0)return
+   S.pins.splice(i,1)
+   const next=String(S.pins[i]??S.pins[i-1]??'now')
+   if(S.selected===k)S.selected=next
+   return render(`.sample[data-act="select:${next}"]`)
+ }
+ case 'unhold':S.pins=[];S.family=null;S.expanded=false;S.selected='now';break
  case 'recalc':case 'restart':case 'resume':return run(a==='resume')
- case 'stop':if(S.status==='computing'){clearInterval(S.timer);S.status='partial'}break
+ case 'stopAll':Object.keys(S.jobs).forEach(stopJob);return render('header .primary')
+ case 'stop':stopJob(view(S.tab));return render('header .primary')
  case 'state':
-   clearInterval(S.timer)
+   stopJob(view(S.tab))
    if(k==='computing')return run()
    S.status=k
    if(k==='stale'&&!S.unsupported){
@@ -158,30 +194,25 @@ function act(action,force=false){
      S.letters.A=next?.A||'0.25'
      S.unsupported=!next
    }
-   if(k==='ready'){S.letters.A=current().A;S.unsupported=false;S.bad=''}
+   if(k==='ready'){S.letters={A:current().A,B:'0',C:'0',D:'0'};S.unsupported=false;S.loops[view(S.tab)]='h'}
    if(k==='error')notice(T('Ошибка расчёта · демонстрация состояния','Calculation error · state preview'),true)
    break
  case 'theme':S.theme=k;break
  case 'lang':S.lang=Number(k);break
  case 'lock':S.locked=!S.locked;break
  case 'mac':case 'grid':case 'circle':case 'auto':case 'thick':case 'marks':case 'fullTime':S[a]=!S[a];break
- case 'swap':case 'nonlinear':case 'loop':case 'compat':
-   if(a==='loop')S.open=k
-   else S[a]=!S[a]
-   accept('A',S.letters.A,false);break
+ case 'loop':
+   if(S.open!==k){
+     recordChange();stopJob(view(S.tab));S.loops[view(S.tab)]=k
+     delete S.states[view(S.tab)]
+   }
+   break
+ case 'swap':case 'nonlinear':case 'compat':
+   recordChange();S[a]=!S[a];refreshModel();break
  case 'save':case 'saveAs':
-   download('TAU-4-prototype.json','application/json',JSON.stringify({prototype:true,letters:S.letters,pins:S.pins,example:current().id,order:S.swap?'N':'R',open:S.open,compat:S.compat,nonlinear:S.nonlinear}))
+   download('TAU-4-prototype.json','application/json',JSON.stringify({prototype:true,letters:S.letters,pins:S.pins,example:current().id,order:S.swap?'N':'R',open:S.loops,compat:S.compat,nonlinear:S.nonlinear}))
    S.dirty=false;break
- case 'undo':case 'redo':{
-   if(!S.locked){
-     const history=S.history.slice(),redo=S.redo.slice()
-     const entry=(a==='undo'?history:redo).pop()
-     if(entry){
-       ;(a==='undo'?redo:history).push({...S.letters})
-       S.letters=entry;accept('A',entry.A,false);S.history=history;S.redo=redo
-     }
-   }break
- }
+ case 'undo':case 'redo':undoChange(a==='undo');break
  case 'picture':case 'export':return saveFigure()
  default:return dialog(cmd(action),'<p>'+T('Команда каркаса. В прототипе показаны место и клавиша.','Shell command. This prototype shows its location and shortcut.')+' '+keyText(action)+'</p>')
  }
