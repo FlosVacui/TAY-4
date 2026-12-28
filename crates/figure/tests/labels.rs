@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::{Field, check, label, point};
-use tay4_figure::{Placement, Reason, Rect, Side, Strip};
+use common::{Field, GAPS, check, label, point};
+use tay4_figure::{Marker, Placement, Reason, Rect, Side, Strip};
 
 fn done(field: &Field) -> Placement {
     let done = field.place();
@@ -272,4 +272,83 @@ fn one_event_is_named_once() {
     let done = done(&field);
     assert_eq!(done.placed.len(), 6);
     assert!(done.missed.iter().all(|m| m.reason == Reason::Repeated));
+}
+
+/// Очередь равных: активный курсор, выбранная серия, порядок серий и точек.
+#[test]
+fn equals_wait_in_line() {
+    let mut field = Field::new(400.0, 300.0);
+    for id in ["plain", "early", "selected", "cursor"] {
+        let own = field.mark(label(id, 3, point(200.0, 125.0), "ω = 1"));
+        (own.series, own.point) = (2, 7);
+    }
+    field.labels[1].point = 3;
+    (field.labels[2].selected, field.labels[2].series) = (true, 5);
+    (field.labels[3].active, field.labels[3].series) = (true, 9);
+    assert_eq!(ids(&done(&field)), ["cursor", "selected", "early", "plain"]);
+}
+
+/// Порядок восьми направлений: чистое место — первое по списку. Сетка и опорные
+/// линии решают между местами, где линий данных поровну.
+#[test]
+fn directions_follow_the_list() {
+    let mut field = Field::new(400.0, 300.0);
+    (field.grid_x, field.grid_y) = (Vec::new(), Vec::new());
+    field.mark(label("a", 3, point(200.0, 125.0), "ω = 1"));
+    let side = |field: &Field| {
+        let r = done(field).placed[0].rect;
+        (r.x > 200.0, r.y > 125.0, r.x + r.width < 200.0)
+    };
+    let (above, below) = (vec![150.0, 112.0, 250.0, 112.0], vec![150.0, 138.0, 250.0, 138.0]);
+    assert_eq!(side(&field), (true, false, false), "справа сверху");
+    field.lines = vec![above.clone()];
+    assert_eq!(side(&field), (true, true, false), "справа снизу раньше, чем слева снизу");
+    field.lines.push(vec![230.0, 130.0, 230.0, 160.0]);
+    assert_eq!(side(&field), (false, true, true), "слева снизу");
+    field.lines.clear();
+    field.guides = vec![above];
+    assert_eq!(side(&field), (true, true, false), "опорная линия весит");
+    field.guides.clear();
+    field.grid_y = vec![112.0];
+    assert_eq!(side(&field), (true, true, false), "горизонталь сетки весит");
+    field.lines = vec![below];
+    assert_eq!(side(&field), (true, false, false), "линия данных весит больше сетки");
+}
+
+/// Свободно только за длинным коридором: обязательной выноска длиннее 96, а
+/// второстепенная не входит.
+#[test]
+fn a_required_label_may_reach_further() {
+    let mut field = Field::new(500.0, 300.0);
+    let wall = |y| Rect { x: 0.0, y, width: 190.0, height: 140.0 };
+    field.busy = vec![wall(0.0), wall(160.0)];
+    field.mark(label("far", 2, point(60.0, 150.0), "полюс"));
+    let long = done(&field);
+    let leader = &long.placed[0].leader;
+    assert!(leader[leader.len() - 1].x - leader[0].x > GAPS.reach, "{long:?}");
+    field.labels[0].priority = 3;
+    assert_eq!(missed(&done(&field)), [("far", Reason::NoRoom)]);
+}
+
+/// Запись длиннее строки полосы не обрезается: полосы нет, причина названа.
+#[test]
+fn a_long_entry_is_refused() {
+    let mut field = Field::new(200.0, 400.0);
+    field.strip = Strip::Auto;
+    field.mark(label("long", 2, point(100.0, 150.0), "за время расчёта не установился"));
+    let done = done(&field);
+    assert_eq!(missed(&done), [("long", Reason::TooLong)]);
+    assert!(done.strip.is_none());
+}
+
+/// Нечисловой отметки на рисунке нет: место у левого верхнего угла свободно.
+#[test]
+fn a_marker_without_a_place_is_skipped() {
+    let mut field = Field::new(400.0, 300.0);
+    field.mark(label("a", 2, point(5.0, 40.0), "ω = 1"));
+    let clean = done(&field);
+    for (x, y) in [(f64::NAN, f64::NAN), (f64::NAN, 20.0), (20.0, f64::INFINITY)] {
+        field.markers.push(Marker { at: point(x, y), radius: 4.0 });
+    }
+    assert_eq!(clean, field.place());
 }

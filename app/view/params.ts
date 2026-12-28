@@ -10,15 +10,20 @@ import type { ParamModel } from './models';
 import { usedLetters } from './studies';
 import type { Words } from './words';
 
-/** Параметр звена. Пустой — ноль. */
+/** Название без единицы: в словаре она бывает в конце, «Запаздывание, с». */
+const bare = (hint: string, unit: string): string =>
+  unit !== '' && hint.endsWith(`, ${unit}`) ? hint.slice(0, -unit.length - 2) : hint;
+
+/** Параметр звена. Пустой — ноль. Единица — только у числа: у буквы она в «Значениях». */
 export function paramOf(words: Words, position: Position, type: number, index: number, text: string): ParamModel {
   const info = typeInfo(position, type).params[index];
+  const unit = info?.unit ? words.t(info.unit) : '';
   return {
     position,
     symbol: parseRich(info?.name ?? '?'),
-    name: info ? words.t(info.hint) : '',
+    name: info ? bare(words.t(info.hint), unit) : '',
     value: words.stored(text === '' ? '0' : text),
-    unit: info?.unit ? words.t(info.unit) : '',
+    unit: LETTERS.includes(text as Letter) ? '' : unit,
   };
 }
 
@@ -38,12 +43,13 @@ export function letterOf(words: Words, variant: Variant, letter: Letter): ParamM
   const places = placesOf(variant, letter);
   const [only] = places;
   const own = places.length === 1 && only && only.index >= 0 ? typeInfo(only.position, only.type).params[only.index] : undefined;
+  const unit = own?.unit ? words.t(own.unit) : '';
   return {
     ...(own && only && { position: only.position }),
     symbol: parseRich(own?.name ?? letter),
-    name: own ? `${letter}: ${words.t(own.hint)}` : letter,
+    name: own ? `${letter}: ${bare(words.t(own.hint), unit)}` : letter,
     value: words.stored(variant.letters[letter] || '0'),
-    unit: own?.unit ? words.t(own.unit) : '',
+    unit,
   };
 }
 
@@ -75,8 +81,14 @@ const plain = (words: Words, name: Key, value: string, unit = ''): ParamModel =>
   unit,
 });
 
-const windowKey = (study: JobRequest['study']): string =>
-  study.kind === 'process' ? JSON.stringify([study.from, study.to, study.resume?.shifts]) : '';
+/** Окно процесса, если вид от него зависит: у гармонической линеаризации — её строка «процесс». */
+const windowKey = (study: JobRequest['study']): string => {
+  if (study.kind === 'harmonic') return JSON.stringify([study.to]);
+  return study.kind === 'process' ? JSON.stringify([study.from, study.to, study.resume?.shifts]) : '';
+};
+
+/** Кривые серии и текущего варианта в этом виде — на одном окне. */
+const sameWindow = (a: JobRequest['study'], b: JobRequest['study']): boolean => windowKey(a) === windowKey(b);
 
 /** Снимок и текущий вариант: схема и вопрос этого исследования. */
 export interface Side {
@@ -148,9 +160,10 @@ export function differencesOf(words: Words, held: Side, now: Side, span?: Range)
     const [from = '', to = '', h = ''] = [a.a.from, a.a.to, a.a.step].map((text) => words.stored(text || '0'));
     out.push(plain(words, 'param.range', words.t('param.rangeValue', { from, to, step: h })));
   }
-  if (a.kind === 'process' && windowKey(a) !== windowKey(b)) {
-    const ends = span ? words.numbers([span.from, span.to].map((n) => ({ n, unit: 's', format: { kind: 'shortest' } }))) : [];
-    const [from, to] = ends.length === 2 ? ends : [words.stored(a.from ?? '0'), a.to === undefined ? null : words.stored(a.to)];
+  if ((a.kind === 'process' || a.kind === 'harmonic') && !sameWindow(a, b)) {
+    const start = a.kind === 'process' ? (a.from ?? '0') : '0';
+    const ends = span && a.kind === 'process' ? words.numbers([span.from, span.to].map((n) => ({ n, unit: 's', format: { kind: 'shortest' } }))) : [];
+    const [from, to] = ends.length === 2 ? ends : [words.stored(start), a.to === undefined ? null : words.stored(a.to)];
     out.push(plain(words, 'param.window', to === null || to === undefined ? words.t('param.windowAuto') : `${from ?? ''}…${to}`, to ? words.t('unit.s') : ''));
   }
   return out;

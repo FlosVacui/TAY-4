@@ -127,11 +127,6 @@ export class PinRunner {
     return [...this.#states.values()].some((state) => state.task !== null || (this.#priority !== null && this.#open(state)));
   }
 
-  /** Числа на экране — по прежним общим настройкам: полосе, отметкам. */
-  get stale(): boolean {
-    return [...this.#states.values()].some(({ answer, key }) => answer !== null && answer.key !== key);
-  }
-
   get bytes(): number {
     return [...this.#states.values()].reduce((n, { answer }) => n + (answer ? bytesOf(answer) : 0), 0);
   }

@@ -39,7 +39,7 @@ function links(words: Words, held: JobRequest['system'], now: JobRequest['system
 
 /** Окно процесса запроса: границы и «Продолжить». */
 const windowOf = (study: Study): string =>
-  study.kind === 'process' ? JSON.stringify([study.from, study.to, study.resume?.shifts, study.resume?.nodes]) : '';
+  study.kind === 'harmonic' ? JSON.stringify([study.to]) : study.kind === 'process' ? JSON.stringify([study.from, study.to, study.resume?.shifts, study.resume?.nodes]) : '';
 
 /**
  * Чем закреплённая кривая отличается от того, что считалось бы сейчас: звенья,
@@ -61,7 +61,10 @@ export function differences(words: Words, held: JobRequest, now: JobRequest, n: 
   }
   const delay = delayOf(words, held.calc, mine.kind);
   if (delay !== delayOf(words, now.calc, mine.kind)) out.push(delay);
-  if (span && windowOf(mine) !== windowOf(wanted)) {
+  if (mine.kind === 'harmonic' && windowOf(mine) !== windowOf(wanted)) {
+    // Само окно в ответе не видно: оно либо задано, либо подобрано ядром
+    out.push(mine.to === undefined ? words.t('pin.windowAuto') : words.t('pin.window', { from: '0', to: words.stored(mine.to) }));
+  } else if (span && windowOf(mine) !== windowOf(wanted)) {
     const [from, to] = words.numbers([span.from, span.to].map((x) => ({ n: x, unit: 's', format: { kind: 'shortest' } })));
     out.push(words.t('pin.window', { from: from ?? '', to: to ?? '' }));
   }

@@ -86,6 +86,7 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'params.set': { patch: patchOf(DEFAULT_PARAMS) },
   'settings.set': { patch: patchOf(DEFAULT_SETTINGS) },
   'pins.hold': { resume },
+  'pins.copy': { id },
   'pins.family': { texts, range: grid },
   'pins.remove': { id },
   'pins.clear': {},

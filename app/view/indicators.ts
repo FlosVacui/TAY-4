@@ -23,12 +23,13 @@ const captionOf = (pin: string, letters: string): string =>
 /** Строка на кривую: текущая и закреплённые (3.2, раздел 3.6). */
 function section(tab: Tab, held: boolean, words: Words): Section {
   const { answer } = tab.runner;
-  const lines = tab.lines.flatMap(({ id, data, caption, style }) =>
+  const lines = tab.lines.flatMap(({ id, data, caption, style, blank }) =>
     data.meta.indicators.map((group: IndicatorGroup) => ({
       id,
       group,
       current: id === CURRENT,
       style,
+      blank,
       // Строка гармонической линеаризации названа своим словом: «устойчивое», «процесс»
       caption:
         [captionOf(caption, words.subject(group.subject)), group.cycle ? words.t(`cycle.${group.cycle}`) : '']
@@ -41,7 +42,7 @@ function section(tab: Tab, held: boolean, words: Words): Section {
     lines.flatMap((line) => line.group.items.flatMap((item) => item.value ?? [])),
   );
   const next = () => numbers.shift() ?? null;
-  const rows = lines.map(({ id: series, group, caption, current, style }) => {
+  const rows = lines.map(({ id: series, group, caption, current, style, blank }) => {
     // Числа берутся в том же порядке, в каком заказаны
     const texts = new Map<IndicatorId, string | null>(
       group.items.map((item) => [item.id, item.value ? next() : null]),
@@ -52,6 +53,8 @@ function section(tab: Tab, held: boolean, words: Words): Section {
       caption: parseRich(caption),
       current,
       cells: ids.map((id) => {
+        // Число ответило бы на прежний вопрос: другую полосу, другой многочлен
+        if (blank) return { text: null, reason: blank };
         const item = group.items.find((i) => i.id === id);
         const text = texts.get(id) ?? null;
         const { value, reason, source, at } = item ?? {};

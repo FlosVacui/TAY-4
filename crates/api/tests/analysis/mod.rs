@@ -4,7 +4,7 @@
 
 use tay4_api::diagram::{CurveRole, DiagramKind, Join};
 use tay4_api::formula::FormulaStyle;
-use tay4_api::reply::{CycleKind, Indicator, IndicatorId as I, IndicatorSource};
+use tay4_api::reply::{CycleKind, Indicator, IndicatorId as I, IndicatorSource, Row};
 use tay4_core::math::exp;
 
 use super::*;
@@ -183,6 +183,8 @@ fn absence_is_proved() {
     assert_eq!(absent(&r, 0, I::CycleAmplitude), ReasonCode::CyclesAbsent);
     assert_eq!(absent(&r, 1, I::CycleAmplitude), ReasonCode::NoCycle);
     assert!(has(&r, ReasonCode::CyclesAbsent) && !has(&r, ReasonCode::CycleCompared));
+    // Режима нет — и «процесс к нему не пришёл» не говорится
+    assert!(judgements(&r).is_empty());
 }
 
 /// Процесс колеблется, а метод решений не видит: реле с опережением работает одной
@@ -215,16 +217,26 @@ fn the_process_may_know_better() {
     assert_eq!(absent(&r, last, I::CycleAmplitude), ReasonCode::CycleProcessLong);
 }
 
+/// Сотни переключений за окно — обычное дело, сравнение остаётся. R-4.3d-13.
+#[test]
+fn fast_oscillations_are_still_compared() {
+    let own = scheme(&[
+        (Position::W, 21, &["80/(p*(0.05*p+1)^2)"]),
+        (Position::N, 2, &["1", "0", "0", "0"]),
+        (Position::F, 4, &["1", "1"]),
+    ]);
+    let r = ask(SystemInput { order: BlockOrder::N, ..own }, harmonic()).unwrap();
+    // ω ≈ 20: за 50 с больше трёхсот переключений
+    assert!(value(&r, r.meta.indicators.len() - 1, I::CycleFrequency) > 19.0);
+    assert_eq!(judgements(&r), [ReasonCode::CycleCompared]);
+}
+
 /// Где метод молчит или не годится, сказано почему.
 #[test]
 fn doubts_have_their_reasons() {
     let own = |w, n: (u32, &'static [&'static str])| {
         scheme(&[(Position::W, 21, &[w]), (Position::N, n.0, n.1)])
     };
-    // K/p² и насыщение: решения заполняют линию
-    let r = ask(own("1/p^2", (8, &["1", "0.3"])), harmonic()).unwrap();
-    assert!(has(&r, ReasonCode::CyclesContinuum), "{:?}", r.meta.notes);
-    assert_eq!(absent(&r, 0, I::CycleInput), ReasonCode::CyclesUndetermined);
     // Правый полюс: устойчивость не определена, мера ничего не подтверждает
     let r = ask(own("20/((p-0.5)*(p+1)*(0.2*p+1))", (3, &["1", "0.1"])), harmonic()).unwrap();
     assert_eq!(kinds(&r)[0], CycleKind::Undetermined);
@@ -247,7 +259,8 @@ fn doubts_have_their_reasons() {
     assert_eq!((p.msg, p.reason), (Some(MsgCode::M034), Some(ReasonCode::HarmonicShifted)));
 }
 
-/// D в звене: здесь ноль, а в процессе — значение. Сравнения нет.
+/// D в звене: здесь ноль, а в процессе — значение. Сравнения нет, предупреждение —
+/// первым, и вывод назван выводом о другой схеме. R-4.3d-11.
 #[test]
 fn letters_c_and_d_make_another_scheme() {
     let mut own = uc07("2.15");
@@ -256,7 +269,147 @@ fn letters_c_and_d_make_another_scheme() {
     let r = ask(own, harmonic()).unwrap();
     let last = r.meta.indicators.len() - 1;
     assert_eq!(absent(&r, last, I::CycleAmplitude), ReasonCode::HarmonicOtherScheme);
-    assert!(has(&r, ReasonCode::HarmonicOtherScheme) && !has(&r, ReasonCode::CycleCompared));
+    assert!(!has(&r, ReasonCode::CycleCompared));
+    assert_eq!(r.meta.notes[0].reason, Some(ReasonCode::HarmonicOtherScheme));
+    // UC-08, τ = C: при C = 0 колебаний нет, и это сказано про C = 0
+    let mut own = uc07("2.15");
+    own.elements[1].params[1] = "C".into();
+    own.letters.c = Some("2.15".into());
+    let r = ask(own.clone(), harmonic()).unwrap();
+    assert_eq!(r.meta.notes[0].reason, Some(ReasonCode::HarmonicOtherScheme));
+    let zero = |r: &Reply, reason| said(r, reason).args["zero"].clone();
+    assert_eq!(zero(&r, ReasonCode::CyclesAbsent), ArgValue::Text("C".into()));
+    let r = ask(own, region(RegionBy::K, "0.1", "1")).unwrap();
+    assert_eq!(r.meta.notes[0].reason, Some(ReasonCode::HarmonicOtherScheme));
+    assert_eq!(zero(&r, ReasonCode::RegionAbsent), ArgValue::Text("C".into()));
+    let r = ask(uc07("0.35"), harmonic()).unwrap();
+    assert_eq!(zero(&r, ReasonCode::CyclesAbsent), ArgValue::Text("none".into()));
+}
+
+fn said(r: &Reply, reason: ReasonCode) -> &Problem {
+    let found = r.meta.notes.iter().find(|n| n.reason == Some(reason));
+    found.unwrap_or_else(|| panic!("{reason:?}: {:?}", r.meta.notes))
+}
+
+/// Что панель говорит о методе и процессе вместе.
+fn judgements(r: &Reply) -> Vec<ReasonCode> {
+    use ReasonCode as R;
+    let all = [
+        R::CycleLossless,
+        R::CycleCompared,
+        R::CycleOnlyProcess,
+        R::CycleUnresolved,
+        R::CycleShiftedInput,
+        R::CycleNotReached,
+        R::CyclesContinuum,
+    ];
+    r.meta.notes.iter().filter_map(|n| n.reason).filter(|x| all.contains(x)).collect()
+}
+
+/// Консервативная система: размах задали условия. На панели одно суждение, и окно
+/// «Процесс» говорит то же. R-4.3d-2.
+#[test]
+fn a_lossless_loop_has_one_verdict_everywhere() {
+    let own = |w, n: (u32, &'static [&'static str])| {
+        scheme(&[(Position::W, 21, &[w]), (Position::N, n.0, n.1), (Position::F, 1, &["1"])])
+    };
+    let process = || Study::Process {
+        from: Some("0".into()),
+        to: Some("50".into()),
+        second: None,
+        band: Band::Five,
+        resume: None,
+    };
+    let lossless = own("1/p^2", (8, &["1", "0.3"]));
+    let r = ask(lossless.clone(), harmonic()).unwrap();
+    assert_eq!(judgements(&r), [ReasonCode::CycleLossless]);
+    assert!(!has(&r, ReasonCode::CyclesUndetermined));
+    for row in [0, 1] {
+        assert_eq!(absent(&r, row, I::CycleAmplitude), ReasonCode::CycleLossless);
+    }
+    let r = ask(lossless, process()).unwrap();
+    for id in [I::CycleAmplitude, I::SteadyState] {
+        assert_eq!(absent(&r, 0, id), ReasonCode::CycleLossless);
+    }
+    // Те же полюсы с памятью реле — обычные автоколебания, а не семейство
+    let r = ask(own("1/p^2", (3, &["1", "0.1"])), process()).unwrap();
+    assert!(
+        cell(&r, 0, I::CycleAmplitude).reason.as_ref().and_then(|p| p.reason)
+            != Some(ReasonCode::CycleLossless)
+    );
+    // Метод не определил, а процесс колеблется: «одной первой гармоники мало» —
+    // неправда. K ровно на границе насыщения
+    let r = ask(own("4/(p*(0.5*p+1)^2)", (8, &["1", "0.5"])), harmonic()).unwrap();
+    if cell(&r, 1, I::CycleAmplitude).value.is_some() {
+        assert_eq!(judgements(&r), [ReasonCode::CycleUnresolved]);
+    }
+}
+
+/// Постоянное f сдвигает вход N термостата — режимы разные, и разница не выдаётся за
+/// ошибку метода. С интегратором в контуре вход N остаётся вокруг нуля, хотя y — нет.
+/// R-4.3d-3.
+#[test]
+fn a_shifted_input_is_not_compared() {
+    let thermostat = |f: &'static str| {
+        let own = scheme(&[
+            (Position::W, 21, &["120/((8*p+1)*(0.6*p+1))"]),
+            (Position::N, 3, &["1", "1"]),
+        ]);
+        let mut own = SystemInput { order: BlockOrder::N, ..own };
+        own.elements[5] =
+            ElementInput { kind: 1, params: vec![f.into()], ..own.elements[5].clone() };
+        ask(own, harmonic()).unwrap()
+    };
+    for (f, middle, size) in [("40", 0.611, 2.25), ("80", 1.36, 2.57), ("110", 2.28, 3.29)] {
+        let r = thermostat(f);
+        assert_eq!(judgements(&r), [ReasonCode::CycleShiftedInput], "{f}");
+        let note = said(&r, ReasonCode::CycleShiftedInput);
+        for (name, want) in [("middle", middle), ("size", size)] {
+            let ArgValue::Text(t) = &note.args[name] else { panic!() };
+            near(t.parse().unwrap(), want, 0.02, name);
+        }
+    }
+    assert_eq!(judgements(&thermostat("0")), [ReasonCode::CycleCompared]);
+    let own = scheme(&[
+        (Position::W, 21, &["1/(p*(p+1)*(0.5*p+1))"]),
+        (Position::N, 2, &["2", "0.05", "0.05", "0"]),
+        (Position::F, 1, &["1"]),
+    ]);
+    let r = ask(SystemInput { order: BlockOrder::N, ..own }, harmonic()).unwrap();
+    near(value(&r, r.meta.indicators.len() - 1, I::CycleMean), 1.0, 1e-3, "середина y");
+    assert_eq!(judgements(&r), [ReasonCode::CycleCompared]);
+    // Несимметричный закон: метод неприменим, и сравнивать нечего
+    let own = scheme(&[
+        (Position::W, 21, &["12/((p+1)*(0.8*p+1)*(0.6*p+1))"]),
+        (Position::N, 7, &["1", "0.3", "-0.2"]),
+        (Position::F, 1, &["1"]),
+    ]);
+    let r = ask(SystemInput { order: BlockOrder::N, ..own }, harmonic()).unwrap();
+    assert!(value(&r, r.meta.indicators.len() - 1, I::CycleAmplitude) > 1.0);
+    assert!(has(&r, ReasonCode::HarmonicShifted) && judgements(&r).is_empty());
+}
+
+/// Метод: устойчивое; процесс затух. Причины названы как возможные. R-4.3d-9.
+#[test]
+fn a_mode_the_process_did_not_reach() {
+    let own = scheme(&[
+        (Position::W, 21, &["9.559/((1.642*p+1)*(0.7257*p+1)*(0.1935*p+1))"]),
+        (Position::R, 10, &["1.981"]),
+        (Position::N, 2, &["1.46", "0.5524", "0.5524", "0"]),
+        (Position::F, 4, &["4.394", "0.317"]),
+    ]);
+    let mut own = SystemInput { order: BlockOrder::N, ..own };
+    own.elements[1] = ElementInput {
+        kind: 21,
+        params: vec![],
+        formula: Some("0.504/(1.981*p+1)".into()),
+        ..own.elements[1].clone()
+    };
+    let r = ask(own, harmonic()).unwrap();
+    assert!(kinds(&r).contains(&CycleKind::Stable), "{:?}", kinds(&r));
+    let last = r.meta.indicators.len() - 1;
+    assert_eq!(absent(&r, last, I::CycleAmplitude), ReasonCode::NoCycle);
+    assert_eq!(judgements(&r), [ReasonCode::CycleNotReached]);
 }
 
 /// Режим 1.1 берёт вместо запаздывания дробь Паде и говорит об этом; основной — нет.
@@ -342,6 +495,94 @@ fn uc07_region_by_letter_and_by_gain() {
     // Ниже — нет ни при каком K отрезка, и отрезок назван
     let r = ask(uc07("2.15"), region(RegionBy::K, "0.1", "0.5")).unwrap();
     assert!(has(&r, ReasonCode::RegionAbsent) && borders(&r).is_empty());
+}
+
+/// «Ни при каком» — только доказанное. Область шириной 0,045 между посчитанными точками
+/// не видна, и панель говорит, что именно проверено. R-4.3d-1.
+#[test]
+fn absence_at_nodes_is_not_absence() {
+    let narrow = |a: &str| {
+        let own = scheme(&[
+            (Position::W, 21, &["8/((1+2000*(A-5.03)^2)*p*(0.5*p+1)^2)"]),
+            (Position::N, 8, &["1", "0.5"]),
+        ]);
+        let letters = Letters { a: Some(a.into()), ..Letters::default() };
+        SystemInput { letters, order: BlockOrder::N, ..own }
+    };
+    let r = ask(narrow("1"), region(RegionBy::A, "0", "10")).unwrap();
+    assert!(has(&r, ReasonCode::RegionNotFound) && !has(&r, ReasonCode::RegionAbsent));
+    near(value(&ask(narrow("5.03"), harmonic()).unwrap(), 0, I::CycleInput), 1.2377, 1e-3, "a");
+    // Насыщение: отсутствие ниже границы доказано, и «начинаются при» — вывод
+    let own = |w, n: (u32, &'static [&'static str]), g: &'static [&'static str]| {
+        let mut all = vec![(Position::W, 21, w), (Position::N, n.0, n.1)];
+        all.extend((!g.is_empty()).then_some((Position::G, 1, g)));
+        SystemInput { order: BlockOrder::N, ..scheme(&all) }
+    };
+    let least = |r: &Reply| {
+        let all =
+            [ReasonCode::RegionLeast, ReasonCode::RegionLeastFound, ReasonCode::RegionLeastUnclear];
+        let own = r.meta.notes.iter().filter_map(|n| n.reason).filter(|x| all.contains(x));
+        own.collect::<Vec<_>>()
+    };
+    let w: &[&str] = &["4/(p*(0.5*p+1)^2)"];
+    let gain = |from| region(RegionBy::K, from, "5");
+    let r = ask(own(w, (8, &["1", "0.5"]), &[]), gain("0.1")).unwrap();
+    assert_eq!(least(&r), [ReasonCode::RegionLeast]);
+    // Прямая связь G: ниже границы — только точки
+    let r = ask(own(w, (8, &["1", "0.3"]), &["0.1"]), gain("0.05")).unwrap();
+    assert_eq!(least(&r), [ReasonCode::RegionLeastFound]);
+    // По закону процесса ниже границы ответа нет вовсе
+    let r = ask(own(w, (2, &["1", "0.3", "0.3", "0"]), &["0.1"]), gain("0.05")).unwrap();
+    assert_eq!(least(&r), [ReasonCode::RegionLeastFound, ReasonCode::RegionLeastUnclear]);
+    let note = said(&r, ReasonCode::RegionUndetermined);
+    assert_eq!(note.args["method"], ArgValue::Text("law".into()));
+    assert!(!has(&r, ReasonCode::RegionLeast));
+    // Та же причина — в клетке участка
+    let state = r.meta.tables[0].rows.iter().find_map(|row| match &row.cells[3] {
+        Cell::Code { code: CellCode::CycleUndetermined, reason } => reason.as_ref(),
+        _ => None,
+    });
+    assert_eq!(state, Some(note));
+}
+
+/// Только неустойчивые решения — граница, а не автоколебания. R-4.3d-5.
+#[test]
+fn unstable_solutions_are_not_a_limit_cycle() {
+    let own = |w, n: (u32, &'static [&'static str])| {
+        let all = [(Position::W, 21, w), (Position::N, n.0, n.1)];
+        SystemInput { order: BlockOrder::N, ..scheme(&all) }
+    };
+    let states = |r: &Reply| -> Vec<CellCode> {
+        let state = |row: &Row| match row.cells[3] {
+            Cell::Code { code, .. } => code,
+            _ => panic!(),
+        };
+        r.meta.tables[0].rows.iter().map(state).collect()
+    };
+    // Зона нечувствительности: a_1 неустойчиво при любом K больше границы
+    let r = ask(own(&["4/(p*(0.5*p+1)^2)"], (9, &["1", "0.5"])), region(RegionBy::K, "0.1", "10"))
+        .unwrap();
+    assert_eq!(states(&r), [CellCode::CycleAbsent, CellCode::CycleBorder, CellCode::CycleUnstable]);
+    assert!(has(&r, ReasonCode::RegionUnstable) && !has(&r, ReasonCode::RegionLeast));
+    // Условно устойчивый контур: у границы неустойчивые, дальше есть и устойчивые
+    let w: &[&str] = &["(p+1)^2/(p^3*(0.05*p+1)^2)"];
+    let r = ask(own(w, (8, &["1", "0.5"])), region(RegionBy::K, "0.05", "50")).unwrap();
+    assert_eq!(states(&r)[2], CellCode::CyclePresent);
+    assert!(has(&r, ReasonCode::RegionUnstableStart) && !has(&r, ReasonCode::RegionLeast));
+    assert!(!has(&r, ReasonCode::RegionUnstable));
+}
+
+/// У типа 6 тоже есть полоса δ: расчёта два. R-4.3d-13.
+#[test]
+fn relay_laws_have_two_methods() {
+    let methods = |n: (u32, &'static [&'static str])| {
+        let own = scheme(&[(Position::W, 21, &["8/(p+1)^3"]), (Position::N, n.0, n.1)]);
+        let r = ask(own, region(RegionBy::K, "0.5", "2")).unwrap();
+        r.meta.tables[0].rows.iter().filter(|r| matches!(r.cells[0], Cell::Code { .. })).count()
+    };
+    assert_eq!(methods((5, &["1", "0.2", "0.3"])), 2);
+    assert_eq!(methods((6, &["1", "0.2", "0.3"])), 2);
+    assert_eq!(methods((9, &["1", "0.2"])), 1);
 }
 
 #[test]

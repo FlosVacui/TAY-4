@@ -50,6 +50,8 @@ export interface PlotModel {
     held: boolean;
     /** Один из сотен вариантов перебора: фон, в легенде его нет. */
     quiet?: boolean;
+    /** Снимок считается заново: кривая — прежняя, отметок и чисел её нет. */
+    stale?: boolean;
     /** Ломаные x0, y0, x1, y1…; разрыв — новая ломаная. */
     lines: Float32Array[];
     /** Места маркеров: x0, y0, x1, y1… */
@@ -58,7 +60,14 @@ export interface PlotModel {
   /** Места нашло ядро (`placeLabels`): сдвигать нельзя. Выноски — среди `guides`. */
   labels: { x: number; y: number; text: Rich; leader?: [number, number] }[];
   /** Подписи, которым места не нашлось. `required` — без неё рисунок неполон. */
-  missed?: { text: Rich; reason: LabelReason; required: boolean }[];
+  missed?: {
+    text: Rich;
+    /** `thinned` — сетка частот слишком частая, `failed` — ядро отказало. */
+    reason: LabelReason | 'thinned' | 'failed';
+    required: boolean;
+    /** Одной записью за всех: сколько их. Текста у такой нет. */
+    count?: number;
+  }[];
   /** Отметки показателей — только у выбранной серии, сетка частот — у всех. */
   marks: { series: string; kind: MarkKind; x: number; y: number; style: CurveStyle }[];
   guides: { kind: GuideKind; line: Float32Array; closed: boolean }[];

@@ -22,6 +22,7 @@ import { axisMap, equalize } from './geometry';
 import type { FieldLabel } from './labels';
 import { placeLabels } from './labels';
 import type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from './model';
+import { thin } from './thin';
 import type { Points } from './trace';
 import { markersAlong, nearest, trace } from './trace';
 
@@ -49,6 +50,8 @@ export interface Plotted {
   style?: CurveStyle;
   /** Подпись у конца кривой: значение A у семейства. */
   tag?: Rich;
+  /** Прежний ответ, пока считается новый: кривая видна, чисел её на поле нет. */
+  stale?: boolean;
 }
 
 /** Имя текущей серии. */
@@ -73,6 +76,7 @@ interface Shown {
   held: boolean;
   series: string;
   tag?: Rich;
+  stale: boolean;
   diagram: Diagram;
 }
 
@@ -134,6 +138,10 @@ const HOLES = 4;
  */
 const RADIUS = { mark: 4.75, root: 3.15, small: 3.4, critical: 4.5 };
 const radiusOf = (kind: MarkKind) => (kind === 'root' ? RADIUS.root : RADIUS.mark);
+/** Ближе этого числа сетки и среза совпадают во всех знаках подписи сетки. */
+const NEAR = 5e-4;
+/** Высота, которую у поля отнимает строка замечаний, с переносом на вторую. */
+const NOTE = 64;
 const EMPTY = new Float64Array();
 const EMPTY_SPOTS = new Float32Array();
 /** Стиль фона: последний, у лучших вариантов его не бывает. */
@@ -230,6 +238,12 @@ export class PlotController implements PlotInput {
   /** Поле сейчас двигают мышью. */
   #panning = false;
   #cache: PlotModel | null = null;
+  /** Курсоры в `#cache` — нынешние. */
+  #aimed = true;
+  /** Модель пересобирается из-за нового размера поля, а не новой картины. */
+  #resized = false;
+  /** Поле, на котором не вошли подписи, и сколько их. */
+  #crowded: { width: number; height: number; count: number } | null = null;
   /** Разложенные облака: растущему столбцу досчитываются только новые точки. */
   readonly #clouds = new WeakMap<object, Cloud>();
   /** Ломаные вариантов перебора по столбцу y. */
@@ -300,6 +314,12 @@ export class PlotController implements PlotInput {
     return this.#lead;
   }
 
+  /** Диаграмма выбранной серии: её берут рисунок и таблица кривых. `null` — её ещё нет. */
+  get chosen(): Plotted | null {
+    if (this.#selected === CURRENT) return this.#current;
+    return this.#held.find((h) => h.series === this.#selected && !h.stale) ?? null;
+  }
+
   /** Видимая область: для рисунка в файл и «Выбора области». */
   get viewport(): Viewport | null {
     const diagram = this.#lead?.diagram;
@@ -335,6 +355,7 @@ export class PlotController implements PlotInput {
   resize(width: number, height: number): void {
     if (width === this.#size.width && height === this.#size.height) return;
     this.#size = { width, height };
+    this.#resized = true;
     this.#update();
   }
 
@@ -367,11 +388,15 @@ export class PlotController implements PlotInput {
       if (mode === 'pan') this.#restore(from.view);
       return;
     }
+    // Поле могло остаться без размера: жест всё равно кончился
+    if (phase === 'end') {
+      this.#drag = null;
+      this.#panning = false;
+    }
     const maps = this.#maps(from.view);
     if (!maps) return;
-    if (phase === 'end') this.#drag = null;
     if (mode === 'pan') {
-      this.#panning = phase === 'move';
+      if (phase === 'move') this.#panning = true;
       const moved = this.#apply(
         {
           kind: 'pan',
@@ -417,7 +442,7 @@ export class PlotController implements PlotInput {
       const cursor = this.#cursorAt(hit.curve, hit.index);
       this.#cursors = add ? [...this.#cursors.slice(0, 1), cursor] : [cursor];
     }
-    this.#update();
+    this.#aim();
     return near ? (all[hit.curve]?.series ?? null) : null;
   }
 
@@ -435,7 +460,7 @@ export class PlotController implements PlotInput {
     const now = this.#cursors.at(-1);
     if (!now) {
       this.#cursors = [this.#cursorAt(0, this.#visible(shown[0], maps, 0, 1) ?? 0)];
-      this.#update();
+      this.#aim();
       return;
     }
     const from = shown[now.curve];
@@ -466,7 +491,7 @@ export class PlotController implements PlotInput {
     }
     if (!next) return;
     this.#cursors = [...this.#cursors.slice(0, -1), next];
-    this.#update();
+    this.#aim();
   }
 
   #cursorAt(curve: number, index: number): Cursor {
@@ -507,7 +532,7 @@ export class PlotController implements PlotInput {
   clearCursor(): void {
     if (!this.hasCursor) return;
     this.#cursors = [];
-    this.#update();
+    this.#aim();
   }
 
   /** «Масштаб назад». */
@@ -559,6 +584,12 @@ export class PlotController implements PlotInput {
     this.#changed();
   }
 
+  /** Сдвинулся только курсор: места подписей от него не зависят. */
+  #aim(): void {
+    this.#aimed = false;
+    this.#changed();
+  }
+
   // ---------------------------------------------------------------- модель
 
   #maps(view = this.viewport): { x: AxisMap; y: AxisMap[] } | null {
@@ -600,6 +631,7 @@ export class PlotController implements PlotInput {
           held: source !== this.#current,
           series,
           ...(source.tag && i === 0 && { tag: source.tag }),
+          stale: source.stale ?? false,
           diagram,
         });
       });
@@ -610,15 +642,20 @@ export class PlotController implements PlotInput {
 
   /** Модель для рисования. `undefined` — рисовать нечего или поле без размера. */
   model(): PlotModel | undefined {
-    if (this.#cache) return this.#cache;
+    if (this.#cache && this.#aimed) return this.#cache;
     const source = this.#lead;
     const view = this.viewport;
     const maps = this.#maps();
     if (!source || !view || !maps) return undefined;
     const { width, height } = this.#size;
     const shown = this.#shown();
+    this.#aimed = true;
+    if (this.#cache) {
+      this.#cache = { ...this.#cache, cursors: this.#cursorTexts(shown, maps) };
+      return this.#cache;
+    }
     // Дуга запаса, полоса, предел — выбранной серии; на поле её нет — только общие
-    const chosen = shown.find((s) => s.series === this.#selected)?.diagram;
+    const chosen = shown.find((s) => s.series === this.#selected && !s.stale)?.diagram;
     const curves = shown.map((s) => {
       const my = maps.y[s.curve.axis] as AxisMap;
       // Кривая из одних точек видна только маркерами
@@ -635,9 +672,13 @@ export class PlotController implements PlotInput {
         line && !tangled
           ? markersAlong(lines, this.#metrics.markerStep, s.style.index, width, height)
           : this.#spots(s.points, maps.x, my);
-      return { series: s.series, style: s.style, caption: s.caption, held: s.held, lines, markers };
+      const stale = s.stale && { stale: true };
+      return { series: s.series, style: s.style, caption: s.caption, held: s.held, ...stale, lines, markers };
     });
-    const marks = this.#marks(shown, maps);
+    const { drawn: marks, named, left } = thin(this.#marks(shown, maps), (series) => {
+      const { diagram: own, curve } = shown[series] ?? {};
+      return (own?.marks ?? []).findIndex((m) => m.kind === 'frequency' && m.curve === curve?.id);
+    });
     const xTicks = this.#ticks(view, maps.x, -1);
     const yTicks = maps.y.map((m, i) => this.#ticks(view, m, i));
     const { diagram } = source;
@@ -664,7 +705,7 @@ export class PlotController implements PlotInput {
         yTicks: yTicks[0] ?? [],
         moving: this.#panning || (this.#options.moving ?? false),
       },
-      [...this.#labels(marks), ...holes.labels, ...this.#ends(shown, maps)],
+      [...this.#labels(named), ...holes.labels, ...this.#ends(shown, maps)],
     );
     const model: PlotModel = {
       frame: { width, height },
@@ -673,7 +714,11 @@ export class PlotController implements PlotInput {
       axisNames: [diagram.x, ...diagram.y].map((a) => this.#texts.axis(a.quantity, a.unit)),
       curves,
       labels: placed.labels,
-      missed: [...placed.missed, ...holes.rest],
+      missed: [
+        ...placed.missed,
+        ...holes.rest,
+        ...(left > 0 ? [{ text: [], reason: 'thinned' as const, required: false, count: left }] : []),
+      ],
       marks: marks.map(({ mark, owner, x, y, style }) => ({ series: owner, kind: mark.kind, x, y, style })),
       guides: [...guides, ...placed.leaders],
       cursors: this.#cursorTexts(shown, maps),
@@ -684,6 +729,7 @@ export class PlotController implements PlotInput {
       sourcePoints: shown.reduce((n, s) => n + s.points.x.length, 0),
       zoomed: this.#history.length > 0,
     };
+    this.#countLost(model.missed ?? [], model.frame);
     this.#cache = model;
     return model;
   }
@@ -744,6 +790,27 @@ export class PlotController implements PlotInput {
     return cloud.spots.subarray(0, cloud.length);
   }
 
+  /** Сколько подписей не вошло. Пока поле двигают — сколько было до этого. */
+  get unnamed(): number {
+    return this.#crowded?.count ?? 0;
+  }
+
+  /**
+   * Запомнить, сколько подписей не вошло. Строка об этом сама отнимает у поля
+   * высоту, и на меньшем поле подписи могут войти. Тогда число держится: без
+   * строки поле выросло бы, подписи снова не вошли бы, и окно мигало бы.
+   */
+  #countLost(missed: NonNullable<PlotModel['missed']>, { width, height }: PlotModel['frame']): void {
+    const resized = this.#resized;
+    this.#resized = false;
+    if (missed.some((m) => m.reason === 'moving')) return;
+    const count = missed.reduce((n, m) => n + (m.count ?? 1), 0);
+    const was = this.#crowded;
+    const near = was?.width === width && was.height >= height && was.height - height <= NOTE;
+    if (count > 0) this.#crowded = { width, height, count };
+    else if (!resized || !near) this.#crowded = null;
+  }
+
   #ticks(view: Viewport, map: AxisMap, axis: number): Tick[] {
     const diagram = this.#lead?.diagram;
     const range = axis < 0 ? view.x : view.y[axis];
@@ -766,8 +833,9 @@ export class PlotController implements PlotInput {
   /** Отметки выбранной серии, у остальных — только заказанная сетка частот. */
   #marks(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): FieldMark[] {
     const { width, height } = this.#size;
-    const owners = new Map(shown.map((s) => [s.diagram, s.series]));
-    return [...owners].flatMap(([diagram, name], n) =>
+    // Хозяин — серия: у равных снимков диаграмма одна
+    const owners = new Map(shown.flatMap((s) => (s.stale ? [] : [[s.series, s.diagram]])));
+    return [...owners].flatMap(([name, diagram], n) =>
       diagram.marks.flatMap((mark, point) => {
         if (!this.#options.indicatorMarks && INDICATOR_MARKS.has(mark.kind)) return [];
         if (name !== this.#selected && mark.kind !== 'frequency') return [];
@@ -775,7 +843,7 @@ export class PlotController implements PlotInput {
         if (!my) return [];
         const [x, y] = [maps.x.to(mark.x), my.to(mark.y)];
         if (!(x >= 0 && x <= width && y >= 0 && y <= height)) return [];
-        const owner = shown.findIndex((s) => s.diagram === diagram && s.curve.id === mark.curve);
+        const owner = shown.findIndex((s) => s.series === name && s.curve.id === mark.curve);
         const style = shown[owner]?.style ?? { role: 'main' as const, index: 0 };
         return [{ mark, id: `mark-${n}-${point}`, series: Math.max(0, owner), owner: name, point, x, y, style }];
       }),
@@ -784,7 +852,11 @@ export class PlotController implements PlotInput {
 
   /** Подписи отметок. Место каждой найдёт ядро. */
   #labels(marks: FieldMark[]): FieldLabel[] {
-    const named = marks.flatMap((m) => (m.mark.value ? [{ ...m, value: m.mark.value }] : []));
+    const all = marks.flatMap((m) => (m.mark.value ? [{ ...m, value: m.mark.value }] : []));
+    // Срез на частоте сетки назван точнее: «ω = 1,671» рядом с «ω = 1,6714» — повтор
+    const exact = all.filter((m) => m.mark.kind !== 'frequency' && m.value.quantity === 'omega').map((m) => m.value.value.n);
+    const near = (n: number) => exact.some((other) => Math.abs(other - n) <= NEAR * Math.abs(n));
+    const named = all.filter((m) => m.mark.kind !== 'frequency' || !near(m.value.value.n));
     if (named.length === 0) return [];
     const answer = this.#core.ask({
       kind: 'formatNumber',
@@ -840,7 +912,7 @@ export class PlotController implements PlotInput {
     const labels: FieldLabel[] = [];
     const rest: NonNullable<PlotModel['missed']> = [];
     shown.forEach((s, series) => {
-      if (s.series !== this.#selected) return;
+      if (s.series !== this.#selected || s.stale) return;
       for (const run of s.curve.runs) {
         const word = run.empty ? this.#texts.point(run.code) : '';
         if (!word) continue;

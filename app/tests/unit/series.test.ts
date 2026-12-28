@@ -6,10 +6,12 @@ import { createStand } from '../../dev/stand';
 import { STATES } from '../../dev/states';
 import { Dispatcher } from '../../core-host';
 import type { SessionParams, Variant } from '../../session';
-import { DEFAULT_VARIANT, DirectClient, Session, parseCommand } from '../../session';
+import { DEFAULT_VARIANT, POSITIONS, DirectClient, Session, parseCommand } from '../../session';
 import type { ParamModel, SeriesModel, TabId } from '../../view';
 import { AppView, CURRENT, richText } from '../../view';
 import { HELD_BYTES } from '../../view/app-view';
+import { typeInfo } from '../../view/elements';
+import { paramOf } from '../../view/params';
 import { PINS_AT_ONCE } from '../../view/pin-runner';
 import { COMPARED } from '../../view/series';
 import { TABS } from '../../view/studies';
@@ -160,7 +162,7 @@ describe('снимок — вариант системы', () => {
     expect(names(p)).toEqual(['A = 1']);
     const { param } = read(p.view.values).letters[0] ?? {};
     expect(param).toMatchObject({ name: 'A', value: '1', unit: '' });
-    expect(read(p.view.scheme).blocks.find((b) => b.position === 'R')?.params.map(words)).toEqual(['R T A с']);
+    expect(read(p.view.scheme).blocks.find((b) => b.position === 'R')?.params.map(words)).toEqual(['R T A']);
   });
 
   it('подпись коротка, пока букв хватает; одинаковые буквы — первое отличие', async () => {
@@ -178,7 +180,7 @@ describe('снимок — вариант системы', () => {
     // Без букв в схеме — первое отличие, а его нет — номер
     const q = open(example('uc-01.json'), 'freq');
     await hold(q);
-    expect(names(q)).toEqual(['текущая', 'снимок 1']);
+    expect(names(q)).toEqual(['текущий', 'снимок 1']);
   });
 });
 
@@ -396,8 +398,9 @@ describe('предел, семейство, «Сделать текущим»', 
     expect(p.model()).toMatchObject({ selected: CURRENT, series: [{}, { same: true, differences: [] }] });
     expect(value(p, CURRENT, 'phaseMargin')).toBe(kept);
     // Второй раз — уже нечего: ни записи, ни правки
+    const { undo } = p.session.snapshot;
     get(p, 'pin-1').restore?.();
-    expect(p.session.snapshot.version).toBe(now.version);
+    expect(p.session.snapshot).toMatchObject({ variant: now.variant, params: now.params, undo });
     p.view.run('edit.undo');
     expect(p.session.snapshot.variant).toEqual(before.variant);
     expect(p.session.snapshot.params).toEqual(before.params);
@@ -778,6 +781,345 @@ describe('второе окно и память', () => {
   });
 });
 
+describe('доработка по RV-6.0a-1', () => {
+  const texts = (p: Page, tab: TabId) => p.model(tab).plot?.labels.map((l) => richText(l.text)) ?? [];
+  const owners = (p: Page, tab: TabId) => p.model(tab).plot?.marks.map((m) => `${m.series} ${m.kind}`) ?? [];
+  const params = (p: Page) => p.session.snapshot.params;
+  const ids = (p: Page) => p.session.snapshot.pins.map((pin) => pin.id);
+
+  it('R-6.0a-1: закрепили — отметки и подписи текущей на месте; у равных снимков — выбранного', async () => {
+    const p = open(example('uc-05.json'), 'process');
+    await show(p, 'process', 'process', { timeTo: '40' });
+    const [marks, labels] = [owners(p, 'process'), texts(p, 'process')];
+    expect(marks.length).toBeGreaterThan(1);
+    expect(labels.some((text) => text.startsWith('tр'))).toBe(true);
+    await hold(p);
+    expect([owners(p, 'process'), texts(p, 'process')]).toEqual([marks, labels]);
+    p.view.selectSeries('process', 'pin-1');
+    expect(owners(p, 'process')).toEqual(marks.map((m) => m.replace(CURRENT, 'pin-1')));
+    expect(texts(p, 'process')).toEqual(labels);
+    // И цвет у них — снимка, хотя ответ у обоих один
+    expect(new Set(p.model('process').plot?.marks.map((m) => m.style.index))).toEqual(new Set([1]));
+  });
+
+  it('R-6.0a-2: закрепить и снять не стирают «Повторить»', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    const a = () => p.session.snapshot.variant.letters.A;
+    await letter(p, '0.2');
+    await letter(p, '0.3');
+    p.view.run('edit.undo');
+    p.view.run('curves.hold');
+    expect([a(), p.session.snapshot.redo]).toEqual(['0.2', { t: 'letter', letter: 'A' }]);
+    p.view.run('edit.redo');
+    expect([a(), ids(p)]).toEqual(['0.3', ['pin-1']]);
+    p.view.run('edit.undo');
+    get(p, 'pin-1').remove?.();
+    p.view.run('edit.redo');
+    expect([a(), ids(p)]).toEqual(['0.3', []]);
+    // Снятие отменили и сняли снова вручную: повторять его уже нечего
+    p.view.run('edit.undo');
+    p.view.run('edit.undo');
+    expect(p.session.snapshot.redo).toEqual({ t: 'unhold' });
+    get(p, 'pin-1').remove?.();
+    expect(p.session.snapshot.redo).toEqual({ t: 'letter', letter: 'A' });
+    p.view.run('edit.redo');
+    expect([a(), ids(p)]).toEqual(['0.3', []]);
+    // И обратно — тем же путём
+    p.view.run('edit.undo');
+    p.view.run('edit.undo');
+    expect([a(), ids(p)]).toEqual(['0.2', ['pin-1']]);
+  });
+
+  it('повтор закрепления после другого закрепления не нарушает предела и стилей', async () => {
+    const p = open(UC03, 'freq');
+    for (let i = 1; i <= 8; i += 1) {
+      await letter(p, String(i));
+      p.view.run('curves.hold');
+    }
+    await letter(p, '9');
+    p.view.run('edit.undo');
+    p.view.run('edit.undo');
+    expect(ids(p)).toHaveLength(7);
+    p.session.run({ t: 'pins.hold', resume: null });
+    expect(ids(p)).toHaveLength(8);
+    // Прежнее закрепление не повторяется, а правка после него — да
+    p.view.run('edit.redo');
+    expect([ids(p).length, p.session.snapshot.variant.letters.A, p.session.snapshot.redo]).toEqual([8, '9', null]);
+    expect(new Set(p.session.snapshot.pins.map((pin) => pin.slot)).size).toBe(8);
+    // Семейство отменили, закрепили текущую, вернули семейство: снимок остался
+    p.view.run('curves.clear');
+    p.view.tab.family(['1', '2', '3']);
+    p.view.run('edit.undo');
+    p.view.run('curves.hold');
+    const [mine] = ids(p);
+    p.view.run('edit.redo');
+    expect(p.session.snapshot.pins.map((pin) => (pin.group ? 'семейство' : pin.id))).toEqual([mine, 'семейство', 'семейство']);
+    p.view.run('edit.undo');
+    expect(ids(p)).toEqual([mine]);
+  });
+
+  it('R-6.0a-3: отмена не даёт режима 1.1 с Паде 10', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await show(p, 'freq', 'nyquist', { pade: 2 });
+    await hold(p);
+    p.session.run({ t: 'params.set', patch: { pade: 10 } });
+    get(p, 'pin-1').restore?.();
+    p.session.run({ t: 'params.set', patch: { mode: 'compat11' } });
+    p.view.run('edit.undo');
+    await p.live();
+    expect(params(p)).toMatchObject({ mode: 'compat11', pade: 2 });
+    expect(p.model().status).toBe('ready');
+    // Ни режим, ни Паде не трогали — возвращаются оба
+    p.view.run('edit.redo');
+    p.session.run({ t: 'params.set', patch: { mode: 'main' } });
+    p.view.run('edit.undo');
+    expect(params(p)).toMatchObject({ mode: 'main', pade: 10 });
+  });
+
+  it('R-6.0a-4: таблица снимка — только на нынешний вопрос; после «Стоп» её нет, и это названо', async () => {
+    const p = open(example('uc-04.json'), 'roots');
+    await letter(p, '0.1755');
+    await show(p, 'roots', 'rootTable');
+    await hold(p);
+    await letter(p, '0.5');
+    p.view.selectSeries('roots', 'pin-1');
+    const rows = () => p.model('roots').table?.rows.map((r) => r.cells.map((c) => c.text));
+    const closed = rows();
+    expect(closed?.length).toBeGreaterThan(2);
+    p.session.run({ t: 'params.set', patch: { rootsOf: 'openH' } });
+    // Считается: прежних чисел уже нет
+    expect(get(p, 'pin-1', 'roots')).toMatchObject({ pending: true, stale: true });
+    expect([rows(), p.model('roots').notes, value(p, 'pin-1', 'stabilityDegree')]).toEqual([undefined, [], 'Идёт счёт']);
+    p.view.run('calc.stop');
+    expect(get(p, 'pin-1', 'roots')).toMatchObject({ pending: false, stale: true, problem: { problem: { reason: 'interrupted' } } });
+    expect([rows(), value(p, 'pin-1', 'stabilityDegree')]).toEqual([undefined, expect.stringMatching(/прерван/i)]);
+    // Вернули прежний вопрос — прежний ответ снова годится
+    p.session.run({ t: 'params.set', patch: { rootsOf: 'closed' } });
+    expect(get(p, 'pin-1', 'roots').stale).toBe(false);
+    expect(rows()).toEqual(closed);
+    p.session.run({ t: 'params.set', patch: { rootsOf: 'openH' } });
+    await p.live();
+    expect(rows()).not.toEqual(closed);
+    expect(get(p, 'pin-1', 'roots')).toMatchObject({ pending: false, stale: false });
+  });
+
+  it('R-6.0a-4: полоса — прежняя кривая видна, пока считается новая, а чисел её нет', async () => {
+    const p = timed(example('uc-05.json'), 100);
+    p.session.run({ t: 'params.set', patch: { timeTo: '40' } });
+    p.view.selectTab('process');
+    p.model('process').input.resize(600, 500);
+    p.view.run('curves.hold');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '1' });
+    p.session.run({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '0.5' });
+    await p.live(400);
+    p.view.selectSeries('process', 'pin-1');
+    const field = () => {
+      const { plot } = p.model('process');
+      const own = plot?.curves.filter((c) => c.series === 'pin-1').map((c) => c.stale ?? false);
+      return [own, plot?.marks.length, plot?.labels.length, plot?.guides.some((g) => g.kind === 'band')];
+    };
+    expect(field()).toEqual([[false], expect.any(Number), 2, true]);
+    const row = () => read(p.view.indicators).sections[0]?.rows.find((r) => r.series === 'pin-1')?.cells.map((c) => c.text);
+    p.session.run({ t: 'params.set', patch: { band: 'two' } });
+    await p.live(40);
+    expect(field()).toEqual([[true], 0, 0, false]);
+    expect(row()?.every((text) => text === null)).toBe(true);
+    p.view.escape('plot');
+    await p.live(100);
+    // Прервано: прежняя кривая ответом не притворяется
+    expect(field()[0]).toEqual([]);
+    expect(row()?.every((text) => text === null)).toBe(true);
+    // Новый вопрос снимает «прервано»: снимок считается сам
+    p.session.run({ t: 'params.set', patch: { second: 'u' } });
+    await p.live(400);
+    expect(p.model('process').series[1]).toMatchObject({ pending: false, stale: false });
+    expect(p.model('process').series[1]?.problem).toBeUndefined();
+    expect(row()?.some((text) => text !== null)).toBe(true);
+  });
+
+  it('R-6.0a-5: сменился только режим — файл не изменён', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await hold(p);
+    p.session.run({ t: 'params.set', patch: { mode: 'compat11' } });
+    get(p, 'pin-1').restore?.();
+    expect([params(p).mode, p.session.snapshot.file.dirty]).toEqual(['main', false]);
+    p.view.run('edit.undo');
+    expect([params(p).mode, p.session.snapshot.file.dirty]).toEqual(['compat11', false]);
+    await letter(p, '0.4');
+    p.session.setFile({ dirty: false });
+    get(p, 'pin-1').restore?.();
+    expect(p.session.snapshot.file.dirty).toBe(true);
+  });
+
+  it('R-6.0a-6: «Сделать текущим» возвращает и сдвинутое окно; «совпадает» — с учётом окна', async () => {
+    const p = open(example('uc-04.json'), 'process');
+    await letter(p, '0.1755');
+    await show(p, 'process', 'process', { timeTo: '10' });
+    const span = () => {
+      const t = p.view.tab.runner.answer?.data.columns[0];
+      return [t?.[0], t?.at(-1)];
+    };
+    p.view.run('calc.continue');
+    await p.live();
+    expect(span()).toEqual([10, 20]);
+    // Сдвинутое окно — другой вариант процесса: оба закрепляются
+    await hold(p);
+    p.view.recalc();
+    await p.live();
+    expect(span()).toEqual([0, 10]);
+    expect(get(p, 'pin-1', 'process').same).toBe(false);
+    expect(read(p.view.commands)['curves.hold'].enabled).toBe(true);
+    await letter(p, '0.4');
+    get(p, 'pin-1', 'process').restore?.();
+    await p.live();
+    expect(span()).toEqual([10, 20]);
+    expect(get(p, 'pin-1', 'process')).toMatchObject({ same: true, differences: [] });
+    // Такой снимок уже есть: окно в счёт
+    expect(read(p.view.commands)['curves.hold'].enabled).toBe(false);
+    // Снимок с начальным окном возвращает и его
+    p.view.recalc();
+    await p.live();
+    await hold(p);
+    expect(read(p.view.commands)['curves.hold'].enabled).toBe(false);
+    p.view.run('calc.continue');
+    await p.live();
+    // Окно сдвинули: такого снимка ещё нет — а есть pin-1
+    expect(p.session.snapshot.pins).toHaveLength(2);
+    get(p, 'pin-1', 'process').remove?.();
+    expect(read(p.view.commands)['curves.hold'].enabled).toBe(true);
+    get(p, 'pin-2', 'process').restore?.();
+    await p.live();
+    expect(span()).toEqual([0, 10]);
+  });
+
+  it('R-6.0a-7: окно названо и в линеаризации', async () => {
+    const p = open(example('uc-08.json'), 'analysis');
+    await show(p, 'analysis', 'harmonic', { timeTo: '50' });
+    await hold(p);
+    p.session.run({ t: 'params.set', patch: { timeTo: '15' } });
+    await p.live();
+    const pin = get(p, 'pin-1', 'analysis');
+    expect(pin.differences.map(words)).toEqual(['Окно процесса 0…50 с']);
+    expect(pin.same).toBe(false);
+    const captions = read(p.view.indicators).sections[0]?.rows.filter((r) => r.series === 'pin-1').map((r) => richText(r.caption));
+    expect(captions?.every((text) => text.includes('окно 0…50 с'))).toBe(true);
+    // Портрет от окна не зависит
+    await show(p, 'analysis', 'phasePortrait');
+    expect(get(p, 'pin-1', 'analysis')).toMatchObject({ same: true, differences: [] });
+  });
+
+  it('R-6.0a-8: таблица, кривые и рисунок в файл — выбранной серии', async () => {
+    const p = timed(example('uc-04.json'), 0);
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.1755' });
+    p.view.selectView('freq', 'nyquist');
+    p.model('freq').input.resize(600, 500);
+    p.view.run('curves.hold');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '0.5' });
+    await p.live(100);
+    const last = async () => {
+      await p.live(50);
+      return p.seen.at(-1);
+    };
+    const own = p.view.tab.runner.answer?.data.meta.diagrams[0];
+    p.view.outputs.csv(p.view.tab);
+    expect(await last()).toMatchObject({ system: { letters: { A: '0.5' } }, study: { kind: 'curvesCsv', diagrams: [own] } });
+    p.view.selectSeries('freq', 'pin-1');
+    p.view.outputs.csv(p.view.tab);
+    const csv = await last();
+    expect(csv?.system.letters.A).toBe('0.1755');
+    expect(csv?.study).not.toMatchObject({ diagrams: [own] });
+    p.view.outputs.figure(p.view.tab);
+    expect(await last()).toMatchObject({ system: { letters: { A: '0.1755' } }, study: { kind: 'figure' } });
+    p.view.selectView('freq', 'freqTable');
+    await p.live(100);
+    const { study: held } = (p.view.outputs.table(p.view.tab), await last()) as JobRequest;
+    p.view.selectSeries('freq', CURRENT);
+    const { study: now } = (p.view.outputs.table(p.view.tab), await last()) as JobRequest;
+    expect([held.kind, now.kind]).toEqual(['tableText', 'tableText']);
+    expect(held).not.toEqual(now);
+  });
+
+  it('R-6.0a-9: единица — одна и только у числа', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await hold(p);
+    p.session.run({ t: 'edit.type', position: 'W', type: 3 });
+    const list = get(p, 'pin-1').differences;
+    expect(list.find((d) => richText(d.symbol) === 'τ')).toMatchObject({ name: 'Запаздывание', value: 'A', unit: '' });
+    for (const position of POSITIONS) {
+      for (let type = 1; type <= 21; type += 1) {
+        typeInfo(position, type)?.params.forEach((_, i) => {
+          const { name, unit } = paramOf(p.view.words, position, type, i, '2');
+          expect(unit !== '' && name.endsWith(unit), `${position}${type}: ${name}`).toBe(false);
+        });
+      }
+    }
+  });
+
+  it('R-6.0a-10: имя снимка одно и то же везде, номер — стиля', async () => {
+    const p = open(example('uc-01.json'), 'freq');
+    await show(p, 'freq', 'nyquist');
+    await hold(p);
+    get(p, 'pin-1').remove?.();
+    await hold(p);
+    expect(ids(p)).toEqual(['pin-2']);
+    expect(names(p)[1]).toBe('снимок 1');
+    const row = read(p.view.indicators).sections[0]?.rows.find((r) => r.series === 'pin-2');
+    expect(richText(row?.caption ?? [])).toBe('снимок 1');
+    expect(richText(p.model().legend[1]?.text ?? [])).toContain('снимок 1');
+    // Буквы A в схеме нет: кривые семейства различает она сама
+    p.view.tab.family(['1', '2']);
+    await p.live();
+    expect(names(p).slice(1)).toEqual(['снимок 1', 'A = 1']);
+  });
+
+  it('R-6.0a-11: выбранную кривую семейства можно закрепить, и новое семейство её не снимет', async () => {
+    const p = open(UC03, 'freq');
+    p.view.tab.family(['1', '2', '3']);
+    await p.live();
+    // Текущая — уже последняя кривая семейства, но это не снимок
+    expect(read(p.view.commands)['curves.hold'].enabled).toBe(true);
+    p.view.selectSeries('freq', 'pin-2');
+    p.view.run('curves.hold');
+    const held = () => p.session.snapshot.pins.filter((pin) => !pin.group).map((pin) => pin.variant.letters.A);
+    expect(held()).toEqual(['2']);
+    expect(read(p.view.commands)['curves.hold']).toMatchObject({ enabled: false, reason: 'Этот вариант уже закреплён.' });
+    get(p, 'pin-1').hold?.();
+    expect(held()).toEqual(['2', '1']);
+    expect(get(p, 'pin-3').hold).toBeUndefined();
+    p.view.tab.family(['7', '8']);
+    expect(held()).toEqual(['2', '1']);
+    expect(p.session.run({ t: 'pins.copy', id: 'pin-99' }).ok).toBe(true);
+    expect(parseCommand({ t: 'pins.copy', id: 5 })).toBeNull();
+  });
+
+  it('R-6.0a-12: сколько закреплено и сколько можно', async () => {
+    const p = open(UC03, 'freq');
+    p.view.tab.family(['1', '2', '3']);
+    await letter(p, '5');
+    p.view.run('curves.hold');
+    expect(p.model()).toMatchObject({ held: 1, limit: 8 });
+    expect(p.model('minimum')).toMatchObject({ held: 1, limit: 8 });
+  });
+
+  it('R-6.0a-13: шаг счёта назван в отличиях', async () => {
+    const p = open(UC03, 'process');
+    await show(p, 'process', 'process', { step: '0.05' });
+    await hold(p);
+    p.session.run({ t: 'params.set', patch: { step: '0.01' } });
+    expect(get(p, 'pin-1', 'process').differences.map((d) => d.value)).toEqual(['0,05']);
+  });
+
+  it('частота среза на узле сетки подписана один раз', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await show(p, 'freq', 'nyquist', { marks: { from: '0.27857', to: '1.6714', step: '0.27857' } });
+    const near = texts(p, 'freq').filter((text) => text.startsWith('ω = 1,67'));
+    expect(near).toEqual(['ω = 1,6714']);
+    // Отметки показателей сняты — частоту называет сетка
+    p.session.run({ t: 'settings.set', patch: { indicatorMarks: false } });
+    expect(texts(p, 'freq').filter((text) => text.startsWith('ω = 1,67'))).toEqual(['ω = 1,671']);
+  });
+});
+
 describe('стенд: группа «Сравнение»', () => {
   const state = async (id: string, tab: TabId) => {
     const spec = STATES.find((s) => s.id === id);
@@ -886,6 +1228,7 @@ function windowOf(session: Session, delay = 0, extra = 0, long = false) {
     model: (id: TabId) => read(view.model(id)),
     /** При каких A спрашивали этот вид. */
     asked: (kind: JobRequest['study']['kind']) => seen.filter((r) => r.study.kind === kind).map((r) => r.system.letters.A ?? ''),
+    seen,
     count: () => seen.length,
     load: () => dispatcher.load,
   };

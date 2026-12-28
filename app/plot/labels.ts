@@ -1,4 +1,4 @@
-import type { FieldPoint, LabelReason, LabelRequest, LabelSide, LabelSpec, SyncCore } from '../contract';
+import type { FieldPoint, LabelRequest, LabelSide, LabelSpec, SyncCore } from '../contract';
 import type { Rich } from '../i18n';
 import type { PlotModel, Tick } from './model';
 
@@ -57,7 +57,7 @@ const GAPS = { edge: 6, text: 6, data: 4, own: 6, padX: 4, padY: 2, leader: 2, s
 const REACH = { small: 96, wide: 160 };
 const WIDE_FONT = 16;
 
-/** Ломаные одним столбцом; между ними — пара NaN. */
+/** Ломаные одним столбцом; за каждой — пара NaN, это разрыв. */
 function column(lines: readonly ArrayLike<number>[]): Float64Array {
   const out = new Float64Array(lines.reduce((n, line) => n + line.length + 2, 0));
   let at = 0;
@@ -103,7 +103,8 @@ export function labelRequest(scene: FieldScene, labels: readonly FieldLabel[]): 
         kind: 'guide' as const,
       })),
     ],
-    markers: scene.markers.map(({ radius, at }) => ({ col: col([at]), radius })),
+    // У отметок разрывов нет: лишняя точка стала бы отметкой
+    markers: scene.markers.map(({ radius, at }) => ({ col: columns.push(Float64Array.from(at)) - 1, radius })),
     gridX: places(scene.xTicks),
     gridY: places(scene.yTicks),
     // Шкалы и названия осей стоят за полем, на самом поле занятых мест пока нет
@@ -122,15 +123,20 @@ export function placeLabels(core: SyncCore, scene: FieldScene, all: readonly Fie
   const labels = all.filter((l) => l.text.some((part) => part.text !== ''));
   if (labels.length === 0) return { labels: [], leaders: [], missed: [] };
   const [request, columns] = labelRequest(scene, labels);
-  const texts = new Map(labels.map((l) => [l.id, l.text]));
-  const textOf = (id: string) => texts.get(id) ?? [];
+  const own = new Map(labels.map((l) => [l.id, l]));
+  const textOf = (id: string) => own.get(id)?.text ?? [];
   const answer = core.ask({ kind: 'placeLabels', request }, columns);
   if (!answer.ok) {
-    const reason: LabelReason = 'noRoom';
-    const missed = labels.map(({ text, priority }) => ({ text, reason, required: priority <= 2 }));
+    const missed = labels.map(({ text, priority }) => ({ text, reason: 'failed' as const, required: priority <= 2 }));
     return { labels: [], leaders: [], missed };
   }
   const { placed, missed } = answer.reply.placement;
+  // Частота не вошла ни у одной кривой — это одна подпись, а не пять
+  const lost = new Set<string>();
+  const once = (id: string) => {
+    const name = own.get(id)?.event ?? id;
+    return !lost.has(name) && lost.add(name);
+  };
   const flat = (points: FieldPoint[]) => Float32Array.from(points.flatMap(({ x, y }) => [x, y]));
   return {
     labels: placed.map(({ id, at }) => ({ x: at.x, y: at.y, text: textOf(id) })),
@@ -139,7 +145,7 @@ export function placeLabels(core: SyncCore, scene: FieldScene, all: readonly Fie
       .map((p) => ({ kind: 'leader' as const, line: flat(p.leader), closed: false })),
     // Повтор — не потеря: то же число стоит у другой кривой
     missed: missed
-      .filter((m) => m.reason !== 'repeated')
+      .filter((m) => m.reason !== 'repeated' && once(m.id))
       .map(({ id, reason, required }) => ({ text: textOf(id), reason, required })),
   };
 }

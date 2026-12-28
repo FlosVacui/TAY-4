@@ -25,6 +25,8 @@ export type SessionCommand =
   | { t: 'settings.set'; patch: Partial<Settings> }
   /** Закрепить нынешний вариант. `resume` — окно процесса, если его сдвинули. */
   | { t: 'pins.hold'; resume: ProcessPath | null }
+  /** Кривая семейства — отдельным снимком: новое семейство её уже не снимет. */
+  | { t: 'pins.copy'; id: string }
   /** Семейство по A: все значения, кроме последнего, — снимки, последнее — буква A. */
   | { t: 'pins.family'; texts: string[]; range: StepGrid }
   /** Снять снимок; снимок семейства — вместе со всем семейством. */

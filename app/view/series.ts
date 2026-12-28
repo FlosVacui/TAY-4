@@ -1,7 +1,7 @@
 // Серия: текущий вариант и снимки глазами одного исследования.
 import type { IndicatorId, JobRequest, Range } from '../contract';
 import type { Rich } from '../i18n';
-import { richText } from '../i18n';
+import { parseRich, richText } from '../i18n';
 import type { CurveStyle } from '../plot';
 import type { Pin, Variant } from '../session';
 import type { ParamModel } from './models';
@@ -48,8 +48,15 @@ export const COMPARED: Partial<Record<ViewId, readonly IndicatorId[]>> = {
 export const styleOf = (pin: Pin | null): CurveStyle =>
   pin?.group ? { role: 'family', index: 1 + ((pin.slot - 1) % 8) } : { role: 'main', index: pin?.slot ?? 0 };
 
-/** Номер из имени: `pin-7` — 7. */
-export const numberOf = (pin: Pin): number => Number(pin.id.split('-')[1]);
+/** Номер снимка — номер его стиля, 1…8. */
+export const numberOf = (pin: Pin): number => pin.slot;
+
+/** Имя снимка, у которого нет ни букв, ни отличий. Кривые семейства различает A. */
+export const nameOf = (words: Words, pin: Pin): Rich =>
+  pin.group ? tagOf(words, pin) : words.rich('series.name', { n: numberOf(pin) });
+
+/** «A = 2»: у конца кривой семейства. */
+export const tagOf = (words: Words, { variant }: Pin): Rich => parseRich(`A = ${words.stored(variant.letters.A || '0')}`);
 
 const comma: Rich = [{ text: ', ', style: 'normal' }];
 
@@ -95,7 +102,7 @@ export function titles(
     const [first, ...more] = differences.filter((param) => !known.includes(JSON.stringify(param)));
     const extra: Rich = first ? [...short(first), ...(more.length > 0 ? [{ text: '…', style: 'normal' as const }] : [])] : [];
     const title = [...letters, ...(text !== '' && first ? comma : []), ...extra];
-    return { title: title.length > 0 ? title : words.rich('series.name', { n: numberOf(pin) }), differences };
+    return { title: title.length > 0 ? title : nameOf(words, pin), differences };
   });
   return { current, pins };
 }

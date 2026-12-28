@@ -69,6 +69,12 @@ export const pinKey = ({ variant, params, resume }: Pick<Pin, 'variant' | 'param
 /** Снимков, закреплённых вручную: семейство в предел не входит. */
 export const handHeld = (pins: readonly Pin[]): number => pins.filter((pin) => !pin.group).length;
 
+/** Такой снимок уже закреплён. Кривая семейства не в счёт: она уйдёт вместе с ним. */
+export const repeated = (pins: readonly Pin[], own: Pick<Pin, 'variant' | 'params' | 'resume'>): boolean => {
+  const key = pinKey(own);
+  return pins.some((pin) => !pin.group && pinKey(pin) === key);
+};
+
 /** N и воздействия, значения которых меняет ползунок: корней они не касаются, и
  * негодное значение видит только сборка для процесса (М-K-137). */
 export function blocksOf(variant: Variant, target: SliderTarget): Position[] {
@@ -130,6 +136,7 @@ export class Session {
       redo: null,
       sliding: null,
       accepted: null,
+      adopted: null,
     };
   }
 
@@ -148,7 +155,7 @@ export class Session {
     this.#history.clear();
     this.#gesture = null;
     const opened = this.#snapshot.opened + 1;
-    this.#publish({ variant, file: { ...file, dirty: false }, opened, sliding: null, accepted: null, pins: [] });
+    this.#publish({ variant, file: { ...file, dirty: false }, opened, sliding: null, accepted: null, adopted: null, pins: [] });
   }
 
   /** «Новый вариант»: вариант по умолчанию в том же окне (FR-SCH-008). */
@@ -267,8 +274,13 @@ export class Session {
         this.#publish({ settings: { ...this.#snapshot.settings, ...command.patch } });
         break;
       case 'pins.hold':
-        this.#hold(command.resume);
+        this.#hold({ variant, params: pinParams(params), resume: command.resume });
         break;
+      case 'pins.copy': {
+        const pin = this.#snapshot.pins.find((p) => p.id === command.id);
+        if (pin) this.#hold(pin);
+        break;
+      }
       case 'pins.family':
         this.#family(command.texts, command.range);
         break;
@@ -291,7 +303,7 @@ export class Session {
         this.#restore(this.#history.undo());
         break;
       case 'history.redo':
-        this.#restore(this.#history.redo());
+        this.#restore(this.#history.redo(this.#snapshot.pins));
         break;
       default:
         // Команда приходит из окна через IPC: лишнее имя — отказ.
@@ -303,15 +315,14 @@ export class Session {
   /** Снимки меняются с отменой, но файл от этого не изменён. */
   #setPins(pins: readonly Pin[], label: 'hold' | 'unhold'): void {
     const { variant, pins: before } = this.#snapshot;
-    this.#history.push(variant, variant, { t: label }, null, { pins: { before, after: pins } });
+    this.#history.pushPins(variant, { t: label }, { before, after: pins });
     this.#publish({ pins });
   }
 
-  #hold(resume: Pin['resume']): void {
-    const { variant, params, pins } = this.#snapshot;
-    const own = { variant, params: pinParams(params), resume };
-    const key = pinKey(own);
-    if (pins.some((pin) => pinKey(pin) === key)) throw new Refusal(because('pinRepeated'));
+  #hold({ variant, params, resume }: Pick<Pin, 'variant' | 'params' | 'resume'>): void {
+    const { pins } = this.#snapshot;
+    const own = { variant, params, resume };
+    if (repeated(pins, own)) throw new Refusal(because('pinRepeated'));
     if (handHeld(pins) >= PIN_LIMIT) throw new Refusal(because('pinLimit', { limit: PIN_LIMIT }));
     let slot = 1;
     while (pins.some((pin) => !pin.group && pin.slot === slot)) slot += 1;
@@ -348,16 +359,25 @@ export class Session {
     this.#publish({ pins, variant: next, ...(next !== variant && { file: this.#dirty() }) });
   }
 
-  /** Схема и параметры снимка — рабочие. Название варианта и поля файла — свои. */
+  /**
+   * Схема и параметры снимка — рабочие. Название варианта и поля файла — свои. Режим и
+   * Паде в файл не пишутся: если сменились только они, файл не изменён.
+   */
   #adopt(pin: Pin): void {
     const { variant, params } = this.#snapshot;
     const { order, randomSeed, letters, elements } = pin.variant;
-    const next: Variant = { ...variant, order, randomSeed, letters, elements };
+    const other: Variant = { ...variant, order, randomSeed, letters, elements };
+    const next = JSON.stringify(sorted(variant)) === JSON.stringify(sorted(other)) ? variant : other;
     const before = pinParams(params);
-    const same = JSON.stringify([before, sorted(variant)]) === JSON.stringify([pin.params, sorted(next)]);
-    if (same) return;
-    this.#history.push(variant, next, { t: 'restore' }, null, { params: { before, after: pin.params } });
-    this.#publish({ variant: next, params: { ...params, ...pin.params }, file: this.#dirty() });
+    if (next !== variant || JSON.stringify(before) !== JSON.stringify(pin.params)) {
+      this.#history.push(variant, next, { t: 'restore' }, null, { params: { before, after: pin.params } });
+    }
+    this.#publish({
+      variant: next,
+      params: { ...params, ...pin.params },
+      adopted: { version: this.#snapshot.version + 1, resume: pin.resume },
+      ...(next !== variant && { file: this.#dirty() }),
+    });
   }
 
   #slide(gesture: number, draft: string): void {
@@ -447,9 +467,12 @@ export class Session {
     const back: Record<string, unknown> = {};
     if (kept.params) {
       const { from, to } = kept.params;
+      const intact = (name: keyof typeof from) => JSON.stringify(params[name]) === JSON.stringify(from[name]);
+      // Режим и Паде — вместе: в режиме 1.1 бывают только порядки 2 и 4
+      const calc = intact('mode') && intact('pade');
       // Параметр, который после этого сменили вручную, остаётся как есть
       for (const name of PIN_PARAMS) {
-        if (JSON.stringify(params[name]) === JSON.stringify(from[name])) back[name] = to[name];
+        if (name === 'mode' || name === 'pade' ? calc : intact(name)) back[name] = to[name];
       }
     }
     const { variant, pins } = kept;

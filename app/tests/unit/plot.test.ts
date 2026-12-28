@@ -65,6 +65,37 @@ describe('оси', () => {
   });
 });
 
+describe('слова у разрывов', () => {
+  it('только у выбранной серии и только у нынешнего ответа', () => {
+    const words = { lang: 'ru' as const, axis: () => [], curve: () => [], value: () => '', mark: () => [], point: () => 'полюс' };
+    const axis = { quantity: 'omega', unit: 'none', scale: 'linear', ticks: 'nice125' } as const;
+    /** Кривая с одним разрывом: у каждой — в своём месте. */
+    const source = (at: number) => ({
+      diagram: {
+        kind: 'magnitude' as const, frame: 'plain' as const, x: axis, y: [axis],
+        curves: [{
+          id: 'main', role: 'main' as const, axis: 0, x: 0, y: 1, join: 'line' as const,
+          runs: [{ from: at, to: at, code: 'pole' as const, empty: true }], jumps: [], subject: [],
+        }],
+        marks: [], guides: [], home: { x: { from: 0, to: 1 }, y: [{ from: 0, to: 1 }] }, zoom: 'free' as const,
+      },
+      columns: [Float64Array.from({ length: 11 }, (_, i) => i / 10), Float64Array.from({ length: 11 }, (_, i) => (i === at ? NaN : at / 10))],
+    });
+    const c = new PlotController(loadWasm(), words, () => undefined);
+    c.resize(600, 400);
+    const pin = { ...source(7), series: 'pin-1' };
+    c.show(source(3), [pin]);
+    const ys = () => c.model()?.labels.length;
+    const cells = () => c.model()?.labels.map((l) => (l.y < 200 ? 'верх' : 'низ'));
+    expect([ys(), cells()]).toEqual([1, ['низ']]);
+    c.select('pin-1');
+    expect([ys(), cells()]).toEqual([1, ['верх']]);
+    c.show(source(3), [{ ...pin, stale: true }]);
+    expect(ys()).toBe(0);
+    expect(c.model()?.curves.map((curve) => curve.stale ?? false)).toEqual([false, true]);
+  });
+});
+
 describe('облако корней: растёт порциями', () => {
   const core = loadWasm();
   const texts = {

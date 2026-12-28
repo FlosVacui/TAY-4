@@ -5,8 +5,21 @@ interface Along {
   /** Параметры меняет только «Сделать текущим». */
   readonly params?: { readonly before: PinParams; readonly after: PinParams };
   /** Снимки: закрепить, снять, семейство. */
-  readonly pins?: { readonly before: readonly Pin[]; readonly after: readonly Pin[] };
+  readonly pins?: PinChange;
 }
+
+interface PinChange {
+  readonly before: readonly Pin[];
+  readonly after: readonly Pin[];
+}
+
+const without = (pins: readonly Pin[], gone: readonly Pin[]) => pins.filter((pin) => !gone.some((other) => other.id === pin.id));
+
+/** То же изменение, но от нынешних снимков: пока его не было, могли закрепить и снять другие. */
+const redone = ({ before, after }: PinChange, now: readonly Pin[]): PinChange => ({
+  before: now,
+  after: [...without(now, without(before, after)), ...without(after, before)],
+});
 
 /** Состояние, которое возвращает отмена. */
 export interface Kept {
@@ -36,10 +49,33 @@ export class History {
     if (gesture !== null && last?.gesture === gesture) {
       this.#done[this.#done.length - 1] = { ...last, after };
     } else {
-      this.#done.push({ before, after, label, gesture, ...along });
-      if (this.#done.length > HISTORY_LIMIT) this.#done.shift();
+      this.#add({ before, after, label, gesture, ...along });
     }
     this.#undone = [];
+  }
+
+  /**
+   * Закрепить или снять. Схема та же, поэтому отменённые правки остаются. Кроме
+   * закреплений: они не вошли бы в предел и спорили бы о стиле с новым снимком.
+   */
+  pushPins(variant: Variant, label: HistoryLabel, pins: PinChange): void {
+    this.#add({ before: variant, after: variant, label, gesture: null, pins });
+    const hold = label.t === 'hold';
+    // Снимки, которых при повторе уже не будет: снятые сейчас и те, чьё закрепление забыто
+    const lost = this.#undone.reduce(
+      (all, step) => (hold && step.label.t === 'hold' && step.pins ? [...all, ...without(step.pins.after, step.pins.before)] : all),
+      without(pins.before, pins.after),
+    );
+    this.#undone = this.#undone.filter(({ label: { t }, pins: own }) => {
+      if (t === 'hold') return !hold;
+      // Снять то, чего уже нет, — пустой шаг
+      return t !== 'unhold' || !own || without(without(own.before, own.after), lost).length > 0;
+    });
+  }
+
+  #add(step: Step): void {
+    this.#done.push(step);
+    if (this.#done.length > HISTORY_LIMIT) this.#done.shift();
   }
 
   /** Жест отменён целиком: записи не было. */
@@ -62,9 +98,10 @@ export class History {
     };
   }
 
-  redo(): Kept | null {
-    const step = this.#undone.pop();
-    if (!step) return null;
+  redo(now: readonly Pin[]): Kept | null {
+    const undone = this.#undone.pop();
+    if (!undone) return null;
+    const step = { ...undone, ...(undone.pins && { pins: redone(undone.pins, now) }) };
     this.#done.push(step);
     const { params, pins } = step;
     return {

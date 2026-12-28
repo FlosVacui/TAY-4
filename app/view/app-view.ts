@@ -5,6 +5,7 @@ import type {
   Position,
   Priority,
   Problem,
+  ProcessPath,
   StudyResult,
   Summary,
   SyncCore,
@@ -12,8 +13,8 @@ import type {
 import { problem } from '../contract';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { AnyCommand, CoreState, SessionClient, Settings, Snapshot } from '../session';
-import { PIN_LIMIT, handHeld, pinKey, pinParams } from '../session';
+import type { AnyCommand, CoreState, Pin, SessionClient, Settings, Snapshot } from '../session';
+import { PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
 import { commandSpecs } from './command-specs';
 import type { CommandId } from './command-ids';
 import { calcForm, familyForm, limitsForm } from './forms';
@@ -176,7 +177,7 @@ export class AppView {
   #retried = '';
   /** «Осторожное» окно: пользователь уже попросил считать. */
   #forced = false;
-  #refusal: { snapshot: Snapshot; problem: Problem | null } | null = null;
+  #refusal: { snapshot: Snapshot; pin: Pin | undefined; shifted: ProcessPath | null; problem: Problem | null } | null = null;
   #visits = 0;
   /** Готовые слова устойчивости: их просит каждая вкладка для каждой серии. */
   readonly #states = new Map<string, NonNullable<SeriesModel['stability']>>();
@@ -512,16 +513,19 @@ export class AppView {
 
   /** Почему вариант сейчас не закрепить: предел или такой уже есть. */
   get holdRefusal(): Problem | null {
-    if (this.#refusal?.snapshot !== this.#snapshot) {
-      this.#refusal = { snapshot: this.#snapshot, problem: this.#checkHold() };
+    const [pin, shifted] = [this.#familyPin, this.#shifted];
+    const known = this.#refusal;
+    // «Продолжить» и «Повторить» сеанса не меняют, а окно у процесса уже другое
+    if (known?.snapshot !== this.#snapshot || known.pin !== pin || known.shifted !== shifted) {
+      this.#refusal = { snapshot: this.#snapshot, pin, shifted, problem: this.#checkHold() };
     }
-    return this.#refusal.problem;
+    return this.#refusal?.problem ?? null;
   }
 
   #checkHold(): Problem | null {
     const { variant, params, pins } = this.#snapshot;
-    const key = pinKey({ variant, params: pinParams(params), resume: this.#shifted });
-    if (pins.some((pin) => pinKey(pin) === key)) return { reason: 'pinRepeated', args: {}, severity: 'info' };
+    const own = this.#familyPin ?? { variant, params: pinParams(params), resume: this.#shifted };
+    if (repeated(pins, own)) return { reason: 'pinRepeated', args: {}, severity: 'info' };
     const full = handHeld(pins) >= PIN_LIMIT;
     return full ? { reason: 'pinLimit', args: { limit: PIN_LIMIT }, severity: 'info' } : null;
   }
@@ -531,9 +535,17 @@ export class AppView {
     return this.#tabs.get('process')?.shifted ?? null;
   }
 
+  /** Выбрана кривая семейства: закрепляется она, а не текущая. */
+  get #familyPin(): Pin | undefined {
+    const pin = this.tab.selectedPin;
+    return pin?.group ? pin : undefined;
+  }
+
   /** «Закрепить вариант»: снимок виден во всех исследованиях. */
   hold(): void {
-    this.send({ t: 'pins.hold', resume: this.#shifted });
+    const pin = this.#familyPin;
+    if (pin) this.send({ t: 'pins.copy', id: pin.id });
+    else this.send({ t: 'pins.hold', resume: this.#shifted });
   }
 
   /** Пересчитать активную вкладку и сводку: F9. */
@@ -575,7 +587,13 @@ export class AppView {
       this.#sliders.reset();
       this.#summary.forget();
       this.#pinSummary.forget();
-    } else if (edited(before, snapshot)) for (const tab of this.#tabs.values()) tab.choose(CURRENT);
+    } else {
+      if (edited(before, snapshot)) for (const tab of this.#tabs.values()) tab.choose(CURRENT);
+      const { adopted } = snapshot;
+      if (adopted && adopted.version !== before.adopted?.version) {
+        for (const tab of this.#tabs.values()) tab.adopt(snapshot, adopted.resume);
+      }
+    }
     this.#sync();
   }
 
