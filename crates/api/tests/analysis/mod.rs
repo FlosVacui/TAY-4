@@ -4,6 +4,7 @@
 
 use tay4_api::diagram::{CurveRole, DiagramKind, Join};
 use tay4_api::formula::FormulaStyle;
+use tay4_api::problem::Severity;
 use tay4_api::reply::{CycleKind, Indicator, IndicatorId as I, IndicatorSource, Row};
 use tay4_core::math::exp;
 
@@ -648,6 +649,108 @@ fn step_formulas_of_pairs_and_growth() {
     assert_eq!(absent(&r, 0, I::SteadyState), ReasonCode::OnBoundary);
 }
 
+/// W в формуле, H = 0: Φ = W.
+fn alone(w: &str) -> SystemInput {
+    scheme(&[(Position::W, 21, &[w]), (Position::H, 1, &["0"])])
+}
+
+/// Кратные полюсы и интеграторы: дробь, h(t) из таблицы преобразований и почему нет
+/// предела. Знаки минуса — U+2212, в таблице для чтения стоит дефис.
+#[test]
+fn step_formulas_of_multiple_poles() {
+    use ReasonCode::{OnBoundary, Unstable};
+    let table = [
+        ("1/(p+1)^2", "1 - e^(-t) - t·e^(-t)", None),
+        (
+            "1/(p+1)^5",
+            "1 - e^(-t) - t·e^(-t) - 0.5·t^2·e^(-t) - 0.16667·t^3·e^(-t) - 0.041667·t^4·e^(-t)",
+            None,
+        ),
+        ("(p+3)/((p+1)^2*(p+2))", "1.5 - e^(-t) - 2·t·e^(-t) - 0.5·e^(-2·t)", None),
+        ("2/(0.1*p+1)^3", "2 - 2·e^(-10·t) - 20·t·e^(-10·t) - 100·t^2·e^(-10·t)", None),
+        ("1/(100*p+1)^2", "1 - e^(-0.01·t) - 0.01·t·e^(-0.01·t)", None),
+        ("1/(p*(p+1)^2)", "-2 + t + 2·e^(-t) + t·e^(-t)", Some(OnBoundary)),
+        ("1/p", "t", Some(OnBoundary)),
+        ("1/(p^2+1)", "1 - cos(t)", Some(OnBoundary)),
+        // кратный полюс на оси растёт
+        ("1/p^2", "0.5·t^2", Some(Unstable)),
+        ("1/(p^2*(p+1))", "1 - t + 0.5·t^2 - e^(-t)", Some(Unstable)),
+        ("1/(p^2+1)^2", "1 - cos(t) - 0.5·t·sin(t)", Some(Unstable)),
+        ("1/(p*(p^2+1)^2)", "t - 1.5·sin(t) + 0.5·t·cos(t)", Some(Unstable)),
+        ("1/(p-1)^2", "1 - e^t + t·e^t", Some(Unstable)),
+        (
+            "1/(p^2+0.4*p+1)^2",
+            "1 + e^(-0.2·t)·(-cos(0.9798·t) - 0.31044·sin(0.9798·t)) \
+             + t·e^(-0.2·t)·(0.10417·cos(0.9798·t) - 0.51031·sin(0.9798·t))",
+            None,
+        ),
+    ];
+    for (w, want, no_limit) in table {
+        let r = ask(alone(w), Study::StepByRoots {}).unwrap();
+        let want = want.replace('-', "\u{2212}");
+        assert_eq!(text(&r), want, "{w}");
+        let node = &r.meta.formulas[0].node;
+        let russian = write(node, FormulaStyle::Text, Lang::Ru).unwrap();
+        assert_eq!(russian, want.replace('.', ","), "{w}");
+        match no_limit {
+            Some(reason) => assert_eq!(absent(&r, 0, I::SteadyState), reason, "{w}"),
+            None => assert_eq!(
+                cell(&r, 0, I::SteadyState).source,
+                Some(IndicatorSource::ExactLimit),
+                "{w}"
+            ),
+        }
+        // формула в нуле — ноль, с численной сходится, оговорок нет
+        assert_eq!(value(&r, 0, I::StepAtZero), 0.0, "{w}");
+        let c = &r.meta.diagrams[0].curves[0];
+        let top = r.columns[c.y as usize].iter().fold(0.0, |a: f64, v| a.max(v.abs()));
+        near(value(&r, 0, I::StepDeviation), 0.0, 1e-7 * top, w);
+        assert!(r.meta.notes.is_empty() && c.runs.is_empty(), "{w}: {:?}", r.meta.notes);
+    }
+    // та же строка идёт в KaTeX
+    let latex = |w, lang| {
+        let r = ask(alone(w), Study::StepByRoots {}).unwrap();
+        write(&r.meta.formulas[0].node, FormulaStyle::Latex, lang).unwrap()
+    };
+    let ru = "1-e^{-t}-t\\cdot e^{-t}-0{,}5\\cdot t^{2}\\cdot e^{-t}";
+    assert_eq!(latex("1/(p+1)^3", Lang::Ru), ru);
+    assert_eq!(latex("1/(p+1)^3", Lang::En), ru.replace("{,}", "."));
+    assert_eq!(
+        latex("1/(p^2+1)^2", Lang::En),
+        "1-\\cos\\left(t\\right)-0.5\\,t\\,\\sin\\left(t\\right)"
+    );
+}
+
+/// Близкие полюсы: одна запись помечена словами, другой хватает лишних цифр.
+#[test]
+fn step_formula_says_when_it_is_approximate() {
+    let r = ask(alone("1/((p+1)*(1.0001*p+1)*(1.0002*p+1)*(1.0003*p+1))"), Study::StepByRoots {});
+    let r = r.unwrap();
+    let note = r.meta.notes.iter().find(|n| n.reason == Some(ReasonCode::StepApproximate));
+    let note = note.expect("пометка");
+    assert_eq!(note.severity, Severity::Warning);
+    assert!(format!("{:?}", note.args["error"]).contains("2.5E-6"), "{:?}", note.args);
+    // h(0) показан по самой формуле, а кривая точна
+    let start = value(&r, 0, I::StepAtZero);
+    // в процентах наибольшего
+    assert!(start != 0.0 && start.abs() < 1e-5, "{start:e}");
+    let unit = cell(&r, 0, I::StepAtZero).value.unwrap().unit;
+    assert_eq!(unit, tay4_api::number::Unit::Percent);
+    assert!(value(&r, 0, I::StepDeviation) < 1e-12);
+    // Шестнадцать полюсов через 0,05: формула уже негодна, а кривая верна
+    let many: Vec<_> = (0..16).map(|k| format!("(p+{})", 1.0 + 0.05 * f64::from(k))).collect();
+    let r = ask(alone(&format!("1/({})", many.join("*"))), Study::StepByRoots {}).unwrap();
+    let note = r.meta.notes.iter().find(|n| n.reason == Some(ReasonCode::StepUnfit));
+    assert_eq!(note.expect("негодна").severity, Severity::Warning);
+    assert!(!has(&r, ReasonCode::StepApproximate));
+    assert!(value(&r, 0, I::StepAtZero).abs() > 1.0);
+    assert!(value(&r, 0, I::StepDeviation) < 1e-9);
+    let r = ask(alone("1/((p+1)*(p+1.00001))"), Study::StepByRoots {}).unwrap();
+    assert!(!has(&r, ReasonCode::StepApproximate) && !has(&r, ReasonCode::StepUnfit));
+    let want = "0.99999 - 100000·e^(-t) + 99999·e^(-1.00001·t)".replace('-', "\u{2212}");
+    assert_eq!(text(&r), want);
+}
+
 #[test]
 fn step_refusals() {
     let own = |w| scheme(&[(Position::W, 21, &[w]), (Position::H, 1, &["0"])]);
@@ -656,8 +759,8 @@ fn step_refusals() {
         assert_eq!(p.msg, Some(MsgCode::M034));
         p.reason.unwrap()
     };
-    assert_eq!(why(own("1/p")), ReasonCode::StepPoleAtZero);
-    assert_eq!(why(own("1/(p+1)^2")), ReasonCode::StepClosePoles);
+    // Кратный полюс и интегратор — не отказ; отказ — когда не остаётся верных цифр
+    assert_eq!(why(own("1/(p^2+0.02*p+1)^12")), ReasonCode::StepClosePoles);
     assert_eq!(why(uc07("1")), ReasonCode::StepNonlinear);
     let delay = scheme(&[(Position::W, 4, &["1", "0.5", "1", "1", "1"])]);
     let p = ask(delay, Study::StepByRoots {}).unwrap_err();
