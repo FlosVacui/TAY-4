@@ -133,20 +133,19 @@ export class CoreClient {
     if (this.#live.has(ticket.id)) this.#send({ t: 'priority', id: ticket.id, priority });
   }
 
-  /** Esc: прервать задачи вида. Их готовая часть ещё нужна. */
-  stop(place: string): void {
-    const ids = [...this.#live].filter(([, task]) => task.place === place).map(([id]) => id);
+  /** Прервать одну задачу: её ответа никто не ждёт. */
+  cancel(ticket: Ticket): void {
+    if (this.#live.has(ticket.id)) this.#send({ t: 'cancel', id: ticket.id });
+  }
+
+  /** Esc: прервать задачи вида. Их готовая часть ещё нужна. `parts: false` — кроме снимков. */
+  stop(place: string, parts = true): void {
+    const mine = (task: Live) => task.place === place && (parts || task.part === undefined);
+    const ids = [...this.#live].filter(([, task]) => mine(task)).map(([id]) => id);
     for (const id of ids) this.#send({ t: 'cancel', id });
   }
 
-  /** Прервать кривые семейства, а сам вид считать дальше. */
-  stopParts(place: string): void {
-    const parts = [...this.#live].filter(([, task]) => task.place === place && task.part !== undefined);
-    // С последних: иначе на место снятой задачи успела бы встать следующая ненужная
-    for (const [id] of parts.reverse()) this.#send({ t: 'cancel', id });
-  }
-
-  /** Перед новым семейством: всё, что было у места, больше не нужно. */
+  /** Другой вариант: всё, что было у места, больше не нужно. */
   cancelPlace(place: string): void {
     for (const [key, rule] of this.#rules) {
       if (key.startsWith(`${place}\n`)) rule.raise(this.#next);

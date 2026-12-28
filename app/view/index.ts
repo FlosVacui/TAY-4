@@ -25,6 +25,7 @@ export type {
   Severity,
   StabilityState,
 } from '../contract';
+export { CURRENT } from './series';
 export { parseRich, plain, richText } from '../i18n';
 export type { Key, MessageText, Rich } from '../i18n';
 export type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from '../plot';

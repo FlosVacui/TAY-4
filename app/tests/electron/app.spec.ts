@@ -508,6 +508,12 @@ const setA = async (text: string) => {
   await expect(tab()).toContainText(shown(`A = ${text.replace(/0+$/, '').replace(/\.$/, '')}`));
   await expect(tab()).toHaveAttribute('data-status', 'ready');
 };
+/** Снимки сеанса, как их видит окно. */
+const pins = () =>
+  page.evaluate(async () => {
+    type Tay4 = { tay4: { hello(): Promise<{ snapshot: { pins: { id: string; variant: { letters: { A?: string } } }[] } }> } };
+    return (await (window as unknown as Tay4).tay4.hello()).snapshot.pins;
+  });
 /** Команда сеанса мимо формы: то же, что шлёт форма. */
 const send = (command: object) =>
   page.evaluate((c) => (window as unknown as { tay4: { send(c: unknown): Promise<unknown> } }).tay4.send(c), command);
@@ -694,6 +700,40 @@ const continued = () => page.keyboard.press('Shift+F9');
 /** Число клетки: `4,451` — 4.451. */
 const numberOf = async (id: string) =>
   Number(((await quality(id).textContent()) ?? '').replace(',', '.').replace('\u2212', '-').replace(/[^\d.eE-].*$/s, ''));
+
+test('снимок — вариант: закреплён в «Найквисте», виден в «Процессе», возвращается одной правкой', async () => {
+  await openExample('uc-04.json');
+  await view(NYQUIST);
+  await setA('0.1755');
+  await page.keyboard.press('Control+Shift+KeyP');
+  await setA('0.702');
+  await expect(quality('phaseMargin', 1)).toContainText(shown('17.9'));
+  await page.keyboard.press('Control+Digit5');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  // Неустойчивый — текущий, а у снимка показатели есть
+  await expect(quality('overshoot', 0)).toContainText(/неустойчива|unstable/i);
+  await expect(quality('overshoot', 1)).toContainText('%');
+  const [pin] = await pins();
+  expect(pin?.variant.letters.A).toBe('0.1755');
+  await send({ t: 'pins.restore', id: pin?.id, resume: null });
+  await expect(letterA()).toHaveValue(/0[.,]1755/);
+  await expect(quality('overshoot', 0)).toContainText('%');
+  await page.keyboard.press('Control+KeyZ');
+  await expect(letterA()).toHaveValue(/0[.,]702/);
+  expect(await pins()).toHaveLength(1);
+  // Негодную команду сеанс не принимает
+  expect(await send({ t: 'pins.remove', id: 7 })).toMatchObject({ ok: false });
+  expect(errors).toEqual([]);
+  // Окно упало — снимок у сеанса, и новое окно считает его само
+  const next = program.waitForEvent('window');
+  await program.evaluate(({ webContents }) => {
+    webContents.getAllWebContents()[0]?.forcefullyCrashRenderer();
+  });
+  page = await next;
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await page.keyboard.press('Control+Digit5');
+  await expect(quality('overshoot', 1)).toContainText('%');
+});
 
 test('UC-05: σ, tр, ε, M, η и μ при семи K; полоса ±2 % и обратно', async () => {
   await openExample('uc-05.json');
@@ -947,21 +987,25 @@ test('поиск минимума: окно отвечает, Esc сразу, и
   await view(/Результаты|Results/);
   await expect(rows()).toHaveCount(4);
   await expect(rows().nth(1)).toContainText(shown('0.3'));
-  // Сетка на 10 201 вариант: Esc посреди счёта, затем «Продолжить»
+  // Сетка на 10 201 вариант: Esc посреди счёта, затем снова F9
   await minimum('0.02');
   await expect(tab()).toHaveAttribute('data-status', 'stale');
   await probe(true);
   await page.keyboard.press('F9');
   await expect(tab()).toHaveAttribute('data-status', 'computing');
   await page.waitForTimeout(300);
+  // Из поля ввода Esc счёта не останавливает: оно лишь возвращает прежнее число
   await area(page, 'settings').getByRole('textbox').first().focus();
+  await page.keyboard.press('Escape');
+  await expect(tab()).toHaveAttribute('data-status', 'computing');
+  await area(page, 'tabs').getByRole('tab').first().focus();
   const stopped = Date.now();
   await page.keyboard.press('Escape');
   await expect(tab()).toHaveAttribute('data-status', 'partial');
   console.log(`Esc: ${Date.now() - stopped} мс вместе с проверкой`);
   await expect(tab()).toContainText(/Счёт прерван на варианте|Stopped at variant/);
-  // Другая вкладка тем временем считает своё
-  await continued();
+  // Остаток досчитывает F9; другая вкладка тем временем считает своё
+  await page.keyboard.press('F9');
   await page.keyboard.press('Control+Digit4');
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   await page.keyboard.press('Control+Digit6');

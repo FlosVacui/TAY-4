@@ -532,6 +532,10 @@ reasons! {
     CycleApproximate = "cycleApproximate",
     /// Мера ничего не подтверждает.
     CycleMeasureUseless = "cycleMeasureUseless",
+    /// Снимков уже предел: девятый не закрепляется.
+    PinLimit = "pinLimit",
+    /// Такой снимок уже есть.
+    PinRepeated = "pinRepeated",
     /// Процесс для сравнения считается слишком долго.
     CycleProcessLong = "cycleProcessLong",
     /// Метод ищет колебания вокруг нуля.

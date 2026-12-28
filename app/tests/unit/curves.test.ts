@@ -227,7 +227,8 @@ describe('UC-04', () => {
     await letter(p, '0.1755');
     await show(p, 'nyquist', { marks: { from: '0.27857', to: '1.6714', step: '0.27857' } });
     const full = labels(p.model('freq'));
-    expect(full).toHaveLength(8);
+    // Узел 1,671 совпал со срезом 1,6714
+    expect(full).toHaveLength(7);
     p.slider().toggle();
     p.slider().start();
     expect(labels(p.model('freq'))).toHaveLength(2);
@@ -452,22 +453,26 @@ describe('подпись закреплённой кривой называет 
     expect(rows).toEqual(['A = 0', 'A = 4', 'A = 0…10, шаг 1 — A = 0', 'A = 0…10, шаг 1 — A = 10']);
   });
 
-  it('схему изменили, пока семейство считалось: оно прервано, чужих кривых нет', async () => {
+  it('схему изменили, пока семейство считалось: снимки — от прежней схемы, и это названо', async () => {
     const p = open(example('uc-02.json'), 'freq');
     await show(p, 'magnitude');
     p.view.tab.family(['0.2', '0.4', '0.6', '0.8']);
     p.session.run({ t: 'edit.param', position: 'W', type: 9, index: 0, text: '1' });
     await p.live();
-    expect(p.model('freq').legend).toHaveLength(1);
+    // Семейство — варианты системы: правка текущего их не касается
     expect(p.model('freq').status).toBe('ready');
-    expect(read(p.view.notices).map((n) => n.text.title)).toEqual(['Семейство по A: Счёт прерван.']);
+    expect(legend(p).slice(1).map((text) => /A = 0,\d.*$/.exec(text)?.[0])).toEqual(
+      ['0,2', '0,4', '0,6'].map((a) => `A = ${a}, W: K = 4,2`),
+    );
+    expect(read(p.view.notices)).toEqual([]);
   });
 
   it('пока семейство считается, вкладка занята', async () => {
     const p = open(example('uc-02.json'), 'freq');
     await show(p, 'magnitude');
     p.view.tab.family(['0.2', '0.4', '0.6', '0.8']);
-    expect(p.model('freq')).toMatchObject({ status: 'computing', progress: { done: 0, total: 3 } });
+    // Кривая при A = 0,2 уже на экране: её ответ снимку подходит, второй раз она не считается
+    expect(p.model('freq')).toMatchObject({ status: 'computing', progress: { done: 1, total: 3 } });
     expect(p.view.tab.busy).toBe(true);
     await p.live();
     expect(p.view.tab.busy).toBe(false);

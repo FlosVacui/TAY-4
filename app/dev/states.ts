@@ -1,12 +1,13 @@
 // Витрина: каждая вкладка и каждый диалог во всех состояниях. Состояния
 // получаются настоящим путём — диспетчер, сеанс и вид те же, что в программе.
-import type { MsgCode } from '../contract';
+import type { MsgCode, Study } from '../contract';
 import { problem } from '../contract';
 import { entry } from '../i18n';
 import catalog from '../i18n/catalog.json';
 import type { TabId, TabModel } from '../view';
 import { TAB_IDS } from '../view';
 import { FORM_NAMES, sampleDialog } from './dialogs';
+import type { Behaviour } from './fake-core';
 import { NORMAL } from './fake-core';
 import type { Stand, StandOptions } from './stand';
 import { stress } from './stress';
@@ -37,6 +38,17 @@ const LONG_PATH =
 const nudge = (stand: Stand) => {
   // Любая правка, от которой меняется запрос
   stand.session.run({ t: 'edit.seed', seed: (stand.session.snapshot.variant.randomSeed ?? 0) + 1 });
+};
+
+/** После первого вопроса этого вида ядро ведёт себя иначе. */
+const once = (engine: Stand['engine'], kind: Study['kind'], next: Behaviour) => {
+  const { onAnswer } = engine;
+  engine.onAnswer = (study, answer) => {
+    onAnswer(study, answer);
+    if (study.kind !== kind) return;
+    engine.behaviour = next;
+    engine.onAnswer = onAnswer;
+  };
 };
 
 const reach: Record<TabModel['status'], NonNullable<StateSpec['prepare']>> = {
@@ -312,6 +324,86 @@ const specials: StateSpec[] = [
         session.run({ t: 'letters.set', letter: 'A', text });
         await pause(200);
       }
+    },
+  },
+  {
+    id: 'special-series-eight',
+    group: 'Сравнение',
+    title: 'восемь снимков, девятый — с причиной (UC-02)',
+    options: { scenario: 'uc-02', tab: 'process' },
+    prepare: async ({ view, session }, pause) => {
+      for (const h of ['0', '1']) {
+        session.run({ t: 'edit.param', position: 'H', type: 1, index: 0, text: h });
+        for (const text of ['0.2', '0.35', '0.55', '0.8']) {
+          session.run({ t: 'letters.set', letter: 'A', text });
+          view.run('curves.hold');
+        }
+      }
+      session.run({ t: 'letters.set', letter: 'A', text: '0.7' });
+      await pause(600);
+    },
+  },
+  {
+    id: 'special-series-family',
+    group: 'Сравнение',
+    title: 'семейство одной группой и снимок вручную (UC-05)',
+    options: { scenario: 'uc-05', tab: 'process' },
+    prepare: async ({ view, session }, pause) => {
+      view.run('curves.hold');
+      session.run({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '2' });
+      view.tab.family(['1.01849', '1.527735', '2.03698', '2.546225', '3.05547', '3.564715', '4.07396']);
+      await pause(600);
+    },
+  },
+  {
+    id: 'special-series-refused',
+    group: 'Сравнение',
+    title: 'один снимок не посчитался, другой в этом виде не строится (UC-08)',
+    options: { scenario: 'uc-08', tab: 'analysis' },
+    prepare: async ({ view, session, engine }, pause) => {
+      session.run({ t: 'edit.type', position: 'N', type: 1 });
+      view.run('curves.hold');
+      session.run({ t: 'edit.type', position: 'N', type: 2 });
+      session.run({ t: 'letters.set', letter: 'A', text: '0.35' });
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '2.15' });
+      // Текущая считается как обычно, снимки после неё — с отказом
+      once(engine, 'harmonic', { ...NORMAL, failure: problem('MSG-034', 'overflow') });
+      view.selectView('analysis', 'harmonic');
+      await pause(400);
+    },
+  },
+  {
+    id: 'special-series-pending',
+    group: 'Сравнение',
+    title: 'текущая готова, снимки ещё считаются (UC-04)',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: async ({ view, session, engine }, pause) => {
+      await pause(150);
+      for (const text of ['0.1755', '0.351', '0.5265']) {
+        view.run('curves.hold');
+        session.run({ t: 'letters.set', letter: 'A', text });
+        await pause(100);
+      }
+      once(engine, 'process', { ...NORMAL, delay: 3_600_000 });
+      view.selectTab('process');
+      await pause(300);
+    },
+  },
+  {
+    id: 'special-series-selected',
+    group: 'Сравнение',
+    title: 'выбран снимок: его дуга запаса, отметки и показатели (UC-04)',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'params.set', patch: { marginArc: true } });
+      session.run({ t: 'letters.set', letter: 'A', text: '0.1755' });
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '0.702' });
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '0' });
+      await pause(400);
+      view.selectSeries('freq', 'pin-1');
     },
   },
   {

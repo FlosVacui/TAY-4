@@ -63,7 +63,8 @@ const names = (plot: PlotController) => (plot.model()?.labels ?? []).map((l) => 
 const apart = (a: FieldRect, b: FieldRect) =>
   a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
 
-const GRID = ['0,2786', '0,5571', '0,8357', '1,114', '1,393', '1,671'].map((n) => `ω = ${n}`);
+// Узел 1,671 — это срез 1,6714: он подписан один раз
+const GRID = ['0,2786', '0,5571', '0,8357', '1,114', '1,393'].map((n) => `ω = ${n}`);
 const CUTS = ['1,3186', '1,6714'].map((n) => `ω = ${n}`);
 
 describe('Найквист UC-04, пять кривых по шесть отметок', () => {
@@ -133,7 +134,7 @@ describe('запрос к ядру', () => {
     plot.resize(622, 285);
     plot.show(current ?? null);
     expect(plot.model()?.labels).toEqual([]);
-    expect(plot.model()?.missed).toHaveLength(8);
+    expect(plot.model()?.missed).toHaveLength(7);
     expect(plot.model()?.missed?.every((m) => m.reason === 'failed')).toBe(true);
   });
 
@@ -177,11 +178,11 @@ describe('что уходит в ядро', () => {
   it('экстремум: максимум подписан сверху, минимум — снизу', () => {
     const own = answer('uc-05', 'process');
     drawn(own);
-    expect(last.request.labels.map((l) => l.free)).toEqual(['above']);
+    expect(last.request.labels.map((l) => l.free)).toEqual(['above', undefined]);
     const marks = own.diagram.marks.map((m) => (m.kind === 'peak' ? { ...m, y: -m.y } : m));
     const home = { x: own.diagram.home.x, y: [{ from: -1, to: 1 }] };
     drawn({ ...own, diagram: { ...own.diagram, marks, home } });
-    expect(last.request.labels.map((l) => l.free)).toEqual(['below']);
+    expect(last.request.labels.map((l) => l.free)).toEqual(['below', undefined]);
     drawn(answer('uc-05', 'nyquist'));
     expect(last.request.labels.some((l) => l.free)).toBe(false);
   });
