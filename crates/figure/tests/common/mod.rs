@@ -27,6 +27,7 @@ pub(crate) struct Field {
     pub(crate) width: f64,
     pub(crate) height: f64,
     pub(crate) lines: Vec<Vec<f64>>,
+    pub(crate) guides: Vec<Vec<f64>>,
     pub(crate) markers: Vec<Marker>,
     pub(crate) grid_x: Vec<f64>,
     pub(crate) grid_y: Vec<f64>,
@@ -65,6 +66,7 @@ impl Field {
             width,
             height,
             lines: Vec::new(),
+            guides: Vec::new(),
             markers: Vec::new(),
             grid_x: steps(width, 80.0),
             grid_y: steps(height, 50.0),
@@ -83,8 +85,10 @@ impl Field {
     }
 
     pub(crate) fn place(&self) -> Placement {
-        let lines: Vec<_> =
-            self.lines.iter().map(|points| Line { kind: LineKind::Data, points }).collect();
+        let lines: Vec<_> = [(LineKind::Data, &self.lines), (LineKind::Guide, &self.guides)]
+            .into_iter()
+            .flat_map(|(kind, all)| all.iter().map(move |points| Line { kind, points }))
+            .collect();
         tay4_figure::place(&Request {
             width: self.width,
             height: self.height,
@@ -168,6 +172,29 @@ fn cross(a: &[Point], b: &[Point]) -> bool {
         && turn(b[0], b[1], a[0]) * turn(b[0], b[1], a[1]) < -EPS
 }
 
+/// Выноска не идёт вдоль линии ближе 3 точек. У самого якоря своя линия рядом
+/// всегда: там не проверяется.
+fn along_no_line(field: &Field, leg: &[Point], own: &Label) {
+    let zone = own.radius + GAPS.leader + GAPS.shoulder;
+    let gap = |a: Point, b: Point| ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt();
+    let long = gap(leg[0], leg[1]);
+    for line in field.lines.iter().chain(&field.guides) {
+        for pair in line.windows(4).step_by(2) {
+            let (a, b) = (point(pair[0], pair[1]), point(pair[2], pair[3]));
+            let turn = (b.x - a.x) * (leg[1].y - leg[0].y) - (b.y - a.y) * (leg[1].x - leg[0].x);
+            // синус угла не меньше половины — это уже поперёк; NaN — разрыв
+            if turn.is_nan() || turn.abs() >= 0.5 * gap(a, b) * long {
+                continue;
+            }
+            if along(a, b).any(|dot| gap(dot, own.at) < zone) {
+                continue;
+            }
+            let near = along(a, b).any(|p| along(leg[0], leg[1]).any(|q| gap(p, q) < 2.5));
+            assert!(!near, "выноска {} идёт вдоль линии {a:?} {b:?}", own.id);
+        }
+    }
+}
+
 /// Все правила из шага 2.1 и «ничего не пропадает молча».
 pub(crate) fn check(field: &Field, done: &Placement) {
     let mut named: Vec<_> =
@@ -215,6 +242,11 @@ pub(crate) fn check(field: &Field, done: &Placement) {
         assert!(p.leader.is_empty() || (2..=3).contains(&p.leader.len()));
         assert!(!(field.moving && !p.leader.is_empty()), "выноска во время жеста");
         for leg in p.leader.windows(2) {
+            for end in leg {
+                let on = |v: f64, size: f64| (0.0..=size).contains(&v);
+                assert!(on(end.x, field.width) && on(end.y, field.height), "выноска {id} за полем");
+            }
+            along_no_line(field, leg, own);
             for dot in along(leg[0], leg[1]) {
                 for m in field.markers.iter().filter(foreign) {
                     let spot = Rect { x: dot.x, y: dot.y, width: 0.0, height: 0.0 };

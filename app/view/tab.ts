@@ -519,6 +519,7 @@ export class Tab {
           const { title, text } = words.problem(note);
           return [title, text].filter(Boolean).join('. ');
         }),
+        ...(drawing && plot.unnamed > 0 ? [words.t('state.unnamed', { count: plot.unnamed })] : []),
       ],
       ...(subject && { subject }),
       settings: view.settings.map((spec) =>

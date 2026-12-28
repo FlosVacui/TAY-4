@@ -122,7 +122,8 @@ mod tests {
         let sub = FONT.measure(&[part("x", Style::Normal), part("2", Style::Sub)]);
         let sup = FONT.measure(&[part("x", Style::Normal), part("2", Style::Sup)]);
         assert!(sub.below > plain.below && sup.above > plain.above);
-        assert!(sub.width < plain.width);
+        assert!(sub.width < plain.width && sup.width == sub.width);
+        assert_eq!(FONT.measure(&[part("2", Style::Sup)]).width, 5.72 * 0.75);
     }
 
     /// Куски таблицы идут по возрастанию и не перекрываются: иначе поиск врёт.

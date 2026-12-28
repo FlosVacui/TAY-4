@@ -22,6 +22,7 @@ import { axisMap, equalize } from './geometry';
 import type { FieldLabel } from './labels';
 import { placeLabels } from './labels';
 import type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from './model';
+import { thin } from './thin';
 import type { Points } from './trace';
 import { markersAlong, nearest, trace } from './trace';
 
@@ -123,6 +124,8 @@ const HOLES = 4;
  */
 const RADIUS = { mark: 4.75, root: 3.15, small: 3.4, critical: 4.5 };
 const radiusOf = (kind: MarkKind) => (kind === 'root' ? RADIUS.root : RADIUS.mark);
+/** Высота, которую у поля отнимает строка замечаний, с переносом на вторую. */
+const NOTE = 64;
 const EMPTY = new Float64Array();
 const INDICATOR_MARKS = new Set([
   'gainCrossover',
@@ -207,6 +210,12 @@ export class PlotController implements PlotInput {
   /** Поле сейчас двигают мышью. */
   #panning = false;
   #cache: PlotModel | null = null;
+  /** Курсоры в `#cache` — нынешние. */
+  #aimed = true;
+  /** Модель пересобирается из-за нового размера поля, а не новой картины. */
+  #resized = false;
+  /** Поле, на котором не вошли подписи, и сколько их. */
+  #crowded: { width: number; height: number; count: number } | null = null;
   /** Разложенные облака: растущему столбцу досчитываются только новые точки. */
   readonly #clouds = new WeakMap<object, Cloud>();
 
@@ -296,6 +305,7 @@ export class PlotController implements PlotInput {
   resize(width: number, height: number): void {
     if (width === this.#size.width && height === this.#size.height) return;
     this.#size = { width, height };
+    this.#resized = true;
     this.#update();
   }
 
@@ -328,11 +338,15 @@ export class PlotController implements PlotInput {
       if (mode === 'pan') this.#restore(from.view);
       return;
     }
+    // Поле могло остаться без размера: жест всё равно кончился
+    if (phase === 'end') {
+      this.#drag = null;
+      this.#panning = false;
+    }
     const maps = this.#maps(from.view);
     if (!maps) return;
-    if (phase === 'end') this.#drag = null;
     if (mode === 'pan') {
-      this.#panning = phase === 'move';
+      if (phase === 'move') this.#panning = true;
       const moved = this.#apply(
         {
           kind: 'pan',
@@ -375,7 +389,7 @@ export class PlotController implements PlotInput {
       const cursor = this.#cursorAt(hit.curve, hit.index);
       this.#cursors = add ? [...this.#cursors.slice(0, 1), cursor] : [cursor];
     }
-    this.#update();
+    this.#aim();
   }
 
   key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): void {
@@ -385,7 +399,7 @@ export class PlotController implements PlotInput {
     const now = this.#cursors.at(-1);
     if (!now) {
       this.#cursors = [this.#cursorAt(0, this.#visible(shown[0], maps, 0, 1) ?? 0)];
-      this.#update();
+      this.#aim();
       return;
     }
     const from = shown[now.curve];
@@ -416,7 +430,7 @@ export class PlotController implements PlotInput {
     }
     if (!next) return;
     this.#cursors = [...this.#cursors.slice(0, -1), next];
-    this.#update();
+    this.#aim();
   }
 
   #cursorAt(curve: number, index: number): Cursor {
@@ -457,7 +471,7 @@ export class PlotController implements PlotInput {
   clearCursor(): void {
     if (!this.hasCursor) return;
     this.#cursors = [];
-    this.#update();
+    this.#aim();
   }
 
   /** «Масштаб назад». */
@@ -509,6 +523,12 @@ export class PlotController implements PlotInput {
     this.#changed();
   }
 
+  /** Сдвинулся только курсор: места подписей от него не зависят. */
+  #aim(): void {
+    this.#aimed = false;
+    this.#changed();
+  }
+
   // ---------------------------------------------------------------- модель
 
   #maps(view = this.viewport): { x: AxisMap; y: AxisMap[] } | null {
@@ -549,7 +569,7 @@ export class PlotController implements PlotInput {
 
   /** Модель для рисования. `undefined` — рисовать нечего или поле без размера. */
   model(): PlotModel | undefined {
-    if (this.#cache) return this.#cache;
+    if (this.#cache && this.#aimed) return this.#cache;
     const source = this.#current;
     const view = this.viewport;
     const maps = this.#maps();
@@ -557,6 +577,11 @@ export class PlotController implements PlotInput {
     const { diagram } = source;
     const { width, height } = this.#size;
     const shown = this.#shown();
+    this.#aimed = true;
+    if (this.#cache) {
+      this.#cache = { ...this.#cache, cursors: this.#cursorTexts(shown, maps) };
+      return this.#cache;
+    }
     const curves = shown.map((s) => {
       const my = maps.y[s.curve.axis] as AxisMap;
       // Кривая из одних точек видна только маркерами
@@ -570,7 +595,10 @@ export class PlotController implements PlotInput {
           : this.#spots(s.points, maps.x, my);
       return { style: s.style, caption: s.caption, held: s.held, lines, markers };
     });
-    const marks = this.#marks(shown, maps);
+    const { drawn: marks, named, left } = thin(this.#marks(shown, maps), (series) => {
+      const { diagram: own, curve } = shown[series] ?? {};
+      return (own?.marks ?? []).findIndex((m) => m.kind === 'frequency' && m.curve === curve?.id);
+    });
     const xTicks = this.#ticks(view, maps.x, -1);
     const yTicks = maps.y.map((m, i) => this.#ticks(view, m, i));
     const guides = diagram.guides.flatMap((g) => this.#guide(g, maps) ?? []);
@@ -595,7 +623,7 @@ export class PlotController implements PlotInput {
         yTicks: yTicks[0] ?? [],
         moving: this.#panning || (this.#options.moving ?? false),
       },
-      [...this.#labels(marks), ...holes.labels],
+      [...this.#labels(named), ...holes.labels],
     );
     const model: PlotModel = {
       frame: { width, height },
@@ -604,7 +632,11 @@ export class PlotController implements PlotInput {
       axisNames: [diagram.x, ...diagram.y].map((a) => this.#texts.axis(a.quantity, a.unit)),
       curves,
       labels: placed.labels,
-      missed: [...placed.missed, ...holes.rest],
+      missed: [
+        ...placed.missed,
+        ...holes.rest,
+        ...(left > 0 ? [{ text: [], reason: 'thinned' as const, required: false, count: left }] : []),
+      ],
       marks: marks.map(({ mark, x, y, style }) => ({ kind: mark.kind, x, y, style })),
       guides: [...guides, ...placed.leaders],
       cursors: this.#cursorTexts(shown, maps),
@@ -615,6 +647,7 @@ export class PlotController implements PlotInput {
       sourcePoints: shown.reduce((n, s) => n + s.points.x.length, 0),
       zoomed: this.#history.length > 0,
     };
+    this.#countLost(model.missed ?? [], model.frame);
     this.#cache = model;
     return model;
   }
@@ -659,6 +692,27 @@ export class PlotController implements PlotInput {
     // Клетка мала для такого облака: разложить заново, крупнее
     if (cloud.length / 2 > SPOTS && x.length > DENSE) return this.#spots({ x, y }, mx, my);
     return cloud.spots.subarray(0, cloud.length);
+  }
+
+  /** Сколько подписей не вошло. Пока поле двигают — сколько было до этого. */
+  get unnamed(): number {
+    return this.#crowded?.count ?? 0;
+  }
+
+  /**
+   * Запомнить, сколько подписей не вошло. Строка об этом сама отнимает у поля
+   * высоту, и на меньшем поле подписи могут войти. Тогда число держится: без
+   * строки поле выросло бы, подписи снова не вошли бы, и окно мигало бы.
+   */
+  #countLost(missed: NonNullable<PlotModel['missed']>, { width, height }: PlotModel['frame']): void {
+    const resized = this.#resized;
+    this.#resized = false;
+    if (missed.some((m) => m.reason === 'moving')) return;
+    const count = missed.reduce((n, m) => n + (m.count ?? 1), 0);
+    const was = this.#crowded;
+    const near = was?.width === width && was.height >= height && was.height - height <= NOTE;
+    if (count > 0) this.#crowded = { width, height, count };
+    else if (!resized || !near) this.#crowded = null;
   }
 
   #ticks(view: Viewport, map: AxisMap, axis: number): Tick[] {

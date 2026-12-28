@@ -303,6 +303,7 @@
   "state.partial": "Interrupted, the finished part is shown",
   "state.error": "Error",
   "state.progress": "{done} of {total}",
+  "state.unnamed": "Labels that did not fit: {count, number}.",
   "status.unnamed": "untitled",
   "status.order": "Order {order}",
   "status.orderPade": "Order {order} (Padé {pade})",

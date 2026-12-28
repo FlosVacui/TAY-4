@@ -52,6 +52,7 @@ prop_compose! {
     fn fields()(
         (width, height) in (120.0..900.0, 60.0..500.0),
         lines in proptest::collection::vec(walk(), 0..6),
+        guides in proptest::collection::vec(walk(), 0..2),
         marks in proptest::collection::vec(mark(), 1..40),
         spots in proptest::collection::vec((0.0..600.0, 0.0..400.0), 0..60),
         busy in proptest::collection::vec((0.0..600.0, 0.0..400.0, 1.0..120.0, 1.0..60.0), 0..3),
@@ -59,7 +60,7 @@ prop_compose! {
         strip in prop_oneof![Just(Strip::Off), Just(Strip::Auto), Just(Strip::Fixed { height: 60.0 })],
     ) -> Field {
         let mut field = Field::new(width, height);
-        field.lines = lines;
+        (field.lines, field.guides) = (lines, guides);
         for (i, mut own) in marks.into_iter().enumerate() {
             own.id = format!("m{i:02}");
             field.mark(own);
@@ -97,6 +98,7 @@ proptest! {
         other.labels.reverse();
         other.markers.rotate_left(turn(field.markers.len()));
         other.lines.reverse();
+        other.guides.reverse();
         other.busy.reverse();
         prop_assert_eq!(field.place(), other.place());
     }

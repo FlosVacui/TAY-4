@@ -832,7 +832,7 @@ export type LabelLineKind = "data" | "guide";
  */
 export type LabelMarkers = { 
 /**
- * Столбец обёртки: x₀, y₀, x₁, y₁…
+ * Столбец обёртки: x₀, y₀, x₁, y₁…; нечисловая точка пропускается.
  */
 col: number, 
 /**

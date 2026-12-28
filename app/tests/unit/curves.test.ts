@@ -222,6 +222,34 @@ describe('UC-04', () => {
     expect(p.model('freq').plot?.curves).toHaveLength(1);
   });
 
+  it('ползунок тянут — подписаны только срез и ω180, отпустили — вся сетка частот', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await letter(p, '0.1755');
+    await show(p, 'nyquist', { marks: { from: '0.27857', to: '1.6714', step: '0.27857' } });
+    const full = labels(p.model('freq'));
+    expect(full).toHaveLength(8);
+    p.slider().toggle();
+    p.slider().start();
+    expect(labels(p.model('freq'))).toHaveLength(2);
+    expect(p.model('freq').notes.join()).not.toContain('Не поместилось');
+    p.slider().end();
+    await p.live();
+    expect(labels(p.model('freq'))).toEqual(full);
+  });
+
+  it('подписи не вошли — сказано сколько', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    const marks = { from: '0.02', to: '2', step: '0.02' };
+    const m = await show(p, 'nyquist', { marks });
+    // Точка и запятая разной высоты: на другом языке может войти другое число
+    const lost = ({ plot }: TabModel) => (plot?.missed ?? []).reduce((n, one) => n + (one.count ?? 1), 0);
+    expect(lost(m)).toBeGreaterThan(50);
+    expect(m.notes).toContain(`Не поместилось подписей: ${lost(m)}.`);
+    p.view.run('lang.en');
+    const en = p.model('freq');
+    expect(en.notes).toContain(`Labels that did not fit: ${lost(en)}.`);
+  });
+
   it('ползунок τ: видимое пересчитано, запасы следуют', async () => {
     const p = open(example('uc-04.json'), 'freq');
     await show(p, 'bode');
