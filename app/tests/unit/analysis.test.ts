@@ -69,6 +69,38 @@ describe('«Анализ» на настоящем ядре', () => {
     expect(section?.rows[0]?.cells[at]?.text).toBe(ay);
   });
 
+  it('окно процесса — с вкладки «Процесс»', async () => {
+    const p = open(UC08, 'harmonic');
+    p.session.run({ t: 'params.set', patch: { timeTo: '80' } });
+    await p.live();
+    expect(p.model().notes.join(' ')).toContain('Процесс — с воздействиями схемы, 0…80 с');
+  });
+
+  it('область свою букву меняет сама: её значение и число знаков ответа не старят', async () => {
+    const p = open(UC08, 'cycleRegion');
+    p.session.run({ t: 'params.set', patch: { cycleBy: 'A', cycleFrom: '0.1', cycleTo: '1' } });
+    p.view.recalc();
+    await p.live();
+    const before = cells(p.model());
+    p.session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    p.session.run({ t: 'letters.set', letter: 'C', text: '0.5' });
+    p.session.run({ t: 'params.set', patch: { digits: 7, step: '0.05' } });
+    await p.live();
+    expect(p.model().status).toBe('ready');
+    expect(cells(p.model())).toEqual(before);
+    p.session.run({ t: 'params.set', patch: { cycleTo: '2' } });
+    await p.live();
+    expect(p.model().status).toBe('stale');
+    // Усиление меняет схему с нынешней A: там буква важна
+    p.session.run({ t: 'params.set', patch: { cycleBy: 'K', cycleFrom: '0.5', cycleTo: '1' } });
+    p.view.recalc();
+    await p.live();
+    expect(p.model().notes.join(' ')).toMatch(/начинаются при усилении \d,\d+ от нынешнего|найдены, — \d,\d+ от нынешнего|не определено/);
+    p.session.run({ t: 'letters.set', letter: 'A', text: '2' });
+    await p.live();
+    expect(p.model().status).toBe('stale');
+  });
+
   it('область по τ: оба расчёта, границы числом; ниже — «нет» с отрезком', async () => {
     const p = open(UC08, 'cycleRegion');
     p.session.run({ t: 'params.set', patch: { cycleBy: 'A', cycleFrom: '0.01', cycleTo: '10' } });
@@ -94,6 +126,14 @@ describe('«Анализ» на настоящем ядре', () => {
       expect([status, statusText]).toEqual(['empty', 'Для этой схемы не строится']);
       expect(problem?.text.text).toContain('Нелинейность N не включена');
     }
+    // N выключили: «Метод против процесса» было о прежней схеме
+    const p = open(UC08, 'harmonic');
+    await p.live();
+    expect(p.model().notes.join(' ')).toContain('Метод против процесса');
+    p.session.run({ t: 'edit.type', position: 'N', type: 1 });
+    await p.live();
+    expect(p.model().status).toBe('empty');
+    expect(p.model().notes.join(' ')).not.toContain('Метод');
   });
 
   it('переходная по корням: кривая, численные точки и формула', async () => {

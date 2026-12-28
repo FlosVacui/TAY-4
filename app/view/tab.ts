@@ -53,21 +53,31 @@ const NO_PINS: Pin[] = [];
 const remedy = ({ reason }: Problem): CommandId[] => (reason === 'slidingMode' ? ['calc.compat'] : ['calc.recalc']);
 
 /**
- * A и B перебор берёт из своих диапазонов: значения из «Значений» в запрос не идут, и
- * «Принять» итога не отменяет.
+ * A и B перебор берёт из своих диапазонов, а область — свою букву: значения из
+ * «Значений» в запрос не идут, и «Принять» итога не отменяет.
  */
 function sweeping(request: JobRequest): JobRequest {
-  if (request.study.kind !== 'minimum') return request;
-  const { C, D } = request.system.letters;
-  const letters = { ...(C !== undefined && { C }), ...(D !== undefined && { D }) };
-  return { ...request, system: { ...request.system, letters } };
+  const { study, system, calc } = request;
+  if (study.kind !== 'minimum' && study.kind !== 'cycleRegion') return request;
+  // Буква, которой в схеме нет, ответа не меняет и не старит его (R-4.3d-6)
+  const uses = (letter: string) =>
+    system.elements.some((e) => (e.type === 21 && (e.formula ?? '').includes(letter)) || e.params.includes(letter));
+  const letters = Object.fromEntries(Object.entries(system.letters).filter(([letter]) => uses(letter)));
+  if (study.kind === 'minimum') {
+    const { C, D } = letters;
+    return { ...request, system: { ...system, letters: { ...(C !== undefined && { C }), ...(D !== undefined && { D }) } } };
+  }
+  // Свою букву область меняет сама: ядру достаточно начала отрезка. Шаг процесса и
+  // число знаков в неё не входят
+  if (study.by !== 'K') letters[study.by] = study.from;
+  return { ...request, system: { ...system, letters }, calc: { ...calc, step: '0.01', digits: 5 } };
 }
 
-/** Тот же перебор: просят разве что кривую другого варианта, а она считается сразу. */
+/** Тот же перебор: просят кривую другого варианта или другие знаки, а это сразу. */
 function sameSearch(held: string, wanted: JobRequest): boolean {
   const search = (request: JobRequest): string | null => {
     if (request.study.kind !== 'minimum') return null;
-    return JSON.stringify({ ...request, study: { ...request.study, show: 0 } });
+    return JSON.stringify({ ...request, calc: { ...request.calc, digits: 0 }, study: { ...request.study, show: 0 } });
   };
   const own = search(wanted);
   return own !== null && search(JSON.parse(held) as JobRequest) === own;
@@ -558,7 +568,8 @@ export class Tab {
       ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? remedy(refused) : []) }),
       notes: [
         ...(subject ? [subject] : []),
-        ...(data?.meta.notes ?? []).map((note) => {
+        // Вид для этой схемы не строится: замечания прежнего ответа — не о ней
+        ...(isProblem(study) ? [] : (data?.meta.notes ?? [])).map((note) => {
           const { title, text } = words.problem(note);
           return [title, text].filter(Boolean).join('. ');
         }),

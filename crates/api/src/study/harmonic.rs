@@ -3,8 +3,8 @@
 //! Считает `control::harmonic`.
 
 use tay4_control::harmonic::{
-    CycleDetails, DETAILED, HarmonicError, HarmonicModel, HarmonicReport, ZoneKind, describing,
-    zones,
+    CycleDetails, DETAILED, HarmonicError, HarmonicModel, HarmonicReport, Zone, ZoneKind,
+    describing, is_lossless, zones,
 };
 use tay4_control::{Letter, Mode, Position};
 use tay4_core::Complex;
@@ -27,7 +27,7 @@ use crate::diagram::{
     Quantity, Range as PlotRange, Scale, Viewport, Zoom,
 };
 use crate::number::{Unit, Value};
-use crate::problem::{MsgCode, Problem, ReasonCode, Severity, from_core};
+use crate::problem::{ArgValue, MsgCode, Problem, ReasonCode, Severity, from_core};
 use crate::reply::{
     Cell, CellCode, ColumnSpec, CycleKind, Indicator, IndicatorGroup, IndicatorId, PlotPlace, Row,
     StudyResult, Table, TableKind,
@@ -256,19 +256,46 @@ fn unresolved(regions: &[Region]) -> Vec<Problem> {
             own.iter().map(|r| f(r)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
         };
         let (omega, a) = (hull(|r| r.omega)?, hull(|r| r.amplitude)?);
+        // «a = ∞…∞» и «a = 0…∞» — это любая амплитуда
+        let any = !a.0.is_finite() || (a.0 == 0.0 && !a.1.is_finite());
         let note = Problem::note(reason).count("count", own.len());
+        let note = note.text("any", if any { "yes" } else { "no" });
         let note = note.text("from", bound(omega.0)).text("to", bound(omega.1));
         Some(note.text("first", bound(a.0)).text("second", bound(a.1)))
     })
     .collect()
 }
 
+/// Буквы C и D в звеньях: линейная часть берёт на их месте ноль, и вывод относится к
+/// такой схеме. R-4.3d-11.
+fn zeroed(task: &Task<'_>) -> &'static str {
+    let used = |letter| {
+        let links = Position::LINKS.iter();
+        let mut params = links.flat_map(|&p| task.variant.selected(p).params());
+        params.any(|v| v.letter() == Some(letter))
+    };
+    match (used(Letter::C), used(Letter::D)) {
+        (false, false) => "none",
+        (true, false) => "C",
+        (false, true) => "D",
+        (true, true) => "both",
+    }
+}
+
+/// Почему решений нет: доказано, потерь в контуре нет или неизвестно.
+fn none_found(report: &HarmonicReport, lossless: bool, zero: &str) -> Problem {
+    match report.verdict() {
+        Verdict::Absent => Problem::note(ReasonCode::CyclesAbsent).text("zero", zero),
+        _ if lossless => Problem::note(ReasonCode::CycleLossless),
+        _ => Problem::note(ReasonCode::CyclesUndetermined),
+    }
+}
+
 /// Вывод словами: есть, нет, не определено — и почему.
-fn verdict_notes(report: &HarmonicReport) -> Vec<Problem> {
+fn verdict_notes(report: &HarmonicReport, lossless: bool, zero: &str) -> Vec<Problem> {
     let mut notes = Vec::new();
     match report.verdict() {
-        Verdict::Absent => notes.push(Problem::note(ReasonCode::CyclesAbsent)),
-        Verdict::Undetermined => notes.push(Problem::note(ReasonCode::CyclesUndetermined)),
+        Verdict::Absent | Verdict::Undetermined => notes.push(none_found(report, lossless, zero)),
         Verdict::Present if !report.cycles.is_complete() => {
             notes.push(Problem::note(ReasonCode::CyclesPartly));
         }
@@ -277,7 +304,9 @@ fn verdict_notes(report: &HarmonicReport) -> Vec<Problem> {
     if report.shifted_mean {
         notes.push(Problem::note(ReasonCode::HarmonicShifted));
     }
-    notes.extend(unresolved(&report.cycles.unresolved));
+    // У контура без потерь семейство решений — и есть вывод, второй раз он не нужен
+    let said = |n: &Problem| lossless && n.reason == Some(ReasonCode::CyclesContinuum);
+    notes.extend(unresolved(&report.cycles.unresolved).into_iter().filter(|n| !said(n)));
     let (from, to) = report.cycles.checked;
     if (from, to) != (0.0, f64::INFINITY) {
         let note = Problem::note(ReasonCode::CyclesChecked).text("from", omega_text(from));
@@ -323,28 +352,59 @@ fn home(places: &[Complex], curves: &[Curve], c: &Columns) -> Viewport {
     Viewport { x: hull(|z| z.re, (0.3, 0.15)), y: vec![hull(|z| z.im, (0.4, 0.4))] }
 }
 
-/// Метод против процесса, в процентах от процесса: ближайшее по амплитуде решение,
-/// сначала среди устойчивых. FR-ANL-006, UC-08.
-fn compared(groups: &[IndicatorGroup], own: &[Indicator]) -> Option<Problem> {
+/// Во сколько амплитуд среднее на входе N может отойти от нуля, чтобы режимы ещё были
+/// одним и тем же. У термостата при таком сдвиге амплитуда меняется меньше, чем
+/// ошибается сам метод. М-K-125.
+const SHIFT: f64 = 0.05;
+
+/// Метод против процесса — одно суждение на панель. Разница в процентах от процесса —
+/// с ближайшим по амплитуде решением, сначала среди устойчивых. Сравнивать можно, только
+/// если режим один: метод считает при f = 0, вокруг нуля на входе N. FR-ANL-006, М-K-125.
+fn compared(
+    report: &HarmonicReport,
+    groups: &[IndicatorGroup],
+    own: &process::Own,
+) -> Option<Problem> {
     use IndicatorId as I;
     let value = |items: &[Indicator], id| {
         items.iter().find(|i| i.id == id).and_then(|i| i.value).map(|v| v.n)
     };
-    let (a, omega) = (value(own, I::CycleAmplitude)?, value(own, I::CycleFrequency)?);
+    // Среднее сдвигает сам закон N: метод неприменим, и это уже сказано
+    if report.shifted_mean {
+        return None;
+    }
     let stable = groups.iter().any(|g| g.cycle == Some(CycleKind::Stable));
+    let found = value(&own.items, I::CycleAmplitude).zip(value(&own.items, I::CycleFrequency));
+    let Some((a, omega)) = found else {
+        let quiet = |i: &Indicator| {
+            i.reason.as_ref().is_some_and(|p| p.reason == Some(ReasonCode::NoCycle))
+        };
+        // Почему процесс затух, отсюда не видно: названы возможные причины
+        return (stable && own.items.iter().any(quiet))
+            .then(|| Problem::note(ReasonCode::CycleNotReached));
+    };
+    let warn = |reason| Problem::note(reason).severity(Severity::Warning);
+    let shift = own.drive.filter(|(middle, size)| middle.abs() > SHIFT * size);
+    if report.verdict() == Verdict::Absent {
+        // Вокруг середины колеблется реле с одной полярностью: метод такого не видит
+        let shifted = if shift.is_some() { "yes" } else { "no" };
+        return Some(warn(ReasonCode::CycleOnlyProcess).text("shifted", shifted));
+    }
+    if let Some((middle, size)) = shift {
+        let note = Problem::note(ReasonCode::CycleShiftedInput);
+        let note = note.text("middle", number_text(middle, 3));
+        return Some(note.text("size", number_text(size, 3)));
+    }
+    if report.verdict() == Verdict::Undetermined {
+        return Some(warn(ReasonCode::CycleUnresolved));
+    }
     let near = groups
         .iter()
         .filter(|g| !stable || g.cycle == Some(CycleKind::Stable))
         .filter_map(|g| {
             Some((value(&g.items, I::CycleAmplitude)?, value(&g.items, I::CycleFrequency)?))
         })
-        .min_by(|x, y| (x.0 - a).abs().total_cmp(&(y.0 - a).abs()));
-    let Some(near) = near else {
-        // Вокруг середины колеблется реле с одной полярностью: метод такого не видит
-        let shifted = if value(own, I::CycleMean).is_some() { "yes" } else { "no" };
-        let note = Problem::note(ReasonCode::CycleOnlyProcess).text("shifted", shifted);
-        return Some(note.severity(Severity::Warning));
-    };
+        .min_by(|x, y| (x.0 - a).abs().total_cmp(&(y.0 - a).abs()))?;
     let share = |x: f64, y: f64| number_text(100.0 * (x / y - 1.0), 2);
     let note = Problem::note(ReasonCode::CycleCompared);
     Some(note.text("amplitude", share(near.0, a)).text("omega", share(near.1, omega)))
@@ -397,13 +457,17 @@ pub(super) fn harmonic(task: &Task<'_>, to: Option<&str>) -> Answer {
 
     let path = Path::new(task)?;
     let mut groups: Vec<_> = shown.iter().map(|d| solution(d, path.output(&d.cycle))).collect();
-    let mut notes = verdict_notes(&report);
+    let lossless = is_lossless(task.model()?.links(), model.describing().law());
+    let zero = zeroed(task);
+    // Схема не та — это главное, что надо знать об остальном
+    let mut notes = Vec::new();
+    if model.differs_from_process() {
+        notes.push(Problem::note(ReasonCode::HarmonicOtherScheme).severity(Severity::Warning));
+    }
+    notes.extend(verdict_notes(&report, lossless, zero));
     // Почему устойчивость или точность под вопросом — один раз на причину
     for g in &groups {
         say(&mut notes, g.items.iter().filter_map(|i| i.reason.clone()));
-    }
-    if model.differs_from_process() {
-        notes.push(Problem::note(ReasonCode::HarmonicOtherScheme).severity(Severity::Warning));
     }
     let to = to.unwrap_or(WINDOW);
     notes.push(Problem::note(ReasonCode::HarmonicZeroInput).text("to", to));
@@ -413,19 +477,20 @@ pub(super) fn harmonic(task: &Task<'_>, to: Option<&str>) -> Answer {
         process::cycle(task, to)
     };
     let own = match own {
-        Ok(items) => items,
+        Ok(own) => own,
         // Прервали — ответа нет; отказ процесса линеаризации не мешает
         Err(p) if p.reason == Some(ReasonCode::Interrupted) => return Err(p),
-        Err(p) => [I::CycleAmplitude, I::CycleFrequency].map(|id| absent(id, p.clone())).into(),
+        Err(p) => {
+            let items = [I::CycleAmplitude, I::CycleFrequency].map(|id| absent(id, p.clone()));
+            process::Own { items: items.into(), drive: None }
+        }
     };
-    notes.extend(compared(&groups, &own));
+    notes.extend(compared(&report, &groups, &own));
+    let own = own.items;
     if groups.is_empty() {
-        let why = match report.verdict() {
-            Verdict::Absent => ReasonCode::CyclesAbsent,
-            _ => ReasonCode::CyclesUndetermined,
-        };
+        let why = none_found(&report, lossless, zero);
         let all = [I::CycleInput, I::CycleAmplitude, I::CycleFrequency, I::CycleDistortion];
-        let items = all.map(|id| absent(id, Problem::note(why))).into();
+        let items = all.map(|id| absent(id, why.clone())).into();
         groups.push(IndicatorGroup { subject: Vec::new(), cycle: Some(CycleKind::Method), items });
     }
     // Середина есть только у процесса: в остальных строках сказано почему
@@ -466,6 +531,119 @@ const fn zone_code(kind: ZoneKind) -> CellCode {
         ZoneKind::Border => CellCode::CycleBorder,
         ZoneKind::Unknown => CellCode::CycleUnknown,
     }
+}
+
+/// Где на участке спрашивать об устойчивости: у начала и внутри, доли его длины.
+const PROBES: [f64; 6] = [0.001, 0.1, 0.3, 0.5, 0.7, 0.9];
+
+/// Участок области и то, чего поиск границ не сообщает.
+struct Part {
+    from: f64,
+    to: f64,
+    kind: ZoneKind,
+    /// Решения есть, но во всех проверенных точках только неустойчивые. R-4.3d-5.
+    unstable: bool,
+    /// То же у самого начала участка.
+    unstable_start: bool,
+    /// Метод не отвечает и внутри участка, а не только у границы: почему.
+    why: Option<&'static str>,
+}
+
+/// Причина «не определено» одним словом.
+fn doubt_word(report: &HarmonicReport, lossless: bool) -> &'static str {
+    let causes = || report.cycles.unresolved.iter().map(|r| r.cause);
+    if lossless {
+        "lossless"
+    } else if causes().any(|c| c == Cause::Continuum) {
+        "continuum"
+    } else if causes().any(|c| c == Cause::Budget) {
+        "budget"
+    } else if causes().any(|c| c == Cause::Threshold) {
+        "threshold"
+    } else if causes().any(|c| c == Cause::Unresolved) {
+        "touch"
+    } else {
+        "other"
+    }
+}
+
+/// Расспросить участок: `at` строит схему по значению параметра.
+fn probe(
+    zone: &Zone,
+    at: &dyn Fn(f64) -> Result<HarmonicModel, HarmonicError>,
+    lossless: bool,
+    task: &Task<'_>,
+) -> Result<Part, HarmonicError> {
+    let &Zone { from, to, kind, .. } = zone;
+    let mut part = Part { from, to, kind, unstable: false, unstable_start: false, why: None };
+    let report = |share: f64| at(from + share * (to - from))?.report(task.cancel);
+    match kind {
+        ZoneKind::Present => {
+            // В точке без решений сказать нечего; «не определена» — не «неустойчиво»
+            let (mut any, mut other) = (false, false);
+            for (i, share) in PROBES.into_iter().enumerate() {
+                let kinds: Vec<_> = report(share)?.details.iter().map(kind_of).collect();
+                let bad = !kinds.is_empty() && kinds.iter().all(|k| *k == CycleKind::Unstable);
+                part.unstable_start |= i == 0 && bad;
+                any |= bad;
+                other |= !kinds.is_empty() && !bad;
+            }
+            part.unstable = any && !other;
+        }
+        ZoneKind::Unknown => {
+            let report = report(0.5)?;
+            if report.verdict() == Verdict::Undetermined {
+                part.why = Some(doubt_word(&report, lossless));
+            }
+        }
+        _ => {}
+    }
+    Ok(part)
+}
+
+/// Слова об области. «Нет ни при каком» и «начинаются при» — только если отсутствие
+/// доказано на всём участке; иначе — что именно проверено. R-4.3d-1.
+fn region_notes(parts: &[Part], by_gain: bool, ends: (&str, &str)) -> Vec<Problem> {
+    let note = Problem::note;
+    let number = |x: f64| number_text(x, 5);
+    let on = |reason, p: &Part| note(reason).text("from", number(p.from)).text("to", number(p.to));
+    let mut notes = Vec::new();
+    match parts.iter().position(|p| p.kind == ZoneKind::Present) {
+        // Участок начинается с края отрезка: левее ничего не известно
+        Some(k) if by_gain && k > 0 && parts[k].unstable => {}
+        Some(k) if by_gain && k > 0 && parts[k].unstable_start => {
+            let value = number(parts[k].from);
+            notes.push(note(ReasonCode::RegionUnstableStart).text("value", value));
+        }
+        Some(k) if by_gain && k > 0 => {
+            let left = &parts[..k];
+            let reason = if left.iter().any(|p| p.kind == ZoneKind::Unknown) {
+                ReasonCode::RegionLeastUnclear
+            } else if left.iter().all(|p| matches!(p.kind, ZoneKind::Absent | ZoneKind::Border)) {
+                ReasonCode::RegionLeast
+            } else {
+                ReasonCode::RegionLeastFound
+            };
+            notes.push(note(reason).text("value", number(parts[k].from)));
+        }
+        Some(_) => {}
+        None if parts.iter().all(|p| p.kind == ZoneKind::Absent) => {
+            notes.push(note(ReasonCode::RegionAbsent).text("from", ends.0).text("to", ends.1));
+        }
+        None if parts.iter().all(|p| p.kind != ZoneKind::Unknown) => {
+            notes.push(note(ReasonCode::RegionNotFound).text("from", ends.0).text("to", ends.1));
+        }
+        None => {}
+    }
+    for p in parts {
+        if p.unstable {
+            notes.push(on(ReasonCode::RegionUnstable, p));
+        }
+        if let Some(why) = p.why {
+            notes.push(on(ReasonCode::RegionUndetermined, p).text("cause", why));
+        }
+    }
+    notes
 }
 
 /// При каких усилениях или значениях буквы автоколебания есть. FR-ANL-006, М-K-042.
@@ -520,52 +698,68 @@ pub(super) fn region(task: &Task<'_>, by: RegionBy, from: &str, to: &str) -> Ans
     let methods: &[bool] = if band { &[true, false] } else { &[false] };
     let number = |x: f64| Cell::Value { value: five(x, Unit::None), code: None, near: None };
     let sign = |code| Cell::Code { code, reason: None };
+    // По букве схема меняется вдоль отрезка: там причину называет сам поиск
+    let lossless = letter.is_none() && is_lossless(task.model()?.links(), model.describing().law());
+    let zero = zeroed(task);
     let mut rows = Vec::new();
     let mut notes = Vec::new();
+    if model.differs_from_process() {
+        notes.push(Problem::note(ReasonCode::HarmonicOtherScheme).severity(Severity::Warning));
+    }
     for &classical in methods {
+        let at = |x: f64| -> Result<HarmonicModel, HarmonicError> {
+            let own = match letter {
+                None => model.at_gain(x)?,
+                Some((letter, _)) => HarmonicModel::at_letter(
+                    &task.variant,
+                    &task.values,
+                    (letter, x),
+                    (mode, task.pade),
+                )?,
+            };
+            Ok(if classical { own.classical() } else { own })
+        };
         let found = zones(&find(classical).map_err(|e| refusal(&e))?);
+        let parts = found.iter().map(|z| probe(z, &at, lossless, task));
+        let parts = parts.collect::<Result<Vec<_>, _>>().map_err(|e| refusal(&e))?;
+        let words = if classical {
+            "formula"
+        } else if band {
+            "law"
+        } else {
+            "one"
+        };
+        let own = region_notes(&parts, by == RegionBy::K, (from, to));
+        let own: Vec<Problem> = own
+            .into_iter()
+            .map(|n| n.text("name", name).text("method", words).text("zero", zero))
+            .collect();
         let method = if classical { CellCode::ByFormula } else { CellCode::ByLaw };
-        for (i, z) in found.iter().enumerate() {
+        for (i, p) in parts.iter().enumerate() {
             let first = if i == 0 { sign(method) } else { Cell::Blank {} };
-            let end = if z.kind == ZoneKind::Border { Cell::Blank {} } else { number(z.to) };
-            let from =
-                if z.kind == ZoneKind::Border { f64::midpoint(z.from, z.to) } else { z.from };
-            let cells = vec![first, number(from), end, sign(zone_code(z.kind))];
+            let border = p.kind == ZoneKind::Border;
+            let end = if border { Cell::Blank {} } else { number(p.to) };
+            let from = if border { f64::midpoint(p.from, p.to) } else { p.from };
+            let state = if p.unstable {
+                sign(CellCode::CycleUnstable)
+            } else if p.why.is_some() {
+                let about = |n: &&Problem| {
+                    n.reason == Some(ReasonCode::RegionUndetermined)
+                        && n.args.get("from") == Some(&ArgValue::Text(number_text(p.from, 5)))
+                };
+                let reason = own.iter().find(about).cloned();
+                Cell::Code { code: CellCode::CycleUndetermined, reason }
+            } else {
+                sign(zone_code(p.kind))
+            };
+            let cells = vec![first, number(from), end, state];
             rows.push(Row { cells, subject: Vec::new() });
         }
-        let say = |reason| {
-            let note = Problem::note(reason).text("name", name);
-            note.text(
-                "method",
-                if classical {
-                    "formula"
-                } else if band {
-                    "law"
-                } else {
-                    "one"
-                },
-            )
-        };
-        let start = found.iter().position(|z| z.kind == ZoneKind::Present);
-        match start {
-            // Начало участка — граница, если слева от него доказано или проверено «нет»
-            Some(k) if by == RegionBy::K && k > 0 => {
-                let least = say(ReasonCode::RegionLeast);
-                notes.push(least.text("value", number_text(found[k].from, 5)));
-            }
-            Some(_) => {}
-            None if found.iter().all(|z| z.kind != ZoneKind::Unknown) => {
-                notes.push(say(ReasonCode::RegionAbsent).text("from", from).text("to", to));
-            }
-            None => {}
-        }
+        notes.extend(own);
     }
     let limits = Problem::note(ReasonCode::RegionLimits).text("name", name);
     notes.push(limits.text("from", from).text("to", to));
     notes.push(Problem::note(ReasonCode::RegionZeroInput));
-    if model.differs_from_process() {
-        notes.push(Problem::note(ReasonCode::HarmonicOtherScheme).severity(Severity::Warning));
-    }
     if mode == Mode::Compat11 {
         // Модель собирает `control`: о дроби надо узнать отдельно
         task.model()?;
@@ -615,7 +809,8 @@ mod tests {
         let say = |found: Vec<Cycle>, checked, shifted_mean| {
             let cycles = Cycles { found, unresolved: Vec::new(), checked };
             let report = HarmonicReport { cycles, details: Vec::new(), shifted_mean };
-            let reasons = verdict_notes(&report).into_iter().filter_map(|n| n.reason);
+            let reasons =
+                verdict_notes(&report, false, "none").into_iter().filter_map(|n| n.reason);
             reasons.collect::<Vec<_>>()
         };
         use ReasonCode as R;
@@ -640,8 +835,22 @@ mod tests {
             ],
         };
         let own = row(CycleKind::Process, 1.0, 2.0).items;
+        let own = process::Own { items: own, drive: Some((0.0, 1.0)) };
+        let known = |found: usize, checked| {
+            let one = Cycle {
+                amplitude: 1.0,
+                amplitude_error: 0.0,
+                omega: 2.0,
+                omega_error: 0.0,
+                gain: Complex::new(1.0, 0.0),
+            };
+            let cycles = Cycles { found: vec![one; found], unresolved: Vec::new(), checked };
+            HarmonicReport { cycles, details: Vec::new(), shifted_mean: false }
+        };
+        let all = (0.0, f64::INFINITY);
+        let report = known(1, all);
         let share = |rows: &[IndicatorGroup]| {
-            let note = compared(rows, &own).unwrap();
+            let note = compared(&report, rows, &own).unwrap();
             (format!("{:?}", note.args["amplitude"]), format!("{:?}", note.args["omega"]))
         };
         let near = row(CycleKind::Unstable, 1.01, 2.0);
@@ -650,7 +859,77 @@ mod tests {
         assert!(found.0.contains("\"10\"") && found.1.contains("\"-5\""), "{found:?}");
         assert!(share(&[near]).0.contains("\"1\""));
         // У процесса числа нет — сравнивать нечего
-        assert_eq!(compared(&[], &[absent(I::CycleAmplitude, Problem::internal())]), None);
+        let none = [absent(I::CycleAmplitude, Problem::internal())];
+        let none = process::Own { items: none.into(), drive: None };
+        assert_eq!(compared(&report, &[], &none), None);
+        // Решений нет: доказано — метод не видит, не доказано — ответа не дал
+        let reason = |report: &HarmonicReport, own: &process::Own| {
+            compared(report, &[], own).and_then(|n| n.reason)
+        };
+        assert_eq!(reason(&known(0, all), &own), Some(ReasonCode::CycleOnlyProcess));
+        assert_eq!(reason(&known(0, (0.0, 1.0)), &own), Some(ReasonCode::CycleUnresolved));
+        // Сдвиг до 0,05 амплитуды — тот же режим
+        let moved = |by| process::Own { drive: Some((by, 1.0)), items: own.items.clone() };
+        assert_eq!(reason(&report, &moved(-0.06)), Some(ReasonCode::CycleShiftedInput));
+        assert_eq!(reason(&report, &moved(0.04)), None);
+    }
+
+    /// Слова об области — по тому, что доказано. R-4.3d-1, R-4.3d-5.
+    #[test]
+    fn a_region_claims_only_what_is_proved() {
+        use ReasonCode as R;
+        use ZoneKind as Z;
+        let part = |(i, kind): (usize, &Z)| {
+            let from = i as f64 + 1.0;
+            Part {
+                from,
+                to: from + 1.0,
+                kind: *kind,
+                unstable: false,
+                unstable_start: false,
+                why: None,
+            }
+        };
+        let parts = |kinds: &[Z]| kinds.iter().enumerate().map(part).collect::<Vec<_>>();
+        let say = |parts: &[Part], by_gain| {
+            let notes = region_notes(parts, by_gain, ("1", "9"));
+            notes.into_iter().filter_map(|n| n.reason).collect::<Vec<_>>()
+        };
+        for (kinds, by_gain, want) in [
+            (&[Z::Absent][..], true, &[R::RegionAbsent][..]),
+            (&[Z::AbsentAtNodes], true, &[R::RegionNotFound]),
+            (&[Z::AbsentPartly], false, &[R::RegionNotFound]),
+            // «Не определено» рядом: «ни при каком» — неправда
+            (&[Z::Absent, Z::Unknown], true, &[]),
+            (&[Z::Absent, Z::Border, Z::Present], true, &[R::RegionLeast]),
+            (&[Z::Absent, Z::Border, Z::Present], false, &[]),
+            (&[Z::AbsentPartly, Z::Border, Z::Present], true, &[R::RegionLeastFound]),
+            (&[Z::Unknown, Z::Present], true, &[R::RegionLeastUnclear]),
+            (&[Z::Present], true, &[]),
+        ] {
+            assert_eq!(say(&parts(kinds), by_gain), want, "{kinds:?}");
+        }
+        let mut all = parts(&[Z::Absent, Z::Border, Z::Present]);
+        all[2].unstable_start = true;
+        assert_eq!(say(&all, true), [R::RegionUnstableStart]);
+        all[2].unstable = true;
+        assert_eq!(say(&all, true), [R::RegionUnstable]);
+        let mut all = parts(&[Z::Unknown]);
+        all[0].why = Some("lossless");
+        assert_eq!(say(&all, true), [R::RegionUndetermined]);
+        let note = &region_notes(&all, true, ("1", "9"))[0];
+        assert_eq!(note.args["cause"], ArgValue::Text("lossless".into()));
+        // Причина — самая тяжёлая из найденных, а у контура без потерь — своя
+        let region = |cause| Region { omega: (1.0, 1.0), amplitude: (0.0, 1.0), cause };
+        let report = |causes: &[Cause]| {
+            let unresolved = causes.iter().map(|&c| region(c)).collect();
+            let cycles = Cycles { found: vec![], unresolved, checked: (0.0, f64::INFINITY) };
+            HarmonicReport { cycles, details: vec![], shifted_mean: false }
+        };
+        let both = report(&[Cause::Unresolved, Cause::Continuum]);
+        assert_eq!((doubt_word(&both, false), doubt_word(&both, true)), ("continuum", "lossless"));
+        assert_eq!(doubt_word(&report(&[Cause::Unresolved]), false), "touch");
+        assert_eq!(doubt_word(&report(&[]), false), "other");
     }
 
     #[test]
@@ -669,5 +948,9 @@ mod tests {
         );
         assert!(text(&notes[0], "first").contains("0.2") && text(&notes[0], "count").contains('2'));
         assert!(text(&notes[1], "second").contains('∞'));
+        // «0…∞» и «∞…∞» — это любая амплитуда, а не диапазон
+        assert!(text(&notes[1], "any").contains("yes") && text(&notes[0], "any").contains("no"));
+        let far = unresolved(&[r((2.0, 2.0), (f64::INFINITY, f64::INFINITY), Cause::Continuum)]);
+        assert!(text(&far[0], "any").contains("yes"));
     }
 }

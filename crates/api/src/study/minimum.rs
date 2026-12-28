@@ -506,11 +506,13 @@ fn distinct(report: &Report) -> Vec<(&Best, Vec<usize>)> {
     out
 }
 
-/// Таблица: по строке на критерий, наименьшее значение помечено. FR-MIN-011.
+/// Таблица: по строке на критерий, наименьшее значение помечено. Номер варианта — тот
+/// же, что в замечаниях и в поле «Вариант №». FR-MIN-011.
 fn table(task: &Task<'_>, report: &Report) -> Table {
     let column = |quantity, unit| ColumnSpec { quantity, unit, value: None, subject: Vec::new() };
     let used = task.variant.letter_use().ab;
-    let mut columns = vec![column(Quantity::Number, Unit::None)];
+    let mut columns =
+        vec![column(Quantity::Criterion, Unit::None), column(Quantity::Variant, Unit::None)];
     for (bit, quantity) in [(1, Quantity::LetterA), (2, Quantity::LetterB)] {
         if used & bit != 0 {
             columns.push(column(quantity, Unit::None));
@@ -523,7 +525,8 @@ fn table(task: &Task<'_>, report: &Report) -> Table {
     ]);
     let plain = |value| Cell::Value { value, code: None, near: None };
     let row = |(k, best): (usize, &Best)| {
-        let mut cells = vec![plain(crate::number::Value::fixed(k as f64 + 1.0, Unit::None, 0))];
+        let whole = |n: f64| plain(crate::number::Value::fixed(n, Unit::None, 0));
+        let mut cells = vec![whole(k as f64 + 1.0), whole(best.number as f64)];
         for (bit, x) in [1, 2].into_iter().zip(best.letters) {
             if used & bit != 0 {
                 cells.push(plain(task.number(x)));
@@ -598,6 +601,14 @@ fn report_notes(task: &Task<'_>, report: &Report) -> Vec<Problem> {
                 notes.push(warn(Problem::note(ReasonCode::OnlyAmongCounted)));
             }
             Remark::TryCompat => notes.push(Problem::note(ReasonCode::SearchTryCompat)),
+            // Отрезок упёрся в предел: «его задал самый медленный» — уже неправда
+            Remark::CommonHorizon(slowest) if let Some(letters) = report.cut => {
+                notes.push(
+                    Problem::note(ReasonCode::LongestHorizon)
+                        .text("to", number_text(slowest.horizon, 5))
+                        .at(at_node(letters_of(task, letters))),
+                );
+            }
             Remark::CommonHorizon(slowest) => {
                 notes.push(
                     Problem::note(ReasonCode::CommonHorizon)

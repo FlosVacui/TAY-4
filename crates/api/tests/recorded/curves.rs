@@ -357,9 +357,9 @@ pub(super) fn minimum(got: &Reply, wanted: &Reply, name: &str) {
             matches!(&r.cells[criterion + 1], Cell::Value { code: Some(_), .. })
         };
         let theirs = all.rows.iter().find(marked).unwrap();
-        // Столбцы: у ядра — № и буквы, у эталона — только A
+        // Столбцы: у ядра — критерий, вариант и буквы, у эталона — только A
         let first = best.cells.len() - 3;
-        near(read(best, 1), read(theirs, 0), 0.0, &format!("{name}: A лучшего"));
+        near(read(best, 2), read(theirs, 0), 0.0, &format!("{name}: A лучшего"));
         // Delphi не доходит до конца отрезка один-пять шагов (Q-006): потеряно не больше
         // пяти слагаемых по h·|e|, |e| ≤ 1, а отрезок длиннее tрег не больше чем в 1,7 раза
         let settling = read(theirs, 3);

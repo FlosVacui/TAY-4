@@ -78,17 +78,20 @@ fn best_variants_table_and_common_interval() {
     assert_eq!(t.kind, TableKind::Minimum);
     let quantities: Vec<_> = t.columns.iter().map(|c| c.quantity).collect();
     use Quantity as Q;
-    assert_eq!(quantities, [Q::Number, Q::LetterA, Q::Integral1, Q::Integral2, Q::SettlingTime]);
+    let want = [Q::Criterion, Q::Variant, Q::LetterA, Q::Integral1, Q::Integral2, Q::SettlingTime];
+    assert_eq!(quantities, want);
     // Три критерия, по всем лучший — A = 4: корень −5, tрег = 0,6
     assert_eq!(t.rows.len(), 3);
     for (k, row) in t.rows.iter().enumerate() {
-        assert_eq!((cell(&r, k, 0), cell(&r, k, 1)), (k as f64 + 1.0, 4.0));
-        near(cell(&r, k, 2), first_integral(4.0, to), 1e-8);
-        near(cell(&r, k, 4), 0.6, 1e-15);
+        let own = [0, 1, 2].map(|i| cell(&r, k, i));
+        // Критерий, номер варианта — как в замечаниях и в поле «Вариант №» — и буква
+        assert_eq!(own, [k as f64 + 1.0, 4.0, 4.0]);
+        near(cell(&r, k, 3), first_integral(4.0, to), 1e-8);
+        near(cell(&r, k, 5), 0.6, 1e-15);
         // «Принять» берёт букву отсюда; лучшая клетка — в столбце своего критерия
         assert_eq!((row.subject[0].letter, row.subject[0].text.as_str()), (Letter::A, "4"));
         let marked = row.cells.iter().map(|c| matches!(c, Cell::Value { code: Some(_), .. }));
-        assert_eq!(marked.collect::<Vec<_>>(), [0, 1, 2, 3, 4].map(|i| i == k + 2));
+        assert_eq!(marked.collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5].map(|i| i == k + 3));
     }
     // Кривая одна на все критерии; остальные варианты — фоном, с буквами
     let d = &r.meta.diagrams[0];
@@ -115,7 +118,7 @@ fn best_variants_table_and_common_interval() {
         (group.items[0].id, group.items[0].source),
         (I::Integral1, Some(IndicatorSource::States))
     );
-    assert_eq!(group.items[0].value.unwrap().n, cell(&r, 0, 2));
+    assert_eq!(group.items[0].value.unwrap().n, cell(&r, 0, 3));
     let edges = r.meta.notes.iter().filter(|n| n.reason == Some(ReasonCode::BestAtEdge));
     // Все три — одной строкой
     assert_eq!(edges.count(), 1);
@@ -127,8 +130,8 @@ fn best_variants_table_and_common_interval() {
 fn given_time_leaves_two_criteria() {
     let r = ask(lag(&[]), search(step("0", "4", "1"), None, "2")).unwrap();
     assert_eq!(r.meta.tables[0].rows.len(), 2);
-    near(cell(&r, 0, 4), 2.0, 0.0);
-    near(cell(&r, 0, 2), first_integral(4.0, 2.0), 1e-8);
+    near(cell(&r, 0, 5), 2.0, 0.0);
+    near(cell(&r, 0, 3), first_integral(4.0, 2.0), 1e-8);
     assert!(!reasons(&r.meta.notes).contains(&ReasonCode::CommonHorizon));
 }
 
@@ -151,6 +154,80 @@ fn letters_of_the_scheme_do_not_matter() {
     assert_eq!(texts, ["1", "1.5"]);
 }
 
+/// Номер из таблицы — тот, что ждёт поле «Вариант №»: кривая та же. R-4.3d-7.
+#[test]
+fn the_number_in_the_table_opens_the_same_variant() {
+    let w: &[&str] = &["A", "0", "1", "B"];
+    let own = || system(&[(Position::W, 5, w), (Position::R, 1, &["1"])], "1", "1");
+    let study = || search(step("0", "4", "1"), Some(step("1", "2", "0.5")), "");
+    let r = ask(own(), study()).unwrap();
+    for (row, best) in r.meta.tables[0].rows.iter().enumerate() {
+        let asked = ask(own(), showing(study(), cell(&r, row, 1) as u32)).unwrap();
+        let place = &note(&asked, ReasonCode::VariantShown).at.as_ref().unwrap().node;
+        assert_eq!(place.as_ref().unwrap(), &best.subject, "{row}");
+    }
+}
+
+/// Отрезок не длиннее 50 с: самому медленному варианту его мало, и «отрезок задал самый
+/// медленный» — уже неправда. R-4.3d-8. Он же не неустойчив, а медленный: R-4.3d-4.
+#[test]
+fn the_longest_interval_is_named() {
+    let own = || lag(&[(Position::W, 21, &["1/(p+A)"]), (Position::H, 1, &["0"])]);
+    let r = ask(own(), search(step("0.02", "0.1", "0.02"), None, "")).unwrap();
+    let limit = note(&r, ReasonCode::LongestHorizon);
+    assert_eq!((number(limit, "to"), node_of(limit)), (50.0, vec![(Letter::A, "0.04")]));
+    assert!(!reasons(&r.meta.notes).contains(&ReasonCode::CommonHorizon));
+    assert_eq!(number(note(&r, ReasonCode::VariantsSkipped), "unstable"), 1.0);
+    let r = ask(own(), showing(search(step("0.02", "0.1", "0.02"), None, ""), 0)).unwrap();
+    note(&r, ReasonCode::VariantUnstable);
+    // Хватает — слова прежние
+    let r = ask(own(), search(step("0.1", "0.5", "0.1"), None, "")).unwrap();
+    assert!(!reasons(&r.meta.notes).contains(&ReasonCode::LongestHorizon));
+    note(&r, ReasonCode::CommonHorizon);
+}
+
+/// «Лучшие по всем критериям — на краю» — только если на краю все три. R-4.3d-13.
+#[test]
+fn two_of_three_at_the_edge_are_named_apart() {
+    let own = system(
+        &[
+            (Position::W, 5, &["A", "0", "0.73", "0.37"]),
+            (Position::R, 10, &["1.17"]),
+            (Position::F, 1, &["1"]),
+        ],
+        "1",
+        "",
+    );
+    let r = ask(own, search(step("5.5", "7", "0.5"), None, "")).unwrap();
+    // По I₁ лучший — 6, внутри
+    assert_eq!(cell(&r, 0, 2), 6.0);
+    let edges = r.meta.notes.iter().filter(|n| n.reason == Some(ReasonCode::BestAtEdge));
+    let said: Vec<_> = edges.map(|n| n.args["criterion"].clone()).collect();
+    assert_eq!(said, ["second", "settling"].map(|c| ArgValue::Text(c.into())));
+}
+
+/// Другой порядок Паде — другой итог, а не прежний из кэша. R-4.3d-13.
+#[test]
+fn the_pade_order_is_a_part_of_the_question() {
+    let own = |w: &'static [&'static str]| {
+        let all = [(Position::W, 5, w), (Position::R, 1, &["1"]), (Position::F, 1, &["1"])];
+        system(&all, "1", "")
+    };
+    let by = |pade| {
+        let study = search(step("0.2", "0.6", "0.1"), None, "");
+        let mut r = request(own(&["A", "2", "1", "0.3"]), study);
+        // tрег — по корням, а они у дроби Паде свои
+        r.meta.calc.pade = pade;
+        match run(&r, &mut Log::default(), &()) {
+            Outcome::Done(r) => r.meta.tables[0].clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (rough, fine) = (by(2), by(4));
+    assert_ne!(rough, fine);
+    assert_eq!((by(2), by(4)), (rough, fine));
+}
+
 /// Причины пропуска, «только среди посчитанных», совет — М-G-011: квантователь в
 /// быстрой петле, скользящий режим.
 #[test]
@@ -168,10 +245,10 @@ fn skipped_variants_are_explained() {
     assert_eq!(number(note(&r, ReasonCode::SkipSliding), "count"), 5.0);
     note(&r, ReasonCode::OnlyAmongCounted);
     note(&r, ReasonCode::SearchTryCompat);
-    assert_eq!(cell(&r, 0, 1), 3.5);
+    assert_eq!(cell(&r, 0, 2), 3.5);
     let Outcome::Done(r) = compat(own(), study()) else { panic!() };
     assert_eq!(number(note(&r, ReasonCode::VariantsCounted), "count"), 10.0);
-    assert_eq!(cell(&r, 0, 1), 5.0);
+    assert_eq!(cell(&r, 0, 2), 5.0);
     assert_eq!(r.meta.indicators[0].items[0].source, Some(IndicatorSource::Archive));
 }
 

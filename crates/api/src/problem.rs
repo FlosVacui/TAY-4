@@ -396,6 +396,8 @@ reasons! {
     SearchTryCompat = "searchTryCompat",
     /// Общий отрезок интегралов и вариант, который его задал.
     CommonHorizon = "commonHorizon",
+    /// Общий отрезок упёрся в предел 50 с.
+    LongestHorizon = "longestHorizon",
     /// Режим 1.1: у каждого варианта свой отрезок (Q-033).
     OwnHorizons = "ownHorizons",
     /// Лучший вариант — на краю диапазона.
@@ -478,6 +480,8 @@ reasons! {
     CycleChanging = "cycleChanging",
     /// Нелинейность в колебаниях не участвует: размах задали начальные условия.
     CycleLinear = "cycleLinear",
+    /// Потерь в контуре нет: размах задали условия, а не схема.
+    CycleLossless = "cycleLossless",
     /// Система на границе устойчивости: точного предела нет.
     OnBoundary = "onBoundary",
     /// Обратная связь не единичная: ε — отличие y от f.
@@ -538,6 +542,12 @@ reasons! {
     CycleCompared = "cycleCompared",
     /// Процесс колеблется, а метод решений не нашёл.
     CycleOnlyProcess = "cycleOnlyProcess",
+    /// Процесс колеблется, а метод ответа не дал.
+    CycleUnresolved = "cycleUnresolved",
+    /// Воздействие сдвинуло вход N: у метода и у процесса разные режимы.
+    CycleShiftedInput = "cycleShiftedInput",
+    /// Метод нашёл устойчивый режим, а процесс к нему не пришёл.
+    CycleNotReached = "cycleNotReached",
     /// Буква — параметр N.
     RegionLetterInLaw = "regionLetterInLaw",
     /// Буквы нет в линейной части.
@@ -546,8 +556,20 @@ reasons! {
     RegionGainPositive = "regionGainPositive",
     /// Наименьшее усиление с автоколебаниями.
     RegionLeast = "regionLeast",
+    /// То же, но ниже «нет» проверено только в точках.
+    RegionLeastFound = "regionLeastFound",
+    /// Ниже первого участка с автоколебаниями ответа нет.
+    RegionLeastUnclear = "regionLeastUnclear",
+    /// На участке только неустойчивые решения.
+    RegionUnstable = "regionUnstable",
+    /// Участок начинается с неустойчивых решений, устойчивые есть дальше.
+    RegionUnstableStart = "regionUnstableStart",
     /// На отрезке автоколебаний нет.
     RegionAbsent = "regionAbsent",
+    /// Нет в посчитанных точках, а между ними не доказано.
+    RegionNotFound = "regionNotFound",
+    /// Участок, где метод ответа не даёт, и почему.
+    RegionUndetermined = "regionUndetermined",
     /// К какому отрезку относится ответ.
     RegionLimits = "regionLimits",
     /// Метод считает при f = 0.

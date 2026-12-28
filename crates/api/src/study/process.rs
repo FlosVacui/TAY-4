@@ -1,8 +1,10 @@
 //! Процесс регулирования: кривая, скачки, показатели, «Продолжить» (FR-PRC-002…019,
 //! FR-QLT-001, 002, 009). Считает `control::process`, показатели — `core::quality`.
 
+use core::f64::consts::PI;
 use std::sync::{Mutex, PoisonError};
 
+use tay4_control::harmonic::is_lossless;
 use tay4_control::process::curve::JumpNode as Node;
 use tay4_control::process::window::{DurationSource, cells, clamp_range};
 use tay4_control::process::{Curve as Track, Dense, StepCheck, duration, is_switch, poles};
@@ -467,7 +469,7 @@ pub(super) fn process(
     let stored = wish.resume.and_then(|path| recall(&Key::new(request, second, path.clone())));
     let mut run = match stored {
         Some(run) => run,
-        None => match begin(task, &setup, second, full(request)) {
+        None => match begin(task, &setup, second.map(|s| signal(s).1).as_slice(), full(request)) {
             Ok(run) => run,
             Err(e) => return Outcome::Failed(refusal(&e, false), None),
         },
@@ -512,11 +514,11 @@ const BRIEF: Options = Options {
 fn begin(
     task: &Task<'_>,
     setup: &Setup,
-    second: Option<Signal>,
+    more: &[Output],
     options: Options,
 ) -> Result<Run, ProcessError> {
     let mut outputs = vec![Output::Y];
-    outputs.extend(second.map(|s| signal(s).1));
+    outputs.extend(more);
     // Режим 1.1 пишет в журнал не все переходы N: о них говорит её выход
     let compat = task.mode == CalcMode::Compat11;
     let law = law_level(setup.model.nonlinearity()).filter(|_| compat);
@@ -751,8 +753,8 @@ struct Words {
     border: bool,
     /// Обратная связь единичная.
     unit: bool,
-    /// Предела нет из-за установившихся колебаний.
-    cycle: bool,
+    /// Предела нет из-за установившихся колебаний: каких.
+    cycle: Option<ReasonCode>,
 }
 
 /// Колебания нелинейной системы и что о них известно. М-K-124.
@@ -763,6 +765,9 @@ struct Seen {
     since: quality::Indicator,
     /// N в этих колебаниях работает, а не только включена.
     engaged: bool,
+    /// В контуре нет потерь: размах задали условия, а не схема. Правило одно с
+    /// гармонической линеаризацией. R-4.3d-2.
+    lossless: bool,
 }
 
 impl Seen {
@@ -774,7 +779,7 @@ impl Seen {
     ) -> Self {
         let law = run.process.model().nonlinearity();
         if is_proportional(law) {
-            return Self { swing: None, since, engaged: false };
+            return Self { swing: None, since, engaged: false, lossless: false };
         }
         let (t, start) = (curve.times(), since.unwrap_or(0.0));
         let found = swing(t, curve.values(), start, model);
@@ -794,7 +799,8 @@ impl Seen {
             Swing::None if start > 0.5 * end && run.switched_after(start) => (Swing::Few, true),
             Swing::Few | Swing::None => (found, false),
         };
-        Self { swing: Some(swing), since, engaged }
+        let lossless = is_lossless(run.process.model().links(), law);
+        Self { swing: Some(swing), since, engaged, lossless }
     }
 
     /// Колебания уже не прекратятся: предела у процесса нет.
@@ -880,6 +886,8 @@ impl Panel {
             && is_on_boundary(own, task.pade, task.cancel).unwrap_or(false);
         // Размах ещё меняется — причина прежняя, «не установился»
         let cycle = seen.lasts() && !matches!(seen.swing, Some(Swing::Changing { .. }));
+        let why = if seen.lossless { ReasonCode::CycleLossless } else { ReasonCode::CycleLasts };
+        let cycle = cycle.then_some(why);
         let words = Words { border, unit: has_unit_feedback(own), cycle };
         out.fill(&q, &steady, width, &at, window, words);
         out.integrals(process);
@@ -910,7 +918,9 @@ impl Panel {
         };
         let put = |id, value: Result<Value, Missing>, t: Option<f64>| match value {
             Ok(v) => Indicator { source, at: t.and_then(place), ..item(id, v) },
-            Err(_) if words.cycle => absent(id, Problem::note(ReasonCode::CycleLasts)),
+            Err(m) if words.cycle.is_some() => {
+                absent(id, Problem::note(words.cycle.unwrap_or(why(m))))
+            }
             Err(Missing::Unstable) if words.border => {
                 absent(id, Problem::note(ReasonCode::OnBoundary))
             }
@@ -1008,6 +1018,7 @@ impl Panel {
         let reason = match found {
             Swing::None => note(ReasonCode::NoCycle),
             _ if seen.since.is_err() => note(ReasonCode::CycleForced),
+            _ if seen.lossless => note(ReasonCode::CycleLossless),
             Swing::Few => note(ReasonCode::CycleTooFew),
             Swing::Repeating { count, .. } => note(ReasonCode::CycleRepeats).count("count", count),
             Swing::Jittering { wander, .. } => {
@@ -1050,9 +1061,27 @@ fn between_nodes(t: &[f64], y: &[f64], at: f64) -> Option<f64> {
     Some(y0 + (y1 - y0) * (at - t0) / (t1 - t0))
 }
 
+/// Автоколебания процесса, посчитанного для сравнения с линеаризацией.
+pub(super) struct Own {
+    /// Числа и причины — те же, что в окне «Процесс».
+    pub(super) items: Vec<Indicator>,
+    /// Вход N за последний период: середина и полуразмах. `None` — колебаний нет.
+    pub(super) drive: Option<(f64, f64)>,
+}
+
+/// Середина и полуразмах столбца за последние `period` секунд.
+fn last_period(t: &[f64], x: &[f64], period: f64) -> Option<(f64, f64)> {
+    let from = t.last()? - period;
+    let (low, high) = x[t.partition_point(|&v| v < from)..]
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
+    let found = (f64::midpoint(low, high), (high - low) / 2.0);
+    (found.0.is_finite() && found.1.is_finite()).then_some(found)
+}
+
 /// Автоколебания процесса той же схемы на 0…`to`: те же числа и причины, что в окне
 /// «Процесс». Для сравнения с гармонической линеаризацией, FR-ANL-006.
-pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Vec<Indicator>, Problem> {
+pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Own, Problem> {
     use IndicatorId as I;
     struct Silent;
     impl Sink for Silent {
@@ -1068,7 +1097,7 @@ pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Vec<Indicator>, Problem
         }
         _ => refusal(&e, false),
     };
-    let mut run = begin(task, &setup, None, BRIEF).map_err(failed)?;
+    let mut run = begin(task, &setup, &[Output::Drive], BRIEF).map_err(failed)?;
     advance(task, &setup, &mut run, 0, &lines, &mut Silent).map_err(failed)?;
     let track = Shown::new(&run.out, 1, run.start()).track;
     let grid = run.process.grid();
@@ -1081,7 +1110,13 @@ pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Vec<Indicator>, Problem
         let none = |id| absent(id, Problem::note(ReasonCode::NoCycle));
         items.extend([I::CycleAmplitude, I::CycleFrequency].map(none));
     }
-    Ok(items)
+    let omega = items.iter().find(|i| i.id == I::CycleFrequency).and_then(|i| i.value);
+    let drive = omega.and_then(|w| {
+        // y, вход N и, в режиме 1.1, выход N
+        let all = Shown::new(&run.out, 2, run.start()).track;
+        last_period(&all.t, all.column(1), 2.0 * PI / w.n)
+    });
+    Ok(Own { items, drive })
 }
 
 /// Показатели готовой кривой без модели: столбцы 0 (t) и 1 (y). Скачок — две точки с
@@ -1124,7 +1159,7 @@ pub(super) fn of_points(
     let mut panel =
         Panel { items: Vec::new(), marks: Vec::new(), guides: Vec::new(), notes: Vec::new() };
     let window = Range { from: t[0], to: t[t.len() - 1] };
-    let words = Words { border: false, unit: true, cycle: false };
+    let words = Words { border: false, unit: true, cycle: None };
     panel.fill(&q, &limits, width, &|at| between_nodes(t, y, at), window, words);
     panel.tail(&q);
     let no_error = |id| absent(id, Problem::note(ReasonCode::PointsNoError));

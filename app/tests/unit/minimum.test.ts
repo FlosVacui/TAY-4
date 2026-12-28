@@ -36,6 +36,14 @@ describe('поиск минимума на настоящем ядре', () => {
     expect(p.model().status).toBe('ready');
     const rows = cells(p.model());
     expect(rows.map((row) => row[0])).toEqual(['1', '2', '3']);
+    // Критерий и номер варианта — разные столбцы; номер — тот, что ждёт поле «Вариант №»
+    expect(p.model().table?.columns.slice(0, 2).map((c) => richText(c.label))).toEqual(['Критерий', 'Вариант №']);
+    const field = p.model().settings.find((f) => f.id === 'minimumVariant');
+    field?.commit(rows[0]?.[1] ?? '');
+    await p.live();
+    expect(p.model().notes.at(-1)).toContain(`Вариант: A = ${rows[0]?.[2]}.`);
+    field?.commit('');
+    await p.live();
     expect(p.model().table?.rows[0]?.cells.filter((c) => c.code === 'best')).toHaveLength(1);
     // Полоса ±5 % — у процесса, здесь tр по корням
     const [section] = read(p.view.indicators).sections;
@@ -75,6 +83,61 @@ describe('поиск минимума на настоящем ядре', () => {
     await p.live();
     expect(stale()).toEqual(['stale', true]);
     expect(p.model().actions).toEqual([]);
+  });
+
+  it('чего нет в схеме и число знаков итога не старят; C в схеме — старит', async () => {
+    const p = open();
+    p.view.recalc();
+    await p.live();
+    const letter = async (name: 'C' | 'D', text: string) => {
+      p.session.run({ t: 'letters.set', letter: name, text });
+      await p.live();
+      return p.model().status;
+    };
+    expect(await letter('C', '0.5')).toBe('ready');
+    p.session.run({ t: 'params.set', patch: { digits: 7 } });
+    await p.live();
+    expect(p.model().status).toBe('ready');
+    // И числа — уже с новыми знаками
+    p.view.selectView('minimum', 'minimumTable');
+    await p.live();
+    expect(cells(p.model())[0]?.[3]).toMatch(/^\d,\d{6}$/);
+    // C стоит в f: перебор берёт её значение
+    p.session.run({ t: 'edit.param', position: 'f', type: 1, index: 0, text: 'C' });
+    p.view.recalc();
+    await p.live();
+    const half = cells(p.model());
+    expect(await letter('C', '1.17')).toBe('stale');
+    p.view.recalc();
+    await p.live();
+    expect(p.model().status).toBe('ready');
+    expect(cells(p.model())).not.toEqual(half);
+    expect(await letter('D', '3')).toBe('ready');
+  });
+
+  it('медленный вариант не назван неустойчивым', async () => {
+    const slow: Variant = {
+      ...UC03,
+      elements: UC03.elements.map((e) => {
+        if (e.position === 'W') return { ...e, type: 21, params: [], formula: '1/(p+A)' };
+        if (e.position === 'H') return { ...e, type: 1, params: ['0'] };
+        return e.position === 'R' ? { ...e, type: 1, params: ['1'] } : e;
+      }),
+    };
+    const p = open(slow);
+    p.session.run({ t: 'params.set', patch: { minimumA: { from: '0.02', to: '0.1', step: '0.02' } } });
+    p.view.recalc();
+    await p.live();
+    const notes = () => p.model().notes.join(' ');
+    expect(notes()).toContain('Пропущено 1: неустойчивы или затухают слишком медленно — 1.');
+    expect(notes()).toMatch(/на отрезке \[0; 50\] с, длиннее не бывает\..*Вариант: A = 0,04\./);
+    p.model().settings.find((f) => f.id === 'minimumVariant')?.commit('0');
+    await p.live();
+    expect(notes()).toContain('Вариант № 0 неустойчив или затухает слишком медленно, кривой нет.');
+    p.session.run({ t: 'settings.set', patch: { lang: 'en' } });
+    await p.live();
+    expect(notes()).toContain('unstable or decaying too slowly — 1.');
+    expect(notes()).toContain('Variant No. 0 is unstable or decays too slowly, no curve.');
   });
 
   it('кривая любого варианта — сразу, без F9; номера вне сетки названы', async () => {
