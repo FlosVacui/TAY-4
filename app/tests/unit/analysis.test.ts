@@ -1,3 +1,4 @@
+import katex from 'katex';
 import { describe, expect, it } from 'vitest';
 import type { Variant } from '../../session';
 import { DEFAULT_VARIANT } from '../../session';
@@ -156,5 +157,41 @@ describe('«Анализ» на настоящем ядре', () => {
     const q = open(UC08, 'stepByRoots');
     await q.live();
     expect(q.model().problem?.text.text).toContain('только у линейной системы');
+  });
+
+  it('формула h(t) при кратных полюсах: по-русски и по-английски', async () => {
+    /** Φ = W: обратная связь разомкнута. */
+    const formula = async (w: string, lang: 'ru' | 'en') => {
+      const elements = DEFAULT_VARIANT.elements.map((e) => {
+        if (e.position === 'W') return { ...e, type: 21, params: [], formula: w };
+        if (e.position === 'H') return { ...e, type: 1, params: ['0'] };
+        return e.position === 'R' ? { ...e, type: 1, params: ['1'] } : e;
+      });
+      const p = open({ ...DEFAULT_VARIANT, elements }, 'stepFormula');
+      p.session.run({ t: 'settings.set', patch: { lang } });
+      await p.live();
+      const { formulas, notes, problem } = p.model();
+      const [one] = formulas ?? [];
+      if (one) expect(() => katex.renderToString(one.latex, { throwOnError: true, strict: 'error' })).not.toThrow();
+      return { text: one?.text.replaceAll('\u2212', '-'), notes, problem: problem?.text.text };
+    };
+    const cases = [
+      ['1/(p+1)^2', '1 - e^(-t) - t·e^(-t)'],
+      ['1/(p*(p+1)^2)', '-2 + t + 2·e^(-t) + t·e^(-t)'],
+      ['1/p^2', '0,5·t^2'],
+      ['1/(p^2+1)^2', '1 - cos(t) - 0,5·t·sin(t)'],
+    ] as const;
+    for (const [w, text] of cases) {
+      expect(await formula(w, 'ru')).toEqual({ text, notes: [], problem: undefined });
+      expect((await formula(w, 'en')).text).toBe(text.replaceAll(',', '.'));
+    }
+    // Близкие полюсы записаны одним: пометка словами
+    const close = '1/((p+1)*(1.0001*p+1)*(1.0002*p+1)*(1.0003*p+1))';
+    expect((await formula(close, 'ru')).notes.join('\n')).toMatch(/Формула приближённая.*2,5E−6 %/);
+    expect((await formula(close, 'en')).notes.join('\n')).toMatch(/The formula is approximate.*2\.5E−6 %/);
+    // Верных цифр не остаётся — отказ со своей причиной
+    const crowd = '1/(p^2+0.02*p+1)^12';
+    expect((await formula(crowd, 'ru')).problem).toContain('Слишком много полюсов рядом');
+    expect((await formula(crowd, 'en')).problem).toContain('Too many poles lie close together');
   });
 });

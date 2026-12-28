@@ -584,10 +584,12 @@ reasons! {
     StepDelay = "stepDelay",
     /// Дробь не строго правильная.
     StepImproper = "stepImproper",
-    /// Полюс в нуле.
-    StepPoleAtZero = "stepPoleAtZero",
-    /// Полюсы кратные или близкие.
+    /// Скопление полюсов съедает верные цифры.
     StepClosePoles = "stepClosePoles",
+    /// Показанная формула расходится с кривой: близкие полюсы записаны одним.
+    StepApproximate = "stepApproximate",
+    /// В эти моменты у кривой по корням нет верных цифр.
+    StepUndetermined = "stepUndetermined",
     /// По точкам — только процесс.
     PointsOnlyProcess = "pointsOnlyProcess",
     /// У кривой нет ошибки e.
