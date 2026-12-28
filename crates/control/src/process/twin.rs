@@ -4,7 +4,8 @@
 //! сама схема, и по кривой этого не видно. Быстро растёт она в двух случаях: после
 //! частых переключений, когда каждое сдвигает моменты следующих, и у полинома, наклон
 //! которого при большом входе не ограничен. Такой расчёт повторяется, и кривые
-//! сравниваются (М-F-016).
+//! сравниваются (М-F-016). Так же проверяется расчёт с запасными шагами: на них
+//! точность держит не допуск, а округление времени (М-F-013).
 
 use tay4_core::ode::{Dopri5, Event, Kind, Options, Sink, Step, WithIntegrals};
 use tay4_core::{Error, Result};
@@ -211,13 +212,16 @@ impl Check {
         (options.rtol >= FINEST).then_some(options)
     }
 
-    /// Нужен ли двойник после счёта основного расчёта.
-    pub(crate) fn is_needed(&self) -> bool {
-        (self.curved || self.own.crossings >= MANY) && self.found.is_none_or(|f| f.error.is_some())
+    /// Нужен ли двойник после счёта основного расчёта. `coarse` — в нём были запасные
+    /// шаги.
+    pub(crate) fn is_needed(&self, coarse: bool) -> bool {
+        (self.curved || coarse || self.own.crossings >= MANY)
+            && self.found.is_none_or(|f| f.error.is_some())
     }
 
     /// Довести двойника до `end` — времени основного расчёта — и сравнить.
-    /// `steps` — шаги основного расчёта, `halted` — он остановился раньше конца окна.
+    /// `steps` — шаги основного расчёта, `halted` — он остановился раньше конца окна,
+    /// `coarse` — в нём были запасные шаги.
     ///
     /// Ошибка в момент t сравнивается с допуском по наибольшему |y| **до** t. По всему
     /// окну нельзя: рост в его конце спрятал бы ошибку, которая была раньше.
@@ -229,6 +233,7 @@ impl Check {
         end: f64,
         steps: u64,
         halted: bool,
+        coarse: bool,
         cancel: &impl tay4_core::cancel::Cancel,
     ) -> Result<()> {
         if self.own.switches > MAX_SWITCHES {
@@ -237,8 +242,9 @@ impl Check {
             self.found = Some(Sensitivity { from, error: None });
             return Ok(());
         }
-        let limit =
-            if self.curved { MAX_STEPS.max(SHARE.saturating_mul(steps)) } else { MAX_STEPS };
+        // Проверка нужна и без частых переключений
+        let whole = self.curved || coarse;
+        let limit = if whole { MAX_STEPS.max(SHARE.saturating_mul(steps)) } else { MAX_STEPS };
         let factor = if self.runs { 1.0 } else { TIGHTER };
         self.runs = true;
         each!(&mut self.solver, s => s.tighten(factor, MAX_SWITCHES, limit));
@@ -271,7 +277,7 @@ impl Check {
         let from = self.found.map(|f| f.from).or(from);
         // Процесс уходит в бесконечность: двойник останавливается там же, и это не
         // расхождение, если моменты сравнения он прошёл все
-        let same_end = halted && self.curved && self.twin.values.len() >= self.own.values.len();
+        let same_end = halted && whole && self.twin.values.len() >= self.own.values.len();
         let result = if same_end { Ok(()) } else { result };
         self.found = match result {
             Ok(()) => from.map(|from| Sensitivity { from, error: Some(error) }),

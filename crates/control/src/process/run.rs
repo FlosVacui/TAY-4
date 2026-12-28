@@ -427,14 +427,21 @@ impl Process {
         &self.short
     }
 
-    /// Кривая чувствительна к данным: частые переключения или полином N увели её от
-    /// расчёта с допусками вдесятеро строже дальше допуска траектории. Сдвиг входа на
+    /// Кривая чувствительна к данным: частые переключения, полином N или запасные шаги
+    /// интегратора ([`Stats::coarse`]) увели её от расчёта с допусками вдесятеро строже дальше допуска траектории. Сдвиг входа на
     /// 10⁻¹² способен изменить y во втором знаке. Это обязано попасть в замечания
     /// ответа. `None` — расхождения нет, проверять нечего, проверка не заказана или
     /// режим 1.1. М-F-016.
     #[must_use]
     pub fn sensitivity(&self) -> Option<Sensitivity> {
-        self.twin.as_ref().and_then(Check::found)
+        let Some(twin) = &self.twin else {
+            // Без порогов и полинома двойника нет: после запасного шага кривая не
+            // проверена, и об этом надо сказать.
+            let Engine::Main(solver) = &self.engine else { return None };
+            let from = each!(solver, s => s.coarse_from()).filter(|_| self.verify)?;
+            return Some(Sensitivity { from, error: None });
+        };
+        twin.found()
     }
 
     /// Настройки, с которыми чувствительная кривая уложится в допуск траектории:
@@ -538,14 +545,16 @@ impl Process {
         self.integrals().map(|_| ())
     }
 
-    /// Проверка чувствительности: после частых переключений и у полинома.
+    /// Проверка чувствительности: после частых переключений, у полинома и после
+    /// запасных шагов.
     fn check_twin(&mut self, halted: bool, cancel: &impl Cancel) -> Result<()> {
         let Engine::Main(solver) = &self.engine else { return Ok(()) };
-        let (time, steps) = each!(solver, s => (s.time(), s.stats().accepted + s.stats().rejected));
-        match self.twin.as_mut().filter(|t| t.is_needed()) {
-            Some(twin) => {
-                twin.run(time, steps, halted, cancel).map_err(|e| ProcessError::core(e, time))
-            }
+        let (time, stats) = each!(solver, s => (s.time(), s.stats()));
+        let (steps, coarse) = (stats.accepted + stats.rejected, stats.coarse > 0);
+        match self.twin.as_mut().filter(|t| t.is_needed(coarse)) {
+            Some(twin) => twin
+                .run(time, steps, halted, coarse, cancel)
+                .map_err(|e| ProcessError::core(e, time)),
             None => Ok(()),
         }
     }

@@ -243,16 +243,15 @@ def test_sensitive_process_is_reported():
     kind, after, at, apart = p["notes"][0].split()
     assert (p["stop"].reason, kind, after) == ("overflow", "sensitive", "after")
     assert 8 < float(at.removeprefix("t=")) < 10 and float(apart.removeprefix("apart=")) > 1e-3
-    # Проверка не дошла до конца: скорости быстрее наименьшего шага
+    # Проверка не дошла до конца: фронты в местной связи короче наименьшего шага
     v = tay4.Variant()
     v.order = "N"
-    for place, kind, values in (("W", 15, ["2.5", "2.66", "2.73", "0.054"]), ("R", 19, ["0.088", "0.081"]), ("H", 1, ["0.28"]),
-                                ("G", 3, ["0.065", "2.12"]), ("N", 7, ["1.81", "0.067", "0.009", "2.13", "1.5"]),
-                                ("f", 7, ["0.23", "-0.84", "0.059", "0.3", "0.53"]), ("g", 9, ["-197", "0.01", "0.008"]),
-                                ("v", 4, ["-0.5", "0"]), ("z", 6, ["0", "0.016"])):
+    v.set_formula("W", "1.1935/((2.2849p+1)*(0.0465p+1))")
+    for place, kind, values in (("R", 1, ["4.675"]), ("G", 20, ["0.615", "0.1121"]), ("N", 2, ["1.008", "0.437", "0.937", "0.1"]),
+                                ("f", 1, ["0.539"]), ("v", 3, ["0.3", "2"])):
         v.set(place, kind, values)
-    note = tay4.System(v).step(tmax="1.5", tpoints=50)["notes"]
-    assert len(note) == 1 and note[0].startswith("unverified after t=0.0")
+    note = tay4.System(v).step(tmax="2", tpoints=50)["notes"]
+    assert len(note) == 1 and note[0].startswith("unverified after t=1.6")
 
 
 def test_errors_have_codes():

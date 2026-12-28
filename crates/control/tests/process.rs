@@ -1147,10 +1147,9 @@ fn m_f_016_polynomial_is_counted_again_where_f64_is_enough() {
 }
 
 #[test]
-fn m_f_016_polynomial_that_the_check_cannot_finish() {
+fn m_f_016_fast_pulse_into_a_polynomial_is_checked() {
     // Импульс высотой 19 700 входит в полином пятой степени: скорости порядка 10²⁰
-    // быстрее наименьшего шага. Расчёт проходит дальше, более строгий — нет, и ответ
-    // говорит, что кривая после этого момента не проверена
+    // быстрее наименьшего шага. Проверке помогает запасной шаг, и кривая верна
     let m = model_nr(&[
         (W, 15, &["2.5", "2.66", "2.73", "0.054"]),
         (R, 19, &["0.088", "0.081"]),
@@ -1163,9 +1162,190 @@ fn m_f_016_polynomial_that_the_check_cannot_finish() {
         (InZ, 6, &["0", "0.016"]),
     ]);
     let r = ok(&m, &grid("0", "1.5", 50), &main_mode());
+    assert_eq!(r.process.sensitivity(), None);
+    // y в 0,3; 0,6; …; 1,5 с — экстраполяция Грэгга — Булирша — Штёра, 30 знаков
+    let want = [
+        145.937_679_356_417,
+        44.332_058_900_978_3,
+        30.182_884_214_154_6,
+        21.194_680_151_161_4,
+        15.446_205_579_569_3,
+    ];
+    let y: Vec<f64> = r.out.column(Y).skip(10).step_by(10).collect();
+    for (y, want) in y.iter().zip(want) {
+        near(*y, want, 100.0 * 1e-9 * 146.0);
+    }
+}
+
+/// Контур в общем виде: порядок N → R, если `nr`.
+fn plain(cells: &[Cell<'_>], nr: bool) -> ProcessModel {
+    if nr { model_nr(cells) } else { model(cells) }
+}
+
+#[test]
+fn m_f_016_curve_after_a_coarse_step_is_checked() {
+    // Местная связь через запаздывание вокруг звеньев без инерции: фронт u на каждом
+    // обороте круче. Запасной шаг его проходит, а проверочный расчёт — нет: у него
+    // допуск строже. Ответ обязан сказать, что дальше кривая не проверена
+    let m = plain(
+        &[
+            (W, 21, &["1.1935/((2.2849p+1)*(0.0465p+1))"]),
+            (R, 1, &["4.675"]),
+            (G, 20, &["0.615", "0.1121"]),
+            (N, 2, &["1.008", "0.437", "0.937", "0.1"]),
+            (InF, 1, &["0.539"]),
+            (InV, 3, &["0.3", "2"]),
+        ],
+        true,
+    );
+    let r = ok(&m, &grid("0", "2", 50), &main_mode());
     let found = r.process.sensitivity().unwrap();
-    near(found.from, 0.008, 0.006);
+    near(found.from, 1.6445, 0.01);
     assert_eq!((found.error, r.process.finer()), (None, None));
+    assert!(r.process.stats().unwrap().coarse > 0);
+    // Проверка не заказана — замечания нет, кривая та же
+    let free = ok(&m, &grid("0", "2", 50), &unchecked());
+    assert_eq!((free.process.sensitivity(), &free.out), (None, &r.out));
+}
+
+/// Схема BUG-007: W = 0, вся работа — в местной связи через запаздывание 0,68 с. За
+/// каждый его период сигнал возводится примерно в пятую степень.
+fn fifth_power_echo() -> ProcessModel {
+    model_nr(&[
+        (W, 9, &["0", "0.12", "0", "0", "0.005"]),
+        (R, 3, &["-1", "0.34"]),
+        (H, 7, &["1.17", "0.016", "2.97", "2.27"]),
+        (G, 20, &["-1.85", "0.68"]),
+        (N, 7, &["0", "0.71", "-1.22", "-1.28", "0.018"]),
+        (InF, 9, &["-2.31", "0.41", "2.47"]),
+        (InG, 6, &["-1.54", "0"]),
+        (InV, 2, &["0.015", "-0.89"]),
+        (InZ, 1, &["0", "-2.53", "-0.39", "0"]),
+    ])
+}
+
+#[test]
+fn bug_007_result_does_not_depend_on_the_grid() {
+    // В 0,68 и 1,36 с выход R проходит через ноль со скоростью до 10⁶¹. Счёт вставал
+    // там в зависимости от сетки, а при пяти интервалах говорил «переполнение».
+    // Решение конечно. u — ряды Тейлора по периодам запаздывания, 45 знаков
+    let want: [(usize, f64); 5] = [
+        (1, -16_562_032_892.669_586),
+        (2, -6_852_558_355.141_656),
+        (3, 4.406_690_794_240_228e51),
+        (4, 1.981_811_019_685_877e51),
+        (5, -1.548_092_744_620_583e257),
+    ];
+    let m = fifth_power_echo();
+    for n in [5, 50, 500, 2000, 4000] {
+        let r = ok(&m, &grid("0", "1.5", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{n}");
+        assert!(r.process.stats().unwrap().coarse > 0, "{n}");
+        assert!(r.out.column(Y).all(|y| y == -1.54));
+        let u: Vec<f64> = r.out.column(U).step_by(n / 5).collect();
+        let mut top = 3.7e10_f64;
+        for (i, want) in want {
+            top = top.max(want.abs());
+            assert!((u[i] - want).abs() <= 100.0 * 1e-9 * top, "{n} {i}: {} {want}", u[i]);
+        }
+    }
+}
+
+#[test]
+fn bug_007_growing_loop_with_a_dead_zone_is_finished() {
+    // Обычный неустойчивый контур: две инерции, запаздывание в H, зона
+    // нечувствительности. Когда размах доходит до 10⁶, зона проходится за 10⁻⁸ с, и
+    // поиск события упирался в округление времени: отказ в 8,84 с. y — РК4 с шагом
+    // τ/256000, своя программа
+    let m = model_nr(&[
+        (W, 21, &["6.5505/((0.4530p+1)*(0.2812p+1))"]),
+        (R, 1, &["1.068"]),
+        (H, 20, &["1", "1.1290"]),
+        (N, 9, &["3.444", "0.061"]),
+        (InF, 1, &["1.261"]),
+    ]);
+    let want: [(usize, f64); 6] = [
+        (2, -125.340_243_985_317),
+        (4, 4_984.246_776_596_457),
+        (6, -62_359.593_697_294),
+        (8, -3_506_982.276_589_16),
+        (9, -18_283_194.282_643_3),
+        (10, 219_234_781.755_892),
+    ];
+    for n in [10, 50, 2000] {
+        let r = ok(&m, &grid("0", "10", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{n}");
+        assert!(r.process.stats().unwrap().coarse > 0, "{n}");
+        let y: Vec<f64> = r.out.column(Y).step_by(n / 10).collect();
+        let mut top = 0.0_f64;
+        for (i, want) in want {
+            top = top.max(want.abs());
+            assert!((y[i] - want).abs() <= 100.0 * 1e-9 * top, "{n} {i}: {} {want}", y[i]);
+        }
+    }
+}
+
+#[test]
+fn bug_007_bounded_local_loop_is_finished() {
+    // y не больше единицы, а счёт вставал в 1,57 с: фронты u в местной связи короче
+    // 10⁻⁹ с. y — РК4 с шагом τ/200000, своя программа
+    let m = model(&[
+        (W, 21, &["1.3848/((0.6216p+1)*(0.0472p+1))"]),
+        (R, 1, &["2.614"]),
+        (G, 20, &["0.440", "0.1063"]),
+        (N, 2, &["1.410", "0.131", "0.631", "0.1"]),
+        (InF, 1, &["1.419"]),
+        (InV, 3, &["0.3", "2"]),
+    ]);
+    let want = [(3, 0.837_875_39), (4, 0.834_783_57), (5, 0.756_479_87), (6, 0.764_912_72)];
+    for n in [6, 30, 600] {
+        let r = ok(&m, &grid("0", "3", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{n}");
+        assert!(r.process.stats().unwrap().coarse > 0, "{n}");
+        let y: Vec<f64> = r.out.column(Y).step_by(n / 6).collect();
+        for (i, want) in want {
+            near(y[i], want, 1e-7);
+        }
+    }
+}
+
+#[test]
+fn m_f_013_without_coarse_steps_the_bits_are_old() {
+    // Запасной шаг начинается там, где раньше был отказ. Схемы, которым он не
+    // понадобился, обязаны считаться до бита как прежде: след снят кодом f64154f
+    let mut seed = 5_u64;
+    let mut draw = |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n
+    };
+    let (mut trace, mut coarse) = (0xCBF2_9CE4_8422_2325_u64, 0);
+    for _ in 0..200 {
+        let mut milli = |low, high| format!("{:.3}", (low + draw(high - low)) as f64 / 1000.0);
+        let w = format!("{}/(({}p+1)*({}p+1))", milli(300, 9000), milli(20, 2000), milli(20, 2000));
+        let (gain, tau, input) = (milli(300, 4000), milli(20, 1500), milli(500, 2000));
+        let (k, a) = (milli(500, 5000), milli(50, 800));
+        let kind = [8, 9, 9, 3][draw(4) as usize];
+        let m = plain(
+            &[
+                (W, 21, &[&w]),
+                (R, 1, &[&gain]),
+                (H, 20, &["1", &tau]),
+                (N, kind, &[&k, &a]),
+                (InF, 1, &[&input]),
+            ],
+            draw(2) == 0,
+        );
+        let r = run(&m, &grid("0", "10", 40), &unchecked());
+        if r.process.stats().unwrap().coarse > 0 {
+            coarse += 1;
+            continue;
+        }
+        assert_eq!(r.end, Ok(()));
+        for x in r.out.column(Y).chain(r.out.column(U)).chain(r.out.events.iter().map(|e| e.t)) {
+            trace = (trace ^ x.to_bits()).wrapping_mul(0x0100_0000_01B3).rotate_left(5);
+        }
+    }
+    assert_eq!((coarse, trace), (25, 2_859_321_423_969_382_559));
 }
 
 #[test]

@@ -1097,8 +1097,78 @@ fn steep_signal_near_zero_on_a_short_step() {
         // ∫ 10⁶(t − 1,5)dt на [0,5; 2]
         assert!((s.state()[0] + 375_000.0).abs() < 1e-6, "{}", s.state()[0]);
     }
-    // Слагаемые не названы — отказ, а не догадка
-    assert_eq!(short_step(2.3e-13, 0.0, record).2, Err(Error::StepAccuracy));
+    // Слагаемые не названы: обычный шаг не проходит, запасной учитывает округление
+    // времени сам
+    let (s, _, end) = short_step(2.3e-13, 0.0, record);
+    assert_eq!(end, Ok(()));
+    assert!((s.state()[0] + 375_000.0).abs() < 1e-6, "{}", s.state()[0]);
+    assert!(s.stats().coarse > 0 && s.coarse_from().is_some_and(|t| (0.9..1.1).contains(&t)));
+    assert_eq!(short_step(1e-9, 2e6, record).0.coarse_from(), None);
+}
+
+/// Крутой сигнал истории и функция события с необъявленным скачком `jump` в момент
+/// `at`: запасной шаг к ним терпимее обычного, но скачок обязан остаться отказом.
+#[test]
+fn m_f_013_coarse_step_does_not_hide_a_jump() {
+    let mut rng = Rng(7);
+    for i in 0..300 {
+        // Скачок — в любом месте шага и рядом с его концами
+        let at = 0.2 + 1.7 * (f64::from(i) + rng.uniform(0.0, 1.0)) / 300.0;
+        // Наклон, при котором без скачка нужен запасной шаг и он проходит
+        let slope = rng.log(1.0, 1e6);
+        // Скачок меньше обычного допуска сигнала — не скачок
+        let size = slope * rng.log(1e-7, 1e3);
+        let signal = move |p: &At| slope * (p.t - 1.0) + if p.t < at { 0.0 } else { size };
+        let (s, _, end) = short_step(0.1, 0.0, signal);
+        assert_eq!(end, Err(Error::StepAccuracy), "{at} {size:e} {slope:e}");
+        assert!((s.time() - at).abs() < 1e-9 * (1.0 + slope / size), "{} {at}", s.time());
+        let watched = Sys::new(0, TimeLaw::Polynomial, |_, _| {}).watch(1e9, signal);
+        let (s, _, end) = solve(watched, &[], (0, 0), &[0.0, 2.0]);
+        assert_eq!(end, Err(Error::StepAccuracy), "{at} {size:e} {slope:e}");
+        assert!((s.time() - at).abs() < 1e-9 * (1.0 + slope / size), "{} {at}", s.time());
+    }
+}
+
+/// Необъявленный скачок правой части шаг находит сам. Запасной шаг сдвигает его
+/// меньше чем на 10⁻¹³ с — вдесятеро точнее, чем допускает момент события.
+#[test]
+fn m_f_013_coarse_step_keeps_a_jump_of_the_rate_in_place() {
+    let mut coarse = 0;
+    for (i, at) in [0.4321, 0.7, 0.123_456, 0.999, 1.5].into_iter().enumerate() {
+        for size in [1e-3, 1.0, 1e6, 1e12] {
+            let s = Sys::new(1, TimeLaw::Polynomial, move |p, d| {
+                d[0] = if p.t < at { 0.0 } else { size };
+            });
+            let (s, _, end) = solve(s, &[0.0], (0, 0), &grid(0.0, 2.0, 10 + i));
+            assert_eq!(end, Ok(()), "{at} {size:e}");
+            let shift = (s.state()[0] / size - (2.0 - at)).abs();
+            assert!(shift < 1e-13 + 1e-10 / size, "{at} {size:e} {shift:e}");
+            coarse += s.stats().coarse;
+        }
+    }
+    assert!(coarse > 0);
+}
+
+/// BUG-007 в чистом виде: y = 5·10⁹ − s⁶, s = 10¹⁰(t − 1). У нуля допуск координаты
+/// исчезает, а скорость там 10¹⁹: за наименьший шаг y меняется на 10⁴. Пройдёт ли
+/// обычный шаг, решала сетка.
+#[test]
+fn m_f_013_fast_pass_through_zero() {
+    let mut coarse = 0;
+    for n in [1, 2, 3, 5, 10, 50, 200] {
+        let s = Sys::new(1, TimeLaw::Polynomial, |p, d| {
+            let s = 1e10 * (p.t - 1.0);
+            d[0] = -6e10 * s * s * s * s * s;
+        });
+        let nodes: Vec<f64> = (0..=n).map(|i| 1.0 + 1e-8 * i as f64 / n as f64).collect();
+        let (s, _, end) = solve(s, &[5e9], (0, 0), &nodes);
+        assert_eq!(end, Ok(()), "{n}");
+        let last = 1e10 * (nodes[n] - 1.0);
+        let want = 5e9 - last * last * last * last * last * last;
+        assert!((s.state()[0] / want - 1.0).abs() < 1e-7, "{n}: {} {want}", s.state()[0]);
+        coarse += s.stats().coarse;
+    }
+    assert!(coarse > 0);
 }
 
 #[test]
