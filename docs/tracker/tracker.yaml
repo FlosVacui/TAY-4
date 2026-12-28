@@ -277,6 +277,7 @@ items:
     owner: "Sonnet medium"
     review: "Haiku low + Sonnet medium"
     plan: {start: 2026-12-21, end: 2026-12-30}
+    fact: {8: "В работе"}
     comment: "Ворота 1.8 (12.12.2026): план 07.12–11.12 → 21.12–30.12; ждёт Р-2 (CI набросков 2.4 ждёт согласия на push); срез 4.6 — после праздников."
   - id: "4.5"
     title: "Установщики и переносные сборки (zip, AppImage); подпись — развилка Р-7"
@@ -948,6 +949,13 @@ history:
     rounds: 2
     tokens: 389563
     link: "docs/reviews/RV-4.3c-6.md"
+  - date: 2026-12-24
+    item: "4.4"
+    what: "Полный набор CI и исправление красного main приняты; ждёт первого запуска на GitHub"
+    who: "Opus high; ревью Opus high"
+    rounds: 2
+    tokens: 1204185
+    link: "docs/reviews/RV-4.4-2.md"
 
 reviews:
   - id: "R-0.2-1"
