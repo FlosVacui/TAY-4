@@ -1,6 +1,6 @@
 import type { Letter, Position } from '../contract';
 import type { AnyCommand } from './commands';
-import { DEFAULT_PARAMS, DEFAULT_SETTINGS, LETTERS, POSITIONS } from './snapshot';
+import { DEFAULT_PARAMS, DEFAULT_SETTINGS, FAMILY_LIMIT, LETTERS, POSITIONS } from './snapshot';
 
 type Check = (value: unknown) => boolean;
 type Shape = Record<string, Check>;
@@ -65,6 +65,10 @@ const target: Check = (v) =>
 const values: Check = (v) =>
   Array.isArray(v) && v.length <= 4 && v.every((item) => shaped(item, { letter, text: field }));
 
+const texts: Check = (v) => Array.isArray(v) && v.length <= FAMILY_LIMIT && v.every(field);
+/** Какое окно процесса: см. `ProcessPath`. */
+const resume: Check = (v) => v === null || shaped(v, { from: field, to: field, shifts: whole, nodes: whole });
+
 const id = text(200);
 const SHAPES: Record<AnyCommand['t'], Shape> = {
   'edit.param': { position, type: whole, index: whole, text: field },
@@ -81,6 +85,11 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'slider.rollback': { sliding: whole },
   'params.set': { patch: patchOf(DEFAULT_PARAMS) },
   'settings.set': { patch: patchOf(DEFAULT_SETTINGS) },
+  'pins.hold': { resume },
+  'pins.family': { texts, range: grid },
+  'pins.remove': { id },
+  'pins.clear': {},
+  'pins.restore': { id },
   'history.undo': {},
   'history.redo': {},
   'file.new': {},

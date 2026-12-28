@@ -9,6 +9,7 @@ import type {
   Priority,
   Problem,
   ProcessPath,
+  StepGrid,
   StudyResult,
   Subject,
   SyncCore,
@@ -17,37 +18,42 @@ import type {
 import { envelope } from '../contract';
 import type { Key, Rich } from '../i18n';
 import { parseRich, richText } from '../i18n';
-import type { Plotted } from '../plot';
+import type { CurveStyle, Plotted } from '../plot';
 import { PlotController, plotted } from '../plot';
-import type { SessionClient, Snapshot } from '../session';
-import { systemOf } from '../session';
+import type { Pin, SessionClient, SessionCommand, Snapshot } from '../session';
+import { pinKey, pinParams, systemOf } from '../session';
 import type { CommandId } from './command-ids';
 import { differences } from './pins';
 import { settingField } from './fields';
-import type { ProblemModel, TabModel, TabStatus, TableModel } from './models';
-import { Runner } from './runner';
+import type { FamilyModel, ProblemModel, SeriesModel, TabModel, TabStatus, TableModel } from './models';
+import { usedValues } from './params';
+import { PinRunner } from './pin-runner';
+import { Runner, isOff } from './runner';
+import type { Titled } from './series';
+import { COMPARED, CURRENT, numberOf, styleOf, titles } from './series';
 import { Store } from './store';
 import type { TabSpec, ViewId, ViewSpec } from './studies';
 import { isProblem } from './studies';
 import type { Words } from './words';
 
-/** Закреплённые кривые вида. */
-interface Pin extends Plotted {
-  data: Envelope<StudyResult>;
-  /** По какому запросу посчитаны: чем они отличаются от нынешних, видно из него. */
+/** Снимок глазами открытого вида: какой у него вопрос и ответ. */
+interface Held {
+  pin: Pin;
+  /** Запрос вида, а если вид у снимка не строится — только схема и параметры. */
   request: JobRequest;
-  /** Номер закрепления: подпись, когда других отличий нет. */
-  n: number;
+  key: string;
+  /** В этом исследовании у снимка строить нечего. */
+  refused: Problem | null;
 }
 
-/** Закрепление с подписью: она зависит и от нынешней схемы. */
-export interface Named extends Pin {
-  caption: Rich;
-  /** Подпись без букв: то, чего подпись самой кривой не скажет. */
-  rest: string;
+/** Строка сравнения с ответом: по ней строятся показатели и легенда. */
+export interface Line {
+  id: string;
+  data: Envelope<StudyResult>;
+  /** Буквы и отличия — у снимка; у текущей пусто. */
+  caption: string;
+  style: CurveStyle;
 }
-
-const NO_PINS: Pin[] = [];
 
 /** Что нажать при отказе. Скользящий режим повтор не посчитает, а режим 1.1 — да (IMP-004). */
 const remedy = ({ reason }: Problem): CommandId[] => (reason === 'slidingMode' ? ['calc.compat'] : ['calc.recalc']);
@@ -86,15 +92,6 @@ function processOf({ system, calc, study }: JobRequest): string | null {
   return JSON.stringify([system, calc, from, to, second]);
 }
 
-/** Семейство, которое считается: по задаче на кривую, кроме последней. */
-interface Family {
-  /** Схема и параметры счёта, для которых его начали. */
-  base: string;
-  total: number;
-  left: number;
-  results: ({ data: Envelope<StudyResult>; request: JobRequest } | null)[];
-}
-
 export interface TabOwner {
   readonly core: SyncCore;
   readonly client: CoreClient;
@@ -103,8 +100,14 @@ export interface TabOwner {
   /** Без автопересчёта, даже при первом показе. */
   readonly careful: boolean;
   words(): Words;
-  /** Кривая семейства не построена: `at` — при каком значении. */
+  /** Отказ сеанса показывает вид, молча он не пропадает. */
+  send(command: SessionCommand): void;
+  /** Снимок не посчитан: `at` — какой. */
   refused(at: string, problem: Problem): void;
+  /** Сводки снимков ещё считаются: кривые — после них, иначе заняты все быстрые места. */
+  readonly summing: boolean;
+  /** Устойчивость снимка; `null` — ещё не известна. */
+  stability(id: string): SeriesModel['stability'];
   explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
   changed(): void;
 }
@@ -125,29 +128,22 @@ function shape({ system }: JobRequest): string {
   return JSON.stringify([order, elements.map(({ position, type, formula }) => [position, type, formula ?? ''])]);
 }
 
-/** Закрепление, которому принадлежит закреплённая кривая с номером `index`. */
-function pinOf(pins: readonly Named[], index: number): Named | null {
-  let rest = index;
-  for (const pin of pins) {
-    if (rest < pin.diagram.curves.length) return pin;
-    rest -= pin.diagram.curves.length;
-  }
-  return null;
-}
-
-/** Вкладка: виды, их задачи, диаграммы и закрепления. */
+/** Вкладка: виды, их задачи, диаграммы, выбранная серия. */
 export class Tab {
   readonly spec: TabSpec;
   readonly model: Store<TabModel>;
   readonly #owner: TabOwner;
   readonly #runners = new Map<string, Runner>();
   readonly #plots = new Map<string, PlotController>();
-  readonly #pins = new Map<string, Pin[]>();
-  readonly #families = new Map<string, Family>();
+  /** Ответы снимков по местам. */
+  readonly #held = new Map<string, PinRunner>();
   #drawn: { data: Envelope<StudyResult>; plot: Plotted | null } | null = null;
   readonly #resumes = new Map<string, Resume>();
-  /** Закрепления, которые сейчас пересчитываются на другую полосу. */
-  readonly #bands = new Map<string, string>();
+  #asked: { snapshot: Snapshot; view: ViewId; list: Held[] } | null = null;
+  #shown: Plotted[] = [];
+  #selected = CURRENT;
+  /** «Осторожное» окно: пользователь уже попросил считать. */
+  #forced = false;
   #view: ViewId;
   #snapshot: Snapshot;
   kept = false;
@@ -183,6 +179,59 @@ export class Tab {
       this.#runners.set(place, runner);
     }
     return runner;
+  }
+
+  /** Счёт снимков этого вида. */
+  get #pins(): PinRunner {
+    const { place } = this.view;
+    let held = this.#held.get(place);
+    if (!held) {
+      const { client } = this.#owner;
+      held = new PinRunner(place, {
+        client,
+        lane: (request) => this.#lane(request),
+        failed: (id, reason) => {
+          const at = this.model.value.series.find((s) => s.id === id);
+          this.#owner.refused(richText(at?.title ?? []), reason);
+        },
+        changed: () => this.#owner.changed(),
+      });
+      this.#held.set(place, held);
+    }
+    return held;
+  }
+
+  /** Ответы снимков всех видов: по ним считается память. */
+  get heldRunners(): PinRunner[] {
+    return [...this.#held.values()];
+  }
+
+  #lane(request: JobRequest) {
+    const answer = this.#owner.core.ask({ kind: 'lane', request });
+    return answer.ok ? answer.reply.lane : ('fast' as const);
+  }
+
+  /** Сравнивает ли открытый вид серии. */
+  get compares(): boolean {
+    return COMPARED[this.#view] !== undefined;
+  }
+
+  /** Снимки и что у них спрашивает этот вид. */
+  get #questions(): Held[] {
+    const { pins, params } = this.#snapshot;
+    if (this.#asked?.snapshot === this.#snapshot && this.#asked.view === this.#view) return this.#asked.list;
+    const list = pins.map((pin): Held => {
+      const own = { ...this.#snapshot, variant: pin.variant, params: { ...params, ...pin.params } };
+      const study = this.view.study(own.params, own.variant);
+      if (isProblem(study)) {
+        return { pin, request: jobRequest(own, { kind: 'summary' }).meta, key: '', refused: study };
+      }
+      const asked = study.kind === 'process' && pin.resume ? { ...study, resume: pin.resume } : study;
+      const request = jobRequest(own, asked).meta;
+      return { pin, request, key: JSON.stringify(request), refused: null };
+    });
+    this.#asked = { snapshot: this.#snapshot, view: this.#view, list };
+    return list;
   }
 
   /** На экране — ответ не на нынешний запрос: его числа недействительны (FR-QLT-007). */
@@ -236,11 +285,9 @@ export class Tab {
     return answer.data.meta;
   }
 
-  /** Есть что продолжить: процесс — всегда, перебор — если его прервали. */
+  /** Есть что продолжить: только процесс. Прерванный перебор досчитывает F9. */
   get resumable(): boolean {
-    const answer = this.#settled;
-    if (!answer) return false;
-    return answer.path !== undefined || (this.view.place === 'minimum' && !answer.complete);
+    return this.#settled?.path !== undefined;
   }
 
   /** Буквы лучшего варианта: по первому критерию, I₁. */
@@ -250,13 +297,20 @@ export class Tab {
     return subject.length > 0 ? subject.map(({ letter, text }) => ({ letter, text })) : null;
   }
 
+  /** Окно процесса, если его сдвинули: снимок запоминает и его. */
+  get shifted(): ProcessPath | null {
+    const study = this.#study();
+    const from = this.#resumes.get(this.view.place);
+    if (!from || study?.kind !== 'process') return null;
+    return from.base === processOf(jobRequest(this.#snapshot, study).meta) ? from.path : null;
+  }
+
   /** «Продолжить»: досчитать прерванное окно или сдвинуть готовое (FR-PRC-006). */
   resume(): void {
     if (!this.resumable) return;
     const path = this.#settled?.path;
     const wanted = this.#wanted();
     const base = wanted && processOf(wanted.request.meta);
-    // Перебор ядро помнит само: тот же запрос досчитывает остаток
     if (path && base) this.#resumes.set(this.view.place, { base, path });
     this.sync(this.#snapshot, 'active', true);
     this.#owner.changed();
@@ -265,6 +319,8 @@ export class Tab {
   /** «Повторить»: посчитать заново, процесс — с начала. */
   repeat(snapshot: Snapshot): void {
     this.#resumes.delete(this.view.place);
+    this.#forced = true;
+    this.#pins.retry();
     this.sync(snapshot, 'active', true);
   }
 
@@ -274,9 +330,8 @@ export class Tab {
    */
   sync(snapshot: Snapshot, priority: Priority | null, force = false): void {
     this.#snapshot = snapshot;
-    this.#dropFamily();
     this.#dropResume();
-    if (priority !== null) this.#reband();
+    if (!snapshot.pins.some((pin) => pin.id === this.#selected)) this.#selected = CURRENT;
     if (priority !== null || force) {
       const wanted = this.#wanted();
       const { runner, view } = this;
@@ -287,6 +342,8 @@ export class Tab {
         this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
       if (wanted && (force || !manual)) {
         const sliding = snapshot.sliding !== null;
+        const pins = this.#pins;
+        if (pins.long && !runner.settled(wanted.key) && this.#lane(wanted.request.meta) === 'long') pins.yield();
         const held = runner.answer && (JSON.parse(runner.answer.key) as JobRequest);
         const other = held !== null && shape(held) !== shape(wanted.request.meta);
         runner.want({ ...wanted, priority: priority ?? 'active', sliding, force, other, pace: view.pace ?? 0 });
@@ -295,7 +352,36 @@ export class Tab {
         runner.stop();
       }
     }
+    this.#follow(priority);
     this.refresh();
+  }
+
+  /** Снимки: в открытом виде — считать после текущей серии, в остальных — ничего. */
+  #follow(priority: Priority | null): void {
+    const { pins } = this.#snapshot;
+    const ids = new Set(pins.map((pin) => pin.id));
+    const open = priority !== null && this.compares ? this.view.place : null;
+    for (const [place, held] of this.#held) if (place !== open) held.idle(ids);
+    if (open === null || (pins.length === 0 && !this.#held.has(open))) return;
+    const { runner } = this;
+    const { summing, careful } = this.#owner;
+    const wait = runner.running !== null || summing || this.#snapshot.sliding !== null || (careful && !this.#forced);
+    const wishes = this.#questions.flatMap(({ pin, request, key, refused }) =>
+      refused ? [] : [{ id: pin.id, key, request: envelope(request) }],
+    );
+    this.#pins.want(wishes, priority as Priority, wait, runner.answer);
+  }
+
+  /** Выбрать серию: чьи показатели и отметки показаны. Ничего не считает. */
+  choose(id: string): void {
+    if (id === CURRENT || this.#snapshot.pins.some((pin) => pin.id === id)) this.#selected = id;
+  }
+
+  /** Esc: прервать счёт вида вместе со снимками. */
+  stop(): void {
+    this.#pins.stop();
+    this.runner.stop();
+    this.#owner.changed();
   }
 
   /** Другой вариант: ответы, область и закрепления — от прежнего. */
@@ -303,35 +389,15 @@ export class Tab {
     for (const runner of this.#runners.values()) runner.forget();
     // Поле остаётся тем же: размер компонент сообщает только при изменении
     for (const plot of this.#plots.values()) plot.reset();
-    this.#pins.clear();
-    this.#families.clear();
+    for (const held of this.#held.values()) held.forget();
     this.#resumes.clear();
-    this.#bands.clear();
+    this.#selected = CURRENT;
   }
 
   /** Ядро перезапущено: см. `Runner.revive`. */
   revive(): void {
     for (const runner of this.#runners.values()) runner.revive();
-    this.#bands.clear();
-  }
-
-  hold(): boolean {
-    const { answer } = this.runner;
-    return answer !== null && this.#pin(this.view.place, answer.data, JSON.parse(answer.key) as JobRequest);
-  }
-
-  #pin(place: string, data: Envelope<StudyResult>, request: JobRequest): boolean {
-    const source = plotted(data);
-    if (!source || source.diagram.curves.length === 0) return false;
-    const pins = this.#pins.get(place) ?? [];
-    this.#pins.set(place, [...pins, { ...source, data, request, n: pins.length + 1 }]);
-    return true;
-  }
-
-  /** Схема и параметры счёта, кроме буквы A: её меняет само семейство. */
-  #base(): string {
-    const { system, calc } = jobRequest(this.#snapshot, { kind: 'summary' }).meta;
-    return JSON.stringify({ system: { ...system, letters: { ...system.letters, A: null } }, calc });
+    for (const held of this.#held.values()) held.revive(isOff);
   }
 
   /** Процесс изменился: вернуться к прежней букве — не значит вернуться в то же окно. */
@@ -350,141 +416,48 @@ export class Tab {
     return this.#owner.words().t(this.#snapshot.params.band === 'two' ? 'set.band2' : 'set.band5');
   }
 
-  /** Закрепления, у которых tр и N — ещё по прежней полосе. */
-  #offBand(): Pin[] {
-    const { band } = this.#snapshot.params;
-    return this.pins.filter(({ request: { study } }) => study.kind === 'process' && study.band !== band);
-  }
-
-  /** Числа закреплений ещё по прежней полосе. */
+  /** Числа снимков ещё по прежним общим настройкам: полосе, отметкам. */
   get banding(): boolean {
-    return this.#offBand().length > 0;
+    return this.compares && this.#pins.stale;
   }
 
-  /**
-   * Сменили полосу — tр и N закреплённых кривых тоже по ней (FR-QLT-002). Считает
-   * ядро, поэтому точный предел остаётся точным, а кривая — той же.
-   */
-  #reband(): void {
-    const { band } = this.#snapshot.params;
-    const { place } = this.view;
-    for (const pin of this.#offBand()) {
-      const { study } = pin.request;
-      const part = `band-${pin.n}`;
-      if (study.kind !== 'process' || this.#bands.get(`${place} ${part}`) === band) continue;
-      this.#bands.set(`${place} ${part}`, band);
-      const meta: JobRequest = { ...pin.request, study: { ...study, band } };
-      this.#owner.client.start({
-        place,
-        part,
-        priority: 'visible',
-        replace: 'cancel',
-        request: envelope(meta),
-        on: (event) => {
-          // Отказ не повторяется сам: до другой полосы или перезапуска числа закрепления
-          // остаются под пометкой
-          if (event.t !== 'done') return;
-          if (this.#bands.get(`${place} ${part}`) === band) this.#bands.delete(`${place} ${part}`);
-          const source = plotted(event.result);
-          const all = this.#pins.get(place) ?? [];
-          // Закрепление могли уже снять: тогда заменять нечего
-          if (source) {
-            const fresh = { ...pin, ...source, data: event.result, request: meta };
-            this.#pins.set(place, all.map((p) => (p === pin ? fresh : p)));
-          }
-          this.#owner.changed();
-        },
-      });
-    }
+  /** Семейство по A: снимки и последнее значение приходят вместе (М-H-019). */
+  family(texts: readonly string[], range?: StepGrid): void {
+    const own = range ?? { from: texts[0] ?? '', to: texts.at(-1) ?? '', step: '' };
+    this.#owner.send({ t: 'pins.family', texts: [...texts], range: own });
   }
 
-  /** Схему изменили, пока семейство считалось: половина кривых была бы от прежней. */
-  #dropFamily(): void {
-    for (const [place, family] of this.#families) {
-      if (family.base === this.#base()) continue;
-      this.#families.delete(place);
-      this.#owner.client.stopParts(place);
-      this.#owner.refused(this.#owner.words().t('pin.family'), { reason: 'interrupted', args: {}, severity: 'info' });
-    }
+  /** Снимки этого вида с запросами. */
+  get pins(): { id: string; request: JobRequest }[] {
+    return this.#questions.map(({ pin, request }) => ({ id: pin.id, request }));
   }
 
-  /**
-   * Семейство по A (М-H-019): кривые всех значений, кроме последнего,
-   * закрепляются по порядку, последнее становится буквой A схемы. Кривая,
-   * которая не посчиталась, названа уведомлением.
-   */
-  family(texts: readonly string[]): void {
-    const { place } = this.view;
-    const last = texts.at(-1);
-    if (last === undefined) return;
-    const { client } = this.#owner;
-    const held = texts.slice(0, -1);
-    const base = this.#base();
-    const family: Family = { base, total: held.length, left: held.length, results: held.map(() => null) };
-    // Прежнее семейство могло быть длиннее: лишние его части никому не нужны
-    this.#families.delete(place);
-    client.stopParts(place);
-    if (held.length > 0) this.#families.set(place, family);
-    const { variant } = this.#snapshot;
-    held.forEach((text, i) => {
-      const own = { ...this.#snapshot, variant: { ...variant, letters: { ...variant.letters, A: text } } };
-      const study = this.view.study(own.params, own.variant);
-      const finish = (result: Family['results'][number]) => {
-        // Новое семейство или другой вариант: прежнее уже никому не нужно
-        if (this.#families.get(place) !== family) return;
-        family.results[i] = result;
-        family.left -= 1;
-        if (family.left === 0) {
-          this.#families.delete(place);
-          for (const done of family.results) if (done) this.#pin(place, done.data, done.request);
-        }
-        this.#owner.changed();
-      };
-      if (isProblem(study)) {
-        finish(null);
-        return;
-      }
-      const request = jobRequest(own, study);
-      client.start({
-        place,
-        part: `family-${i}`,
-        priority: 'visible',
-        replace: 'cancel',
-        request,
-        on: (event) => {
-          if (event.t === 'done') finish({ data: event.result, request: request.meta });
-          else if (event.t === 'cancelled') finish(null);
-          else if (event.t === 'failed') {
-            this.#owner.refused(`A = ${this.#owner.words().stored(text)}`, event.problem);
-            finish(null);
-          }
-        },
-      });
-    });
-    void this.#owner.session.send({ t: 'letters.set', letter: 'A', text: last });
-    // Последнее значение может быть нынешним: снимок тогда не придёт
-    this.#owner.changed();
+  /** Что считалось бы сейчас: с ним сравниваются снимки. */
+  #now(): JobRequest {
+    return this.#wanted()?.request.meta ?? jobRequest(this.#snapshot, { kind: 'summary' }).meta;
   }
 
-  clearHeld(): void {
-    this.#pins.delete(this.view.place);
-  }
-
-  get pins(): Pin[] {
-    return this.#pins.get(this.view.place) ?? NO_PINS;
-  }
-
-  /** Закрепления с подписями: буквы и всё, чем кривая отличается от нынешней. */
-  get named(): Named[] {
+  /** Серии с ответами: текущая и снимки. Подпись снимка — буквы и все отличия. */
+  get lines(): Line[] {
+    const { answer } = this.runner;
+    const own: Line[] = answer ? [{ id: CURRENT, data: answer.data, caption: '', style: styleOf(null) }] : [];
+    if (!this.compares) return own;
     const words = this.#owner.words();
-    return this.pins.map((pin) => {
-      // С «Продолжить»: сдвинутое окно — тоже другое
-      const now = this.#wanted()?.request.meta ?? jobRequest(this.#snapshot, pin.request.study).meta;
-      const subject = pin.diagram.curves.find((c) => c.subject.length > 0)?.subject ?? [];
-      const rest = differences(words, pin.request, now, pin.n, pin.diagram.home.x).join(', ');
-      const text = [words.subject(subject), rest].filter(Boolean).join(', ');
-      return { ...pin, rest, caption: parseRich(text || words.t('curve.variant', { n: pin.n })) };
-    });
+    const now = this.#now();
+    return own.concat(
+      this.#questions.flatMap(({ pin, request }) => {
+        const data = this.#pins.answer(pin.id)?.data;
+        if (!data) return [];
+        const caption = [words.subject(subjectOf(data)), this.#rest(pin, request, now, data)].filter(Boolean).join(', ');
+        return [{ id: pin.id, data, caption: caption || words.t('curve.variant', { n: numberOf(pin) }), style: styleOf(pin) }];
+      }),
+    );
+  }
+
+  /** Чем кривая снимка отличается, кроме букв. */
+  #rest(pin: Pin, request: JobRequest, now: JobRequest, data: Envelope<StudyResult>): string {
+    const span = data.meta.diagrams[0]?.home.x;
+    return differences(this.#owner.words(), request, now, numberOf(pin), span).join(', ');
   }
 
   #study(): JobRequest['study'] | null {
@@ -507,9 +480,17 @@ export class Tab {
     this.model.set(this.#build());
   }
 
-  /** Есть что прерывать: счёт вида или его семейства. */
+  /** Есть что прерывать: счёт вида или его снимков. */
   get busy(): boolean {
-    return this.runner.running !== null || this.#families.has(this.view.place);
+    return this.runner.running !== null || (this.compares && this.#pins.busy);
+  }
+
+  /** Семейство ещё строится: сколько готово. */
+  get #family(): { done: number; total: number } | null {
+    if (!this.compares) return null;
+    const own = this.#questions.filter(({ pin, refused }) => pin.group && !refused);
+    const left = own.filter(({ pin }) => this.#pins.pending(pin.id)).length;
+    return left > 0 && this.#pins.active ? { done: own.length - left, total: own.length } : null;
   }
 
   get status(): TabStatus {
@@ -517,7 +498,7 @@ export class Tab {
     const { runner } = this;
     const sliding = this.#snapshot.sliding !== null;
     if (!wanted) return 'empty';
-    if ((runner.running && !sliding) || this.#families.has(this.view.place)) return 'computing';
+    if ((runner.running && !sliding) || (this.#family && !sliding)) return 'computing';
     if (runner.failure?.key === wanted.key) return 'error';
     if (runner.answer?.key === wanted.key) return runner.answer.data.meta.complete ? 'ready' : 'partial';
     // Пока ползунок движется и вид за ним успевает, прежняя кривая устаревшей не
@@ -542,13 +523,15 @@ export class Tab {
       indicatorMarks: settings.indicatorMarks,
       moving: this.#snapshot.sliding !== null,
     });
-    plot.show(data && view.show === 'plot' ? this.#plotted(data) : null, this.pins);
+    plot.show(data && view.show === 'plot' ? this.#plotted(data) : null, this.#heldPlots());
+    plot.select(this.#selected);
     const drawing = view.show === 'plot' ? plot.model() : undefined;
-    const pins = drawing ? this.named : [];
-    const own = runner.answer?.data.meta.diagrams[0]?.curves.length ?? 0;
-    const family = this.#families.get(view.place);
-    const progress = family ? { done: family.total - family.left, total: family.total } : runner.progress;
-    const subject = words.subject(data?.meta.subject ?? data?.meta.tables[0]?.preamble ?? []);
+    const now = this.#now();
+    // Таблица, формулы и замечания — выбранной серии, как и показатели
+    const chosen = this.#chosen();
+    const series = this.#series(status, refused);
+    const progress = this.#family ?? runner.progress;
+    const subject = words.subject(chosen?.meta.subject ?? chosen?.meta.tables[0]?.preamble ?? []);
     const statusText =
       status === 'empty'
         ? words.t(refused ? idle(refused) : demand ? 'state.emptyDemand' : 'state.empty')
@@ -562,7 +545,7 @@ export class Tab {
       ...(refused && { problem: this.#owner.explain(refused, status === 'error' ? remedy(refused) : []) }),
       notes: [
         ...(subject ? [subject] : []),
-        ...(data?.meta.notes ?? []).map((note) => {
+        ...(chosen?.meta.notes ?? []).map((note) => {
           const { title, text } = words.problem(note);
           return [title, text].filter(Boolean).join('. ');
         }),
@@ -580,22 +563,30 @@ export class Tab {
       views: this.spec.views.map((v) => ({ id: v.id, label: words.t(v.label) })),
       activeView: this.#view,
       ...(drawing && { plot: drawing }),
-      legend: (drawing?.curves ?? []).flatMap(({ style, caption, held, quiet }, i) => {
+      legend: (drawing?.curves ?? []).flatMap(({ series, style, caption, held, quiet }) => {
         // Сотни вариантов перебора подписал бы только список длиннее окна
         if (quiet) return [];
-        const pin = held ? pinOf(pins, i - own) : null;
+        const own = held ? this.#questions.find(({ pin }) => pin.id === series) : undefined;
+        const answer = own && this.#pins.answer(own.pin.id)?.data;
+        if (!own || !answer) return [{ style, held, text: caption }];
         // Подпись кривой уже может называть значения букв
+        const rest = this.#rest(own.pin, own.request, now, answer);
+        const whole =
+          [words.subject(subjectOf(answer)), rest].filter(Boolean).join(', ') ||
+          words.t('curve.variant', { n: numberOf(own.pin) });
         const text = richText(caption);
-        const same = !pin || text.includes(richText(pin.caption));
-        const more = pin?.rest && text.includes(',') ? [...parseRich(`, ${pin.rest}`)] : null;
-        return {
-          style,
-          held,
-          text: same ? caption : [...caption, ...(more ?? [...parseRich(' — '), ...pin.caption])],
-        };
+        const more = rest && text.includes(',') ? parseRich(`, ${rest}`) : parseRich(` — ${whole}`);
+        return [{ style, held, text: text.includes(whole) ? caption : [...caption, ...more] }];
       }),
-      ...(data && view.show === 'table' && this.#table(data)),
-      ...(data && view.show === 'formulas' && { formulas: this.#formulas(data) }),
+      series,
+      families: this.#families(),
+      whose: this.#whose(series, chosen),
+      selected: this.#selected,
+      summary: [...(COMPARED[this.#view] ?? [])],
+      noCompare: this.compares ? '' : words.t('series.noCompare'),
+      resumable: this.resumable,
+      ...(chosen && view.show === 'table' && this.#table(chosen)),
+      ...(chosen && view.show === 'formulas' && { formulas: this.#formulas(chosen) }),
       input: plot,
       actions: [
         ...(this.resumable ? (['calc.continue'] as const) : []),
@@ -604,6 +595,127 @@ export class Tab {
       onDemand: demand,
       kept: this.kept,
     };
+  }
+
+  /** Диаграммы снимков. Тот же состав — тот же массив: модель поля не строится заново. */
+  #heldPlots(): Plotted[] {
+    if (!this.compares) return this.#shown.length === 0 ? this.#shown : (this.#shown = []);
+    const next = this.#questions.flatMap(({ pin }) => {
+      const data = this.#pins.answer(pin.id)?.data;
+      const source = data && plotted(data);
+      if (!source || source.diagram.curves.length === 0) return [];
+      const known = this.#shown.find((p) => p.series === pin.id && p.columns === source.columns && p.diagram === source.diagram);
+      return [known ?? { ...source, series: pin.id, style: styleOf(pin), ...(pin.group && { tag: this.#tag(pin) }) }];
+    });
+    const same = next.length === this.#shown.length && next.every((p, i) => p === this.#shown[i]);
+    if (!same) this.#shown = next;
+    return this.#shown;
+  }
+
+  /** «A = 2»: у конца кривой семейства. */
+  #tag({ variant }: Pin): Rich {
+    return parseRich(`A = ${this.#owner.words().stored(variant.letters.A || '0')}`);
+  }
+
+  /** Ответ серии, чьи таблица, формулы и замечания показаны; `undefined` — его ещё нет. */
+  #chosen(): Envelope<StudyResult> | undefined {
+    if (this.#selected === CURRENT || !this.compares) return this.runner.answer?.data;
+    return this.#pins.answer(this.#selected)?.data;
+  }
+
+  /** Чьи данные перед глазами. Перебор по A говорит только о значениях, которых не меняет. */
+  #whose(series: readonly SeriesModel[], data: Envelope<StudyResult> | undefined): Rich {
+    const words = this.#owner.words();
+    const own = this.compares ? series.find((s) => s.id === this.#selected) : undefined;
+    const known = parseRich(words.subject(data?.meta.subject ?? []));
+    const letters = own && (own.current ? usedValues(words, this.#snapshot.variant).length > 0 : true) ? own.title : known;
+    const name = words.rich(own?.group ? 'series.family' : own && !own.current ? 'series.held' : 'series.current');
+    return letters.length > 0 ? [...name, { text: ' · ', style: 'normal' }, ...letters] : name;
+  }
+
+  /** Заголовки семейств. */
+  #families(): FamilyModel[] {
+    const words = this.#owner.words();
+    const { pins, variant } = this.#snapshot;
+    const ids = [...new Set(pins.flatMap((pin) => (pin.group ? [pin.group.id] : [])))];
+    return ids.flatMap((id) => {
+      const own = pins.filter((pin) => pin.group?.id === id);
+      const [first] = own;
+      if (!first?.group) return [];
+      const { range, last } = first.group;
+      // Последняя кривая — текущая, пока её не изменили
+      const ends = { ...first.variant, letters: { ...first.variant.letters, A: last } };
+      const params = pinParams(this.#snapshot.params);
+      const current =
+        pinKey({ variant: ends, params: first.params, resume: null }) === pinKey({ variant, params, resume: null });
+      const values = [...own.map((pin) => pin.variant.letters.A || '0'), ...(current ? [last || '0'] : [])];
+      const [from = '', to = ''] = [values[0], values.at(-1)].map((text) => words.stored(text ?? ''));
+      const asked = this.compares ? this.#questions.filter(({ pin }) => pin.group?.id === id) : [];
+      return [
+        {
+          id,
+          title: words.rich('series.familyTitle', { from, to, n: values.length }),
+          range: { from: words.stored(range.from), to: words.stored(range.to), step: words.stored(range.step) },
+          curves: values.length,
+          current,
+          ready: asked.filter(({ pin, key }) => this.#pins.answer(pin.id)?.key === key).length,
+          total: own.length,
+          style: styleOf(first),
+          remove: () => this.#owner.send({ t: 'pins.remove', id: first.id }),
+        },
+      ];
+    });
+  }
+
+  /** Строки сравнения. */
+  #series(status: TabStatus, refused: Problem | undefined): SeriesModel[] {
+    const { stability, explain, words, send } = this.#owner;
+    const { variant, params } = this.#snapshot;
+    const own = pinKey({ variant, params, resume: null });
+    const now = { variant, request: this.#now() };
+    const { compares } = this;
+    const all = this.#questions.map((held) => {
+      const data = compares ? this.#pins.answer(held.pin.id)?.data : undefined;
+      return { ...held, span: data?.meta.diagrams[0]?.home.x };
+    });
+    const named = titles(words(), now, all);
+    const current: SeriesModel = {
+      id: CURRENT,
+      current: true,
+      style: styleOf(null),
+      title: named.current,
+      differences: [],
+      same: true,
+      stale: this.outdated,
+      stability: stability(CURRENT),
+      pending: status === 'computing' && this.runner.running !== null,
+      ...(refused && { problem: explain(refused) }),
+    };
+    const rows = all.map(({ pin, refused: unfit }, i): SeriesModel => {
+      const { title, differences: list } = named.pins[i] as Titled;
+      const failure = compares ? (unfit ?? this.#pins.failure(pin.id)) : null;
+      const halted = compares && this.#pins.halted(pin.id);
+      const reason = failure ?? (halted ? HALTED : null);
+      // Место причины — на схеме снимка, а не на той, что сейчас в окне
+      const problem = reason && { ...explain(reason, unfit ? [] : ['calc.recalc']) };
+      if (problem) delete problem.goTo;
+      return {
+        id: pin.id,
+        current: false,
+        style: styleOf(pin),
+        title,
+        differences: list,
+        same: pinKey({ ...pin, resume: null }) === own,
+        stale: false,
+        stability: stability(pin.id),
+        pending: compares && !unfit && this.#pins.pending(pin.id),
+        ...(problem && { problem }),
+        ...(pin.group && { group: pin.group.id }),
+        remove: () => send({ t: 'pins.remove', id: pin.id }),
+        ...(!params.locked && { restore: () => send({ t: 'pins.restore', id: pin.id }) }),
+      };
+    });
+    return [current, ...rows];
   }
 
   #table(data: Envelope<StudyResult>): { table: TableModel } | null {
@@ -734,6 +846,12 @@ export class Tab {
     });
   }
 }
+
+const HALTED: Problem = { reason: 'interrupted', args: {}, severity: 'info' };
+
+/** При каких буквах посчитаны кривые ответа. */
+const subjectOf = ({ meta }: Envelope<StudyResult>): readonly Subject[] =>
+  meta.diagrams[0]?.curves.find((c) => c.subject.length > 0)?.subject ?? (meta.diagrams.length > 0 ? [] : (meta.subject ?? []));
 
 /** Считать нечего: нет букв для перебора или схема исследованию не подходит. */
 const idle = ({ msg }: Problem): Key =>

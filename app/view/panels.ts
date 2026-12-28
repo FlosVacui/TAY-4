@@ -6,6 +6,7 @@ import { LETTER_RULE, POSITIONS, orderOf, paramRule, selected } from '../session
 import { typeInfo, typesOf } from './elements';
 import { numberField } from './fields';
 import type { ProblemModel, PropertiesModel, SchemeModel, SliderModel, ValuesModel } from './models';
+import { letterOf, paramOf } from './params';
 import { usedLetters } from './studies';
 import type { Words } from './words';
 
@@ -47,6 +48,9 @@ export function schemeModel(c: PanelContext): SchemeModel {
         latex: latexOf(c.core, words, position, element.type),
         caption: words.t('scheme.type', { type: element.type }),
         letters: [...new Set(letters)],
+        params: typeInfo(position, element.type).params.map((_, i) =>
+          paramOf(words, position, element.type, i, element.params[i] ?? ''),
+        ),
         delay: summary?.delayed.includes(position) ?? false,
         ...(problem && { problem: c.explain(problem) }),
       };
@@ -81,6 +85,7 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
         readonly: locked,
         commit: (draft) => session.send({ t: 'edit.param', position, type, index, text: draft }),
       }),
+      param: paramOf(words, position, type, index, text),
       ...(info.group && { group: info.group }),
       ...(numeric && !locked && { slider: c.slider(target, text) }),
     };
@@ -91,6 +96,7 @@ export function propertiesModel(c: PanelContext): PropertiesModel | null {
       label: words.rich('prop.formula'),
       hint: words.t('prop.formula.hint'),
       unit: '',
+      param: { position, symbol: [], name: words.t('param.formula'), value: element.formula ?? '', unit: '' },
       kind: 'formula',
       text: element.formula ?? '',
       // Кнопка «Принять» и сеанс проверяют одинаково: FR-SCH-017
@@ -179,6 +185,7 @@ export function valuesModel(c: PanelContext): ValuesModel {
           commit: (draft) => session.send({ t: 'letters.set', letter, text: draft }),
         }),
         usedIn: parseRich(places.join('; ')),
+        param: letterOf(words, variant, letter),
         scope: letter === 'C' || letter === 'D' ? ('process' as const) : ('all' as const),
         ...(!params.locked && { slider: c.slider({ by: 'letter', letter }, text) }),
         accepted: accepted?.letters.includes(letter) ?? false,

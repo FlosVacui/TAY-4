@@ -11,6 +11,7 @@ import type {
   OpenAt,
   Position,
   Problem,
+  ProcessPath,
   RootsOf,
   Signal,
   StepGrid,
@@ -95,6 +96,56 @@ export interface SessionParams {
   readonly locked: boolean;
 }
 
+/**
+ * Параметры, от которых зависит сама кривая: снимок хранит их вместе со схемой.
+ * Остальные — отметки, полоса, вторая кривая — у всех серий общие.
+ */
+export const PIN_PARAMS = [
+  'mode',
+  'pade',
+  'step',
+  'openNyquist',
+  'openBode',
+  'openSystem',
+  'timeTo',
+  'locusA',
+] as const satisfies readonly (keyof SessionParams)[];
+export type PinParams = Pick<SessionParams, (typeof PIN_PARAMS)[number]>;
+
+/** Вручную закрепляется не больше стольких снимков; семейство — сверх них (FR-GRF-028). */
+export const PIN_LIMIT = 8;
+/** Кривых в семействе вместе с текущей (FR-GRF-029). */
+export const FAMILY_LIMIT = 12;
+
+/** Семейство по A: снимки одной команды. Последняя кривая — текущая (FR-GRF-029). */
+export interface PinGroup {
+  readonly id: string;
+  /** Что ввели: «от, до, шаг». */
+  readonly range: StepGrid;
+  /** Значение последней кривой: при нём текущая — тоже из семейства. */
+  readonly last: string;
+}
+
+/** Снимок: закреплённый вариант системы. Виден во всех исследованиях. */
+export interface Pin {
+  /** `pin-7`: за сеанс не повторяется. */
+  readonly id: string;
+  readonly variant: Variant;
+  readonly params: PinParams;
+  /** Процесс закрепили после «Продолжить»: какое это окно. */
+  readonly resume: ProcessPath | null;
+  /** Семейство: снимается целиком. */
+  readonly group: PinGroup | null;
+  /**
+   * Номер стиля, с единицы: ноль — у текущей серии. Чужое снятие его не меняет. У
+   * семейства счёт свой: и стиль у него свой.
+   */
+  readonly slot: number;
+}
+
+export const pinParams = (params: SessionParams): PinParams =>
+  Object.fromEntries(PIN_PARAMS.map((name) => [name, params[name]])) as unknown as PinParams;
+
 /** Настройки программы: одни на все сеансы. */
 export interface Settings {
   readonly lang: Lang;
@@ -114,6 +165,9 @@ export type HistoryLabel =
   | { readonly t: 'order' | 'title' | 'seed' }
   | { readonly t: 'letter'; readonly letter: Letter }
   | { readonly t: 'accept'; readonly letters: readonly Letter[] }
+  /** «Сделать текущим». */
+  | { readonly t: 'restore' }
+  | { readonly t: 'hold' | 'unhold' | 'family' }
   | { readonly t: 'slider'; readonly target: SliderTarget };
 
 /** Что двигает ползунок. */
@@ -149,6 +203,8 @@ export interface Snapshot {
   readonly params: SessionParams;
   readonly settings: Settings;
   readonly file: FileState;
+  /** Снимки в порядке закрепления. В файл не пишутся. */
+  readonly pins: readonly Pin[];
   readonly undo: HistoryLabel | null;
   readonly redo: HistoryLabel | null;
   /** Номер жеста, пока ползунок движется: его выдаёт сеанс, видят все его окна. */

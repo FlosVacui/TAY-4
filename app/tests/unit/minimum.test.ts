@@ -138,7 +138,7 @@ describe('поиск минимума в витрине', () => {
     expect(stand.view.tab.runner.answer?.data.meta.complete).toBe(true);
   });
 
-  it('прервано — «Продолжить»; часть вариантов не посчитана — названо', async () => {
+  it('прервано — досчитывает F9: «Продолжить» есть только у процесса; часть вариантов не посчитана — названо', async () => {
     const clock = new FakeClock();
     const pass = async (ms: number) => {
       for (let left = ms; left > 0; left -= 10) {
@@ -157,9 +157,9 @@ describe('поиск минимума в витрине', () => {
     };
     const stopped = await show('minimum-partial');
     expect(stopped.model().status).toBe('partial');
-    expect(stopped.model().actions).toContain('calc.continue');
+    expect(stopped.model()).toMatchObject({ resumable: false, actions: ['calc.acceptBest'] });
     stopped.stand.engine.behaviour = { ...stopped.stand.engine.behaviour, parts: 0 };
-    stopped.stand.view.run('calc.continue');
+    stopped.stand.view.recalc();
     await pass(300);
     expect(stopped.model().status).toBe('ready');
     const skipped = await show('special-search-skipped');

@@ -5,6 +5,7 @@
 //! кэше, и тот же запрос досчитывает остаток. Кэша нет — счёт с начала, биты те же.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tay4_control::calc::STEPS;
@@ -62,7 +63,8 @@ pub(super) fn minimum(
     let total = run.total();
     sink.begin(frame(task));
     let finished = {
-        let follow = Follow { shown: Mutex::new((&mut run.shown, sink)), total };
+        let follow =
+            Follow { shown: Mutex::new((&mut run.shown, sink)), told: AtomicU32::new(0), total };
         follow.resume();
         run.search.run(task.cancel, &follow)
     };
@@ -306,6 +308,9 @@ impl Thin {
 /// Кто следит за перебором: сюда приходят варианты из всех потоков счёта.
 struct Follow<'a> {
     shown: Mutex<(&'a mut Shown, &'a mut dyn Sink)>,
+    /// Наибольшее из сказанных чисел: потоки приходят сюда не по порядку счёта, а ход
+    /// назад не идёт.
+    told: AtomicU32,
     total: u32,
 }
 
@@ -334,7 +339,8 @@ impl Watch for Follow<'_> {
             shown.insert(variant.number, thin);
         }
         // готово не больше, чем всего
-        sink.progress(done as u32, self.total);
+        let done = self.told.fetch_max(done as u32, Ordering::Relaxed).max(done as u32);
+        sink.progress(done, self.total);
     }
 }
 
@@ -816,6 +822,7 @@ mod tests {
                 assert_eq!(log.curves.len(), 21);
                 let steps = log.progress.len();
                 assert!(if lost { steps == 21 } else { steps <= 21 - before }, "{steps} {before}");
+                assert!(log.progress.is_sorted(), "ход не идёт назад: {:?}", log.progress);
                 assert_eq!(log.progress.last(), Some(&(21, 21)));
             }
         }

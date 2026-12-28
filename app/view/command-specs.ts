@@ -135,20 +135,14 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       id: 'curves.hold',
       label: 'cmd.hold',
       keys: ['Mod+Shift+KeyP'],
-      enabled: hasPlot,
-      run: () => {
-        view.tab.hold();
-        view.refresh();
-      },
+      refusal: () => view.holdRefusal,
+      run: () => view.hold(),
     },
     {
       id: 'curves.clear',
       label: 'cmd.unhold',
-      enabled: () => view.tab.pins.length > 0,
-      run: () => {
-        view.tab.clearHeld();
-        view.refresh();
-      },
+      enabled: () => view.snapshot.pins.length > 0,
+      run: () => view.send({ t: 'pins.clear' }),
     },
     {
       id: 'scheme.swap',
@@ -249,7 +243,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       id: 'calc.stop',
       label: 'cmd.stop',
       enabled: () => view.tab.busy,
-      run: () => view.tab.runner.stop(),
+      run: () => view.tab.stop(),
     },
     { id: 'calc.stopAll', label: 'cmd.stopAll', keys: ['Shift+Escape'], run: () => view.stopAll() },
     {

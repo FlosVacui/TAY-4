@@ -1,4 +1,4 @@
-import type { Letter, Position, Problem } from '../contract';
+import type { Letter, Position, Problem, ProcessPath, StepGrid } from '../contract';
 import type { SessionParams, Settings, SliderTarget, Variant } from './snapshot';
 
 /**
@@ -23,6 +23,15 @@ export type SessionCommand =
   | { t: 'slider.rollback'; sliding: number }
   | { t: 'params.set'; patch: Partial<SessionParams> }
   | { t: 'settings.set'; patch: Partial<Settings> }
+  /** Закрепить нынешний вариант. `resume` — окно процесса, если его сдвинули. */
+  | { t: 'pins.hold'; resume: ProcessPath | null }
+  /** Семейство по A: все значения, кроме последнего, — снимки, последнее — буква A. */
+  | { t: 'pins.family'; texts: string[]; range: StepGrid }
+  /** Снять снимок; снимок семейства — вместе со всем семейством. */
+  | { t: 'pins.remove'; id: string }
+  | { t: 'pins.clear' }
+  /** «Сделать текущим»: одна отменяемая правка. */
+  | { t: 'pins.restore'; id: string }
   | { t: 'history.undo' }
   | { t: 'history.redo' };
 

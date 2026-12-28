@@ -555,6 +555,8 @@
     "onBoundary": "The system is on the stability boundary: it has no exact limit.",
     "feedbackNotUnit": "The feedback is not unity: this is the difference between y and f, not the control error.",
     "weightNonlinear": "Nonlinearity N is on: w(t) is the derivative of this response, not an impulse response.",
+    "pinLimit": "{limit} variants are held, which is the limit. Release one of them.",
+    "pinRepeated": "This variant is already held.",
     "cycleProcessLong": "No comparison: the process has too many switchings. Compute it on the “Process” tab.",
     "cycleAroundZero": "The method looks for oscillations around zero.",
     "gainPeakAtEdge": "There is no maximum inside: N(a) is largest at the smallest or the largest amplitudes.",

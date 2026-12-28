@@ -942,14 +942,16 @@ impl Panel {
             put(I::Oscillations, count, None),
             error,
         ];
-        let time =
-            |t| MarkValue { quantity: Quantity::Time, value: Value::significant(t, Unit::S, 4) };
-        for (kind, t, value) in
-            [(MarkKind::Peak, q.peak_time, true), (MarkKind::Settling, q.settling_time, false)]
-        {
+        for (kind, t) in [(MarkKind::Peak, q.peak_time), (MarkKind::Settling, q.settling_time)] {
             let Some(p) = t.ok().and_then(place) else { continue };
-            let value = value.then(|| time(p.x));
-            self.marks.push(Mark { value, curve: Some("y".into()), ..mark(kind, p.x, p.y) });
+            let digits = |n, unit| Value::significant(n, unit, 4);
+            let value = if kind == MarkKind::Peak {
+                MarkValue { quantity: Quantity::Maximum, value: digits(p.y, Unit::None) }
+            } else {
+                MarkValue { quantity: Quantity::SettlingTime, value: digits(p.x, Unit::S) }
+            };
+            let curve = Some("y".into());
+            self.marks.push(Mark { value: Some(value), curve, ..mark(kind, p.x, p.y) });
         }
         if let Ok(y) = q.y_inf {
             let (a, b) = (y * (1.0 - band.value()), y * (1.0 + band.value()));

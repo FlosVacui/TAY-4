@@ -1,7 +1,22 @@
-import type { HistoryLabel, Variant } from './snapshot';
+import type { HistoryLabel, Pin, PinParams, Variant } from './snapshot';
+
+/** Что меняется вместе с вариантом: было и стало. */
+interface Along {
+  /** Параметры меняет только «Сделать текущим». */
+  readonly params?: { readonly before: PinParams; readonly after: PinParams };
+  /** Снимки: закрепить, снять, семейство. */
+  readonly pins?: { readonly before: readonly Pin[]; readonly after: readonly Pin[] };
+}
+
+/** Состояние, которое возвращает отмена. */
+export interface Kept {
+  readonly variant: Variant;
+  readonly params?: { readonly from: PinParams; readonly to: PinParams };
+  readonly pins?: readonly Pin[];
+}
 
 /** Запись отмены: вариант до и после (ADR-0005, раздел 2). */
-interface Step {
+interface Step extends Along {
   readonly before: Variant;
   readonly after: Variant;
   readonly label: HistoryLabel;
@@ -16,12 +31,12 @@ export class History {
   #done: Step[] = [];
   #undone: Step[] = [];
 
-  push(before: Variant, after: Variant, label: HistoryLabel, gesture: number | null = null): void {
+  push(before: Variant, after: Variant, label: HistoryLabel, gesture: number | null = null, along: Along = {}): void {
     const last = this.#done.at(-1);
     if (gesture !== null && last?.gesture === gesture) {
       this.#done[this.#done.length - 1] = { ...last, after };
     } else {
-      this.#done.push({ before, after, label, gesture });
+      this.#done.push({ before, after, label, gesture, ...along });
       if (this.#done.length > HISTORY_LIMIT) this.#done.shift();
     }
     this.#undone = [];
@@ -35,18 +50,28 @@ export class History {
     return last.before;
   }
 
-  undo(): Variant | null {
+  undo(): Kept | null {
     const step = this.#done.pop();
     if (!step) return null;
     this.#undone.push(step);
-    return step.before;
+    const { params, pins } = step;
+    return {
+      variant: step.before,
+      ...(params && { params: { from: params.after, to: params.before } }),
+      ...(pins && { pins: pins.before }),
+    };
   }
 
-  redo(): Variant | null {
+  redo(): Kept | null {
     const step = this.#undone.pop();
     if (!step) return null;
     this.#done.push(step);
-    return step.after;
+    const { params, pins } = step;
+    return {
+      variant: step.after,
+      ...(params && { params: { from: params.before, to: params.after } }),
+      ...(pins && { pins: pins.after }),
+    };
   }
 
   clear(): void {
