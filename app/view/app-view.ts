@@ -201,9 +201,13 @@ export class AppView {
     });
     this.#sliders = new Sliders(session, core, () => this.#redraw());
     const pinSummary = this.#pinSummary;
+    const shifted = () => this.#shifted;
     const owner: TabOwner = {
       get summing() {
         return pinSummary.busy;
+      },
+      get shifted() {
+        return shifted();
       },
       core,
       client,

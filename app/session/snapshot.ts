@@ -211,7 +211,10 @@ export interface Snapshot {
   readonly sliding: number | null;
   /** Последние принятые буквы: поле коротко выделяется. */
   readonly accepted: { readonly version: number; readonly letters: readonly Letter[] } | null;
-  /** Последнее «Сделать текущим»: окно процесса сдвигает сам вид, поэтому оно здесь. */
+  /**
+   * Последнее «Сделать текущим», его отмена или повтор: окно процесса сдвигает сам вид,
+   * поэтому оно здесь.
+   */
   readonly adopted: { readonly version: number; readonly resume: ProcessPath | null } | null;
 }
 

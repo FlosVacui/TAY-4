@@ -65,7 +65,7 @@ const short = (param: ParamModel): Rich => {
   const place: Rich = param.position ? [{ text: `${param.position}: `, style: 'normal' }] : [];
   return param.symbol.length > 0
     ? [...place, ...paramText(param)]
-    : [...place, { text: `${param.name}: ${param.value}`, style: 'normal' }];
+    : [...place, { text: `${param.name}: ${[param.value, param.unit].filter(Boolean).join(' ')}`, style: 'normal' }];
 };
 
 /** Буквы варианта: «τ = 0,1755, K = 2». */

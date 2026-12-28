@@ -419,7 +419,7 @@ describe('предел, семейство, «Сделать текущим»', 
     await p.live();
     expect(get(p, 'pin-1').restore).toBeUndefined();
     expect(get(p, 'pin-1').remove).toBeDefined();
-    expect(p.session.run({ t: 'pins.restore', id: 'pin-1' })).toMatchObject({ ok: false, problem: { reason: 'locked' } });
+    expect(p.session.run({ t: 'pins.restore', id: 'pin-1', resume: null })).toMatchObject({ ok: false, problem: { reason: 'locked' } });
     expect(p.session.run({ t: 'pins.family', texts: ['1', '2'], range: RANGE })).toMatchObject({ ok: false });
   });
 
@@ -1002,7 +1002,7 @@ describe('доработка по RV-6.0a-1', () => {
     expect(pin.differences.map(words)).toEqual(['Окно процесса 0…50 с']);
     expect(pin.same).toBe(false);
     const captions = read(p.view.indicators).sections[0]?.rows.filter((r) => r.series === 'pin-1').map((r) => richText(r.caption));
-    expect(captions?.every((text) => text.includes('окно 0…50 с'))).toBe(true);
+    expect(captions?.every((text) => text.includes('Окно процесса: 0…50 с'))).toBe(true);
     // Портрет от окна не зависит
     await show(p, 'analysis', 'phasePortrait');
     expect(get(p, 'pin-1', 'analysis')).toMatchObject({ same: true, differences: [] });
@@ -1117,6 +1117,180 @@ describe('доработка по RV-6.0a-1', () => {
     // Отметки показателей сняты — частоту называет сетка
     p.session.run({ t: 'settings.set', patch: { indicatorMarks: false } });
     expect(texts(p, 'freq').filter((text) => text.startsWith('ω = 1,67'))).toEqual(['ω = 1,671']);
+  });
+});
+
+describe('доработка по RV-6.0a-2', () => {
+  const ids = (p: Page) => p.session.snapshot.pins.map((pin) => pin.id);
+  const span = (p: Page) => {
+    const t = p.view.tab.runner.answer?.data.columns[0];
+    return [t?.[0], t?.at(-1)];
+  };
+  const press = async (p: Page, command: 'edit.undo' | 'edit.redo' | 'calc.continue') => {
+    p.view.run(command);
+    await p.live();
+  };
+
+  it('R-6.0a-14: окно процесса — в записи истории: возвращают и отмена, и повтор', async () => {
+    const p = open(example('uc-04.json'), 'process');
+    await letter(p, '0.1755');
+    await show(p, 'process', 'process', { timeTo: '10' });
+    await press(p, 'calc.continue');
+    await hold(p);
+    // У текущей перед «Сделать текущим» — своё окно, сдвинутое дважды
+    await letter(p, '0.4');
+    await press(p, 'calc.continue');
+    await press(p, 'calc.continue');
+    expect(span(p)).toEqual([20, 30]);
+    get(p, 'pin-1', 'process').restore?.();
+    await p.live();
+    expect(span(p)).toEqual([10, 20]);
+    await press(p, 'edit.undo');
+    expect([p.session.snapshot.variant.letters.A, span(p)]).toEqual(['0.4', [20, 30]]);
+    await press(p, 'edit.redo');
+    expect([p.session.snapshot.variant.letters.A, span(p)]).toEqual(['0.1755', [10, 20]]);
+    expect(get(p, 'pin-1', 'process')).toMatchObject({ same: true, differences: [] });
+    // Длительность сменили вручную: это другой процесс, и прежнее окно к нему не относится
+    p.session.run({ t: 'params.set', patch: { timeTo: '5' } });
+    await press(p, 'edit.undo');
+    expect(span(p)).toEqual([0, 5]);
+    // Обычная правка окна не помнит: вернулись к букве — процесс с начала
+    await press(p, 'calc.continue');
+    await letter(p, '0.7');
+    await press(p, 'edit.undo');
+    expect(span(p)).toEqual([0, 5]);
+  });
+
+  it('R-6.0a-14: сменилось только окно — это тоже одна отмена, файл не изменён', async () => {
+    const p = open(example('uc-04.json'), 'process');
+    await show(p, 'process', 'process', { timeTo: '10' });
+    await hold(p);
+    await press(p, 'calc.continue');
+    get(p, 'pin-1', 'process').restore?.();
+    await p.live();
+    expect([span(p), p.session.snapshot.undo, p.session.snapshot.file.dirty]).toEqual([[0, 10], { t: 'restore' }, false]);
+    await press(p, 'edit.undo');
+    expect([span(p), p.session.snapshot.undo]).toEqual([[10, 20], { t: 'hold' }]);
+  });
+
+  it('R-6.0a-15: семейство, которое ничего не меняет, записи не оставляет', async () => {
+    const p = open(UC03, 'freq');
+    await letter(p, '2');
+    const family = (...texts: string[]) =>
+      p.session.run({ t: 'pins.family', texts, range: { from: texts[0] ?? '', to: texts.at(-1) ?? '', step: '1' } });
+    const { undo } = p.session.snapshot;
+    family('2');
+    expect(p.session.snapshot.undo).toBe(undo);
+    family('1', '2');
+    const { pins } = p.session.snapshot;
+    // То же семейство ещё раз: ни записи, ни новых имён
+    family('1', '2');
+    expect(p.session.snapshot.pins).toBe(pins);
+    p.view.run('edit.undo');
+    expect(p.session.snapshot).toMatchObject({ pins: [], undo });
+    // А убрать прежнее семейство одним значением — правка
+    p.view.run('edit.redo');
+    family('2');
+    expect(p.session.snapshot).toMatchObject({ pins: [], undo: { t: 'family' } });
+    p.view.run('edit.undo');
+    expect(ids(p)).toHaveLength(1);
+  });
+
+  it('R-6.0a-15: пустых повторов нет, как бы снимки ни сняли', async () => {
+    const p = open(UC03, 'freq');
+    const two = async () => {
+      for (const a of ['1', '3']) {
+        await letter(p, a);
+        p.view.run('curves.hold');
+      }
+    };
+    await two();
+    // Снять всё, отменить, снять те же по одному
+    p.view.run('curves.clear');
+    p.view.run('edit.undo');
+    for (const id of ids(p)) p.session.run({ t: 'pins.remove', id });
+    expect(p.session.snapshot.redo).toBeNull();
+    // Закрепление забыто — забыто и его снятие
+    p.view.run('curves.hold');
+    p.view.run('curves.clear');
+    p.view.run('edit.undo');
+    p.view.run('edit.undo');
+    p.session.run({ t: 'letters.set', letter: 'A', text: '3' });
+    p.view.run('curves.hold');
+    expect(p.session.snapshot.redo).toBeNull();
+    // Семейство убрали одним значением, отменили и сняли его сами
+    p.view.run('curves.clear');
+    p.view.tab.family(['2', '3']);
+    p.view.tab.family(['3']);
+    p.view.run('edit.undo');
+    p.view.run('curves.clear');
+    expect(p.session.snapshot.redo).toBeNull();
+  });
+
+  it('R-6.0a-16: устарела текущая — помечена и её кривая; `same` — только при свежей', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    await letter(p, '0.1755');
+    await show(p, 'freq', 'nyquist');
+    await hold(p);
+    const stale = () => p.model().plot?.curves.map((c) => [c.series, c.stale ?? false]);
+    expect([stale(), get(p, 'pin-1').same]).toEqual([[[CURRENT, false], ['pin-1', false]], true]);
+    await letter(p, '0.4');
+    p.session.run({ t: 'settings.set', patch: { autoRecalc: false } });
+    await letter(p, '0.1755');
+    // На поле две разные кривые: прежняя текущей и снимок
+    expect(p.model().series.map((s) => [s.stale, s.differences.length])).toEqual([[true, 0], [false, 0]]);
+    expect([stale(), get(p, 'pin-1').same]).toEqual([[[CURRENT, true], ['pin-1', false]], false]);
+    expect(p.model().plot?.marks.some((m) => m.series === CURRENT)).toBe(true);
+    const before = p.model().plot;
+    p.view.refresh();
+    expect(p.model().plot).toBe(before);
+    p.view.recalc();
+    await p.live();
+    expect([stale(), get(p, 'pin-1').same]).toEqual([[[CURRENT, false], ['pin-1', false]], true]);
+  });
+
+  it('R-6.0a-16: текущая не строится — прежние кривые и числа остаются с пометкой', async () => {
+    const p = open(example('uc-08.json'), 'analysis');
+    await show(p, 'analysis', 'harmonic');
+    p.session.run({ t: 'edit.type', position: 'N', type: 1 });
+    await p.live();
+    const m = p.model('analysis');
+    expect(m.problem?.problem.reason).toBe('harmonicNotIncluded');
+    expect(m.plot?.curves.length).toBeGreaterThan(0);
+    expect(m.plot?.curves.every((c) => c.stale)).toBe(true);
+    expect([m.series[0]?.stale, read(p.view.indicators).sections[0]?.stale]).toEqual([true, true]);
+  });
+
+  it('R-6.0a-17: имя снимка одно в списке, легенде и показателях', async () => {
+    const p = open(example('uc-08.json'), 'analysis');
+    await show(p, 'analysis', 'harmonic');
+    await hold(p);
+    const all = () => {
+      const legend = p.model('analysis').legend.filter((l) => l.held).map((l) => richText(l.text));
+      const rows = read(p.view.indicators).sections[0]?.rows.filter((r) => r.series === 'pin-1').map((r) => richText(r.caption));
+      return [...legend, ...(rows ?? [])];
+    };
+    for (const [patch, name] of [
+      [{}, 'снимок 1'],
+      [{ step: '0.05' }, 'Шаг счёта S: 0,01'],
+      [{ step: '0.01', timeTo: '15' }, 'Окно процесса: подбирается'],
+    ] as const) {
+      p.session.run({ t: 'params.set', patch });
+      await p.live();
+      expect(names(p, 'analysis')[1]).toBe(name);
+      expect(all().length).toBeGreaterThan(1);
+      expect(all().filter((text) => !text.includes(name)), name).toEqual([]);
+    }
+    p.session.run({ t: 'params.set', patch: { timeTo: '' } });
+    p.view.selectSeries('analysis', 'pin-1');
+    expect(richText(p.model('analysis').whose)).toBe('Снимок 1');
+    // С буквами шаг тоже назван: иначе подпись не отличить от текущей
+    const q = open(UC03, 'freq');
+    await show(q, 'freq', 'nyquist', { step: '0.05' });
+    await hold(q);
+    q.session.run({ t: 'params.set', patch: { step: '0.01' } });
+    await q.live();
+    expect(richText(q.model().legend[1]?.text ?? [])).toContain('шаг счёта 0,05');
   });
 });
 

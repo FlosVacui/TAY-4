@@ -296,7 +296,7 @@ export class Session {
         break;
       case 'pins.restore': {
         const pin = this.#snapshot.pins.find((p) => p.id === command.id);
-        if (pin) this.#adopt(pin);
+        if (pin) this.#adopt(pin, command.resume ?? null);
         break;
       }
       case 'history.undo':
@@ -343,17 +343,23 @@ export class Session {
     const { variant, params, pins: before } = this.#snapshot;
     const values = texts.map((text) => this.#field(text, LETTER_RULE, { field: 'A' }));
     const last = values.at(-1) ?? '';
+    const next = setLetters(variant, [{ letter: 'A', text: last }]);
+    const variants = values.slice(0, -1).map((text) => setLetters(variant, [{ letter: 'A', text }]));
+    // То же семейство ещё раз или одно нынешнее значение — не правка: записи нет
+    const was = before.filter((pin) => pin.group);
+    const keys = variants.map((own) => pinKey({ variant: own, params: pinParams(params), resume: null }));
+    const same = was.length === keys.length && was.every((pin, i) => pinKey(pin) === keys[i]);
+    if (next === variant && same && was.every((pin) => JSON.stringify(pin.group?.range) === JSON.stringify(range))) return;
     const group = { id: `family-${this.#pinned + 1}`, range, last };
-    const own = values.slice(0, -1).map((text, i): Pin => ({
+    const own = variants.map((held, i): Pin => ({
       id: this.#name(),
-      variant: setLetters(variant, [{ letter: 'A', text }]),
+      variant: held,
       params: pinParams(params),
       resume: null,
       group,
       slot: i + 1,
     }));
     const pins = [...before.filter((pin) => !pin.group), ...own];
-    const next = setLetters(variant, [{ letter: 'A', text: last }]);
     // Снимки и последнее значение приходят в окно вместе
     this.#history.push(variant, next, { t: 'family' }, null, { pins: { before, after: pins } });
     this.#publish({ pins, variant: next, ...(next !== variant && { file: this.#dirty() }) });
@@ -361,16 +367,20 @@ export class Session {
 
   /**
    * Схема и параметры снимка — рабочие. Название варианта и поля файла — свои. Режим и
-   * Паде в файл не пишутся: если сменились только они, файл не изменён.
+   * Паде в файл не пишутся: если сменились только они, файл не изменён. `resume` — какое
+   * окно процесса было до этого: его вернёт отмена.
    */
-  #adopt(pin: Pin): void {
+  #adopt(pin: Pin, resume: Pin['resume']): void {
     const { variant, params } = this.#snapshot;
     const { order, randomSeed, letters, elements } = pin.variant;
     const other: Variant = { ...variant, order, randomSeed, letters, elements };
     const next = JSON.stringify(sorted(variant)) === JSON.stringify(sorted(other)) ? variant : other;
     const before = pinParams(params);
-    if (next !== variant || JSON.stringify(before) !== JSON.stringify(pin.params)) {
-      this.#history.push(variant, next, { t: 'restore' }, null, { params: { before, after: pin.params } });
+    if (next !== variant || JSON.stringify([before, resume]) !== JSON.stringify([pin.params, pin.resume])) {
+      this.#history.push(variant, next, { t: 'restore' }, null, {
+        params: { before, after: pin.params },
+        resume: { before: resume, after: pin.resume },
+      });
     }
     this.#publish({
       variant: next,
@@ -465,6 +475,7 @@ export class Session {
     if (!kept) return;
     const { params } = this.#snapshot;
     const back: Record<string, unknown> = {};
+    let whole = false;
     if (kept.params) {
       const { from, to } = kept.params;
       const intact = (name: keyof typeof from) => JSON.stringify(params[name]) === JSON.stringify(from[name]);
@@ -474,12 +485,15 @@ export class Session {
       for (const name of PIN_PARAMS) {
         if (name === 'mode' || name === 'pade' ? calc : intact(name)) back[name] = to[name];
       }
+      // Другой процесс — и окно его начинается с нуля
+      whole = calc && intact('step') && intact('timeTo');
     }
-    const { variant, pins } = kept;
+    const { variant, pins, resume } = kept;
     this.#publish({
       variant,
       params: { ...params, ...back },
       ...(pins && { pins }),
+      ...(resume !== undefined && whole && { adopted: { version: this.#snapshot.version + 1, resume } }),
       ...(variant !== this.#snapshot.variant && { file: this.#dirty() }),
     });
   }

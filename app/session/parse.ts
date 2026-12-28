@@ -90,7 +90,7 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'pins.family': { texts, range: grid },
   'pins.remove': { id },
   'pins.clear': {},
-  'pins.restore': { id },
+  'pins.restore': { id, resume },
   'history.undo': {},
   'history.redo': {},
   'file.new': {},

@@ -61,6 +61,7 @@ export function differences(words: Words, held: JobRequest, now: JobRequest, n: 
   }
   const delay = delayOf(words, held.calc, mine.kind);
   if (delay !== delayOf(words, now.calc, mine.kind)) out.push(delay);
+  if (held.calc.step !== now.calc.step) out.push(words.t('pin.step', { step: words.stored(held.calc.step) }));
   if (mine.kind === 'harmonic' && windowOf(mine) !== windowOf(wanted)) {
     // Само окно в ответе не видно: оно либо задано, либо подобрано ядром
     out.push(mine.to === undefined ? words.t('pin.windowAuto') : words.t('pin.window', { from: '0', to: words.stored(mine.to) }));

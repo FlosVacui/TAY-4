@@ -33,7 +33,7 @@ export type SessionCommand =
   | { t: 'pins.remove'; id: string }
   | { t: 'pins.clear' }
   /** «Сделать текущим»: одна отменяемая правка. */
-  | { t: 'pins.restore'; id: string }
+  | { t: 'pins.restore'; id: string; resume: ProcessPath | null }
   | { t: 'history.undo' }
   | { t: 'history.redo' };
 

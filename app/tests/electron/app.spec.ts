@@ -660,7 +660,7 @@ test('снимок — вариант: закреплён в «Найквист�
   await expect(quality('overshoot', 1)).toContainText('%');
   const [pin] = await pins();
   expect(pin?.variant.letters.A).toBe('0.1755');
-  await send({ t: 'pins.restore', id: pin?.id });
+  await send({ t: 'pins.restore', id: pin?.id, resume: null });
   await expect(letterA()).toHaveValue(/0[.,]1755/);
   await expect(quality('overshoot', 0)).toContainText('%');
   await page.keyboard.press('Control+KeyZ');

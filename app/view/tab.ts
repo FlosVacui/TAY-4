@@ -18,7 +18,7 @@ import type {
 import { envelope } from '../contract';
 import type { Key, Rich } from '../i18n';
 import { parseRich, richText } from '../i18n';
-import type { CurveStyle, Plotted } from '../plot';
+import type { CurveStyle, PlotModel, Plotted } from '../plot';
 import { PlotController, plotted } from '../plot';
 import type { Pin, SessionClient, SessionCommand, Snapshot } from '../session';
 import { PIN_LIMIT, handHeld, pinKey, pinParams, systemOf } from '../session';
@@ -118,6 +118,8 @@ export interface TabOwner {
   refused(at: string, problem: Problem): void;
   /** Сводки снимков ещё считаются: кривые — после них, иначе заняты все быстрые места. */
   readonly summing: boolean;
+  /** Окно процесса, если его сдвинули «Продолжить». */
+  readonly shifted: ProcessPath | null;
   /** Устойчивость снимка; `null` — ещё не известна. */
   stability(id: string): SeriesModel['stability'];
   explain(problem: NonNullable<Runner['failure']>['problem'], actions?: CommandId[]): ProblemModel;
@@ -153,6 +155,7 @@ export class Tab {
   readonly #resumes = new Map<string, Resume>();
   #asked: { snapshot: Snapshot; view: ViewId; list: Held[] } | null = null;
   #shown: Plotted[] = [];
+  #faded: { from: PlotModel; to: PlotModel } | null = null;
   #selected = CURRENT;
   /** «Осторожное» окно: пользователь уже попросил считать. */
   #forced = false;
@@ -471,15 +474,14 @@ export class Tab {
     const { answer } = this.runner;
     const own: Line[] = answer ? [{ id: CURRENT, data: answer.data, caption: '', style: styleOf(null) }] : [];
     if (!this.compares) return own;
-    const words = this.#owner.words();
     const now = this.#now();
+    const titled = this.#titles(now);
     return own.concat(
       this.#questions.flatMap(({ pin, request, key }) => {
         const data = this.#pins.answer(pin.id)?.data;
         if (!data) return [];
-        const caption = [words.subject(subjectOf(data)), this.#rest(pin, request, now, data)].filter(Boolean).join(', ');
         const blank = this.#fresh({ pin, key }) ? '' : this.#whyNot(pin);
-        const name = caption || richText(nameOf(words, pin));
+        const name = this.#nameOf(pin, request, now, data, titled);
         return [{ id: pin.id, data, caption: name, style: styleOf(pin), ...(blank && { blank }) }];
       }),
     );
@@ -498,6 +500,29 @@ export class Tab {
     if (!reason) return words.t('state.computing');
     const { title, text } = words.problem(reason);
     return [title, text].filter(Boolean).join('. ');
+  }
+
+  /** Имена серий в списке сравнения. */
+  #titles(now: JobRequest): ReturnType<typeof titles> {
+    const all = this.#questions.map((held) => {
+      const data = this.compares ? this.#pins.answer(held.pin.id)?.data : undefined;
+      return { ...held, span: data?.meta.diagrams[0]?.home.x };
+    });
+    return titles(this.#owner.words(), { variant: this.#snapshot.variant, request: now }, all);
+  }
+
+  /** Имя снимка у кривой и чисел: буквы и все отличия. Букв в схеме нет — то же, что в списке. */
+  #nameOf(
+    pin: Pin,
+    request: JobRequest,
+    now: JobRequest,
+    data: Envelope<StudyResult>,
+    { pins }: ReturnType<typeof titles>,
+  ): string {
+    const words = this.#owner.words();
+    const own = [words.subject(subjectOf(data)), this.#rest(pin, request, now, data)].filter(Boolean).join(', ');
+    if (own !== '' && usedValues(words, pin.variant).length > 0) return own;
+    return richText(pins[this.#snapshot.pins.indexOf(pin)]?.title ?? []);
   }
 
   /** Чем кривая снимка отличается, кроме букв. */
@@ -520,6 +545,16 @@ export class Tab {
   #plotted(data: Envelope<StudyResult>): Plotted | null {
     if (this.#drawn?.data !== data) this.#drawn = { data, plot: plotted(data) };
     return this.#drawn.plot;
+  }
+
+  /** Ответ текущей устарел — пометка и у её кривых. Та же картина — тот же объект. */
+  #fade(model: PlotModel | undefined): PlotModel | undefined {
+    if (!model || !this.outdated) return model;
+    if (this.#faded?.from !== model) {
+      const curves = model.curves.map((curve) => (curve.series === CURRENT ? { ...curve, stale: true } : curve));
+      this.#faded = { from: model, to: { ...model, curves } };
+    }
+    return this.#faded.to;
   }
 
   refresh(): void {
@@ -571,11 +606,12 @@ export class Tab {
     });
     plot.show(data && view.show === 'plot' ? this.#plotted(data) : null, this.#heldPlots());
     plot.select(this.#selected);
-    const drawing = view.show === 'plot' ? plot.model() : undefined;
+    const drawing = view.show === 'plot' ? this.#fade(plot.model()) : undefined;
     const now = this.#now();
+    const titled = this.#titles(now);
     // Таблица, формулы и замечания — выбранной серии, как и показатели
     const { chosen } = this;
-    const series = this.#series(status, refused);
+    const series = this.#series(status, refused, titled);
     const progress = this.#family ?? runner.progress;
     const subject = words.subject(chosen?.meta.subject ?? chosen?.meta.tables[0]?.preamble ?? []);
     const statusText =
@@ -619,11 +655,9 @@ export class Tab {
         if (!own || !answer) return [{ style, held, text: caption }];
         // Подпись кривой уже может называть значения букв
         const rest = this.#rest(own.pin, own.request, now, answer);
-        const whole =
-          [words.subject(subjectOf(answer)), rest].filter(Boolean).join(', ') ||
-          richText(nameOf(words, own.pin));
+        const whole = this.#nameOf(own.pin, own.request, now, answer, titled);
         const text = richText(caption);
-        const more = rest && text.includes(',') ? parseRich(`, ${rest}`) : parseRich(` — ${whole}`);
+        const more = rest && whole.endsWith(rest) && text.includes(',') ? parseRich(`, ${rest}`) : parseRich(` — ${whole}`);
         return [{ style, held, text: text.includes(whole) ? caption : [...caption, ...more] }];
       }),
       series,
@@ -693,6 +727,11 @@ export class Tab {
     const own = this.compares ? series.find((s) => s.id === this.#selected) : undefined;
     const known = parseRich(words.subject(data?.meta.subject ?? []));
     const letters = own && (own.current ? usedValues(words, this.#snapshot.variant).length > 0 : true) ? own.title : known;
+    // Имя без букв и отличий — «Снимок 1», а не «Снимок · снимок 1»
+    const pin = this.selectedPin;
+    if (own && pin && !pin.group && richText(own.title) === richText(nameOf(words, pin))) {
+      return words.rich('series.numbered', { n: numberOf(pin) });
+    }
     const name = words.rich(own?.group ? 'series.family' : own && !own.current ? 'series.held' : 'series.current');
     return letters.length > 0 ? [...name, { text: ' · ', style: 'normal' }, ...letters] : name;
   }
@@ -732,16 +771,13 @@ export class Tab {
   }
 
   /** Строки сравнения. */
-  #series(status: TabStatus, refused: Problem | undefined): SeriesModel[] {
-    const { stability, explain, words, send } = this.#owner;
-    const { variant, params } = this.#snapshot;
-    const now = { variant, request: this.#now() };
+  #series(status: TabStatus, refused: Problem | undefined, named: ReturnType<typeof titles>): SeriesModel[] {
+    const { stability, explain, send } = this.#owner;
+    const { params } = this.#snapshot;
     const { compares } = this;
-    const all = this.#questions.map((held) => {
-      const data = compares ? this.#pins.answer(held.pin.id)?.data : undefined;
-      return { ...held, span: data?.meta.diagrams[0]?.home.x };
-    });
-    const named = titles(words(), now, all);
+    const { answer } = this.runner;
+    // Ответ текущей — нынешний: только тогда под ней может лежать снимок
+    const settled = answer !== null && answer.key === this.#wanted()?.key;
     const current: SeriesModel = {
       id: CURRENT,
       current: true,
@@ -754,7 +790,7 @@ export class Tab {
       pending: status === 'computing' && this.runner.running !== null,
       ...(refused && { problem: explain(refused) }),
     };
-    const rows = all.map(({ pin, key, refused: unfit }, i): SeriesModel => {
+    const rows = this.#questions.map(({ pin, key, refused: unfit }, i): SeriesModel => {
       const { title, differences: list } = named.pins[i] as Titled;
       const failure = compares ? (unfit ?? this.#pins.failure(pin.id)) : null;
       const halted = compares && this.#pins.halted(pin.id);
@@ -768,14 +804,14 @@ export class Tab {
         style: styleOf(pin),
         title,
         differences: list,
-        same: list.length === 0,
+        same: list.length === 0 && settled && this.#fresh({ pin, key }) !== undefined,
         stale: compares && this.#pins.answer(pin.id) !== null && !this.#fresh({ pin, key }),
         stability: stability(pin.id),
         pending: compares && !unfit && this.#pins.pending(pin.id),
         ...(problem && { problem }),
         ...(pin.group && { group: pin.group.id }),
         remove: () => send({ t: 'pins.remove', id: pin.id }),
-        ...(!params.locked && { restore: () => send({ t: 'pins.restore', id: pin.id }) }),
+        ...(!params.locked && { restore: () => send({ t: 'pins.restore', id: pin.id, resume: this.#owner.shifted }) }),
         ...(pin.group && { hold: () => send({ t: 'pins.copy', id: pin.id }) }),
       };
     });
