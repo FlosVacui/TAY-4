@@ -52,12 +52,27 @@ fn m_k_083_each_refusal_names_its_reason() {
         matches!(e, StepRefusal::Build(BuildError::DirectLoop(LoopReason::DegenerateLoop))),
         "{e:?}"
     );
+    // дробь замкнутой системы не строго правильной не бывает: у W K∞ = 0. Отказ
+    // ядра остаётся у скоплений высокого порядка
+    let e = err(&[(W, 21, &["1/((p+1)^20*(p+2)^20*(p+5)^20)"]), (H, 20, &["0"])]);
+    assert!(matches!(e, StepRefusal::Roots(Refusal::ClosePoles)), "{e:?}");
+}
+
+/// IMP-005: 1/(p + 1)³ без обратной связи и полюс в нуле — не отказ, а формула со
+/// слагаемыми t^k·e^(pt).
+#[test]
+fn m_k_083_multiple_poles_of_the_scheme() {
+    let r = run(&[(W, 21, &["1/(p+1)^3"]), (H, 20, &["0"])]).unwrap();
+    let m = &r.modes()[0];
+    // h = 1 − e^(−t)(1 + t + t²/2)
+    let shown: Vec<f64> = (0..3).map(|k| m.amplitudes(k).0).collect();
+    assert_eq!((m.multiplicity, shown, r.final_value()), (3, vec![-1.0, -1.0, -0.5], Some(1.0)));
     // 3/((p + 2)² − 3): Φ = 3/(p + 2)²
-    assert_eq!(err(&[(W, 21, &["3/(p^2+4p+1)"])]), StepRefusal::Roots(Refusal::ClosePoles));
-    assert!(run(&[(W, 21, &["3/(p+2)^2"])]).is_ok());
-    // полюс в нуле: обратной связи по положению нет
-    let e = err(&[(W, 21, &["1/(p(p+1))"]), (H, 21, &["p/(p+3)"])]);
-    assert_eq!(e, StepRefusal::Roots(Refusal::PoleAtZero));
+    let r = run(&[(W, 21, &["3/(p^2+4p+1)"])]).unwrap();
+    assert_eq!((r.modes()[0].multiplicity, r.final_value()), (2, Some(0.75)));
+    // полюс в нуле: обратной связи по положению нет. Φ = (p + 3)/(p(p² + 4p + 4))
+    let r = run(&[(W, 21, &["1/(p(p+1))"]), (H, 21, &["p/(p+3)"])]).unwrap();
+    assert!(r.final_value().is_none() && r.modes()[0].pole == tay4_core::Complex::ZERO);
 }
 
 #[test]
