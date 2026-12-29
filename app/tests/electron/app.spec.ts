@@ -1249,7 +1249,9 @@ test('поиск минимума: окно отвечает, Esc сразу, и
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   const worst = await probe(false);
   console.log(`441 вариант: поток окна занят не дольше ${worst.toFixed(0)} мс`);
-  expect(worst).toBeLessThan(150 * slack);
+  // На свободном ПК — 50…80 мс, на занятом бывает 200. Проверка ловит зависшее окно, а не
+  // меряет скорость: до правок R-4.3c-3 счёт шёл на секунды
+  expect(worst).toBeLessThan(300 * slack);
   await expect(tab()).toContainText(/441 из 441|441 of 441/);
   await expect(quality('integral1')).not.toHaveText('');
   // Лучшие видны и в таблице; «Принять» — одна правка
