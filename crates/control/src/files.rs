@@ -12,11 +12,13 @@ mod json;
 mod old;
 mod reason;
 mod record;
+mod snapshots;
 mod v3;
 mod write;
 
 pub(crate) use old::to_cp1251;
 pub use reason::{FieldList, FieldName, FileError, Place, Reason, RecordReason, Warning};
+pub use snapshots::left_out;
 pub use write::{Export, Loss, Misfit, Note, UnknownFieldError, to_control2, to_v3, to_vrt};
 
 use crate::variant::Variant;
@@ -26,7 +28,8 @@ use crate::variant::Variant;
 /// Оболочка читает файл не дальше `MAX_FILE_SIZE + 1` байт: этого хватает для
 /// отказа [`Reason::TooLarge`], а огромный файл в память не попадает.
 pub const MAX_FILE_SIZE: usize = 4 * 1024 * 1024;
-/// Сколько байт неизвестные поля могут добавить к записанному файлу.
+/// Сколько байт неизвестные поля и снимки вместе могут добавить к записанному
+/// файлу; при чтении предел действует только на неизвестные поля. Для программы, которая снимков не знает, они — тоже неизвестное поле.
 /// `variant-v3.md`, раздел 8.
 pub const MAX_UNKNOWN_SIZE: usize = 256 * 1024;
 /// Наибольшая вложенность скобок JSON. `variant-v3.md`, раздел 11.
@@ -36,8 +39,8 @@ const FORMAT_V3: &str = "TAU-4 CONTROL variant";
 const VERSION_V3: i64 = 3;
 const FORMAT_CONTROL2: &str = "CONTROL 2 variant";
 const VERSION_CONTROL2: i64 = 1;
-const ROOT_KEYS: [&str; 7] =
-    ["format", "version", "title", "order", "randomSeed", "letters", "elements"];
+const ROOT_KEYS: [&str; 8] =
+    ["format", "version", "title", "order", "randomSeed", "letters", "elements", "snapshots"];
 const RECORD_KEYS: [&str; 5] = ["position", "type", "selected", "params", "formula"];
 
 /// Формат файла варианта. `variant-v3.md`, раздел 1.
@@ -132,14 +135,16 @@ pub fn is_variant(data: &[u8]) -> bool {
 
 /// Нужна ли копия `.bak`, прежде чем записать формат `target` поверх файла с
 /// содержимым `existing`: да, если там другой формат, файл не читается или
-/// прочитано не всё ([`Loaded::is_partial`]). `variant-v3.md`, раздел 6.
+/// прочитано не всё ([`Loaded::is_partial`]), или всего прочитанного обратно не записать
+/// ([`left_out`]). `variant-v3.md`, раздел 6.
 ///
 /// Файл более новой программы не читается, поэтому и он будет скопирован. В
 /// пустом файле терять нечего: копия не нужна.
 #[must_use]
 pub fn needs_backup(existing: &[u8], name: &str, target: Format) -> bool {
-    !existing.is_empty()
-        && read(existing, name).map_or(true, |l| l.format != target || l.is_partial())
+    // Снимки сверх предела читаются, а запись их выбросит
+    let whole = |l: &Loaded| !l.is_partial() && left_out(&l.variant) == 0;
+    !existing.is_empty() && read(existing, name).map_or(true, |l| l.format != target || !whole(&l))
 }
 
 /// Куда пишут автозапись и «Сохранить». `variant-v3.md`, раздел 6; FR-FIL-005.

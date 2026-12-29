@@ -171,7 +171,7 @@ describe('меню (3.2, раздел 5)', () => {
   it('чего ещё нет, работающим не выглядит: в меню недоступно, в списке клавиш его нет', () => {
     const { view } = windowFor(false);
     const soon: CommandId[] = [
-      'file.recent', 'file.examples', 'output.print', 'output.table',
+      'file.examples', 'output.print', 'output.table',
       'output.screenshot', 'output.windowshot', 'edit.copyMathcad', 'window.detach', 'window.restore',
       'scale.in', 'scale.out', 'scale.reset', 'help.context', 'help.contents', 'help.cli',
     ];

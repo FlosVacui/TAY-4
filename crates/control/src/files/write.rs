@@ -8,8 +8,8 @@ use super::json::check_value;
 use super::old::VRT_FIELD;
 use super::reason::{FieldList, FieldName, Reason, quote};
 use super::{
-    FORMAT_CONTROL2, FORMAT_V3, MAX_DEPTH, MAX_UNKNOWN_SIZE, RECORD_KEYS, ROOT_KEYS,
-    VERSION_CONTROL2, VERSION_V3,
+    FORMAT_CONTROL2, FORMAT_V3, MAX_DEPTH, MAX_UNKNOWN_SIZE, RECORD_KEYS, VERSION_CONTROL2,
+    VERSION_V3,
 };
 use crate::scheme::{BlockOrder, Position};
 use crate::value::{Letter, Value};
@@ -44,6 +44,8 @@ pub enum Loss {
     Letters(Vec<(Letter, String)>),
     /// Зерно, не равное нулю.
     RandomSeed(u32),
+    /// Снимки: сколько их.
+    Snapshots(usize),
     /// Неизвестные поля; номер записи — в варианте, с единицы.
     Unknown(FieldList),
 }
@@ -122,7 +124,7 @@ fn put_string(out: &mut String, text: &str) {
 }
 
 /// Объект JSON с отступами: следующий член и конец.
-struct ObjectWriter<'o> {
+pub(super) struct ObjectWriter<'o> {
     out: &'o mut String,
     indent: &'static str,
     empty: bool,
@@ -130,12 +132,12 @@ struct ObjectWriter<'o> {
 
 impl<'o> ObjectWriter<'o> {
     /// `indent` — перевод строки и отступ членов.
-    fn open(out: &'o mut String, indent: &'static str) -> Self {
+    pub(super) fn open(out: &'o mut String, indent: &'static str) -> Self {
         out.push('{');
         Self { out, indent, empty: true }
     }
 
-    fn key(&mut self, name: &str) -> &mut String {
+    pub(super) fn key(&mut self, name: &str) -> &mut String {
         if !self.empty {
             self.out.push(',');
         }
@@ -146,51 +148,67 @@ impl<'o> ObjectWriter<'o> {
         self.out
     }
 
-    fn string(&mut self, name: &str, text: &str) {
+    pub(super) fn string(&mut self, name: &str, text: &str) {
         put_string(self.key(name), text);
     }
 
-    fn raw(&mut self, name: &str, text: impl core::fmt::Display) {
+    pub(super) fn raw(&mut self, name: &str, text: impl core::fmt::Display) {
         _ = write!(self.key(name), "{text}");
     }
 
-    fn close(self) {
+    pub(super) fn close(self) {
         self.out.push_str(&self.indent[..self.indent.len() - 2]);
         self.out.push('}');
     }
 }
 
-const ROOT: &str = "\n  ";
-const LETTERS: &str = "\n    ";
-const RECORD: &str = "\n      ";
+/// Перевод строки и отступ глубины `level`: у корня — 1.
+pub(super) fn pad(level: usize) -> &'static str {
+    // Глубже параметров записи снимка — шестой уровень — ничего нет
+    const DEEPEST: &str = "\n            ";
+    &DEEPEST[..=2 * level]
+}
 
-fn put_params(record: &mut ObjectWriter<'_>, params: &[Value]) {
-    let out = record.key("params");
-    for (i, value) in params.iter().enumerate() {
-        out.push_str(if i == 0 { "[" } else { "," });
-        out.push_str("\n        ");
-        put_string(out, value.text());
+/// Список `items`, который стоит в объекте глубины `level`.
+pub(super) fn put_list<T>(
+    out: &mut String,
+    level: usize,
+    items: impl Iterator<Item = T>,
+    mut put: impl FnMut(&mut String, T),
+) {
+    let mut empty = true;
+    for item in items {
+        out.push_str(if empty { "[" } else { "," });
+        out.push_str(pad(level + 1));
+        put(out, item);
+        empty = false;
     }
-    out.push_str(if params.is_empty() { "[]" } else { "\n      ]" });
+    if empty {
+        out.push_str("[]");
+    } else {
+        out.push_str(pad(level));
+        out.push(']');
+    }
+}
+
+fn put_params(record: &mut ObjectWriter<'_>, level: usize, params: &[Value]) {
+    put_list(record.key("params"), level, params.iter(), |out, v| put_string(out, v.text()));
 }
 
 fn put_records<'r>(
-    root: &mut ObjectWriter<'_>,
+    owner: &mut ObjectWriter<'_>,
+    level: usize,
     records: impl Iterator<Item = &'r Record>,
     put: impl Fn(&mut ObjectWriter<'_>, &Record),
 ) {
-    let out = root.key("elements");
-    // Выбранных записей девять: список не пуст
-    for (i, r) in records.enumerate() {
-        out.push_str(if i == 0 { "[\n    " } else { ",\n    " });
-        let mut record = ObjectWriter::open(out, RECORD);
+    put_list(owner.key("elements"), level, records, |out, r| {
+        let mut record = ObjectWriter::open(out, pad(level + 2));
         put(&mut record, r);
         record.close();
-    }
-    out.push_str("\n  ]");
+    });
 }
 
-fn put_unknown(object: &mut ObjectWriter<'_>, fields: &[UnknownField]) {
+pub(super) fn put_unknown(object: &mut ObjectWriter<'_>, fields: &[UnknownField]) {
     fields.iter().for_each(|f| object.raw(&f.name, &f.raw));
 }
 
@@ -198,18 +216,23 @@ fn put_unknown(object: &mut ObjectWriter<'_>, fields: &[UnknownField]) {
 pub(super) fn unknown_size(name: &str, raw: &str, in_record: bool) -> usize {
     let mut key = String::new();
     put_string(&mut key, name);
-    let indent = if in_record { RECORD } else { ROOT };
+    let indent = pad(if in_record { 3 } else { 1 });
     1 + indent.len() + key.len() + 2 + raw.len()
 }
 
-/// Незнакомые поля варианта прочтутся обратно теми же?
-fn check_unknown(variant: &Variant) -> Result<(), UnknownFieldError> {
+/// Незнакомые поля варианта прочтутся обратно теми же? Возвращает их объём.
+/// `keys` — имена полей самого объекта, `outer` — скобок вокруг его значений.
+pub(super) fn check_unknown(
+    variant: &Variant,
+    keys: &[&str],
+    outer: usize,
+) -> Result<usize, UnknownFieldError> {
     let records = variant.records().iter().enumerate().map(|(i, r)| (Some(i + 1), &r.unknown));
     let mut size = 0;
     for (record, fields) in core::iter::once((None, &variant.unknown)).chain(records) {
-        // Скобки вокруг значения: корень, а у записи ещё список и она сама
+        // У записи ещё список и она сама
         let (known, depth): (&[&str], _) =
-            if record.is_some() { (&RECORD_KEYS, 3) } else { (&ROOT_KEYS, 1) };
+            if record.is_some() { (&RECORD_KEYS, outer + 2) } else { (keys, outer) };
         let mut seen: BTreeSet<&str> = known.iter().copied().collect();
         for f in fields {
             size += unknown_size(&f.name, &f.raw, record.is_some());
@@ -227,7 +250,7 @@ fn check_unknown(variant: &Variant) -> Result<(), UnknownFieldError> {
             })?;
         }
     }
-    Ok(())
+    Ok(size)
 }
 
 /// Запись попадает в старый формат: выбрана, есть параметр или формула.
@@ -239,46 +262,60 @@ fn is_used(r: &Record) -> bool {
 /// Байты файла v3. `variant-v3.md`, раздел 6.
 ///
 /// Прочитанный вариант записывается всегда, и прочитать его снова можно всегда:
-/// все пределы держит модель.
+/// все пределы держит модель. Снимки, которым не хватило места, не пишутся:
+/// сколько их, говорит [`super::left_out`].
 ///
 /// # Errors
 /// [`UnknownFieldError`] — в вариант добавлено негодное незнакомое поле.
 pub fn to_v3(variant: &Variant) -> Result<Vec<u8>, UnknownFieldError> {
-    check_unknown(variant)?;
+    let snapshots = super::snapshots::fitting(variant)?;
     let mut out = String::new();
-    let mut root = ObjectWriter::open(&mut out, ROOT);
+    let mut root = ObjectWriter::open(&mut out, pad(1));
     root.string("format", FORMAT_V3);
     root.raw("version", VERSION_V3);
     if !variant.title().is_empty() {
         root.string("title", variant.title());
     }
+    put_head(&mut root, 1, variant);
+    put_elements(&mut root, 1, variant);
+    if !snapshots.is_empty() {
+        super::snapshots::put(&mut root, &snapshots);
+    }
+    put_unknown(&mut root, &variant.unknown);
+    root.close();
+    out.push('\n');
+    Ok(out.into_bytes())
+}
+
+/// Порядок, зерно и буквы. `level` — глубина объекта: у корня — 1.
+pub(super) fn put_head(owner: &mut ObjectWriter<'_>, level: usize, variant: &Variant) {
     if let Some(order) = variant.order() {
-        root.string("order", if order == BlockOrder::RN { "R" } else { "N" });
+        owner.string("order", if order == BlockOrder::RN { "R" } else { "N" });
     }
     if let Some(seed) = variant.random_seed {
-        root.raw("randomSeed", seed);
+        owner.raw("randomSeed", seed);
     }
     let letters = letters(variant);
     if !letters.is_empty() {
-        let mut object = ObjectWriter::open(root.key("letters"), LETTERS);
+        let mut object = ObjectWriter::open(owner.key("letters"), pad(level + 1));
         letters.iter().for_each(|(l, t)| object.string(l.text(), t));
         object.close();
     }
+}
+
+/// Записи звеньев v3.
+pub(super) fn put_elements(owner: &mut ObjectWriter<'_>, level: usize, variant: &Variant) {
     let kept = variant.records().iter().filter(|r| is_used(r) || !r.unknown.is_empty());
-    put_records(&mut root, kept, |object, r| {
+    put_records(owner, level, kept, |object, r| {
         object.string("position", r.position().letter().encode_utf8(&mut [0; 4]));
         object.raw("type", r.kind());
         object.raw("selected", r.is_selected());
-        put_params(object, r.params());
+        put_params(object, level + 2, r.params());
         if !r.formula().is_empty() {
             object.string("formula", r.formula());
         }
         put_unknown(object, &r.unknown);
     });
-    put_unknown(&mut root, &variant.unknown);
-    root.close();
-    out.push('\n');
-    Ok(out.into_bytes())
 }
 
 /// Заданные буквы по порядку A–D.
@@ -300,6 +337,7 @@ fn losses(variant: &Variant) -> Vec<Loss> {
         variant.order().map(Loss::Order),
         (!letters.is_empty()).then_some(Loss::Letters(letters)),
         variant.random_seed.filter(|&s| s != 0).map(Loss::RandomSeed),
+        (!variant.snapshots.is_empty()).then_some(Loss::Snapshots(variant.snapshots.len())),
         (unknown.total > 0).then_some(Loss::Unknown(unknown)),
     ]
     .into_iter()
@@ -371,15 +409,15 @@ pub fn to_vrt(variant: &Variant) -> Result<Export, Vec<Misfit>> {
 #[must_use]
 pub fn to_control2(variant: &Variant) -> Export {
     let mut out = String::new();
-    let mut root = ObjectWriter::open(&mut out, ROOT);
+    let mut root = ObjectWriter::open(&mut out, pad(1));
     root.string("format", FORMAT_CONTROL2);
     root.raw("version", VERSION_CONTROL2);
     let used = variant.records().iter().filter(|r| is_used(r));
-    put_records(&mut root, used, |object, r| {
+    put_records(&mut root, 1, used, |object, r| {
         object.string("sel", if r.is_selected() { "*" } else { " " });
         object.string("name", r.position().letter().encode_utf8(&mut [0; 4]));
         object.raw("type", r.kind());
-        put_params(object, r.params());
+        put_params(object, 3, r.params());
         if !r.formula().is_empty() {
             object.string("formula", r.formula());
         }
