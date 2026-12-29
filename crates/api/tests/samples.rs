@@ -1,6 +1,7 @@
-//! Образцы `staged` для стенда: ответы в типах контракта, собранные из эталонов
-//! `fixtures/` и таблиц `docs/requirements/use-cases.md` (ADR-0004, «Образцы
-//! двух видов»). Когда расчёт подключится, их заменят образцы `recorded`.
+//! Образцы ответов для стенда (ADR-0004, «Образцы двух видов»). `recorded` —
+//! ответ ядра на подключённое исследование, перед записью сверенный с эталоном
+//! (модуль `recorded`). `staged` — собран из `fixtures/` и таблиц
+//! `docs/requirements/use-cases.md`, пока расчёт не подключён.
 //!
 //! Проверка — `cargo test -p tay4-api --test samples`: файлы свежие, каждый
 //! ответ проходит [`check`], гладкие кривые проходят через точки эталона,
@@ -21,6 +22,7 @@
 #![allow(clippy::approx_constant)]
 
 mod consistent;
+mod recorded;
 mod staged;
 
 use std::path::PathBuf;
@@ -36,9 +38,15 @@ fn folder() -> PathBuf {
 fn columns(all: &[Vec<f64>]) -> Json {
     json!(
         all.iter()
-            .map(|c| c.iter().map(|v| v.is_finite().then_some(*v)).collect())
+            .map(|c| c.iter().map(|v| v.is_finite().then(|| short(*v))).collect())
             .collect::<Vec<Vec<_>>>()
     )
+}
+
+/// Девять значащих цифр: для рисунка хватает, а файл вдвое короче. Сверка с
+/// эталоном идёт до округления.
+fn short(v: f64) -> f64 {
+    format!("{v:.8e}").parse().unwrap()
 }
 
 /// Одна строка на ответ: дифф в git остаётся читаемым.
@@ -60,7 +68,7 @@ fn text(scenario: &staged::Scenario) -> String {
             // Звенья, которые отличаются от варианта сценария: UC-02 меняет H
             let own = a.system.elements.iter().filter(|e| !scenario.system.elements.contains(e));
             let answer = json!({
-                "source": { "kind": "staged", "from": a.from },
+                "source": { "kind": a.kind, "from": a.from },
                 "letters": a.system.letters,
                 "elements": own.collect::<Vec<_>>(),
                 "study": a.study,
@@ -75,9 +83,17 @@ fn text(scenario: &staged::Scenario) -> String {
 }
 
 #[test]
-fn staged_samples_are_fresh_and_valid() {
+fn samples_are_fresh_and_valid() {
     let mut names = Vec::new();
-    for scenario in staged::all() {
+    let mut all = staged::all();
+    all.iter_mut().for_each(recorded::replace);
+    all.iter_mut().for_each(recorded::add_missing);
+    all.iter_mut().for_each(recorded::add_process);
+    all.iter_mut().for_each(recorded::add_region);
+    all.extend([recorded::plane(), recorded::cluster(), recorded::holes()]);
+    all.extend([recorded::sliding(), recorded::sensitive(), recorded::search()]);
+    all.push(recorded::doubt());
+    for mut scenario in all {
         for answer in &scenario.answers {
             if let Some(result) = &answer.result {
                 let place = format!("{} {:?}", scenario.id, answer.study);
@@ -86,6 +102,7 @@ fn staged_samples_are_fresh_and_valid() {
             assert!(answer.result.is_some() || answer.problem.is_some());
         }
         consistent::check(&scenario);
+        recorded::drop_repeats(&mut scenario);
         let path = folder().join(format!("{}.json", scenario.id));
         let fresh = text(&scenario);
         names.push(path.file_name().unwrap().to_owned());
@@ -99,7 +116,12 @@ fn staged_samples_are_fresh_and_valid() {
     }
     // Лишний файл в папке стенд показал бы как ответ
     for entry in std::fs::read_dir(folder()).unwrap() {
-        let name = entry.unwrap().file_name();
+        let entry = entry.unwrap();
+        // Подпапки стенд не читает: в `labels` — образец быстрой функции
+        if entry.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
         assert!(names.contains(&name), "{name:?}: нет такого сценария");
     }
 }

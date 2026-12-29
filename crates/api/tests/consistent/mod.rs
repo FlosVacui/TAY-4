@@ -4,7 +4,9 @@
 use tay4_api::Envelope;
 use tay4_api::diagram::{Curve, Diagram, DiagramKind, Guide, MarkKind};
 use tay4_api::problem::ReasonCode;
-use tay4_api::reply::{Cell, IndicatorId as I, IndicatorSource, StabilityState, StudyResult};
+use tay4_api::reply::{
+    Cell, CellCode, IndicatorId as I, IndicatorSource, StabilityState, StudyResult,
+};
 use tay4_api::request::Study;
 
 use crate::staged::{Answer, Scenario};
@@ -48,6 +50,22 @@ fn cycle_frequency(t: &[f64], y: &[f64]) -> f64 {
 }
 
 /// σ, y∞, максимум и tр — об одной и той же кривой с одной опорой.
+/// h — интеграл от w: по Симпсону на каждой паре клеток.
+fn weight(r: &Reply, d: &Diagram, name: &str) {
+    let (t, w, own) = curve(r, d, "weight");
+    let (_, h, _) = curve(r, d, "step");
+    let bent = |k: usize| own.jumps.iter().any(|j| (k..=k + 2).contains(&(j.at as usize)));
+    for k in (0..t.len() - 2).step_by(2).filter(|&k| !bent(k)) {
+        let (a, b) = (t[k + 1] - t[k], t[k + 2] - t[k + 1]);
+        // Между парами точек события шаг другой
+        if (a - b).abs() > 1e-9 * a {
+            continue;
+        }
+        let area = (w[k] + 4.0 * w[k + 1] + w[k + 2]) * a / 3.0;
+        near(h[k + 2] - h[k], area, 1e-4 * a, &format!("{name}: h и w при t = {}", t[k]));
+    }
+}
+
 fn process(r: &Reply, d: &Diagram, name: &str) {
     let (t, y, _) = curve(r, d, "y");
     let top = y.iter().copied().fold(f64::MIN, f64::max);
@@ -69,15 +87,21 @@ fn process(r: &Reply, d: &Diagram, name: &str) {
     }
     if let (Some(end), Some(steady)) = (value(r, I::SettlingTime), steady) {
         let far = |v: f64| (v / steady - 1.0).abs();
+        // Полоса запроса — на графике
+        let half = d.guides.iter().find_map(|g| match g {
+            Guide::Band { from, to, .. } => Some((to - from).abs() / 2.0 / steady.abs()),
+            _ => None,
+        });
+        let half = half.unwrap();
         assert!(end <= t[t.len() - 1], "{name}: tр = {end} за концом кривой");
         for (&t, &v) in t.iter().zip(y).filter(|(t, _)| **t >= end) {
-            assert!(far(v) <= 0.05 + 1e-9, "{name}: после tр кривая вне полосы, t = {t}");
+            assert!(far(v) <= half + 1e-9, "{name}: после tр кривая вне полосы, t = {t}");
         }
-        near(far(at((t, y), end)), 0.05, 2e-3, &format!("{name}: край полосы в tр"));
+        near(far(at((t, y), end)), half, 2e-3, &format!("{name}: край полосы в tр"));
     }
     if let Some(error) = value(r, I::SteadyError) {
         near(error, (1.0 - steady.unwrap()) * 100.0, 1e-9, &format!("{name}: ε"));
-        assert!((-100.0..=100.0).contains(&error), "{name}: ε = {error} %");
+        // Без единичной обратной связи ε бывает любой: у UC-02 H = 0, и там −320 %
     }
     for g in &d.guides {
         if let Guide::Level { y, .. } = g {
@@ -87,7 +111,17 @@ fn process(r: &Reply, d: &Diagram, name: &str) {
     if let (Some(ReasonCode::NotSettled), Some(steady)) = (reason(r, I::SettlingTime), steady) {
         let tail = y.iter().rev().take(y.len() / 5);
         let out = tail.into_iter().any(|v| (v / steady - 1.0).abs() > 0.05);
-        assert!(out, "{name}: «не установился», а кривая в полосе");
+        // М-K-095. Условие 2: среднее предпоследних 5 % точек ещё не у y∞; условие 3:
+        // в полосе, но уходит от y∞ и до выхода недалеко
+        let part = y.len() / 20;
+        let before = &y[y.len() - 2 * part..y.len() - part];
+        let mean = before.iter().sum::<f64>() / part as f64 / steady - 1.0;
+        let drifts = mean.abs() > 0.0099;
+        let n = y.len() - 1;
+        let off = y[n] / steady - 1.0;
+        let speed = (y[n] - y[n - 1]) / (t[n] - t[n - 1]) / steady;
+        let leaving = off * speed > 0.0 && off.abs() + 0.1 * t[n] * speed.abs() > 0.05;
+        assert!(out || drifts || leaving, "{name}: «не установился», а кривая в полосе");
     }
     if let Some(a) = value(r, I::CycleAmplitude) {
         let late =
@@ -96,8 +130,10 @@ fn process(r: &Reply, d: &Diagram, name: &str) {
         let omega = value(r, I::CycleFrequency).unwrap();
         near(omega, cycle_frequency(t, y), 0.005 * omega, &format!("{name}: частота цикла"));
     }
-    // Одна опора на ответ
-    let sources: Vec<_> = r.meta.indicators[0].items.iter().filter_map(|i| i.source).collect();
+    // Одна опора на ответ; интегралы считаются вместе с кривой, опора им не нужна
+    let states = |s: &IndicatorSource| *s == IndicatorSource::States;
+    let sources = r.meta.indicators[0].items.iter().filter_map(|i| i.source);
+    let sources: Vec<_> = sources.filter(|s| !states(s)).collect();
     let limits = sources.iter().filter(|s| **s == IndicatorSource::ExactLimit).count();
     assert!(limits == 0 || limits == sources.len(), "{name}: две опоры в одном ответе");
 }
@@ -145,8 +181,18 @@ fn numbers(r: &Reply, column: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Im по строкам корней: у вещественного клетка пуста.
+fn imaginary(r: &Reply) -> Vec<f64> {
+    let root = |row: &&tay4_api::reply::Row| matches!(row.cells[2], Cell::Value { .. });
+    let im = |row: &tay4_api::reply::Row| match &row.cells[3] {
+        Cell::Value { value, .. } => value.n,
+        _ => 0.0,
+    };
+    r.meta.tables[0].rows.iter().filter(root).map(im).collect()
+}
+
 fn roots(r: &Reply, name: &str) {
-    let (re, im) = (numbers(r, 1), numbers(r, 2));
+    let (re, im) = (numbers(r, 2), imaginary(r));
     if re.iter().any(|v| *v > 0.0) {
         return;
     }
@@ -181,6 +227,7 @@ fn check_one(answer: &Answer, name: &str) {
     for d in &r.meta.diagrams {
         match d.kind {
             DiagramKind::Process if !r.meta.indicators.is_empty() => process(r, d, name),
+            DiagramKind::Weight => weight(r, d, name),
             DiagramKind::Bode if !r.meta.indicators.is_empty() => bode(r, d, name),
             DiagramKind::Magnitude => magnitude(r, d, name),
             DiagramKind::RootLocus => locus(r, d, name),
@@ -206,11 +253,17 @@ fn check_pairs(scenario: &Scenario) {
         let Some(r) = &answer.result else { continue };
         let name = format!("{} {:?}", scenario.id, answer.system.letters.a);
         if let Study::RouthGrid { .. } = answer.study {
-            let locus = find(answer, |s| matches!(s, Study::RootLocus { .. })).unwrap();
+            let locus = find(answer, |s| matches!(s, Study::RootLocus { .. }));
+            let Some(locus) = locus else { continue };
             let d = &locus.meta.diagrams[0];
             for (k, row) in r.meta.tables[0].rows.iter().enumerate() {
-                // На границе в ячейке код, а не число
-                let Cell::Value { value: count, .. } = &row.cells[1] else { continue };
+                let Cell::Value { value: count, code, .. } = &row.cells[1] else {
+                    panic!("{name}: Раус, строка {k}: не число")
+                };
+                // На границе корень годографа — ноль с ошибкой любого знака
+                if *code == Some(CellCode::Border) {
+                    continue;
+                }
                 let right =
                     d.curves.iter().filter(|c| locus.columns[c.x as usize][k] > 0.0).count();
                 near(count.n, right as f64, 0.0, &format!("{name}: Раус, строка {k}"));
@@ -221,7 +274,7 @@ fn check_pairs(scenario: &Scenario) {
                 matches!(s, Study::RootTable { of: tay4_api::request::RootsOf::Closed })
             });
             let Some(table) = table else { continue };
-            let right = numbers(table, 1).iter().filter(|v| **v > 0.0).count();
+            let right = numbers(table, 2).iter().filter(|v| **v > 0.0).count();
             assert_eq!(summary.right as usize, right, "{name}: сводка и таблица корней");
             assert_eq!(summary.state == StabilityState::Unstable, right > 0, "{name}");
         }

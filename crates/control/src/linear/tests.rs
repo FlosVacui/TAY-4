@@ -225,8 +225,19 @@ fn m_b_061_zero_numerator_by_channel() {
     assert_eq!(m.reduced(closed), Err(BuildError::ZeroNumerator(closed)));
     let r = m.reduced(x).unwrap();
     assert_eq!((poly(&r.num), poly(&r.den)), (vec![1.0, 1.0], vec![1.0, 1.0]));
-    // 0/(p+1) формулой — это 0/1: W отклоняется раньше
-    let e = linear(&[(W, 21, &["0/(p+1)"])], P4).unwrap_err();
+    // Формула с нулевым числителем — то же звено: знаменатель на месте
+    for (formula, kind, same) in [
+        ("0/(p+1)", 3, &["0", "1"][..]),
+        ("0*exp(-0.5p)/((0.73p+1)(0.37p+1))", 5, &["0", "0.5", "0.73", "0.37"]),
+    ] {
+        let f = linear(&[(W, 21, &[formula])], P4).unwrap();
+        let t = linear(&[(W, kind, same)], P4).unwrap();
+        assert_eq!((f.order(), poly(f.characteristic()).len()), (t.order(), t.order() + 1));
+        for (x, y) in poly(f.characteristic()).iter().zip(poly(t.characteristic())) {
+            assert!((x - y).abs() <= 1e-15 * y.abs(), "{formula}: {x} и {y}");
+        }
+    }
+    let e = linear(&[(W, 21, &["0"])], P4).unwrap_err();
     assert_eq!(crate::testing::bad_positions(&e), [W]);
 }
 

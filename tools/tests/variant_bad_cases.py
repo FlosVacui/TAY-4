@@ -82,6 +82,9 @@ def cases():
     add('json: одиночный суррогат', 'not_json', 'не JSON', good[:-1] + ', "x": "\\ud800"}')
     add('json: одиночный суррогат в ключе', 'not_json', 'не JSON', good[:-1] + ', "\\udc00": 1}')
     add('json: суррогат важнее повтора', 'not_json', 'не JSON', good[:-1] + ', "x": 1, "x": "\\ud800"}')
+    add('json: суррогат спрятан повтором ключа', 'not_json', 'не JSON', good[:-1] + ', "x": "\\ud800", "x": 1}')
+    add('json: суррогат в массиве под повтором', 'not_json', 'не JSON', good[:-1] + ', "x": {"a": ["\\udc00"], "a": 1}}')
+    add('json: чужая скобка в пустом массиве', 'not_json', 'не JSON', good[:-1] + ', "x": [}}')
     add('json: не UTF-8', 'not_json', 'не JSON', latin1='{"format": "\xff"}')
     add('json: UTF-16', 'not_json', 'не JSON', latin1='\xff\xfe{\0}\0')
     add('json: вложенность 33', 'too_deep', 'вложенность больше 32', good[:-1] + ', "x": ' + '[' * 32 + ']' * 32 + '}')
@@ -111,6 +114,7 @@ def cases():
     v('зерно 1.5', 'bad_random_seed', seed, _set(randomSeed=1.5))
     v('letters — массив', 'bad_letters', 'letters не объект', _set(letters=[]))
     v('буква E', 'unknown_letter', "буква 'E' не из ABCD", _set(letters={'E': '1'}))
+    v('русская буква А', 'unknown_letter', "буква 'А' не из ABCD; похоже на русскую «А», нужна латинская", _set(letters={'А': '1'}))
     v('буква вместо значения', 'bad_letter_value', 'значение A не число до 16 знаков', _set(letters={'A': 'B'}))
     v('значение буквы — число JSON', 'bad_letter_value', 'значение A не число до 16 знаков', _set(letters={'A': 1}))
     v('значение буквы 1e400', 'bad_letter_value', 'значение B не число до 16 знаков', _set(letters={'B': '1e400'}),
@@ -122,6 +126,8 @@ def cases():
     v('нет position', 'record_bad_name', "запись 1: имя ''", lambda d: d['elements'][0].pop('position'))
     v('position WW', 'record_bad_name', "запись 1: имя 'WW'", _rec(position='WW'))
     v('position w', 'record_bad_letter', "запись 1: буква 'w' не из WRHGNfgvz", _rec(position='w'))
+    v('position — русская Н', 'record_bad_letter',
+      "запись 1: буква 'Н' не из WRHGNfgvz; похоже на русскую «Н», нужна латинская", _rec(position='Н'))
     v('type — строка', 'record_type_not_integer', 'запись 1: тип не целое', _rec(type='3'))
     v('type 0', 'record_type_range', 'запись 1: тип 0 вне 1..21 для W', _rec(type=0))
     v('type 22 у W', 'record_type_range', 'запись 1: тип 22 вне 1..21 для W', _rec(type=22))
@@ -134,6 +140,8 @@ def cases():
     v('параметр 17 знаков', 'record_param_long', 'запись 1: параметр 2 длиннее 16 знаков', _rec(params=['1', '1' * 17]))
     for bad in ('1,5', '+5', ' 1', '1 ', '1\n', 'e3', '.', '-', '1e', '1.2.3', 'inf', 'NaN', 'nan', '1_0', '\uff11', 'E', 'AB', '-A'):
         v(f'параметр {bad!r}', 'record_param_not_number', 'запись 1: параметр 1 не число', _rec(params=[bad]))
+    v('параметр — русская В', 'record_param_not_number',
+      'запись 1: параметр 1 не число; похоже на русскую «В», нужна латинская', _rec(params=['В']))
     v('параметр 1e400', 'record_param_not_number', 'запись 1: параметр 1 не число', _rec(params=['1e400']), schema=False)
     v('formula — число', 'record_formula_not_string', 'запись 1: формула не строка', _rec(type=21, formula=1))
     v('formula 401 знак', 'record_formula_long', 'запись 1: формула длиннее 400 знаков', _rec(type=21, formula='1' * 401))
@@ -170,6 +178,10 @@ def cases():
     vrt('байт 0x98', 'record_short', 'запись 10: короче 4 знаков', lambda s: s.append('\x98'))
     vrt('0x98 вместо Sel', 'record_bad_sel', 'запись 1: Sel не "*" и не " "', line(0, '\x98'))
     vrt('буква Q', 'record_bad_letter', "запись 2: буква 'Q' не из WRHGNfgvz", line(1, 'Q', 2))
+    vrt('русская буква Н', 'record_bad_letter',
+        "запись 3: буква 'Н' не из WRHGNfgvz; похоже на русскую «Н», нужна латинская", line(2, '\xcd', 2))
+    vrt('табуляция в типе', 'record_type_not_number', 'запись 1: тип не число', line(0, '\t1', 3))
+    vrt('неразрывный пробел у значения', 'record_param_not_number', 'запись 1: параметр 1 не число', line(0, '\xa01.5', 5))
     vrt('тип «1 »', 'record_type_not_number', 'запись 1: тип не число', line(0, '1 ', 3))
     vrt('тип +1', 'record_type_not_number', 'запись 1: тип не число', line(0, '+1', 3))
     vrt('тип 22', 'record_type_range', 'запись 1: тип 22 вне 1..21 для W', line(0, '22', 3))

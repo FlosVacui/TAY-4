@@ -1,8 +1,8 @@
 //! Сценарии UC-01…UC-09 и особые случаи.
 
-mod build;
-mod fixture;
-mod system;
+pub(crate) mod build;
+pub(crate) mod fixture;
+pub(crate) mod system;
 
 use serde_json::{Value as Json, json};
 use tay4_api::diagram::*;
@@ -19,6 +19,8 @@ use system::Linear;
 
 /// Ответ на одно исследование.
 pub(crate) struct Answer {
+    /// `staged` — собран из эталона, `recorded` — ответ ядра.
+    pub(crate) kind: &'static str,
     /// Откуда числа.
     pub(crate) from: String,
     /// Для какой системы: буквы и звенья.
@@ -27,6 +29,9 @@ pub(crate) struct Answer {
     pub(crate) result: Option<Envelope<StudyResult>>,
     pub(crate) problem: Option<Problem>,
 }
+
+/// Пометка образца, собранного из эталона.
+const STAGED: &str = "staged";
 
 /// Вариант и ответы на его исследования.
 pub(crate) struct Scenario {
@@ -62,6 +67,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
     let mut add = |study, windows: &str, result: Envelope<StudyResult>| {
         let from = format!("{}: {windows}", fx.from);
         out.push(Answer {
+            kind: STAGED,
             from,
             system: fx.system.clone(),
             study,
@@ -85,14 +91,14 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         build::root_table(fx, 'c'),
     );
     add(Study::RootTable { of: RootsOf::OpenH }, "roottab.oden", build::root_table(fx, 'o'));
-    add(Study::PoleZero {}, "roottab.cden, roottab.cnum", build::pole_zero(fx));
+    add(Study::PoleZero { open: OpenAt::H }, "roottab.cden, roottab.cnum", build::pole_zero(fx));
     add(Study::Hurwitz {}, "routh.hurwitz", build::hurwitz(fx));
     if fx.has("god", "na") {
         add(Study::RootLocus { a: grid('A') }, "god", build::locus(fx));
-        add(Study::RouthGrid { a: grid('A'), b: None }, "rthgrid", build::routh(fx));
+        add(Study::RouthGrid { a: Some(grid('A')), b: None }, "rthgrid", build::routh(fx));
     }
     if fx.has("min", "count") {
-        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new() };
+        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new(), show: None };
         add(study, "min, cls.e", build::minimum(fx));
     }
     let how = "scheme, freqq; точки между узлами — по многочленам scheme";
@@ -120,12 +126,19 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
     let how = "scheme, freqqa; точки между узлами — по многочленам scheme";
     add(Study::Magnitude { log: false }, how, build::magnitude(fx, &s));
     add(Study::ClosedBode {}, how, build::bode(fx, &s, false));
-    let process =
-        |second| Study::Process { from: None, to: None, second, band: Band::Five, resume: None };
+    // Окно сценария; у UC-04 оно не задано, и его подбирает ядро
+    let own = !fx.id.starts_with("UC04");
+    let process = |second| Study::Process {
+        from: own.then(|| "0".to_owned()),
+        to: own.then(|| build::letter_text(to)),
+        second,
+        band: Band::Five,
+        resume: None,
+    };
     if nonlinear {
         let how = "оракул relay_process, точки через 0,1 с";
         add(process(None), how, build::process_relay(fx, false));
-        add(process(Some(Signal::U)), how, build::process_relay(fx, true));
+        add(process(Some(Signal::X)), how, build::process_relay(fx, true));
     } else if s.delay != 0.0 {
         let how = "cls, stepq; точки между узлами — РК4 по многочленам scheme";
         add(process(None), how, build::process_delayed(fx, &s));
@@ -149,6 +162,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         ] {
             // В CONTROL 2 — то же сообщение: messages этого же файла.
             out.push(Answer {
+                kind: STAGED,
                 from: format!("{}: messages", fx.from),
                 system: fx.system.clone(),
                 study,
@@ -209,7 +223,11 @@ pub(crate) fn all() -> Vec<Scenario> {
         scenario(
             "uc-04",
             "UC-04 запаздывание: запасы и τкр",
-            json!({ "marks": step("0.27857", "1.6714", "0.27857"), "marginArc": true }),
+            json!({
+                "marks": step("0.27857", "1.6714", "0.27857"),
+                "marginArc": true,
+                "locusA": step("0", "0.702", "0.0117"),
+            }),
             &[
                 ("UC04_0", 10.0),
                 ("UC04_1", 10.0),
@@ -250,7 +268,12 @@ pub(crate) fn all() -> Vec<Scenario> {
                 ("UC07_5", 50.0),
             ],
         ),
-        scenario("uc-08", "UC-08 гармоническая линеаризация", relay, &[("UC07_3", 50.0)]),
+        scenario(
+            "uc-08",
+            "UC-08 гармоническая линеаризация",
+            with(relay, json!({ "cycleBy": "A", "cycleFrom": "0.01", "cycleTo": "10" })),
+            &[("UC07_3", 50.0)],
+        ),
         scenario(
             "uc-09",
             "UC-09 непрерывный аналог дискретного ПИ",
@@ -261,10 +284,11 @@ pub(crate) fn all() -> Vec<Scenario> {
     let uc08 = all.iter_mut().find(|s| s.id == "uc-08").unwrap();
     let fx = Fixture::load("UC07_3");
     for (study, result) in [
-        (Study::Harmonic {}, build::harmonic(&Linear::read(&fx))),
+        (Study::Harmonic { to: Some("50".into()) }, build::harmonic(&Linear::read(&fx))),
         (Study::DescribingFunction {}, build::describing()),
     ] {
         uc08.answers.push(Answer {
+            kind: STAGED,
             from: "docs/requirements/use-cases.md, UC-08: классическая формула N(a), δ = 0".into(),
             system: fx.system.clone(),
             study,
@@ -282,6 +306,7 @@ fn special() -> Scenario {
     let base = Fixture::load("UC05_7");
     let from = "простая функция: проверка вида, а не расчёта";
     let answer = |study, result| Answer {
+        kind: STAGED,
         from: from.into(),
         system: base.system.clone(),
         study,
@@ -289,6 +314,7 @@ fn special() -> Scenario {
         problem: None,
     };
     let refuse = |study, problem| Answer {
+        kind: STAGED,
         from: "каталог сообщений: проверка вида".into(),
         system: base.system.clone(),
         study,
@@ -302,11 +328,12 @@ fn special() -> Scenario {
             .at(Place { kind: Some(5), param: Some(2), ..place(Position::W) })
             .arg("blocks", blocks("W")),
         Problem::new(MsgCode::M012)
-            .because(ReasonCode::UnexpectedChar)
+            .because(ReasonCode::FormulaMissingOperator)
             .at(Place { kind: Some(21), char: Some(7), ..place(Position::H) })
             .arg("position", blocks("H")),
     ];
     let broken = Summary {
+        pade: None,
         order: 0,
         state: StabilityState::Unknown,
         right: 0,
@@ -346,10 +373,13 @@ fn special() -> Scenario {
                 Problem::new(MsgCode::M008).at(place(Position::R)),
             ),
             refuse(
-                Study::RouthGrid { a: step("0", "1", "1"), b: None },
+                Study::RouthGrid { a: Some(step("0", "1", "1")), b: None },
                 Problem::new(MsgCode::M009).arg("limit", ArgValue::Number(60.0)),
             ),
-            refuse(Study::Hurwitz {}, Problem::new(MsgCode::M011)),
+            refuse(
+                Study::Hurwitz {},
+                Problem::new(MsgCode::M011).because(ReasonCode::LoopDegenerate),
+            ),
             refuse(
                 Study::Magnitude { log: false },
                 Problem::new(MsgCode::M042).because(ReasonCode::Overflow),
@@ -417,7 +447,10 @@ fn jumps() -> Envelope<StudyResult> {
     let second = Curve { jumps, ..line("second", CurveRole::Second, time, c.add(f)) };
     let mut d = diagram(DiagramKind::Process, vec![main, second], &c);
     d.home = Viewport { x: Range { from: 0.0, to: 10.0 }, y: vec![Range { from: -1.5, to: 1.5 }] };
-    envelope(d, c)
+    // Предела у меандра нет: опора — хвост, и это видно у показателя
+    let mut out = envelope(d, c);
+    out.meta.indicators = vec![build::tail(last.1)];
+    out
 }
 
 /// Девять кривых: все стили токенов сразу.

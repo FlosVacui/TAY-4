@@ -24,8 +24,8 @@ pub const LOCUS_LAST: usize = 10_000;
 /// `1e-999999999`, точная дробь которой не поместится в памяти.
 const MAX_DIGITS: usize = 5000;
 
-/// Точное число для сетки. М-D-001, шаг 2.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Точное число для сетки; исходное значение — ноль. М-D-001, шаг 2.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GridNumber(RBig);
 
 impl GridNumber {
@@ -33,6 +33,12 @@ impl GridNumber {
     #[must_use]
     pub fn to_f64(&self) -> f64 {
         nearest(&self.0)
+    }
+
+    /// Точная дробь: вход [`mark_series`](crate::freq::mark_series).
+    #[must_use]
+    pub fn exact(&self) -> &RBig {
+        &self.0
     }
 }
 

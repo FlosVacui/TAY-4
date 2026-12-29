@@ -16,11 +16,13 @@ dashu-ratio = { version = "0.6.2", default-features = false }
 rayon = { version = "1.12", optional = true }
 
 [features]
-# Узлы сеток считаются в пуле потоков вызывающей стороны (ADR-0002, правило 4).
+# Узлы сеток и кривые считаются в пуле потоков вызывающей стороны (ADR-0002, правило 4).
 # Результат от числа потоков не зависит.
 parallel = ["dep:rayon"]
 
 [dev-dependencies]
+# Свои пулы в тестах и замере: ответ не зависит от числа потоков
+rayon = "1.12"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 serde_json = "1"
 sha2 = "0.11"

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 use tay4_core::grid::{Grid, GridNumber, ROUTH_LAST};
 use tay4_core::poly::RBig;
+use tay4_core::roots::axis_groups;
 use tay4_core::routh::{
     AxisProximity, Cell, RootCount, RootGroup, axis_proximity, routh, routh_exact,
 };
@@ -240,6 +241,10 @@ fn m_d_009_stars_of_the_named_inputs() {
         };
         assert_eq!(p.state, state, "{name}");
         cells.push(Cell::Count { right: r.count.right, near_axis: p.is_near() }.to_string());
+
+        // То же по корням самого ядра
+        let own = axis_proximity(r.count, |level| axis_groups(&d, level, &()));
+        assert_eq!(own, p, "{name}");
     }
     assert_eq!(cells, [" 0 ", " 0 ", " 0 ", " 0 ", " 4 ", " 3*", " 0*", " 2*"]);
 }

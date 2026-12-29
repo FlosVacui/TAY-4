@@ -26,6 +26,7 @@ fn main() {
         "exp" => one(math::exp),
         "expm1" => one(math::expm1),
         "ln" => one(math::ln),
+        "log1p" => one(math::log1p),
         "log10" => one(math::log10),
         "exp10" => one(math::exp10),
         "atan" => one(math::atan),

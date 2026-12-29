@@ -130,7 +130,7 @@ pub struct StepGrid {
 pub struct NodeGrid {
     /// От.
     pub from: String,
-    /// До.
+    /// До; пусто — удвоенный модуль значения буквы, у нуля — 1 (FR-ANL-008).
     pub to: String,
     /// Узлов.
     pub nodes: u32,
@@ -172,7 +172,8 @@ pub enum Signal {
     Z,
 }
 
-/// Сдвиг частот ЛАЧХ: первая декада окна (FR-FRQ-014).
+/// Окно частот ЛАЧХ: четыре декады, правый край — 10, 100 или 1000 рад/с
+/// (FR-FRQ-014).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -181,6 +182,18 @@ pub struct Decades {
     pub from: i32,
     /// Порядок правого края.
     pub to: i32,
+}
+
+/// По чему ищется область автоколебаний.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum RegionBy {
+    /// Усиление линейной части, во сколько раз против схемы.
+    K,
+    /// Буква A.
+    A,
+    /// Буква B.
+    B,
 }
 
 /// Полоса установления.
@@ -192,6 +205,22 @@ pub enum Band {
     Five,
     /// ±2 %.
     Two,
+}
+
+/// Установившееся значение закреплённой кривой (R-5.8-6). Модели у неё нет:
+/// точный предел приходит вместе с точками, иначе показатели берут хвост и
+/// помечаются `source: tail`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum SteadyRef {
+    /// Точный предел Φ(0).
+    Exact {
+        /// y∞.
+        value: f64,
+    },
+    /// Предела нет или он неизвестен: опора — хвост кривой.
+    Tail,
 }
 
 /// Что считать.
@@ -223,8 +252,10 @@ pub enum Study {
     },
     /// Критерий Рауса на сетке A×B.
     RouthGrid {
-        /// Диапазон A.
-        a: StepGrid,
+        /// Диапазон A; нет — A не задана. Без букв таблица — одна клетка.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        a: Option<StepGrid>,
         /// Диапазон B; нет — B не задана.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
@@ -293,11 +324,21 @@ pub enum Study {
         b: Option<StepGrid>,
         /// Заданное время регулирования; пусто или 0 — не задано.
         settling: String,
+        /// Номер варианта, чью кривую показать вместе с лучшими. На итог не влияет.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        show: Option<u32>,
     },
     /// Нули и полюсы.
-    PoleZero {},
+    PoleZero {
+        /// Точка размыкания: та же, что у Найквиста (FR-ANL-002).
+        open: OpenAt,
+    },
     /// Корневой годограф по K.
-    RootLocusK {},
+    RootLocusK {
+        /// Точка размыкания: та же, что у Найквиста.
+        open: OpenAt,
+    },
     /// Диаграмма Николса.
     Nichols {
         /// Точка размыкания.
@@ -306,7 +347,21 @@ pub enum Study {
     /// Описывающая функция.
     DescribingFunction {},
     /// Гармоническая линеаризация.
-    Harmonic {},
+    Harmonic {
+        /// Правая граница окна процесса для сравнения; нет — 50 с.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        to: Option<String>,
+    },
+    /// Область автоколебаний по усилению или букве (FR-ANL-006).
+    CycleRegion {
+        /// Что меняется.
+        by: RegionBy,
+        /// Начало отрезка.
+        from: String,
+        /// Конец.
+        to: String,
+    },
     /// Фазовый портрет.
     PhasePortrait {},
     /// D-разбиение по A и B.
@@ -341,6 +396,8 @@ pub enum Study {
         diagram: DiagramKind,
         /// Полоса.
         band: Band,
+        /// Опора: y∞, с которым кривая посчитана.
+        steady: SteadyRef,
     },
     /// Рисунок в файл.
     Figure(Box<FigureRequest>),

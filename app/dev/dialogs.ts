@@ -49,6 +49,7 @@ export function sampleDialog(name: string, view: AppView, refused: boolean): Dia
       check: () => ({ ok: true, stored: '' }),
       commit: () => undefined,
       disabled: false,
+      readonly: false,
     };
   });
   const problem = refused && {

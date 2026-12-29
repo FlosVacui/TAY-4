@@ -146,15 +146,17 @@ describe('журнал (ADR-0005, раздел 7)', () => {
 describe('папки (ADR-0005, раздел 4)', () => {
   it('переносный режим — по варианту рядом с программой', () => {
     const here = (path: string) => path.endsWith('CONTROL.json');
-    expect(folders('/usb', '/home/u/.config', '/tmp', here)).toMatchObject({
+    expect(folders('/usb', '/home/u/.config', '/tmp', '/home/u/docs', here)).toMatchObject({
       portable: true,
+      variants: '/usb',
       journal: join('/usb', 'CONTROL.log'),
     });
-    const installed = folders('/opt/tay4', '/home/u/.config', '/tmp', () => false);
+    const installed = folders('/opt/tay4', '/home/u/.config', '/tmp', '/home/u/docs', () => false);
+    expect(installed.variants).toBe(join('/home/u/docs', 'TAY-4'));
     expect(installed.journal).toBe(join('/home/u/.config', 'TAY-4', 'logs', 'control.log'));
     // Служебные данные Chromium — не в профиле и не рядом
     expect(installed.chromium.startsWith(join('/tmp', 'tay4-'))).toBe(true);
-    expect(folders('/other', '/home/u/.config', '/tmp', () => false).chromium).toBe(installed.chromium);
+    expect(folders('/other', '/home/u/.config', '/tmp', '/home/u/docs', () => false).chromium).toBe(installed.chromium);
   });
 
   it('«рядом» — у AppImage сам файл, у macOS — папка с .app', () => {

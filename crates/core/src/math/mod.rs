@@ -66,6 +66,13 @@ pub fn ln(x: f64) -> f64 {
     libm::log(x)
 }
 
+/// ln(1 + x) без потери цифр при малых x.
+#[inline]
+#[must_use]
+pub fn log1p(x: f64) -> f64 {
+    libm::log1p(x)
+}
+
 /// Десятичный логарифм.
 #[inline]
 #[must_use]
@@ -206,6 +213,8 @@ mod tests {
         near(expm1(1e-3), 1.000_500_166_708_341_7e-3);
         assert_eq!(expm1(-1e-18), -1e-18);
         near(ln(10.0), LN_10);
+        near(log1p(1e-3), 9.995_003_330_835_332e-4);
+        assert_eq!(log1p(-1e-18), -1e-18);
         near(log10(2.0), LOG10_2);
         near(pow(2.0, 0.5), core::f64::consts::SQRT_2);
         near(hypot(3e200, 4e200), 5e200);

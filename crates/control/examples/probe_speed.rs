@@ -12,8 +12,8 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use tay4_control::{
-    BlockOrder, Channel, LetterValues, LinearModel, Opening, Position, ProcessModel, Value,
-    Variant, link,
+    BlockOrder, Channel, CharacteristicFamily, LetterValues, LinearModel, Opening, Position,
+    ProcessModel, Value, Variant, link,
 };
 use tay4_core::pade::PadeOrder;
 
@@ -88,6 +88,24 @@ fn main() {
         });
         median(&format!("{name}: звенья"), || {
             black_box(ProcessModel::build(v, &letters, BlockOrder::RN).unwrap());
+        });
+        // узел сетки по A: A стоит усилением W, у формулы — вместо 1.5
+        let mut swept = v.clone();
+        if swept.selected(W).kind() == 21 {
+            let text = swept.selected(W).formula().to_owned();
+            let text = text.strip_prefix("1.5").map_or(format!("A*{text}"), |t| format!("A{t}"));
+            swept.set_formula(W, &text).unwrap();
+        } else {
+            let kind = swept.selected(W).kind();
+            swept.set_param(W, kind, 0, Value::parse("A").unwrap()).unwrap();
+        }
+        let family = CharacteristicFamily::new(&swept, pade);
+        let at = LetterValues { a: 1.7.try_into().unwrap(), ..letters };
+        median(&format!("{name}: узел сетки, полная сборка"), || {
+            black_box(LinearModel::build(&swept, &at, pade).unwrap());
+        });
+        median(&format!("{name}: узел сетки, заготовка"), || {
+            black_box(family.at(&at).unwrap());
         });
         let r = LinearModel::build(v, &letters, pade).unwrap().response();
         median(&format!("{name}: точка jω"), || {

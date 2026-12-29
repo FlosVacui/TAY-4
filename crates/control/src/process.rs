@@ -1,11 +1,58 @@
 //! Сборка «звенья»: всё, что нужно процессу и поиску минимума
-//! (М-B-014, М-B-030…М-B-034; М-F-003…М-F-009).
+//! (М-B-014, М-B-030…М-B-034; М-F-003…М-F-009), и сам процесс.
+//!
+//! | Что | Где |
+//! |---|---|
+//! | Система: звенья, N, воздействия, порядок блоков | [`ProcessModel`] |
+//! | Корни, длительность, окно, сетка выдачи | [`window`]: [`poles()`], [`duration`], [`Grid`] |
+//! | Счёт, отмена, «Продолжить», I₁ и I₂ | [`Process`], [`Settings`] |
+//! | Переходная и весовая, фазовый портрет | [`study`] |
+//! | Готовая кривая со скачками | [`Curve`] |
+//! | y и ẏ между узлами, моменты шагов | [`Dense`] |
+//! | Отказы с номером сообщения | [`ProcessError`] |
+//!
+//! Основной режим — Дорман–Принс с точным запаздыванием и событиями, режим 1.1 —
+//! РК4 с постоянным шагом; они отдельные (ADR-0002, правило 5).
+
+pub mod curve;
+pub mod dense;
+mod drive;
+pub mod error;
+mod flow;
+mod net;
+pub mod run;
+mod sampled;
+pub mod study;
+pub mod twin;
+pub mod window;
+
+/// Событие самой нелинейности: переход на другую ветвь закона. Скачки воздействий и
+/// нули ошибки, по которым делится шаг, сюда не входят.
+#[must_use]
+pub fn is_switch(event: &tay4_core::ode::Event) -> bool {
+    use tay4_core::ode::Kind;
+    match event.kind {
+        Kind::Cross(surface) => surface.id != tay4_core::ode::WithIntegrals::<flow::Flow>::ZERO,
+        Kind::Sampled => true,
+        Kind::Start | Kind::Jump => false,
+    }
+}
+
+pub use curve::Curve;
+pub use dense::Dense;
+pub use error::{Halt, ProcessError};
+pub use run::{Process, Quantity, Settings, StepCheck};
+pub use twin::Sensitivity;
+pub use window::{Grid, Pole, duration, poles};
 
 use tay4_core::nonlin::Nonlinearity;
+use tay4_core::poly::RBig;
 use tay4_core::{Dd, ETA, Tf};
 
 use crate::error::{BuildError, LoopReason, Result};
-use crate::link::{Links, Substitution, direct_loop, is_degenerate, params, system_order};
+use crate::link::{
+    Links, Substitution, direct_loop, exact_delay, is_degenerate, params, system_order,
+};
 use crate::scheme::{BlockOrder, Position};
 use crate::signal::{Signal, Signals};
 use crate::value::Scalar;
@@ -19,6 +66,7 @@ pub struct ProcessModel {
     k_loop: Dd,
     nonlinearity: Nonlinearity,
     signals: [Signal; 4],
+    delays: [RBig; 4],
     order: BlockOrder,
     seed: u32,
 }
@@ -64,7 +112,7 @@ impl ProcessModel {
         let links = links.finish()?;
 
         system_order([0, 1, 2, 3].map(|i: usize| links[i].order()))?;
-        let (direct, k_loop) = direct_loop(variant, &links)?;
+        let (direct, k_loop) = direct_loop(variant, links.each_ref())?;
         if is_degenerate(k_loop) {
             return Err(BuildError::DirectLoop(LoopReason::DegenerateLoopLinks));
         }
@@ -73,7 +121,12 @@ impl ProcessModel {
         if !nonlinearity.is_linear() && instant {
             return Err(BuildError::DirectLoop(LoopReason::NonlinearLoop));
         }
+        let delays = [0, 1, 2, 3].map(|i: usize| {
+            let record = variant.selected(Position::LINKS[i]);
+            exact_delay(record, letters, mode, &links[i])
+        });
         Ok(Self {
+            delays,
             links,
             direct,
             k_loop,
@@ -88,6 +141,18 @@ impl ProcessModel {
     #[must_use]
     pub fn links(&self) -> &[Tf; 4] {
         &self.links
+    }
+
+    /// Запаздывания звеньев W, R, H, G точно, с: по десятичному тексту
+    /// параметров и формул; у R — ноль. М-F-012.
+    ///
+    /// Число узлов d = [τ/h] к ближайшему чётному считают по ним:
+    /// `tay4_core::ode::compat::delay_steps(&model.delays()[i], h)`.
+    /// [`Tf::delay`] — уже округлённое f64, и половина τ/h у него теряется:
+    /// 0,0125/0,005 даёт 3 вместо 2.
+    #[must_use]
+    pub fn delays(&self) -> &[RBig; 4] {
+        &self.delays
     }
 
     /// Прямые коэффициенты K∞ звеньев W, R, H, G; у W — ноль. М-B-033.
@@ -128,10 +193,19 @@ impl ProcessModel {
     }
 
     /// Воздействия f, g, v, z от начала опыта: случайные ступени — с исходного
-    /// зерна. М-F-006, М-F-007.
+    /// зерна. Для счёта, который читает их по общей ссылке, —
+    /// [`Signals::timeline`]. М-F-006, М-F-007.
     #[must_use]
     pub fn signals(&self) -> Signals {
         Signals::new(&self.signals, self.seed)
+    }
+
+    /// Та же система с единичной ступенькой на входе f и нулями на остальных
+    /// входах: переходная и весовая функции. Исходная модель не меняется.
+    /// М-K-080.
+    #[must_use]
+    pub fn with_unit_step(&self) -> Self {
+        Self { signals: Signal::unit_step(), ..self.clone() }
     }
 }
 

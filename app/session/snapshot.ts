@@ -4,12 +4,14 @@ import type {
   BlockOrder,
   CalcMode,
   DecimalSign,
+  ExtraField,
   FieldRule,
   Lang,
   Letter,
   OpenAt,
   Position,
   Problem,
+  ProcessPath,
   RootsOf,
   Signal,
   StepGrid,
@@ -27,16 +29,25 @@ export interface ElementRecord {
   /** Параметры текстом, с точкой; недостающие пусты. */
   readonly params: readonly string[];
   readonly formula?: string;
+  /** Незнакомые поля файла: возвращаются в него дословно. */
+  readonly unknown?: readonly ExtraField[];
 }
 
 /** Вариант: то, что меняет систему и лежит в файле. */
 export interface Variant {
   readonly title: string;
-  readonly order: BlockOrder;
-  readonly randomSeed: number;
+  /** `null` — в файле порядка нет: действует R → N, см. `orderOf`. */
+  readonly order: BlockOrder | null;
+  /** `null` — не задано, считается нулём. */
+  readonly randomSeed: number | null;
   readonly letters: Readonly<Partial<Record<Letter, string>>>;
   readonly elements: readonly ElementRecord[];
+  /** Незнакомые поля корня файла. */
+  readonly unknown?: readonly ExtraField[];
 }
+
+/** Порядок блоков для расчёта и схемы. */
+export const orderOf = ({ order }: Variant): BlockOrder => order ?? 'R';
 
 /** Параметры сеанса: помнятся до выхода, в файл не пишутся. */
 export interface SessionParams {
@@ -61,14 +72,79 @@ export interface SessionParams {
   readonly minimumB: StepGrid;
   /** t_рег поиска минимума; пусто — не задано. */
   readonly settling: string;
+  /** Номер варианта, чью кривую показать; пусто — только лучшие. */
+  readonly minimumVariant: string;
   readonly second: Signal | 'none';
   /** Длительность процесса; пусто — подбирает ядро. */
   readonly timeTo: string;
   readonly band: Band;
   readonly partitionLetter: Letter;
+  /** D-разбиение: диапазоны букв и число узлов — по одной букве и на сторону
+   * сетки (FR-ANL-008, FR-ANL-009). */
+  readonly partitionAFrom: string;
+  /** «До» пусто — 2·|значение| буквы, у нуля — 1: подставляет ядро. */
+  readonly partitionATo: string;
+  readonly partitionBFrom: string;
+  readonly partitionBTo: string;
+  readonly partitionNodes1: number;
+  readonly partitionNodes2: number;
+  /** Область автоколебаний: по усилению K или букве, и отрезок (FR-ANL-006). */
+  readonly cycleBy: 'K' | 'A' | 'B';
+  readonly cycleFrom: string;
+  readonly cycleTo: string;
   /** Защита от правки. */
   readonly locked: boolean;
 }
+
+/**
+ * Параметры, от которых зависит сама кривая: снимок хранит их вместе со схемой.
+ * Остальные — отметки, полоса, вторая кривая — у всех серий общие.
+ */
+export const PIN_PARAMS = [
+  'mode',
+  'pade',
+  'step',
+  'openNyquist',
+  'openBode',
+  'openSystem',
+  'timeTo',
+  'locusA',
+] as const satisfies readonly (keyof SessionParams)[];
+export type PinParams = Pick<SessionParams, (typeof PIN_PARAMS)[number]>;
+
+/** Вручную закрепляется не больше стольких снимков; семейство — сверх них (FR-GRF-028). */
+export const PIN_LIMIT = 8;
+/** Кривых в семействе вместе с текущей (FR-GRF-029). */
+export const FAMILY_LIMIT = 12;
+
+/** Семейство по A: снимки одной команды. Последняя кривая — текущая (FR-GRF-029). */
+export interface PinGroup {
+  readonly id: string;
+  /** Что ввели: «от, до, шаг». */
+  readonly range: StepGrid;
+  /** Значение последней кривой: при нём текущая — тоже из семейства. */
+  readonly last: string;
+}
+
+/** Снимок: закреплённый вариант системы. Виден во всех исследованиях. */
+export interface Pin {
+  /** `pin-7`: за сеанс не повторяется. */
+  readonly id: string;
+  readonly variant: Variant;
+  readonly params: PinParams;
+  /** Процесс закрепили после «Продолжить»: какое это окно. */
+  readonly resume: ProcessPath | null;
+  /** Семейство: снимается целиком. */
+  readonly group: PinGroup | null;
+  /**
+   * Номер стиля, с единицы: ноль — у текущей серии. Чужое снятие его не меняет. У
+   * семейства счёт свой: и стиль у него свой.
+   */
+  readonly slot: number;
+}
+
+export const pinParams = (params: SessionParams): PinParams =>
+  Object.fromEntries(PIN_PARAMS.map((name) => [name, params[name]])) as unknown as PinParams;
 
 /** Настройки программы: одни на все сеансы. */
 export interface Settings {
@@ -79,7 +155,16 @@ export interface Settings {
   readonly thickLines: boolean;
   readonly indicatorMarks: boolean;
   readonly csvSign: DecimalSign;
+  /** Колонки окна. Раскрытая поверх поля, соседнее исследование и презентация — не здесь: они у окна. */
+  readonly leftColumn: 'full' | 'icons';
+  readonly rightColumn: 'open' | 'closed';
+  /** Ширина в точках CSS; ноль — по размеру окна. */
+  readonly leftWidth: number;
+  readonly rightWidth: number;
 }
+
+/** Пределы ширины колонок. Окну в 960 точек хватает и самых широких левой и узкой правой. */
+export const COLUMN = { left: { min: 94, max: 160 }, right: { min: 320, max: 560 } } as const;
 
 /** Что отменяет запись истории. Слова подбирает `view`. */
 export type HistoryLabel =
@@ -89,6 +174,9 @@ export type HistoryLabel =
   | { readonly t: 'order' | 'title' | 'seed' }
   | { readonly t: 'letter'; readonly letter: Letter }
   | { readonly t: 'accept'; readonly letters: readonly Letter[] }
+  /** «Сделать текущим». */
+  | { readonly t: 'restore' }
+  | { readonly t: 'hold' | 'unhold' | 'family' }
   | { readonly t: 'slider'; readonly target: SliderTarget };
 
 /** Что двигает ползунок. */
@@ -124,12 +212,19 @@ export interface Snapshot {
   readonly params: SessionParams;
   readonly settings: Settings;
   readonly file: FileState;
+  /** Снимки в порядке закрепления. В файл не пишутся. */
+  readonly pins: readonly Pin[];
   readonly undo: HistoryLabel | null;
   readonly redo: HistoryLabel | null;
   /** Номер жеста, пока ползунок движется: его выдаёт сеанс, видят все его окна. */
   readonly sliding: number | null;
   /** Последние принятые буквы: поле коротко выделяется. */
   readonly accepted: { readonly version: number; readonly letters: readonly Letter[] } | null;
+  /**
+   * Последнее «Сделать текущим», его отмена или повтор: окно процесса сдвигает сам вид,
+   * поэтому оно здесь.
+   */
+  readonly adopted: { readonly version: number; readonly resume: ProcessPath | null } | null;
 }
 
 /** Правило поля параметра: A и B — везде, C и D — только у воздействий. */
@@ -150,6 +245,16 @@ export const NUMBER_RULES = {
   digits: { ...REQUIRED, number: { kind: 'integer', min: 1, max: 12 } },
   timeTo: { ...POSITIVE, empty: true },
   settling: { ...REQUIRED, number: { kind: 'nonNegative' }, empty: true },
+  // Узлов у буквы не больше 10 001
+  minimumVariant: { ...REQUIRED, number: { kind: 'integer', min: 0, max: 100_020_000 }, empty: true },
+  partitionAFrom: REQUIRED,
+  partitionATo: { ...REQUIRED, empty: true },
+  partitionBFrom: REQUIRED,
+  partitionBTo: { ...REQUIRED, empty: true },
+  cycleFrom: REQUIRED,
+  cycleTo: REQUIRED,
+  partitionNodes1: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 400 } },
+  partitionNodes2: { ...REQUIRED, number: { kind: 'integer', min: 2, max: 60 } },
 } as const satisfies Partial<Record<keyof SessionParams, FieldRule>>;
 
 const RANGE: Record<keyof StepGrid, FieldRule> = { from: REQUIRED, to: REQUIRED, step: POSITIVE };
@@ -181,7 +286,7 @@ export function selected(variant: Variant, position: Position): ElementRecord {
 export const DEFAULT_VARIANT: Variant = {
   title: '',
   order: 'R',
-  randomSeed: 0,
+  randomSeed: null,
   letters: {},
   elements: POSITIONS.map((position) => ({
     position,
@@ -213,10 +318,20 @@ export const DEFAULT_PARAMS: SessionParams = {
   minimumA: { from: '0', to: '10', step: '1' },
   minimumB: { from: '0', to: '0', step: '1' },
   settling: '',
+  minimumVariant: '',
   second: 'none',
   timeTo: '',
   band: 'five',
   partitionLetter: 'A',
+  partitionAFrom: '0',
+  partitionATo: '',
+  partitionBFrom: '0',
+  partitionBTo: '',
+  partitionNodes1: 200,
+  partitionNodes2: 40,
+  cycleBy: 'K',
+  cycleFrom: '0.1',
+  cycleTo: '10',
   locked: false,
 };
 
@@ -228,4 +343,8 @@ export const DEFAULT_SETTINGS: Settings = {
   thickLines: false,
   indicatorMarks: true,
   csvSign: 'comma',
+  leftColumn: 'full',
+  rightColumn: 'open',
+  leftWidth: 0,
+  rightWidth: 0,
 };

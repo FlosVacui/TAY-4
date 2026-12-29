@@ -114,21 +114,35 @@ fn item(id: IndicatorId, value: Value) -> Indicator {
     Indicator { id, value: Some(value), reason: None, at: None, source: None }
 }
 
+/// Установившееся значение по хвосту кривой.
+pub(crate) fn tail(y: f64) -> IndicatorGroup {
+    let source = Some(IndicatorSource::Tail);
+    let steady = Indicator { source, ..item(IndicatorId::SteadyState, five(y, Unit::None)) };
+    IndicatorGroup { subject: Vec::new(), cycle: None, items: vec![steady] }
+}
+
 fn missing(id: IndicatorId, reason: ReasonCode) -> Indicator {
     let reason = Some(Problem::field(reason).severity(tay4_api::problem::Severity::Info));
     Indicator { id, value: None, reason, at: None, source: None }
 }
 
 fn group(fx: &Fixture, items: Vec<Indicator>) -> Vec<IndicatorGroup> {
-    vec![IndicatorGroup { subject: subject(fx), items }]
+    vec![IndicatorGroup { subject: subject(fx), cycle: None, items }]
 }
 
 pub(crate) fn summary(fx: &Fixture) -> Envelope<StudyResult> {
     let re = fx.num("roots", "re");
     let right = re.iter().filter(|r| **r > 0.0).count() as u32;
     let taus = [("TauW", Position::W), ("TauH", Position::H), ("TauG", Position::G)];
+    // Порядок характеристического многочлена, вместе с дробью Паде (М-B-032).
+    // У систем оракула запаздывания нет, и он равен порядку процесса
+    let window = if fx.has("scheme", "order") { "scheme" } else { "cls" };
+    let delayed: Vec<_> =
+        taus.iter().filter(|(q, _)| fx.one("cls", q) != 0.0).map(|(_, p)| *p).collect();
     let summary = Summary {
-        order: fx.int("cls", "order")[0] as u32,
+        order: fx.int(window, "order")[0] as u32,
+        // Образцы сняты с Паде 4
+        pade: (!delayed.is_empty()).then_some(4),
         state: if right > 0 { StabilityState::Unstable } else { StabilityState::Stable },
         right,
         nonlinear: fx.int("input", "NL")[0] == 1,
@@ -136,7 +150,7 @@ pub(crate) fn summary(fx: &Fixture) -> Envelope<StudyResult> {
             .iter()
             .flat_map(|e| &e.params)
             .any(|p| p.starts_with('-')),
-        delayed: taus.iter().filter(|(q, _)| fx.one("cls", q) != 0.0).map(|(_, p)| *p).collect(),
+        delayed,
         problems: Vec::new(),
     };
     let meta = StudyResult { summary: Some(summary), complete: true, ..StudyResult::default() };
@@ -216,11 +230,11 @@ pub(crate) fn formulas(s: &Linear) -> Envelope<StudyResult> {
 // ------------------------------------------------------------------ таблицы
 
 fn column(quantity: Quantity, unit: Unit) -> ColumnSpec {
-    ColumnSpec { quantity, unit, value: None }
+    ColumnSpec { quantity, unit, value: None, subject: Vec::new() }
 }
 
 fn cell(value: Value) -> Cell {
-    Cell::Value { value, code: None }
+    Cell::Value { value, code: None, near: None }
 }
 
 fn row(cells: Vec<Cell>) -> Row {
@@ -274,14 +288,14 @@ pub(crate) fn root_table(fx: &Fixture, who: char) -> Envelope<StudyResult> {
 
 pub(crate) fn hurwitz(fx: &Fixture) -> Envelope<StudyResult> {
     let columns =
-        vec![column(Quantity::Number, Unit::None), column(Quantity::Coefficient, Unit::None)];
+        vec![column(Quantity::Number, Unit::None), column(Quantity::Determinant, Unit::None)];
     let list = fx.num("routh", "hurwitz");
     let rows = list.iter().enumerate();
     let rows = rows.map(|(k, &d)| row(vec![whole(k + 1), cell(five(d, Unit::None))])).collect();
     only_table(Table { kind: TableKind::Hurwitz, columns, rows, preamble: subject(fx) }, Vec::new())
 }
 
-fn letter_text(n: f64) -> String {
+pub(crate) fn letter_text(n: f64) -> String {
     // Узлы сетки CONTROL 2 накоплены в Extended; здесь — запись узла
     let value = Value::significant(n, Unit::None, 10);
     tay4_api::number::format_value(&value, tay4_api::number::Lang::En)
@@ -297,11 +311,12 @@ pub(crate) fn routh(fx: &Fixture) -> Envelope<StudyResult> {
     let rows = (0..a.len())
         .map(|i| {
             let right = Value::fixed(count[i] as f64, Unit::None, 0);
-            let state = match (count[i], zero[i]) {
-                (0, 0) => Cell::Value { value: right, code: Some(CellCode::Stable) },
-                (0, _) => Cell::Code { code: CellCode::Border },
-                _ => Cell::Value { value: right, code: Some(CellCode::Unstable) },
+            let code = match (count[i], zero[i]) {
+                (0, 0) => CellCode::Stable,
+                (0, _) => CellCode::Border,
+                _ => CellCode::Unstable,
             };
+            let state = Cell::Value { value: right, code: Some(code), near: None };
             Row {
                 cells: vec![cell(five(a[i], Unit::None)), state],
                 subject: vec![Subject { letter: Letter::A, text: letter_text(a[i]) }],
@@ -351,7 +366,7 @@ pub(crate) fn minimum(fx: &Fixture) -> Envelope<StudyResult> {
             // Критерии идут в том же порядке: I₁, I₂, tр
             let of = |v: f64, unit, criterion: usize| {
                 let code = (best.get(criterion) == Some(&a[k])).then_some(CellCode::Best);
-                Cell::Value { value: five(v, unit), code }
+                Cell::Value { value: five(v, unit), code, near: None }
             };
             Row {
                 cells: vec![
@@ -866,7 +881,8 @@ pub(crate) fn process_delayed(fx: &Fixture, s: &Linear) -> Envelope<StudyResult>
     finish_process(fx, d, c, items, letter_text(end))
 }
 
-/// UC-07: реле, автоколебания. `second` — добавить выход реле u.
+/// UC-07: реле, автоколебания. `second` — добавить выход реле: реле стоит первым,
+/// и это точка x.
 pub(crate) fn process_relay(fx: &Fixture, second: bool) -> Envelope<StudyResult> {
     use IndicatorId as I;
     let end = fx.one("cls", "T");
@@ -886,16 +902,16 @@ pub(crate) fn process_relay(fx: &Fixture, second: bool) -> Envelope<StudyResult>
             u.extend([LEVEL * state as f64; 2]);
         }
         let (t, u) = (c.add(t), c.add(u));
-        curves.push(Curve { jumps, ..line("second", CurveRole::Second, t, u) });
+        curves.push(Curve { jumps, ..line("x", CurveRole::Second, t, u) });
     }
     let mut d = diagram(DiagramKind::Process, curves, &c);
     let (at, top) = (fx.one("stepq", "tpeak"), fx.one("stepq", "ymax"));
     d.marks.push(process_mark(MarkKind::Peak, at, top));
     let items = vec![
-        missing(I::SteadyState, ReasonCode::NotSettled),
+        missing(I::SteadyState, ReasonCode::CycleLasts),
         on_process(item(I::Maximum, five(top, Unit::None)), at, top),
         on_process(seconds(I::PeakTime, at), at, top),
-        missing(I::SettlingTime, ReasonCode::NotSettled),
+        missing(I::SettlingTime, ReasonCode::CycleLasts),
         item(I::CycleAmplitude, five(fx.one("cycle", "amplitude"), Unit::None)),
         item(I::CycleFrequency, five(fx.one("cycle", "omega"), Unit::RadPerS)),
     ];
@@ -907,7 +923,10 @@ pub(crate) fn step_by_roots(s: &Linear, to: f64) -> Envelope<StudyResult> {
     let h = t.iter().map(|&t| s.step(t).0).collect();
     let mut c = Columns::default();
     let (x, y) = (c.add(t), c.add(h));
-    envelope(diagram(DiagramKind::StepByRoots, vec![line("step", CurveRole::Main, x, y)], &c), c)
+    envelope(
+        diagram(DiagramKind::StepByRoots, vec![line("stepRoots", CurveRole::Main, x, y)], &c),
+        c,
+    )
 }
 
 pub(crate) fn phase_portrait(s: &Linear, to: f64) -> Envelope<StudyResult> {
@@ -991,7 +1010,14 @@ pub(crate) fn harmonic(s: &Linear) -> Envelope<StudyResult> {
         });
         indicators.push(IndicatorGroup {
             subject: Vec::new(),
+            cycle: Some(if kind == MarkKind::StableCycle {
+                CycleKind::Stable
+            } else {
+                CycleKind::Unstable
+            }),
             items: vec![
+                item(I::CycleInput, five(a, Unit::None)),
+                // H = 1, порядок N → R → W: y колеблется с той же амплитудой
                 item(I::CycleAmplitude, five(a, Unit::None)),
                 item(I::CycleFrequency, five(0.90803, Unit::RadPerS)),
             ],

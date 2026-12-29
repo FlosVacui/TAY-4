@@ -48,6 +48,11 @@ pub enum StabilityState {
 pub struct Summary {
     /// Порядок характеристического многочлена; 0 — система не собрана.
     pub order: u32,
+    /// Порядок дроби Паде, который вошёл в порядок системы; нет — запаздывания
+    /// нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pade: Option<u32>,
     /// Устойчивость.
     pub state: StabilityState,
     /// Правых корней.
@@ -113,6 +118,10 @@ pub enum IndicatorId {
     GainMargin,
     /// Модуль Φ в нуле.
     ZeroGain,
+    /// Наибольший модуль замкнутой системы.
+    PeakModulus,
+    /// Он же, дБ.
+    PeakLevel,
     /// Показатель колебательности M.
     ResonancePeak,
     /// Резонансная частота.
@@ -147,12 +156,56 @@ pub enum IndicatorId {
     Damping,
     /// Критическое значение буквы A.
     CriticalA,
+    /// Критический множитель усиления Kкр: годограф по K.
+    CriticalGain,
     /// Критическая частота.
     CriticalFrequency,
     /// Амплитуда автоколебаний.
     CycleAmplitude,
     /// Частота автоколебаний.
     CycleFrequency,
+    /// Середина размаха автоколебаний, если она не ноль.
+    CycleMean,
+    /// Ms — наибольший модуль функции чувствительности S.
+    SensitivityPeak,
+    /// Частота Ms.
+    SensitivityFrequency,
+    /// Ms, дБ.
+    SensitivityLevel,
+    /// Mt — наибольший модуль функции T.
+    ComplementaryPeak,
+    /// Mt, дБ.
+    ComplementaryLevel,
+    /// Частота Mt.
+    ComplementaryFrequency,
+    /// Нижняя оценка запаса по модулю по Ms.
+    GainMarginBound,
+    /// Нижняя оценка запаса по фазе по Ms.
+    PhaseMarginBound,
+    /// Переходная функция в конце окна.
+    StepEnd,
+    /// Площадь под весовой функцией.
+    WeightArea,
+    /// Наибольшее |w|.
+    WeightPeak,
+    /// Когда |w| наибольший.
+    WeightPeakTime,
+    /// Масштаб начальных состояний портрета u.
+    PortraitScale,
+    /// Амплитуда на входе нелинейности: решение гармонического баланса.
+    CycleInput,
+    /// Доля высших гармоник на входе нелинейности: мера точности метода.
+    CycleDistortion,
+    /// Наибольшее Re N(a).
+    GainPeak,
+    /// При какой амплитуде.
+    GainPeakAmplitude,
+    /// h(0) по формуле: должно быть 0.
+    StepAtZero,
+    /// Наибольшая разница формулы с численной кривой.
+    StepDeviation,
+    /// Когда она.
+    StepDeviationTime,
 }
 
 /// Откуда взято значение: опора y∞, источник интегралов.
@@ -214,8 +267,29 @@ pub struct Indicator {
 pub struct IndicatorGroup {
     /// При каких A, B.
     pub subject: Vec<Subject>,
+    /// Гармоническая линеаризация: что за строка.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cycle: Option<CycleKind>,
     /// Показатели, порядок — как на экране.
     pub items: Vec<Indicator>,
+}
+
+/// Строка панели гармонической линеаризации. FR-ANL-006.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CycleKind {
+    /// Устойчивое автоколебание.
+    Stable,
+    /// Неустойчивое.
+    Unstable,
+    /// Устойчивость не определена: причина — у амплитуды.
+    Undetermined,
+    /// Решений нет: вывод метода.
+    Method,
+    /// Процесс той же схемы, для сравнения.
+    Process,
 }
 
 /// Вид таблицы.
@@ -223,8 +297,10 @@ pub struct IndicatorGroup {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum TableKind {
-    /// Таблица корней.
+    /// Таблица корней: знаменатель.
     Roots,
+    /// Таблица корней: числитель.
+    Zeros,
     /// Таблица Рауса A×B.
     Routh,
     /// Определители Гурвица.
@@ -233,6 +309,8 @@ pub enum TableKind {
     Frequencies,
     /// Результаты поиска минимума.
     Minimum,
+    /// Область автоколебаний по усилению или букве.
+    CycleRegion,
 }
 
 /// Столбец таблицы.
@@ -244,10 +322,31 @@ pub struct ColumnSpec {
     pub quantity: Quantity,
     /// Единица.
     pub unit: Unit,
-    /// Значение в заголовке: у Рауса столбцы — значения B.
+    /// Значение в заголовке: у Рауса по двум буквам столбцы — значения A, а
+    /// строки — значения B (FR-RTH-002).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub value: Option<Value>,
+    /// Та же буква точным текстом: «Принять» у клетки берёт её отсюда и из
+    /// строки.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Subject>>"))]
+    pub subject: Vec<Subject>,
+}
+
+/// Близость корней к мнимой оси (М-D-009): звёздочка клетки Рауса.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum NearAxis {
+    /// Есть корни точно на оси: звёздочка.
+    Exact,
+    /// Корень в полосе шума ввода: звёздочка.
+    Noise,
+    /// Все корни вне полосы.
+    Away,
+    /// Не определена: корней нет или их точности не хватило.
+    Unresolved,
 }
 
 /// Клетка без числа.
@@ -255,9 +354,9 @@ pub struct ColumnSpec {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum CellCode {
-    /// Правых корней нет, но есть корни на оси: « 0*» (FR-RTH-003).
+    /// Правых корней нет, но корни на оси или рядом: « 0*» (FR-RTH-003).
     Border,
-    /// Старшие коэффициенты вырождены: «В» (FR-RTH-004).
+    /// Петля вырождена, корней не посчитать: «В» (FR-RTH-004).
     Degenerate,
     /// Устойчива.
     Stable,
@@ -265,6 +364,28 @@ pub enum CellCode {
     Unstable,
     /// Лучший вариант по критерию.
     Best,
+    /// «?»: точность корня снижена (FR-ROO-014).
+    Doubtful,
+    /// Область по классической формуле, без полосы реле.
+    ByFormula,
+    /// Область по закону N процесса, с полосой реле δ.
+    ByLaw,
+    /// Автоколебания есть: проверено в точках.
+    CyclePresent,
+    /// Есть только неустойчивое решение: проверено в точках.
+    CycleUnstable,
+    /// Нет: доказано на всём участке.
+    CycleAbsent,
+    /// Нет: на части участка проверено только в точках.
+    CycleAbsentPartly,
+    /// Нет в проверенных точках.
+    CycleAbsentAtNodes,
+    /// Граница области.
+    CycleBorder,
+    /// Не определено: границу уточнить не удалось.
+    CycleUnknown,
+    /// Метод ответа не даёт: причина — в клетке.
+    CycleUndetermined,
 }
 
 /// Клетка таблицы.
@@ -280,17 +401,28 @@ pub enum Cell {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts", ts(optional))]
         code: Option<CellCode>,
+        /// Клетка Рауса: близость корней к мнимой оси.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        near: Option<NearAxis>,
     },
     /// Знак вместо числа.
     Code {
         /// Какой.
         code: CellCode,
+        /// Почему: у «В» — причина вырождения.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        reason: Option<Problem>,
     },
     /// Значения нет, и вот почему.
     Empty {
         /// Причина.
         reason: Problem,
     },
+    /// Клетке здесь нечего показывать: Im вещественного корня, корень у
+    /// свободного члена.
+    Blank {},
 }
 
 /// Строка таблицы.
@@ -340,6 +472,10 @@ pub struct StudyResult {
     pub notes: Vec<Problem>,
     /// Формулы.
     pub formulas: Vec<NamedFormula>,
+    /// При каких A и B посчитано. У кривых и таблиц — своё, рядом с ними.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<Subject>>"))]
+    pub subject: Vec<Subject>,
     /// `false` — прервано, показана готовая часть.
     pub complete: bool,
     /// Путь процесса для «Продолжить».

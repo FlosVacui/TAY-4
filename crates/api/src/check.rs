@@ -103,7 +103,7 @@ fn diagram(d: &Diagram, columns: &[Vec<f64>]) -> Result<(), Violation> {
             Guide::Level { axis: a, y } => axis(a) && y.is_finite(),
             Guide::Band { axis: a, from, to } => axis(a) && range(Range { from, to }),
             Guide::Vertical { x } => x.is_finite(),
-            Guide::MarginArc { phase } => phase.is_finite(),
+            Guide::MarginArc { phase } | Guide::CriticalLevel { phase } => phase.is_finite(),
         };
         ensure(ok, || format!("опорная линия {g:?}"))?;
     }
@@ -147,7 +147,7 @@ fn curve(c: &Curve, columns: &[Vec<f64>]) -> Result<(), Violation> {
 fn finite(row: &Row) -> bool {
     row.cells.iter().all(|c| match c {
         Cell::Value { value, .. } => value.n.is_finite(),
-        Cell::Code { .. } | Cell::Empty { .. } => true,
+        Cell::Code { .. } | Cell::Empty { .. } | Cell::Blank {} => true,
     })
 }
 
@@ -254,8 +254,11 @@ mod tests {
             at: None,
             source: None,
         };
-        let group =
-            |item: &Indicator| IndicatorGroup { subject: Vec::new(), items: vec![item.clone()] };
+        let group = |item: &Indicator| IndicatorGroup {
+            subject: Vec::new(),
+            cycle: None,
+            items: vec![item.clone()],
+        };
         s.meta.indicators = vec![group(&item)];
         assert!(check(&s).is_err());
         item.reason = Some(Problem::new(MsgCode::M017));
@@ -308,14 +311,22 @@ mod tests {
 
     fn cells(n: f64) -> Vec<Row> {
         let value = Value::significant(n, Unit::None, 5);
-        vec![Row { cells: vec![Cell::Value { value, code: None }], subject: Vec::new() }]
+        vec![Row {
+            cells: vec![Cell::Value { value, code: None, near: None }],
+            subject: Vec::new(),
+        }]
     }
 
     #[test]
     fn tables_hold_numbers_only() {
         let table = |n| Table {
             kind: TableKind::Roots,
-            columns: vec![ColumnSpec { quantity: Quantity::Re, unit: Unit::None, value: None }],
+            columns: vec![ColumnSpec {
+                quantity: Quantity::Re,
+                unit: Unit::None,
+                value: None,
+                subject: Vec::new(),
+            }],
             rows: cells(n),
             preamble: Vec::new(),
         };

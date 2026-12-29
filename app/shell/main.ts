@@ -3,10 +3,24 @@
 import { writeSync } from 'node:fs';
 import { app, dialog } from 'electron';
 
+// Вызов к диску, который не отвечает, занимает поток Node, пока не ответит система.
+// Потоков всего четыре: несколько таких вызовов остановили бы и живой диск. Число
+// читается один раз, при первом обращении к диску
+process.env.UV_THREADPOOL_SIZE ??= '16';
+
 /** Проверки без экрана: ни одного окна, и окон с ошибкой тоже. */
 const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
 if (hidden) {
   dialog.showErrorBox = (title, content) => say(`${title}: ${content}`);
+  // Системные диалоги — тоже окна. Проверка подставляет свои ответы, а без неё
+  // диалог считается закрытым
+  Object.assign(dialog, {
+    showOpenDialog: () => Promise.resolve({ canceled: true, filePaths: [] }),
+    showSaveDialog: () => Promise.resolve({ canceled: true, filePath: '' }),
+    // Последняя кнопка — отказ: вопрос, который повторяют до ответа, иначе не кончился бы
+    showMessageBox: ({ buttons = [] }: Electron.MessageBoxOptions) =>
+      Promise.resolve({ response: Math.max(buttons.length - 1, 0), checkboxChecked: false }),
+  });
 }
 
 /** Сразу в поток: обычная запись не успела бы до выхода. */

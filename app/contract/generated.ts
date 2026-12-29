@@ -79,20 +79,28 @@ value: Value,
 /**
  * Пометка к числу.
  */
-code?: CellCode, } | { "t": "code", 
+code?: CellCode, 
+/**
+ * Клетка Рауса: близость корней к мнимой оси.
+ */
+near?: NearAxis, } | { "t": "code", 
 /**
  * Какой.
  */
-code: CellCode, } | { "t": "empty", 
+code: CellCode, 
+/**
+ * Почему: у «В» — причина вырождения.
+ */
+reason?: Problem, } | { "t": "empty", 
 /**
  * Причина.
  */
-reason: Problem, };
+reason: Problem, } | { "t": "blank", };
 
 /**
  * Клетка без числа.
  */
-export type CellCode = "border" | "degenerate" | "stable" | "unstable" | "best";
+export type CellCode = "border" | "degenerate" | "stable" | "unstable" | "best" | "doubtful" | "byFormula" | "byLaw" | "cyclePresent" | "cycleUnstable" | "cycleAbsent" | "cycleAbsentPartly" | "cycleAbsentAtNodes" | "cycleBorder" | "cycleUnknown" | "cycleUndetermined";
 
 /**
  * Кусок долгого счёта: только прибавка к `begin`.
@@ -178,9 +186,15 @@ quantity: Quantity,
  */
 unit: Unit, 
 /**
- * Значение в заголовке: у Рауса столбцы — значения B.
+ * Значение в заголовке: у Рауса по двум буквам столбцы — значения A, а
+ * строки — значения B (FR-RTH-002).
  */
-value?: Value, };
+value?: Value, 
+/**
+ * Та же буква точным текстом: «Принять» у клетки берёт её отсюда и из
+ * строки.
+ */
+subject?: Array<Subject>, };
 
 /**
  * Величина под курсором.
@@ -267,7 +281,13 @@ subject: Array<Subject>, };
 export type CurveRole = "main" | "second" | "branch" | "asymptote";
 
 /**
- * Сдвиг частот ЛАЧХ: первая декада окна (FR-FRQ-014).
+ * Строка панели гармонической линеаризации. FR-ANL-006.
+ */
+export type CycleKind = "stable" | "unstable" | "undetermined" | "method" | "process";
+
+/**
+ * Окно частот ЛАЧХ: четыре декады, правый край — 10, 100 или 1000 рад/с
+ * (FR-FRQ-014).
  */
 export type Decades = { 
 /**
@@ -336,6 +356,35 @@ export type DiagramKind = "rootLocus" | "nyquist" | "bode" | "magnitude" | "proc
 export type Direction = "x" | "y";
 
 /**
+ * Запись звена: одна на пару «позиция, тип».
+ */
+export type ElementData = { 
+/**
+ * Позиция.
+ */
+position: Position, 
+/**
+ * Номер типа.
+ */
+type: number, 
+/**
+ * Работает в расчёте.
+ */
+selected: boolean, 
+/**
+ * Параметры текстом до последнего непустого.
+ */
+params: Array<string>, 
+/**
+ * Формула типа 21.
+ */
+formula?: string, 
+/**
+ * Незнакомые поля.
+ */
+unknown?: Array<ExtraField>, };
+
+/**
  * Выбранное звено позиции.
  */
 export type ElementInput = { 
@@ -372,6 +421,53 @@ columns: Float64Array[],
  * Готовые файлы: SVG, PDF, PNG, CSV, таблицы, варианты.
  */
 blobs: Uint8Array[], };
+
+/**
+ * Незнакомое поле файла: программа его не толкует, но возвращает дословно.
+ */
+export type ExtraField = { 
+/**
+ * Имя.
+ */
+name: string, 
+/**
+ * Текст значения JSON, как в файле.
+ */
+raw: string, };
+
+/**
+ * Точка поля.
+ */
+export type FieldPoint = { 
+/**
+ * Вправо от левого края.
+ */
+x: number, 
+/**
+ * Вниз от верхнего.
+ */
+y: number, };
+
+/**
+ * Прямоугольник поля.
+ */
+export type FieldRect = { 
+/**
+ * Левый край.
+ */
+x: number, 
+/**
+ * Верхний край.
+ */
+y: number, 
+/**
+ * Ширина.
+ */
+width: number, 
+/**
+ * Высота.
+ */
+height: number, };
 
 /**
  * Что допустимо в поле.
@@ -463,6 +559,11 @@ lang: Lang,
 labels: Array<FigureLabel>, };
 
 /**
+ * Формат файла варианта.
+ */
+export type FileFormat = "v3" | "control2" | "vrt";
+
+/**
  * Кривая для вписывания: столбцы обёртки и ось.
  */
 export type FitCurve = { 
@@ -507,7 +608,11 @@ coreMs: number, result: Envelope<StudyResult>, } | { "t": "cancelled", id: numbe
 /**
  * Опорная линия. Координаты — в единицах осей.
  */
-export type Guide = { "kind": "criticalPoint" } | { "kind": "unitCircle" } | { "kind": "level", 
+export type Guide = { "kind": "criticalPoint" } | { "kind": "criticalLevel", 
+/**
+ * Фаза −180° + 360°k.
+ */
+phase: number, } | { "kind": "unitCircle" } | { "kind": "level", 
 /**
  * Номер оси y.
  */
@@ -572,6 +677,10 @@ export type IndicatorGroup = {
  */
 subject: Array<Subject>, 
 /**
+ * Гармоническая линеаризация: что за строка.
+ */
+cycle?: CycleKind, 
+/**
  * Показатели, порядок — как на экране.
  */
 items: Array<Indicator>, };
@@ -579,7 +688,7 @@ items: Array<Indicator>, };
 /**
  * Показатель качества.
  */
-export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "criticalA" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency";
+export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "peakModulus" | "peakLevel" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "criticalA" | "criticalGain" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency" | "cycleMean" | "sensitivityPeak" | "sensitivityFrequency" | "sensitivityLevel" | "complementaryPeak" | "complementaryLevel" | "complementaryFrequency" | "gainMarginBound" | "phaseMarginBound" | "stepEnd" | "weightArea" | "weightPeak" | "weightPeakTime" | "portraitScale" | "cycleInput" | "cycleDistortion" | "gainPeak" | "gainPeakAmplitude" | "stepAtZero" | "stepDeviation" | "stepDeviationTime";
 
 /**
  * Откуда взято значение: опора y∞, источник интегралов.
@@ -625,6 +734,333 @@ node: JumpNode, };
  * Какая из двух точек скачка — узел сетки выдачи.
  */
 export type JumpNode = "left" | "right" | "none";
+
+/**
+ * Строка полосы пояснений: номер и текст подписи. Отсчёт — от того же угла поля.
+ */
+export type LabelEntry = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Номер.
+ */
+number: number, 
+/**
+ * Начало номера на линии шрифта.
+ */
+numberAt: FieldPoint, 
+/**
+ * Начало текста.
+ */
+at: FieldPoint, };
+
+/**
+ * Кегль и вид индексов — те же, какими подпись рисуют. Шрифт один: Noto Sans.
+ */
+export type LabelFont = { 
+/**
+ * Кегль.
+ */
+size: number, 
+/**
+ * Кегль индекса.
+ */
+script: number, 
+/**
+ * На сколько нижний индекс ниже строки.
+ */
+sub: number, 
+/**
+ * На сколько верхний — выше.
+ */
+sup: number, };
+
+/**
+ * Отступы, логические точки.
+ */
+export type LabelGaps = { 
+/**
+ * От подписи до края поля.
+ */
+edge: number, 
+/**
+ * Между подписями.
+ */
+text: number, 
+/**
+ * До чужой линии и чужого маркера.
+ */
+data: number, 
+/**
+ * До края своей отметки.
+ */
+own: number, 
+/**
+ * Подложка по горизонтали: столько же от текста до выноски.
+ */
+padX: number, 
+/**
+ * Подложка по вертикали.
+ */
+padY: number, 
+/**
+ * От выноски до своей отметки.
+ */
+leader: number, 
+/**
+ * Горизонтальное плечо выноски.
+ */
+shoulder: number, 
+/**
+ * Предпочтительная длина выноски вместе с плечом.
+ */
+reach: number, };
+
+/**
+ * Прорежённая ломаная.
+ */
+export type LabelLine = { 
+/**
+ * Столбец обёртки: x₀, y₀, x₁, y₁…; пара NaN — разрыв.
+ */
+col: number, 
+/**
+ * Чья.
+ */
+kind: LabelLineKind, };
+
+/**
+ * Чья линия.
+ */
+export type LabelLineKind = "data" | "guide";
+
+/**
+ * Нарисованные отметки одного размера.
+ */
+export type LabelMarkers = { 
+/**
+ * Столбец обёртки: x₀, y₀, x₁, y₁…; нечисловая точка пропускается.
+ */
+col: number, 
+/**
+ * Радиус вместе с обводкой.
+ */
+radius: number, };
+
+/**
+ * Подпись, которая не вошла.
+ */
+export type LabelMissed = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Почему.
+ */
+reason: LabelReason, 
+/**
+ * Без неё рисунок неполон: приоритет 1 или 2.
+ */
+required: boolean, };
+
+/**
+ * Часть подписи с одним начертанием.
+ */
+export type LabelPart = { 
+/**
+ * Готовый текст.
+ */
+text: string, 
+/**
+ * Начертание.
+ */
+style: LabelStyle, };
+
+/**
+ * Место подписи.
+ */
+export type LabelPlace = { 
+/**
+ * Чья.
+ */
+id: string, 
+/**
+ * Начало строки на линии шрифта.
+ */
+at: FieldPoint, 
+/**
+ * Подложка.
+ */
+rect: FieldRect, 
+/**
+ * Выноска: от отметки к подписи, две или три точки. Пусто — не нужна.
+ */
+leader: Array<FieldPoint>, 
+/**
+ * Вместо текста стоит этот номер, текст — в полосе пояснений.
+ */
+number?: number, };
+
+/**
+ * Расстановка: каждая подпись запроса — в `placed` или в `missed`.
+ */
+export type LabelPlacement = { 
+/**
+ * Вошли, в порядке очереди.
+ */
+placed: Array<LabelPlace>, 
+/**
+ * Не вошли.
+ */
+missed: Array<LabelMissed>, 
+/**
+ * Полоса пояснений, если включена.
+ */
+strip?: LabelStripPlace, };
+
+/**
+ * Почему подпись не вошла.
+ */
+export type LabelReason = "outside" | "moving" | "tooLong" | "noRoom" | "stripFull" | "repeated";
+
+/**
+ * Что расставить.
+ */
+export type LabelRequest = { 
+/**
+ * Ширина поля.
+ */
+width: number, 
+/**
+ * Высота поля.
+ */
+height: number, 
+/**
+ * Кегль.
+ */
+font: LabelFont, 
+/**
+ * Отступы.
+ */
+gaps: LabelGaps, 
+/**
+ * Прорежённые ломаные.
+ */
+lines: Array<LabelLine>, 
+/**
+ * Все нарисованные отметки, со своими у подписей.
+ */
+markers: Array<LabelMarkers>, 
+/**
+ * Вертикали сетки.
+ */
+gridX: Array<number>, 
+/**
+ * Горизонтали сетки.
+ */
+gridY: Array<number>, 
+/**
+ * Занятые места: шкалы, предупреждения, область пользователя.
+ */
+busy: Array<FieldRect>, 
+/**
+ * Подписи.
+ */
+labels: Array<LabelSpec>, 
+/**
+ * Идёт жест: только приоритеты 1 и 2 и только вплотную.
+ */
+moving: boolean, 
+/**
+ * Полоса пояснений.
+ */
+strip: LabelStrip, };
+
+/**
+ * Свободная сторона экстремума.
+ */
+export type LabelSide = "above" | "below";
+
+/**
+ * Подпись, которой нужно место.
+ */
+export type LabelSpec = { 
+/**
+ * Имя для ответа; у каждой подписи своё.
+ */
+id: string, 
+/**
+ * 1 — критическое место, 2 — выбор пользователя, 3 — сравнение, 4 — прочее.
+ * Подписи 1 и 2 обязательны.
+ */
+priority: number, 
+/**
+ * Относится к активному курсору.
+ */
+active?: boolean, 
+/**
+ * Принадлежит выбранной серии.
+ */
+selected?: boolean, 
+/**
+ * Номер серии в легенде.
+ */
+series: number, 
+/**
+ * Номер точки вдоль серии.
+ */
+point: number, 
+/**
+ * Общее имя подписей об одном и том же: частота сетки у каждой серии. Из
+ * них на поле встаёт одна.
+ */
+event?: string, 
+/**
+ * Что подписано.
+ */
+at: FieldPoint, 
+/**
+ * Радиус своей отметки; отметки нет — 0.
+ */
+radius: number, 
+/**
+ * С какой стороны свободно; нет — не экстремум.
+ */
+free?: LabelSide, 
+/**
+ * Готовый текст.
+ */
+text: Array<LabelPart>, };
+
+/**
+ * Полоса нумерованных пояснений под полем.
+ */
+export type LabelStrip = { "kind": "off", } | { "kind": "auto", } | { "kind": "fixed", 
+/**
+ * Высота.
+ */
+height: number, };
+
+/**
+ * Полоса пояснений: лежит под полем, вплотную.
+ */
+export type LabelStripPlace = { 
+/**
+ * Высота.
+ */
+height: number, 
+/**
+ * Записи по номерам.
+ */
+entries: Array<LabelEntry>, };
+
+/**
+ * Начертание части подписи.
+ */
+export type LabelStyle = "normal" | "sub" | "sup" | "italic";
 
 /**
  * Очередь задачи (ADR-0003, раздел 3, п. 8).
@@ -703,7 +1139,7 @@ subject?: Array<Subject>, };
 /**
  * Что отмечено точкой.
  */
-export type MarkKind = "root" | "zero" | "pole" | "frequency" | "gainCrossover" | "phaseCrossover" | "resonance" | "bandwidth" | "peak" | "settling" | "critical" | "stableCycle" | "unstableCycle" | "current";
+export type MarkKind = "root" | "zero" | "pole" | "frequency" | "gainCrossover" | "phaseCrossover" | "resonance" | "bandwidth" | "peak" | "settling" | "critical" | "stableCycle" | "unstableCycle" | "doubtfulCycle" | "current" | "start";
 
 /**
  * Число у отметки.
@@ -757,7 +1193,15 @@ text: string, } | { "t": "mul",
 /**
  * Множители.
  */
-items: Array<MathNode>, } | { "t": "sum", 
+items: Array<MathNode>, } | { "t": "call", 
+/**
+ * Имя: латинские буквы.
+ */
+name: string, 
+/**
+ * Аргумент.
+ */
+arg: MathNode, } | { "t": "sum", 
 /**
  * Слагаемые.
  */
@@ -767,7 +1211,7 @@ items: Array<Term>, };
  * Номер записи каталога сообщений
  * (`docs/requirements/fr/output-shell.md`, «Каталог сообщений»).
  */
-export type MsgCode = "MSG-001" | "MSG-002" | "MSG-003" | "MSG-004" | "MSG-005" | "MSG-006" | "MSG-007" | "MSG-008" | "MSG-009" | "MSG-010" | "MSG-011" | "MSG-012" | "MSG-013" | "MSG-014" | "MSG-015" | "MSG-016" | "MSG-017" | "MSG-018" | "MSG-019" | "MSG-020" | "MSG-021" | "MSG-022" | "MSG-023" | "MSG-024" | "MSG-025" | "MSG-026" | "MSG-027" | "MSG-028" | "MSG-029" | "MSG-030" | "MSG-031" | "MSG-032" | "MSG-033" | "MSG-034" | "MSG-035" | "MSG-036" | "MSG-037" | "MSG-038" | "MSG-039" | "MSG-040" | "MSG-041" | "MSG-042" | "MSG-043" | "MSG-044" | "MSG-045" | "MSG-046" | "MSG-047" | "MSG-048" | "MSG-049" | "MSG-050" | "MSG-051" | "MSG-052" | "MSG-053" | "MSG-054" | "MSG-055" | "MSG-056" | "MSG-057" | "MSG-058" | "MSG-059" | "MSG-060" | "MSG-061" | "MSG-062" | "MSG-063" | "MSG-064" | "MSG-065" | "MSG-066" | "MSG-067" | "MSG-068" | "MSG-069" | "MSG-070" | "MSG-071" | "MSG-072";
+export type MsgCode = "MSG-001" | "MSG-002" | "MSG-003" | "MSG-004" | "MSG-005" | "MSG-006" | "MSG-007" | "MSG-008" | "MSG-009" | "MSG-010" | "MSG-011" | "MSG-012" | "MSG-013" | "MSG-014" | "MSG-015" | "MSG-016" | "MSG-017" | "MSG-018" | "MSG-019" | "MSG-020" | "MSG-021" | "MSG-022" | "MSG-023" | "MSG-024" | "MSG-025" | "MSG-026" | "MSG-027" | "MSG-028" | "MSG-029" | "MSG-030" | "MSG-031" | "MSG-032" | "MSG-033" | "MSG-034" | "MSG-035" | "MSG-036" | "MSG-037" | "MSG-038" | "MSG-039" | "MSG-040" | "MSG-041" | "MSG-042" | "MSG-043" | "MSG-044" | "MSG-045" | "MSG-046" | "MSG-047" | "MSG-048" | "MSG-049" | "MSG-050" | "MSG-051" | "MSG-052" | "MSG-053" | "MSG-054" | "MSG-055" | "MSG-056" | "MSG-057" | "MSG-058" | "MSG-059" | "MSG-060" | "MSG-061" | "MSG-062" | "MSG-063" | "MSG-064" | "MSG-065" | "MSG-066" | "MSG-067" | "MSG-068" | "MSG-069" | "MSG-070" | "MSG-071" | "MSG-072" | "MSG-073";
 
 /**
  * Формула с именем.
@@ -783,6 +1227,11 @@ id: FormulaId,
 node: MathNode, };
 
 /**
+ * Близость корней к мнимой оси (М-D-009): звёздочка клетки Рауса.
+ */
+export type NearAxis = "exact" | "noise" | "away" | "unresolved";
+
+/**
  * Диапазон с числом узлов.
  */
 export type NodeGrid = { 
@@ -791,7 +1240,7 @@ export type NodeGrid = {
  */
 from: string, 
 /**
- * До.
+ * До; пусто — удвоенный модуль значения буквы, у нуля — 1 (FR-ANL-008).
  */
 to: string, 
 /**
@@ -866,7 +1315,23 @@ field?: string,
 /**
  * Номер знака в тексте, с единицы.
  */
-char?: number, };
+char?: number, 
+/**
+ * Строка файла варианта, с единицы.
+ */
+line?: number, 
+/**
+ * Знак в этой строке, с единицы.
+ */
+column?: number, 
+/**
+ * Поле файла: указатель RFC 6901, `/elements/0/params/1`.
+ */
+path?: string, 
+/**
+ * Узел сетки: при каких A и B отказала сборка.
+ */
+node?: Array<Subject>, };
 
 /**
  * Куда поставить курсор по щелчку на показателе.
@@ -888,7 +1353,7 @@ y: number, };
 /**
  * Почему участок особый.
  */
-export type PointCode = "overflow" | "pole" | "zeroModulus" | "notAssembled" | "noConvergence" | "phaseUnreliable" | "modulusUnreliable";
+export type PointCode = "overflow" | "pole" | "zeroModulus" | "notAssembled" | "noConvergence" | "phaseUnreliable" | "modulusUnreliable" | "noRoots" | "undetermined" | "unavailable" | "gap";
 
 /**
  * Особый участок кривой, номера точек включительно.
@@ -972,7 +1437,7 @@ nodes: number, };
 /**
  * Величина. Обозначение и название — в словаре.
  */
-export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "rightRoots" | "coefficient" | "integral1" | "integral2" | "settlingTime";
+export type Quantity = "omega" | "re" | "im" | "modulus" | "decibel" | "phase" | "time" | "signal" | "derivative" | "error" | "amplitude" | "letterA" | "letterB" | "gain" | "number" | "criterion" | "variant" | "rightRoots" | "coefficient" | "power" | "rootError" | "multiplicity" | "determinant" | "stabilityDegree" | "integral1" | "integral2" | "settlingTime" | "maximum" | "harmonicGain" | "method" | "zoneFrom" | "zoneTo" | "zoneState";
 
 /**
  * Отрезок оси.
@@ -990,7 +1455,12 @@ to: number, };
 /**
  * Уточнение к сообщению: почему отказ или почему значения нет.
  */
-export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged";
+export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "settlingRequired" | "searchStep" | "variantsCounted" | "searchStoppedAt" | "variantsSkipped" | "skipOnThreshold" | "skipNoRoots" | "skipOutOfRange" | "skipNonlinearLoop" | "skipDelayBelowStep" | "skipStepLimit" | "skipMemory" | "skipStepAccuracy" | "skipSwitches" | "skipSliding" | "skipUnstableStep" | "skipOverflow" | "skipOther" | "onlyAmongCounted" | "searchTryCompat" | "commonHorizon" | "longestHorizon" | "ownHorizons" | "bestAtEdge" | "bestIsClose" | "variantsStepUnchecked" | "variantsShortPulse" | "variantsRounding" | "curvesShown" | "noSuchVariant" | "variantShown" | "variantUnstable" | "variantUncounted" | "rootEscapes" | "stepTooCoarse" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "processOverflow" | "windowLimited" | "windowGuessed" | "stepUnchecked" | "shortPulse" | "curveSensitive" | "curveUnchecked" | "curveRounding" | "byWindow" | "tailUnsettled" | "tailDeviates" | "nearZeroSteady" | "levelNotReached" | "maximumAtEdge" | "zeroReference" | "noInputLimit" | "noCycle" | "cycleForced" | "cycleRepeats" | "cycleLasts" | "cycleJitters" | "cycleTooFew" | "cycleChanging" | "cycleLinear" | "cycleLossless" | "onBoundary" | "feedbackNotUnit" | "weightNonlinear" | "gainPeakAtEdge" | "harmonicNotIncluded" | "harmonicUndefined" | "harmonicShifted" | "harmonicOtherScheme" | "harmonicZeroInput" | "cyclesAbsent" | "cyclesUndetermined" | "cyclesPartly" | "cyclesChecked" | "cyclesTouch" | "cyclesAtThreshold" | "cyclesContinuum" | "cyclesBudget" | "cyclesMany" | "cycleUnstablePlant" | "cycleOtherMode" | "cycleNoChange" | "cycleNoCount" | "cycleCrowded" | "cycleApproximate" | "cycleMeasureUseless" | "pinLimit" | "pinRepeated" | "cycleProcessLong" | "cycleAroundZero" | "cycleMethodOnly" | "cycleCompared" | "cycleOnlyProcess" | "cycleUnresolved" | "cycleShiftedInput" | "cycleNotReached" | "regionLetterInLaw" | "regionNoLetter" | "regionGainPositive" | "regionLeast" | "regionLeastFound" | "regionLeastUnclear" | "regionUnstable" | "regionUnstableStart" | "regionAbsent" | "regionNotFound" | "regionUndetermined" | "regionLimits" | "regionZeroInput" | "stepNonlinear" | "stepDelay" | "stepImproper" | "stepClosePoles" | "stepApproximate" | "stepUnfit" | "stepUndetermined" | "pointsOnlyProcess" | "pointsNoError" | "portraitWindow" | "trackFailed" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "disk_silent" | "backup_failed" | "own_edit_kept";
+
+/**
+ * По чему ищется область автоколебаний.
+ */
+export type RegionBy = "K" | "A" | "B";
 
 /**
  * Что новая задача делает с прежней того же ключа (ADR-0003, раздел 3).
@@ -1014,6 +1484,11 @@ cells: Array<Cell>,
  * При каких A, B: «Принять» берёт значения отсюда.
  */
 subject?: Array<Subject>, };
+
+/**
+ * Как выбирается формат записи.
+ */
+export type SaveRule = "keep" | "exact";
 
 /**
  * Масштаб оси.
@@ -1049,6 +1524,17 @@ text: string, };
 export type StabilityState = "stable" | "border" | "unstable" | "unknown";
 
 /**
+ * Установившееся значение закреплённой кривой (R-5.8-6). Модели у неё нет:
+ * точный предел приходит вместе с точками, иначе показатели берут хвост и
+ * помечаются `source: tail`.
+ */
+export type SteadyRef = { "kind": "exact", 
+/**
+ * y∞.
+ */
+value: number, } | { "kind": "tail" };
+
+/**
  * Диапазон с шагом.
  */
 export type StepGrid = { 
@@ -1082,9 +1568,9 @@ a: StepGrid, } | { "kind": "rootTable",
  */
 of: RootsOf, } | { "kind": "routhGrid", 
 /**
- * Диапазон A.
+ * Диапазон A; нет — A не задана. Без букв таблица — одна клетка.
  */
-a: StepGrid, 
+a?: StepGrid, 
 /**
  * Диапазон B; нет — B не задана.
  */
@@ -1148,11 +1634,39 @@ b?: StepGrid,
 /**
  * Заданное время регулирования; пусто или 0 — не задано.
  */
-settling: string, } | { "kind": "poleZero", } | { "kind": "rootLocusK", } | { "kind": "nichols", 
+settling: string, 
+/**
+ * Номер варианта, чью кривую показать вместе с лучшими. На итог не влияет.
+ */
+show?: number, } | { "kind": "poleZero", 
+/**
+ * Точка размыкания: та же, что у Найквиста (FR-ANL-002).
+ */
+open: OpenAt, } | { "kind": "rootLocusK", 
+/**
+ * Точка размыкания: та же, что у Найквиста.
+ */
+open: OpenAt, } | { "kind": "nichols", 
 /**
  * Точка размыкания.
  */
-open: OpenAt, } | { "kind": "describingFunction", } | { "kind": "harmonic", } | { "kind": "phasePortrait", } | { "kind": "dPartition2", 
+open: OpenAt, } | { "kind": "describingFunction", } | { "kind": "harmonic", 
+/**
+ * Правая граница окна процесса для сравнения; нет — 50 с.
+ */
+to?: string, } | { "kind": "cycleRegion", 
+/**
+ * Что меняется.
+ */
+by: RegionBy, 
+/**
+ * Начало отрезка.
+ */
+from: string, 
+/**
+ * Конец.
+ */
+to: string, } | { "kind": "phasePortrait", } | { "kind": "dPartition2", 
 /**
  * Диапазон A.
  */
@@ -1180,7 +1694,11 @@ diagram: DiagramKind,
 /**
  * Полоса.
  */
-band: Band, } | { "kind": "figure" } & FigureRequest | { "kind": "curvesCsv", 
+band: Band, 
+/**
+ * Опора: y∞, с которым кривая посчитана.
+ */
+steady: SteadyRef, } | { "kind": "figure" } & FigureRequest | { "kind": "curvesCsv", 
 /**
  * Диаграммы: текущая и закреплённые.
  */
@@ -1227,6 +1745,10 @@ notes: Array<Problem>,
  */
 formulas: Array<NamedFormula>, 
 /**
+ * При каких A и B посчитано. У кривых и таблиц — своё, рядом с ними.
+ */
+subject?: Array<Subject>, 
+/**
  * `false` — прервано, показана готовая часть.
  */
 complete: boolean, 
@@ -1256,6 +1778,11 @@ export type Summary = {
  * Порядок характеристического многочлена; 0 — система не собрана.
  */
 order: number, 
+/**
+ * Порядок дроби Паде, который вошёл в порядок системы; нет — запаздывания
+ * нет.
+ */
+pade?: number, 
 /**
  * Устойчивость.
  */
@@ -1308,11 +1835,15 @@ recalc: boolean, } | { "kind": "fit",
 /**
  * Область.
  */
-view: Viewport, } | { "kind": "checkField", 
+view: Viewport, } | { "kind": "placeLabels", 
+/**
+ * Кто где и кто не вошёл.
+ */
+placement: LabelPlacement, } | { "kind": "checkField", 
 /**
  * Что хранить и чему равно.
  */
-value: FieldValue, } | { "kind": "slider", 
+value: FieldValue, } | { "kind": "checkFormula", } | { "kind": "slider", 
 /**
  * Положение.
  */
@@ -1320,7 +1851,19 @@ position: number,
 /**
  * Значение текстом для файла.
  */
-text: string, } | { "kind": "familyValues", 
+text: string, 
+/**
+ * Значение вне отрезка: первое движение перенесёт его на край (MSG-055).
+ */
+outside: boolean, } | { "kind": "sliderRange", 
+/**
+ * «От».
+ */
+from: string, 
+/**
+ * «До».
+ */
+to: string, } | { "kind": "familyValues", 
 /**
  * Значения A точным текстом.
  */
@@ -1340,7 +1883,12 @@ den: number,
 /**
  * Запаздывание.
  */
-delay: Value | null, } | { "kind": "trialBuild", 
+delay: Value | null, 
+/**
+ * Почему звено не годится своей позиции: показать его можно, а система с
+ * ним не соберётся.
+ */
+refusal?: Problem, } | { "kind": "trialBuild", 
 /**
  * Причина отказа.
  */
@@ -1352,7 +1900,43 @@ text: string, } | { "kind": "lane",
 /**
  * Какая.
  */
-lane: Lane, } | { "kind": "refused", 
+lane: Lane, } | { "kind": "parseVariant", 
+/**
+ * Вариант.
+ */
+variant: VariantData, 
+/**
+ * Формат — по содержимому, а не по имени.
+ */
+format: FileFormat, 
+/**
+ * Предупреждения: не больше двадцати, дальше — их число.
+ */
+warnings: Array<Problem>, } | { "kind": "writeVariant", 
+/**
+ * Содержимое файла, UTF-8.
+ */
+text: string, 
+/**
+ * В каком формате.
+ */
+format: FileFormat, 
+/**
+ * Писать не в тот же файл, а в новый `<имя>.json` рядом.
+ */
+newJson: boolean, 
+/**
+ * Прежний файл сначала скопировать в `.bak`.
+ */
+backup: boolean, 
+/**
+ * Чего формат не хранит.
+ */
+losses: Array<Problem>, 
+/**
+ * Чего не прочтёт CONTROL 1.1.
+ */
+notes: Array<Problem>, } | { "kind": "refused", 
 /**
  * Причина.
  */
@@ -1441,7 +2025,11 @@ unitCircle: boolean,
 /**
  * Ширина поля к высоте при равном масштабе.
  */
-ratio?: number, } | { "kind": "checkField", 
+ratio?: number, } | { "kind": "placeLabels", 
+/**
+ * Поле, подписи и отступы.
+ */
+request: LabelRequest, } | { "kind": "checkField", 
 /**
  * Что набрано.
  */
@@ -1449,7 +2037,15 @@ draft: string,
 /**
  * Что допустимо.
  */
-rule: FieldRule, } | { "kind": "slider", 
+rule: FieldRule, } | { "kind": "checkFormula", 
+/**
+ * Текст.
+ */
+text: string, 
+/**
+ * Буквы.
+ */
+letters: Letters, } | { "kind": "slider", 
 /**
  * «От» текстом.
  */
@@ -1461,13 +2057,17 @@ to: string,
 /**
  * Что известно.
  */
-at: SliderAt, } | { "kind": "familyValues", 
+at: SliderAt, } | { "kind": "sliderRange", 
+/**
+ * Значение параметра текстом.
+ */
+value: string, } | { "kind": "familyValues", 
 /**
  * Диапазон.
  */
 a: StepGrid, } | { "kind": "reducedForm", 
 /**
- * Звено типа 21.
+ * Звено W, R, H или G.
  */
 element: ElementInput, 
 /**
@@ -1479,9 +2079,38 @@ letters: Letters, } | { "kind": "trialBuild",
  */
 system: SystemInput, 
 /**
- * Нужен ли ненулевой числитель разомкнутой системы.
+ * Порядок Паде: от него зависит предел порядка системы.
  */
-numerator: boolean, } | { "kind": "formulaText", 
+pade: number, 
+/**
+ * Точка размыкания, у которой нужен ненулевой числитель; нет — не важен.
+ */
+open?: OpenAt, 
+/**
+ * N и воздействия, значения которых меняет ползунок: их проверяет
+ * сборка для процесса.
+ */
+blocks?: Array<Position>, } | { "kind": "parseVariant", 
+/**
+ * Имя файла: важно только расширение.
+ */
+name: string, } | { "kind": "writeVariant", 
+/**
+ * Вариант.
+ */
+variant: VariantData, 
+/**
+ * Формат.
+ */
+format: FileFormat, 
+/**
+ * Имя файла: важно только расширение.
+ */
+name: string, 
+/**
+ * Правило выбора формата.
+ */
+rule: SaveRule, } | { "kind": "formulaText", 
 /**
  * Дерево.
  */
@@ -1544,7 +2173,7 @@ preamble: Array<Subject>, };
 /**
  * Вид таблицы.
  */
-export type TableKind = "roots" | "routh" | "hurwitz" | "frequencies" | "minimum";
+export type TableKind = "roots" | "zeros" | "routh" | "hurwitz" | "frequencies" | "minimum" | "cycleRegion";
 
 /**
  * Слагаемое со знаком.
@@ -1622,6 +2251,35 @@ unit: Unit,
 format: NumberFormat, };
 
 /**
+ * Вариант целиком: то, что лежит в файле.
+ */
+export type VariantData = { 
+/**
+ * Название; пусто — не задано.
+ */
+title: string, 
+/**
+ * Порядок R и N; `null` — в файле его нет, действует настройка программы.
+ */
+order: BlockOrder | null, 
+/**
+ * Зерно; `null` — не задано, считается нулём.
+ */
+randomSeed: number | null, 
+/**
+ * Значения букв.
+ */
+letters: Letters, 
+/**
+ * Записи в порядке файла.
+ */
+elements: Array<ElementData>, 
+/**
+ * Незнакомые поля корня.
+ */
+unknown?: Array<ExtraField>, };
+
+/**
  * Версия контракта и программы.
  */
 export type Version = { 
@@ -1687,4 +2345,4 @@ y: Array<Range>, };
 /**
  * Правило зума (М-H-011, М-H-012).
  */
-export type Zoom = "free" | "process" | "nonNegative" | "none";
+export type Zoom = "free" | "process" | "nonNegative" | "levels" | "none";

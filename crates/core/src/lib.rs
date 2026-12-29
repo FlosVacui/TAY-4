@@ -1,4 +1,5 @@
-//! Численное ядро ТАУ-4: числа, многочлены, дробь Паде, сплайны, деления осей.
+//! Численное ядро ТАУ-4: числа, многочлены, дробь Паде, сплайны, деления осей,
+//! частотные характеристики, гармоническая линеаризация, переходная по корням.
 //!
 //! Ядро ничего не знает о схеме CONTROL: звенья, буквы и сборка системы живут
 //! в `tay4-control`. Границы и правила — `docs/adr/ADR-0002.md`, формулы —
@@ -15,11 +16,17 @@ pub mod cancel;
 pub mod complex;
 pub mod dd;
 pub mod error;
+pub mod freq;
 pub mod grid;
+pub mod harmonic;
 pub mod math;
 pub mod nonlin;
+pub mod ode;
 pub mod pade;
 pub mod poly;
+pub mod quality;
+pub mod response;
+pub mod roots;
 pub mod routh;
 pub mod spline;
 pub mod tf;

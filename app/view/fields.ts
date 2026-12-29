@@ -23,13 +23,14 @@ export interface NumberField {
   unit?: string;
   text: string;
   rule: FieldRule;
-  disabled?: boolean;
+  /** «Защита от правки»: видно, но не правится. */
+  readonly?: boolean;
   commit(draft: string): void;
 }
 
 /** Поле числа. Показывает хранимую запись со знаком языка. */
 export function numberField(words: Words, core: SyncCore, spec: NumberField): FieldModel {
-  const { id, label, hint, unit = '', text, rule, disabled = false, commit } = spec;
+  const { id, label, hint, unit = '', text, rule, readonly = false, commit } = spec;
   return {
     id,
     label,
@@ -39,20 +40,22 @@ export function numberField(words: Words, core: SyncCore, spec: NumberField): Fi
     text: words.stored(text),
     check: checker(core, rule),
     commit: (draft) => commit(draft.replace('\u2212', '-')),
-    disabled,
+    disabled: readonly,
+    readonly,
   };
 }
 
 export function choiceField(
   spec: Omit<NumberField, 'rule'> & { choices: { value: string; label: string }[] },
 ): FieldModel {
-  const { id, label, hint, text, choices, disabled = false, commit } = spec;
-  return { id, label, hint, unit: '', kind: 'choice', text, choices, check: accept, commit, disabled };
+  const { id, label, hint, text, choices, readonly = false, commit } = spec;
+  const locked = { disabled: readonly, readonly };
+  return { id, label, hint, unit: '', kind: 'choice', text, choices, check: accept, commit, ...locked };
 }
 
 export function switchField(spec: Omit<NumberField, 'rule'>): FieldModel {
-  const { id, label, hint, text, disabled = false, commit } = spec;
-  return { id, label, hint, unit: '', kind: 'switch', text, check: accept, commit, disabled };
+  const { id, label, hint, text, readonly = false, commit } = spec;
+  return { id, label, hint, unit: '', kind: 'switch', text, check: accept, commit, disabled: readonly, readonly };
 }
 
 /** Поле по описанию из `studies.ts`. */

@@ -24,8 +24,9 @@ Copyright 2026 авторы проекта TAY-4
   Лицензия MIT или Apache-2.0, автор Jacob Zhong.
 - num-modular (Apache-2.0), static_assertions, cfg-if (MIT или Apache-2.0) —
   зависимости dashu.
-- rayon, rayon-core, either, crossbeam-deque, crossbeam-epoch, crossbeam-utils
-  (MIT или Apache-2.0) — пул потоков; только при сборке с признаком parallel.
+- rayon, rayon-core, crossbeam-deque, crossbeam-epoch, crossbeam-utils, either —
+  счёт в потоках, только с признаком сборки `parallel`. Лицензия MIT или
+  Apache-2.0, авторы Josh Stone, Niko Matsakis, проект crossbeam, bluss.
 
 Арктангенс atan2 (crates/core/src/math/atan.rs) написан в проекте,
 код CORE-MATH в нём не использован.
@@ -45,6 +46,16 @@ Copyright 2026 авторы проекта TAY-4
 - serde, serde_json, itoa, zmij, memchr — разбор и запись JSON.
 - napi, napi-derive, napi-sys, libloading (ISC), futures, ctor — модуль N-API.
 - rayon, crossbeam — пулы потоков.
+
+Командная строка (crates/cli) и модуль Python (crates/py) — ещё и с такими, все
+под MIT, Apache-2.0 или обеими сразу:
+
+- ctrlc; nix и cfg_aliases (MIT), bitflags на Linux и macOS; dispatch2, block2,
+  objc2 и objc2-encode (MIT) на macOS; windows-sys, windows-link на Windows —
+  остановка счёта по Ctrl+C.
+- chrono, num-traits, iana-time-zone, core-foundation-sys — местное время в
+  строке даты Control.tab.
+- pyo3, pyo3-ffi, pyo3-macros, once_cell, portable-atomic, libc — модуль Python.
 
 ts-rs (MIT) нужен только при разработке: он создаёт app/contract/generated.ts.
 

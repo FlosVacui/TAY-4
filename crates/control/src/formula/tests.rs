@@ -10,7 +10,7 @@ fn eval(text: &str) -> Result<(Vec<f64>, Vec<f64>, f64), FormulaError> {
 
 #[test]
 fn m_b_015_values() {
-    let cases: [(&str, &[f64], &[f64], f64); 58] = [
+    let cases: [(&str, &[f64], &[f64], f64); 65] = [
         ("2*(p+1)/(p^2+3*p+2)*exp(-0.5*p)", &[2.0, 2.0], &[1.0, 3.0, 2.0], 0.5),
         ("p/(p(p+1))", &[1.0], &[1.0, 1.0], 0.0),
         // (1/2)·p: масштаб не приводится, поэтому не [0,5; 0]/[1]
@@ -68,8 +68,17 @@ fn m_b_015_values() {
         ("1+0.5/p", &[1.0, 0.5], &[1.0, 0.0], 0.0),
         ("1/(p+1)+1/(p+1)", &[2.0], &[1.0, 1.0], 0.0),
         ("1/(p+1)-1/(p+2)", &[1.0], &[1.0, 3.0, 2.0], 0.0),
-        ("0/(p+1)", &[0.0], &[1.0], 0.0),
-        ("0*exp(-p)/exp(-2p)", &[0.0], &[1.0], 0.0),
+        // Нулевой числитель: знаменатель и запаздывание остаются
+        ("0/(p+1)", &[0.0], &[1.0, 1.0], 0.0),
+        ("0*exp(-2p)/(0-p-2)", &[0.0], &[1.0, 2.0], 2.0),
+        ("0*p/(p(p+1))", &[0.0], &[1.0, 1.0], 0.0),
+        ("(1/(p+1)-1/(p+1))/(p+2)", &[0.0], &[1.0, 3.0, 2.0], 0.0),
+        ("0/(p+1)+0*exp(-p)/(p+2)", &[0.0], &[1.0, 3.0, 2.0], 1.0),
+        ("0*p/(p+1)+0/(p+1)", &[0.0], &[1.0, 1.0], 0.0),
+        ("(0*p+0*p^2)/p^2", &[0.0], &[1.0, 0.0], 0.0),
+        // В сумме с ненулевым и в аргументе exp ноль исчезает вместе с ними
+        ("0/(p+1)^150/(p+1)^150+1/(p+2)", &[1.0], &[1.0, 2.0], 0.0),
+        ("exp(0/(p+1)*exp(-p))", &[1.0], &[1.0], 0.0),
         // Запаздывание
         ("exp(-p/2)exp(-Bp)", &[1.0], &[1.0], 0.75),
         ("EXP(-(A+1)*p)/exp(-p)", &[1.0], &[1.0], 2.0),
@@ -114,7 +123,7 @@ fn m_b_022_pade_of_a_formula() {
 fn every_reason_with_its_place() {
     let deep = |n: usize| format!("{}p{}", "(".repeat(n), ")".repeat(n));
     let (deep, long) = (deep(65), "p".repeat(401));
-    let cases: [(&str, Why, Option<usize>); 62] = [
+    let cases: [(&str, Why, Option<usize>); 65] = [
         ("", Why::Empty, None),
         ("  \t", Why::Empty, None),
         (&long, Why::TooLong, None),
@@ -178,6 +187,10 @@ fn every_reason_with_its_place() {
         ("1/exp(-0.5*p)", Why::NegativeDelay, None),
         ("exp(-1e-11*p)/exp(-2e-11*p)", Why::NegativeDelay, None),
         ("1+exp(-p)", Why::DelayMismatch, Some(2)),
+        // Нулевой числитель отказов не отменяет
+        ("0*exp(-p)/exp(-2p)", Why::NegativeDelay, None),
+        ("0/(p+1)^61", Why::DegreeTooHigh, None),
+        ("0/(p+1)^150/(p+1)^150+0", Why::IntermediateDegreeTooHigh, Some(12)),
     ];
     for (text, reason, position) in cases {
         assert_eq!(eval(text), Err(FormulaError { reason, position }), "{text}");
@@ -266,4 +279,47 @@ fn dialog_check_and_letters() {
     assert!(x.uses(Letter::A) && !x.uses(Letter::B));
     let used: Vec<_> = Formula::letters_in("B*exp(-A*p)+)A").collect();
     assert_eq!(used, [Letter::B, Letter::A, Letter::A]);
+}
+
+#[test]
+fn m_f_012_exact_delay_of_a_formula() {
+    let number = |t: &str| crate::NumberText::parse(t).unwrap().number();
+    let (a, b) = (number("0.1"), number("0.3"));
+    let delay = |text: &str| {
+        let f = Formula::parse(text).unwrap();
+        let near = f.eval(a, b).unwrap().tau;
+        let exact = f.exact_delay(a, b);
+        if let Some(x) = &exact {
+            assert!((x.to_f64().value() - near).abs() <= 1e-15 * near, "{text}");
+        }
+        exact
+    };
+    let q = |n: i64, d: u64| Some(RBig::from_parts(n.into(), d.into()));
+    for (text, want) in [
+        ("1/(p+1)", q(0, 1)),
+        ("exp(-0.0125p)", q(1, 80)),
+        ("exp(-1.25e-2p)/(p+1)^40", q(1, 80)),
+        ("exp(-p*A)*exp(-B*p)", q(2, 5)),
+        ("exp(-0.1p)^3", q(3, 10)),
+        ("exp(-p)/exp(-0.3p)", q(7, 10)),
+        ("exp(-p/3)", q(1, 3)),
+        ("exp(-p^2/(2p)*.7)", q(7, 20)),
+        ("exp(-((p+1)-1)*0.1)", q(1, 10)),
+        ("(p+1)^2-p^2-exp(0p)", q(0, 1)),
+        ("0*exp(-2p)+exp(-p)", q(1, 1)),
+        ("exp(-p)-0*exp(-2p)", q(1, 1)),
+        ("(1+2p)exp(-0.7p)-p*exp(-0.7p)/(p+3)", q(7, 10)),
+        ("(p+1)^20*exp(-0.7p)/(p+2)^30+exp(-0.7p)", q(7, 10)),
+    ] {
+        assert_eq!(delay(text), want, "{text}");
+    }
+    // Лишние цифры записи не теряются: f64 у них одно
+    let long = "exp(-0.50000000000000000000001p)";
+    let x = Formula::parse(long).unwrap().exact_delay(a, b).unwrap();
+    assert!(x > RBig::from_parts(1.into(), 2u32.into()));
+    // Длинные числа рядом с запаздыванием счёту не мешают
+    let huge = "((1.0000001^1000)^1000)^100*exp(-0.0125p)";
+    assert_eq!(delay(huge), q(1, 80));
+    // Выше восьмой степени точного значения нет
+    assert_eq!(Formula::parse("exp(-(p^9-p^9+p))").unwrap().exact_delay(a, b), None);
 }

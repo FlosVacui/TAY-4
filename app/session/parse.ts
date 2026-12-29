@@ -1,6 +1,7 @@
 import type { Letter, Position } from '../contract';
 import type { AnyCommand } from './commands';
-import { DEFAULT_PARAMS, DEFAULT_SETTINGS, LETTERS, POSITIONS } from './snapshot';
+import type { Settings } from './snapshot';
+import { COLUMN, DEFAULT_PARAMS, DEFAULT_SETTINGS, FAMILY_LIMIT, LETTERS, POSITIONS } from './snapshot';
 
 type Check = (value: unknown) => boolean;
 type Shape = Record<string, Check>;
@@ -27,6 +28,11 @@ const position: Check = (v) => POSITIONS.includes(v as Position);
 const letter: Check = (v) => LETTERS.includes(v as Letter);
 const field = text(64);
 const grid: Check = (v) => shaped(v, { from: field, to: field, step: field });
+/** Ширина колонки: в пределах или ноль — по размеру окна. */
+const width =
+  ({ min, max }: { min: number; max: number }): Check =>
+  (v) =>
+    v === 0 || (whole(v) && (v as number) >= min && (v as number) <= max);
 
 /** Допустимые значения там, где тип — перечисление. */
 const CHOICES: Record<string, Check> = {
@@ -39,9 +45,14 @@ const CHOICES: Record<string, Check> = {
   second: oneOf('none', 'y', 'f', 'g', 'h', 'u', 'v', 'x', 'z'),
   band: oneOf('five', 'two'),
   partitionLetter: letter,
+  cycleBy: oneOf('K', 'A', 'B'),
   lang: oneOf('ru', 'en'),
   theme: oneOf('light', 'dark', 'hc', 'system'),
   csvSign: oneOf('comma', 'dot'),
+  leftColumn: oneOf('full', 'icons'),
+  rightColumn: oneOf('open', 'closed'),
+  leftWidth: width(COLUMN.left),
+  rightWidth: width(COLUMN.right),
 };
 
 /** Часть параметров: имена известны, типы — как у значений по умолчанию. */
@@ -58,13 +69,45 @@ const patchOf =
       return typeof sample === 'boolean' ? typeof value === 'boolean' : field(value);
     });
 
+const settingsPatch = patchOf(DEFAULT_SETTINGS);
+
+/**
+ * Настройки из файла: чего нет или что негодно, берётся из `defaults`. Поэтому и старый, и
+ * испорченный файл запуску не мешает (FR-UI-003).
+ */
+export function readSettings(value: unknown, defaults: Settings): Settings {
+  if (!isRecord(value)) return defaults;
+  const known = Object.keys(DEFAULT_SETTINGS).filter((name) => settingsPatch({ [name]: value[name] }));
+  return { ...defaults, ...Object.fromEntries(known.map((name) => [name, value[name]])) };
+}
+
 const target: Check = (v) =>
   shaped(v, { by: oneOf('letter'), letter }) ||
   shaped(v, { by: oneOf('param'), position, type: whole, index: whole });
 const values: Check = (v) =>
   Array.isArray(v) && v.length <= 4 && v.every((item) => shaped(item, { letter, text: field }));
 
+const texts: Check = (v) => Array.isArray(v) && v.length <= FAMILY_LIMIT && v.every(field);
+/** Какое окно процесса: см. `ProcessPath`. */
+const resume: Check = (v) => v === null || shaped(v, { from: field, to: field, shifts: whole, nodes: whole });
+
 const id = text(200);
+const listOf =
+  (limit: number, item: Check): Check =>
+  (v) =>
+    Array.isArray(v) && v.length <= limit && v.every(item);
+const flag: Check = (v) => typeof v === 'boolean';
+/** Строка системного меню: команда, черта или подменю из команд. */
+const menuCommand: Check = (v) =>
+  shaped(v, {
+    id: text(40),
+    label: text(300),
+    key: text(40),
+    enabled: flag,
+    checked: (mark) => mark === null || flag(mark),
+  });
+const menuEntry: Check = (v) =>
+  v === null || menuCommand(v) || shaped(v, { title: text(100), items: listOf(20, menuCommand) });
 const SHAPES: Record<AnyCommand['t'], Shape> = {
   'edit.param': { position, type: whole, index: whole, text: field },
   'edit.formula': { position, text: text(2000) },
@@ -79,13 +122,20 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'slider.end': { gesture: whole },
   'slider.rollback': { sliding: whole },
   'params.set': { patch: patchOf(DEFAULT_PARAMS) },
-  'settings.set': { patch: patchOf(DEFAULT_SETTINGS) },
+  'settings.set': { patch: settingsPatch },
+  'pins.hold': { resume },
+  'pins.copy': { id },
+  'pins.family': { texts, range: grid },
+  'pins.remove': { id },
+  'pins.clear': {},
+  'pins.restore': { id, resume },
   'history.undo': {},
   'history.redo': {},
   'file.new': {},
   'file.open': { window: oneOf('same', 'new') },
   'file.save': {},
   'file.saveAs': {},
+  'file.saveControl2': {},
   'file.recent': { id: whole },
   'file.example': { id },
   'file.draft': { id, action: oneOf('open', 'remove') },
@@ -93,6 +143,9 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'shell.restartCore': {},
   'shell.saveLog': {},
   'shell.window': {},
+  'shell.answer': { id: whole, button: (v) => v === null || text(40)(v) },
+  'shell.copy': { text: text(1_000_000) },
+  'shell.menu': { sections: listOf(12, (v) => shaped(v, { title: text(100), items: listOf(80, menuEntry) })) },
 };
 
 /**

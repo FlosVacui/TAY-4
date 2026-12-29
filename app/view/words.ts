@@ -2,6 +2,7 @@ import type {
   Curve,
   Diagram,
   Letter,
+  PointCode,
   Problem,
   Quantity,
   Subject,
@@ -28,15 +29,66 @@ const CURVES: Record<string, Key> = {
   magnitude: 'curve.magnitude',
   y: 'curve.y',
   second: 'curve.second',
+  f: 'signalName.f',
+  g: 'signalName.g',
+  h: 'signalName.h',
+  u: 'signalName.u',
+  v: 'signalName.v',
+  x: 'signalName.x',
+  z: 'signalName.z',
   weight: 'curve.weight',
   step: 'curve.step',
   zeros: 'curve.zeros',
   poles: 'curve.poles',
+  closed: 'curve.closed',
   sensitivity: 'curve.sensitivity',
   complementary: 'curve.complementary',
   trajectory: 'curve.trajectory',
+  trackMinusOne: 'curve.trackMinusOne',
+  trackMinusHalf: 'curve.trackMinusHalf',
+  trackHalf: 'curve.trackHalf',
+  trackOne: 'curve.trackOne',
   describing: 'curve.describing',
+  describingRe: 'curve.describingRe',
+  describingIm: 'curve.describingIm',
+  stepRoots: 'curve.stepRoots',
+  stepNumeric: 'curve.stepNumeric',
+  boundary: 'curve.boundary',
+  stableNodes: 'curve.stableNodes',
+  eta: 'curve.eta',
 };
+
+/** Особые точки кривой, у которых есть слово на диаграмме. */
+type NamedPoint = 'overflow' | 'pole' | 'zeroModulus' | 'undetermined' | 'phaseUnreliable' | 'modulusUnreliable';
+const POINTS: ReadonlySet<PointCode> = new Set<NamedPoint>([
+  'overflow',
+  'pole',
+  'zeroModulus',
+  'undetermined',
+  'phaseUnreliable',
+  'modulusUnreliable',
+]);
+
+/** Критерии перебора по порядку строк таблицы. */
+const CRITERIA: readonly Key[] = ['q.integral1', 'q.integral2', 'q.settlingTime'];
+
+/** Подстановки, которые ядро присылает числом в виде текста. */
+const NUMBERS: ReadonlySet<string> = new Set([
+  'from',
+  'to',
+  'value',
+  'omega',
+  'turn',
+  'step',
+  'error',
+  'mean',
+  'drift',
+  'first',
+  'second',
+  'settling',
+  'change',
+  'amplitude',
+]);
 
 /** Слова и числа на языке интерфейса. Числа строит только ядро. */
 export class Words {
@@ -71,9 +123,9 @@ export class Words {
 
   quantity = (quantity: Quantity): Rich => this.rich(`q.${quantity}`);
 
-  /** Хранимый текст числа — со знаком языка: `0.5` → `0,5`. */
+  /** Хранимый текст числа — со знаком языка: `0.5` → `0,5`, `-1E-5` → `−1E−5`. */
   stored(text: string): string {
-    const local = text.replace('-', '\u2212');
+    const local = text.replaceAll('-', '\u2212');
     return this.lang === 'ru' ? local.replace('.', ',') : local;
   }
 
@@ -82,7 +134,21 @@ export class Words {
     return list.map(({ letter, text }) => `${letter} = ${this.stored(text)}`).join(', ');
   }
 
-  problem = (problem: Problem): MessageText => this.dict.message(problem);
+  /** Числа замечаний приходят текстом с точкой: знак ставит язык. */
+  problem = (problem: Problem): MessageText => {
+    const args = Object.entries(problem.args ?? {}).map(([name, value]) => {
+      const number = NUMBERS.has(name) && typeof value === 'string';
+      return [name, number ? this.stored(value) : value];
+    });
+    return this.dict.message({ ...problem, args: Object.fromEntries(args) });
+  };
+
+  /** Почему команда недоступна, одной строкой. */
+  why(reason: Key | Problem): string {
+    if (typeof reason === 'string') return this.t(reason);
+    const { title, text } = this.problem(reason);
+    return [title, text].filter(Boolean).join('. ');
+  }
 
   /** Подпись записи истории: «K в W». */
   history(label: HistoryLabel): string {
@@ -111,17 +177,26 @@ export class Words {
     }
   }
 
-  curve = (_: Diagram, { id, subject }: Curve): Rich => {
+  curve = ({ kind }: Diagram, { id, subject }: Curve): Rich => {
     const known = CURVES[id];
     if (known) {
       const values = this.subject(subject);
       return [...this.rich(known), ...(values ? parseRich(`, ${values}`) : [])];
     }
     const [head, n = ''] = id.split('-');
+    if (kind === 'minimumError') return this.#variant(head ?? '', n, this.subject(subject));
     if (head === 'branch') return this.rich('curve.branch', { n });
     if (subject.length > 0) return parseRich(this.subject(subject));
     return head === 'variant' ? this.rich('curve.variant', { n }) : parseRich(id);
   };
+
+  /** Кривая перебора: «№ 5: A = 1», «лучший по I₁, I₂: A = 4», «выбранный: A = 1». */
+  #variant(head: string, n: string, values: string): Rich {
+    const by = [...n].map((digit) => plainName(this.t(CRITERIA[Number(digit) - 1] ?? 'q.number'))).join(', ');
+    const name =
+      head === 'best' ? this.t('curve.best', { by }) : head === 'asked' ? this.t('curve.asked') : `№ ${n}`;
+    return parseRich(values ? `${name}: ${values}` : name);
+  }
 
   /** Слова диаграммы. */
   get plot(): PlotTexts {
@@ -134,6 +209,7 @@ export class Words {
       curve: this.curve,
       value: (quantity, unit, text) =>
         `${this.quantity(quantity).map((part) => part.text).join('')} = ${text}${this.unit(unit)}`,
+      point: (code) => (code === 'gap' || !POINTS.has(code) ? '' : this.t(`point.${code as NamedPoint}`)),
       mark: (quantity, text) => [...this.quantity(quantity), ...parseRich(` = ${text}`)],
     };
   }

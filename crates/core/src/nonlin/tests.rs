@@ -215,7 +215,8 @@ fn m_f_008_edge_of_the_band() {
 fn m_f_008_sign_threshold() {
     // 0 < a < δ, память 2: в полосе выход |c|·s, а s = 0 при |x| < η
     let n = law(5, &[2.0, 5e-5, 1.0]).unwrap();
-    let y = [0.0, 0.99e-10, ETA, -ETA].map(|x| at(&n, x));
+    // после скачка входа; непрерывный проход — в m_f_008_sign_changes_at_zero…
+    let y = [0.0, 0.99e-10, ETA, -ETA].map(|x| n.output_landed(x, &n.initial_memory()));
     assert_eq!(y, [0.0, 0.0, 2.0, -2.0]);
 }
 
@@ -307,12 +308,14 @@ fn thresholds_by_type() {
     for kind in [5, 6] {
         assert_eq!(near(kind, &[1.0, 1.0, 2.0], 1.5), [Some(1.0 - d), Some(2.0 + d)]);
         // 0 < a < δ: внутренней области нет, но знак в полосе важен
-        assert_eq!(near(kind, &[1.0, 5e-5, 2.0], 0.0), [Some(-ETA), Some(ETA)]);
+        // Полоса накрывает ноль: порог — сам ноль
+        assert_eq!(near(kind, &[1.0, 5e-5, 2.0], 1e-12)[0], Some(0.0));
+        assert_eq!(near(kind, &[1.0, 5e-5, 2.0], -1e-12)[1], Some(0.0));
         for a in [0.0, ETA] {
             assert_eq!(near(kind, &[1.0, a, 2.0], 0.0), [Some(-2.0 - d), Some(2.0 + d)]);
         }
-        // a = δ: внутренней области тоже нет, порога в нуле нет
-        assert_eq!(near(kind, &[1.0, d, 2.0], ETA / 2.0), [Some(-ETA), Some(ETA)]);
+        // a = δ: внутренней области тоже нет
+        assert_eq!(near(kind, &[1.0, d, 2.0], ETA / 2.0), [Some(0.0), Some(2.0 + d)]);
     }
     assert_eq!(near(4, &[1.0, 5e-5], 0.0), [Some(-5e-5 - d), Some(5e-5 + d)]);
     assert_eq!(near(8, &[-2.0, 3.0], 0.0), [Some(-1.5), Some(1.5)]);
@@ -359,5 +362,108 @@ fn law_is_smooth_between_thresholds() {
             let mean = f64::midpoint(n.output(lo, &m), n.output(hi, &m));
             assert!((middle - mean).abs() < 1e-12, "тип {kind}, x = {x}: {middle} ≠ {mean}");
         }
+    }
+}
+
+#[test]
+fn m_f_015_branches() {
+    let memory = Memory { output: 0.0, input: 0.0, outside: false };
+    let branch = |kind, p: &[f64], x: f64| law(kind, p).unwrap().branch(x, &memory);
+    let ends = |b: Branch| (b.low, b.high);
+    let line = |b: Branch| b.line.map(|l| (l.at, l.value, l.slope)).unwrap();
+    let inf = f64::INFINITY;
+    // Насыщение: наклон 2 до ±0,5, дальше — уровень
+    assert_eq!(ends(branch(8, &[2.0, 1.0], 0.1)), (-0.5, 0.5));
+    assert_eq!(line(branch(8, &[2.0, 1.0], 0.1)), (0.0, 0.0, 2.0));
+    let b = branch(8, &[2.0, 1.0], 0.7);
+    assert_eq!((ends(b), b.line.unwrap().output(9.0)), ((0.5, inf), 1.0));
+    // Зона нечувствительности; порог −0,5 изнутри и снаружи
+    assert_eq!(line(branch(9, &[3.0, 0.5], -2.0)), (-0.5, 0.0, 3.0));
+    assert_eq!(ends(branch(9, &[3.0, 0.5], (-0.5_f64).next_up())), (-0.5, 0.5));
+    assert_eq!(ends(branch(9, &[3.0, 0.5], (-0.5_f64).next_down())), (-inf, -0.5));
+    // Квантователь: половина — от нуля, порог принадлежит внешней ступени
+    let b = branch(10, &[0.2], 0.1);
+    assert_eq!(b.line.unwrap().output(7.0), 0.2);
+    assert_eq!(b.low, 0.1);
+    let b = branch(10, &[0.2], -0.1);
+    assert_eq!((b.high, b.line.unwrap().value), (-0.1, -0.2));
+    // Квант меньше шага f64: выход — вход
+    for x in [1.0, -1.0] {
+        assert_eq!(line(branch(10, &[1e-300], x)), (0.0, 0.0, 1.0));
+    }
+    assert_eq!(ends(branch(10, &[0.5], -1e17)), (-inf, -4_503_599_627_370_496.0));
+    // Люфт при удержанном 1: зона 0,8…1,2 и ход в обе стороны
+    let n = law(11, &[1.0, 0.2]).unwrap();
+    let held = Memory { output: 1.0, ..memory };
+    assert_eq!(ends(n.branch(1.0, &held)), (0.8, 1.2));
+    assert_eq!(n.branch(1.1, &held).line.unwrap().output(5.0), 1.0);
+    assert_eq!(line(n.branch(1.5, &held)), (0.2, 0.0, 1.0));
+    assert_eq!(line(n.branch(0.5, &held)), (-0.2, 0.0, 1.0));
+    // Ломаная: середина и крайняя ордината
+    let table = [0.0, 1.0, 2.0, 5.0, 4.0, 5.0];
+    assert_eq!(line(branch(12, &table, 1.0)), (0.0, 1.0, 2.0));
+    assert_eq!(ends(branch(12, &table, 9.0)), (4.0, inf));
+    assert_eq!(branch(12, &table, -9.0).line.unwrap().output(3.0), 1.0);
+    // Реле: в полосе порога — память
+    let b = law(3, &[1.0, 0.5]).unwrap().branch(0.5, &held);
+    assert_eq!((ends(b), b.line.unwrap().value), ((-0.5001, 0.5001), 1.0));
+    // Тип 2: линейный участок и наклон 45° за b
+    let p = [1.0, 0.5, 1.0, 45.0];
+    assert_eq!(line(branch(2, &p, 0.75)), (0.5, 0.0, 2.0));
+    let (at, value, slope) = line(branch(2, &p, -3.0));
+    assert!((at, value) == (-1.0, -1.0) && (slope - 1.0).abs() < 1e-15);
+    // Линейная и многочлен
+    assert_eq!(
+        branch(1, &[], 3.0),
+        Branch { low: -inf, high: inf, line: Some(Line { at: 0.0, value: 0.0, slope: 1.0 }) }
+    );
+    assert_eq!(branch(7, &[1.0, 2.0], 3.0), Branch { low: -inf, high: inf, line: None });
+}
+
+#[test]
+fn m_f_008_sign_changes_at_zero_in_the_band() {
+    // a < δ: полоса накрывает ноль. Основной режим меняет знак ровно в нуле и
+    // модуль не теряет; выборка 1.1 при |x| < η даёт ноль, как прежде
+    for (kind, c, p) in [(2, 1.0, [5e-5, 5e-5]), (5, -1.0, [5e-5, 6e-5]), (6, 1.0, [5e-5, 6e-5])] {
+        let n = law(kind, &[c, p[0], p[1]]).unwrap();
+        let m = n.initial_memory();
+        for x in [1e-5, 1e-11, 5e-324] {
+            assert_eq!((n.output(x, &m), n.output(-x, &m)), (1.0, -1.0), "{kind} {x:e}");
+        }
+        assert_eq!((n.output(0.0, &m), n.output(-0.0, &m)), (c, c));
+        assert_eq!((n.output_landed(1e-11, &m), n.output_landed(1e-9, &m)), (0.0, 1.0));
+        assert_eq!((n.output_sampled(1e-11, &m), n.output_sampled(-1e-9, &m)), (0.0, -1.0));
+        let b = n.branch(1e-300, &m);
+        assert_eq!((b.low, b.line.unwrap().output(0.0)), (0.0, 1.0));
+        assert_eq!(n.branch(-1e-300, &m).high, 0.0);
+        // Начало ровно в нуле: сторону задаёт знак памяти
+        let b = n.branch(0.0, &m);
+        assert_eq!(b.line.unwrap().output(0.0), c);
+    }
+    // Погашенная память остаётся нулём
+    let n = law(5, &[1.0, 5e-5, 6e-5]).unwrap();
+    let off = Memory { output: 0.0, ..n.initial_memory() };
+    assert_eq!((n.output(1e-5, &off), n.output(-1e-5, &off)), (0.0, 0.0));
+}
+
+#[test]
+fn m_f_013_steepness() {
+    for (kind, p, want) in [
+        (1, &[][..], 1.0),
+        (2, &[-3.0, 1.0, 2.5, 0.0], 2.0),
+        (3, &[5.0, 1.0], 0.0),
+        (6, &[5.0, 1.0, 2.0], 0.0),
+        (7, &[1.0, -2.0, 0.5], 1.0 + 4.0 + 1.5),
+        (8, &[-7.0, 1.0], 7.0),
+        (9, &[4.0, 1.0], 4.0),
+        (10, &[0.5], 1.0),
+        (11, &[-2.0, 1.0], 2.0),
+        (12, &[0.0, 0.0, 1.0, 3.0, 2.0, -5.0], 8.0),
+    ] {
+        assert_eq!(law(kind, p).unwrap().steepness(), want, "{kind}");
+    }
+    // Наклон за порогом: 45° — единица, у крутого — tg α
+    for p in [[1.0, 1.0, 1.0, 60.0], [1.0, 1.0, 9.0, 60.0]] {
+        assert!((law(2, &p).unwrap().steepness() - 3.0_f64.sqrt()).abs() < 1e-14);
     }
 }

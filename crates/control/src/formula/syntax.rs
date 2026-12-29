@@ -13,6 +13,7 @@
 
 use super::{FormulaError, FormulaReason, MAX_DEPTH, MAX_FORMULA_LEN, MAX_POWER, Op};
 use crate::value::Letter;
+use tay4_core::poly::RBig;
 
 type Result<T> = core::result::Result<T, FormulaError>;
 
@@ -36,19 +37,20 @@ fn is_name(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_' || matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё')
 }
 
-pub(super) fn parse(text: &str) -> Result<Vec<Op>> {
+/// Действия и точные значения чисел в порядке записи.
+pub(super) fn parse(text: &str) -> Result<(Vec<Op>, Vec<RBig>)> {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() > MAX_FORMULA_LEN {
         return Err(FormulaError::whole(FormulaReason::TooLong));
     }
-    let mut p = Parser { chars, pos: 0, depth: 0, ops: Vec::new() };
+    let mut p = Parser { chars, pos: 0, depth: 0, ops: Vec::new(), numbers: Vec::new() };
     p.skip_spaces();
     if p.peek().is_none() {
         return Err(FormulaError::whole(FormulaReason::Empty));
     }
     p.expression()?;
     match p.peek() {
-        None => Ok(p.ops),
+        None => Ok((p.ops, p.numbers)),
         Some(')') => p.fail(FormulaReason::ExtraParenthesis),
         Some(_) => p.fail(FormulaReason::BadCharacter),
     }
@@ -60,6 +62,7 @@ struct Parser {
     pos: usize,
     depth: usize,
     ops: Vec<Op>,
+    numbers: Vec<RBig>,
 }
 
 impl Parser {
@@ -271,9 +274,23 @@ impl Parser {
             }
         }
         match text.parse::<f64>() {
-            Ok(x) if x.is_finite() => self.ops.push(Op::Number(x)),
+            Ok(x) if x.is_finite() => {
+                self.ops.push(Op::Number(x));
+                self.numbers.push(if x == 0.0 { RBig::ZERO } else { exact(&text) });
+            }
             _ => return Err(FormulaError::at(FormulaReason::NumberTooLarge, place)),
         }
         Ok(())
     }
+}
+
+/// Десятичная запись точно. Число в f64 — не ноль и конечно, поэтому порядок
+/// ограничен длиной записи.
+fn exact(text: &str) -> RBig {
+    let (mantissa, exp) = text.split_once('e').unwrap_or((text, "0"));
+    let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = whole.bytes().chain(part.bytes());
+    let m = digits.fold(RBig::ZERO, |m, c| m * RBig::from(10) + RBig::from(c - b'0'));
+    let exp = exp.parse::<isize>().unwrap_or(0) - part.len().cast_signed();
+    m * RBig::from(10).pow(exp)
 }

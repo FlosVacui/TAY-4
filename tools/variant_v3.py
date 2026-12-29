@@ -13,8 +13,8 @@
 Из кода: read_bytes(данные, имя) → Loaded(doc, warnings, source); dumps_v3(doc), to_c2(doc), to_vrt(doc) → Export.
 doc — словарь формата v3. Значения неизвестных полей в нём — Raw: кусок файла, который пишется обратно дословно.
 
-convert --force сначала копирует заменяемый файл в первое свободное имя <файл>.bak, .bak2…, если он другого формата или
-не читается.
+convert --force сначала копирует заменяемый файл в первое свободное имя <файл>.bak, .bak2…, если он другого формата, не
+читается или прочитан не весь.
 """
 import argparse
 import codecs
@@ -51,6 +51,7 @@ MAX_SEED = 2**32 - 1
 MAX_FILE = 4 * 1024 * 1024
 MAX_UNKNOWN = 256 * 1024
 MAX_DEPTH = 32
+MAX_NAMES = 20                                                          # имён полей в одном предупреждении
 
 TOP_KEYS = ('format', 'version', 'title', 'order', 'randomSeed', 'letters', 'elements')
 ELEMENT_KEYS = ('position', 'type', 'selected', 'params', 'formula')
@@ -59,6 +60,8 @@ BLANK = ''.join(map(chr, range(33)))                                   # про�
 NUMBER = re.compile(r'-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
 INTEGER = re.compile(r'-?[0-9]+')
 CONTROL_CHARS = re.compile('[\x00-\x1f\x7f]')
+RUSSIAN = re.compile('[А-Яа-яЁё]')
+JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.S)
 CP1251 = ''.join('\x98' if b == 0x98 else bytes([b]).decode('cp1251') for b in range(256))      # таблица Windows
 
 
@@ -95,6 +98,7 @@ class Loaded:
     doc: dict
     warnings: list = field(default_factory=list)
     source: str = 'v3'                                                  # 'v3', 'c2' или 'vrt'
+    partial: bool = False                                               # прочитано не всё: перед записью нужна копия
 
 
 @dataclass
@@ -110,6 +114,19 @@ def quote(s, limit=32):
     """Кусок файла для сообщения: без управляющих знаков и не длиннее limit."""
     s = CONTROL_CHARS.sub('\N{REPLACEMENT CHARACTER}', str(s))
     return s if len(s) <= limit else s[:limit] + '…'
+
+
+def russian_hint(s):
+    """Подсказка к отказу: латинскую букву часто набирают русской, на вид они одинаковы."""
+    found = RUSSIAN.search(s)
+    return f'; похоже на русскую «{found.group()}», нужна латинская' if found else ''
+
+
+def names(fields):
+    """Первые имена полей (пары «начало, имя») и сколько их ещё: полей бывают сотни тысяч."""
+    fields = list(fields)
+    more = f' и ещё {len(fields) - MAX_NAMES}' if len(fields) > MAX_NAMES else ''
+    return ', '.join(start + quote(k) for start, k in fields[:MAX_NAMES]) + more
 
 
 def is_number(s):
@@ -243,7 +260,8 @@ def parse_json(data):
     try:
         root = json.loads(text, object_pairs_hook=pairs, parse_int=Num, parse_float=Num, parse_constant=_constant)
         if re.search(r'\\u[dD][89a-fA-F]', text):
-            json.dumps(root, ensure_ascii=False, default=str).encode('utf-8')      # одиночный суррогат не кодируется
+            for m in JSON_STRING.finditer(text):                        # по тексту: повтор ключа прячет значение в root
+                json.loads(m.group()).encode('utf-8')                   # одиночный суррогат не кодируется
     except ValueError:                                                  # JSONDecodeError и UnicodeEncodeError — тоже
         raise VariantError('not_json', 'не JSON') from None
     if not isinstance(root, dict):
@@ -294,7 +312,7 @@ def _check_position(n, name):
     if not isinstance(name, str) or len(name) != 1:
         raise rec_error('record_bad_name', n, f"имя '{quote(name) if isinstance(name, str) else ''}'")
     if name not in POSITIONS:
-        raise rec_error('record_bad_letter', n, f"буква '{quote(name)}' не из {POSITIONS}")
+        raise rec_error('record_bad_letter', n, f"буква '{quote(name)}' не из {POSITIONS}{russian_hint(name)}")
 
 
 def _check_type(n, name, typ, shown):
@@ -314,7 +332,7 @@ def _check_params(n, params, trim=False):
             raise rec_error('record_param_long', n, f'параметр {k} длиннее {MAX_VALUE} знаков')
         p = p.strip(BLANK) if trim else p
         if not is_value(p):
-            raise rec_error('record_param_not_number', n, f'параметр {k} не число')
+            raise rec_error('record_param_not_number', n, f'параметр {k} не число{russian_hint(p)}')
         out.append(p)
     return trimmed(out)
 
@@ -381,7 +399,7 @@ def check_v3(root):
             raise VariantError('bad_letters', 'letters не объект')
         for c, v in letters.items():
             if c not in tuple(LETTERS):
-                raise VariantError('unknown_letter', f"буква '{quote(c)}' не из {LETTERS}")
+                raise VariantError('unknown_letter', f"буква '{quote(c)}' не из {LETTERS}{russian_hint(c)}")
             if not isinstance(v, str) or len(v) > MAX_VALUE or not (v == '' or is_number(v)):
                 raise VariantError('bad_letter_value', f'значение {c} не число до {MAX_VALUE} знаков')
         letters = {c: letters[c] for c in LETTERS if letters.get(c)}
@@ -392,7 +410,7 @@ def check_v3(root):
     if not isinstance(records, list) or not records:
         raise VariantError('no_records', 'нет записей')
     doc['elements'] = elements = []
-    unknown = list(_split(root, TOP_KEYS))
+    unknown = [('', k) for k in _split(root, TOP_KEYS)]
     for n, rec in enumerate(records, 1):
         if n > MAX_RECORDS:
             raise rec_error('too_many_records', n, f'больше {MAX_RECORDS} записей')
@@ -414,7 +432,7 @@ def check_v3(root):
             if _check_formula(n, rec['formula']):
                 e['formula'] = rec['formula']
         extra = _split(rec, ELEMENT_KEYS)
-        unknown += [f'запись {n}: {k}' for k in extra]
+        unknown += [(f'запись {n}: ', k) for k in extra]
         elements.append({**e, **extra})
     _check_elements(elements, many_is_error=True)
 
@@ -424,7 +442,7 @@ def check_v3(root):
         doc.update(_split(root, TOP_KEYS))
         if len(dumps(doc).encode('utf-8')) - len(dumps(known_only).encode('utf-8')) > MAX_UNKNOWN:
             raise VariantError('unknown_too_large', f'неизвестные поля больше {MAX_UNKNOWN // 1024} КиБ')
-        warnings.append('неизвестные поля сохранены без изменений: ' + quote(', '.join(unknown), 200))
+        warnings.append('неизвестные поля сохранены без изменений: ' + names(unknown))
     return doc, warnings
 
 
@@ -455,12 +473,18 @@ def _from_old(records, warnings):
 
 
 def read_vrt(data):
-    """Строки .vrt → v3 (М-V-008, М-V-009)."""
-    text = codecs.charmap_decode(data, 'strict', CP1251)[0]
-    records, warnings = [], []
-    for line in re.split('\r\n|\r|\n', text):
+    """Строки .vrt → v3 (М-V-008, М-V-009). Всё, что не прочитано, названо в предупреждениях."""
+    body = data.removeprefix(codecs.BOM_UTF8)                           # так файл сохраняет Блокнот; строка с BOM не начинается
+    text = codecs.charmap_decode(body, 'strict', CP1251)[0]
+    records, warnings, tails, ignored, cut = [], [], [], [], []
+    if body != data:
+        warnings.append('снята метка UTF-8 в начале файла')
+    lines = re.split('\r\n|\r|\n', text)
+    for number, line in enumerate(lines, 1):
         s = line[:255]
         if not s.strip(BLANK):
+            if line.strip(BLANK):
+                ignored.append(number)
             continue
         n = len(records) + 1
         if n > MAX_RECORDS:
@@ -476,12 +500,17 @@ def read_vrt(data):
             raise rec_error('record_bad_sel', n, 'Sel не "*" и не " "')
         params = _check_params(n, [s[i:i + 8] for i in range(4, 164, 8)], trim=True)
         if line[164:].strip(BLANK):
-            warnings.append(f'запись {n}: знаки после позиции 164 не читаются')
+            tails.append(f'запись {n}: знаки после позиции 164 не читаются')
+        if number == len(lines) and len(line) < 164:                    # конца строки нет только у последней
+            cut.append(f'запись {n}: последняя строка обрывается; файл, возможно, оборван, проверьте параметры')
         records.append({'position': s[1], 'type': typ, 'selected': s[0] == '*', 'params': params})
     if not records:
         raise VariantError('no_records', 'нет записей')
     _check_elements(records, many_is_error=False)
-    return Loaded(_from_old(records, warnings), warnings, 'vrt')
+    if ignored:
+        tails.append(f'строка {ignored[0]}: знаки после позиции 255 не читаются; таких строк {len(ignored)}')
+    warnings += tails + cut
+    return Loaded(_from_old(records, warnings), warnings, 'vrt', partial=bool(tails or cut))
 
 
 def read_c2(root):
@@ -494,7 +523,7 @@ def read_c2(root):
     items = root.get('elements')
     if not isinstance(items, list) or not items:
         raise VariantError('no_records', 'нет записей')
-    warnings = [f'поле «{quote(k)}» не читается' for k in _split(root, ('format', 'version', 'elements'))]
+    ignored = [('', k) for k in _split(root, ('format', 'version', 'elements'))]
     records = []
     for n, rec in enumerate(items, 1):
         if n > MAX_RECORDS:
@@ -515,10 +544,11 @@ def read_c2(root):
         if typ == FORMULA_TYPE and _check_formula(n, rec.get('formula', '')):
             e['formula'] = rec['formula']
         known = ('sel', 'name', 'type', 'params') + (('formula',) if typ == FORMULA_TYPE else ())
-        warnings += [f'запись {n}: поле «{quote(k)}» не читается' for k in _split(rec, known)]
+        ignored += [(f'запись {n}: ', k) for k in _split(rec, known)]
         records.append(e)
     _check_elements(records, many_is_error=False)
-    return Loaded(_from_old(records, warnings), warnings, 'c2')
+    warnings = ['поля не читаются: ' + names(ignored)] if ignored else []
+    return Loaded(_from_old(records, warnings), warnings, 'c2', partial=bool(ignored))
 
 
 def read_bytes(data, name='x.json'):
@@ -558,10 +588,10 @@ def _losses(doc):
         out.append('значения букв: ' + ', '.join(f'{c} = {v}' for c, v in doc['letters'].items()))
     if doc.get('randomSeed'):
         out.append(f"зерно случайного воздействия {doc['randomSeed']}")
-    unknown = list(_split(doc, TOP_KEYS)) + [f"{e['position']}, тип {e['type']}: {k}" for e in doc['elements']
-                                             for k in _split(e, ELEMENT_KEYS)]
+    unknown = [('', k) for k in _split(doc, TOP_KEYS)]
+    unknown += [(f"{e['position']}, тип {e['type']}: ", k) for e in doc['elements'] for k in _split(e, ELEMENT_KEYS)]
     if unknown:
-        out.append('неизвестные поля: ' + quote(', '.join(unknown), 200))
+        out.append('неизвестные поля: ' + names(unknown))
     return out
 
 
@@ -682,11 +712,14 @@ def backup(path):
 
 
 def needs_backup(path, target):
-    """Заменяемый файл другого формата или не читается: сначала нужна копия."""
+    """Заменяемый файл другого формата, не читается или прочитан не весь: сначала нужна копия. Пустой не копируется."""
+    if os.path.getsize(path) == 0:
+        return False
     try:
-        return read_file(path).source != target
+        got = read_file(path)
     except VariantError:
         return True
+    return got.source != target or got.partial
 
 
 def save(path, data, target, copies):

@@ -43,6 +43,39 @@ pub struct Nonlinearity {
     points: usize,
 }
 
+/// Прямолинейный кусок закона: y = value + slope·(x − at).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    /// Опорный вход.
+    pub at: f64,
+    /// Выход в опорной точке.
+    pub value: f64,
+    /// Наклон dN/dx; ноль — выход постоянен.
+    pub slope: f64,
+}
+
+impl Line {
+    /// Выход при входе `x`, в том числе за краем ветви.
+    #[must_use]
+    pub fn output(&self, x: f64) -> f64 {
+        // при нуле наклона — ровно значение
+        if self.slope == 0.0 { self.value } else { self.value + self.slope * (x - self.at) }
+    }
+}
+
+/// Ветвь закона: промежуток входа, на котором выход — одна гладкая формула.
+/// М-F-008, М-F-009, М-F-015.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Branch {
+    /// Нижний край, −∞ — его нет.
+    pub low: f64,
+    /// Верхний край, +∞ — его нет.
+    pub high: f64,
+    /// Кусок закона; `None` — многочлен типа 7: его выход — [`Nonlinearity::output`]
+    /// при любом входе.
+    pub line: Option<Line>,
+}
+
 /// Параметры характеристики недопустимы. М-B-031.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InvalidParams {
@@ -54,6 +87,13 @@ pub struct InvalidParams {
 /// Знак с порогом: 0 при |x| < η. М-F-008.
 fn sign(x: f64) -> f64 {
     if x.abs() < ETA { 0.0 } else { x.signum() }
+}
+
+/// Знак входа в полосе, основной режим: память хранит модуль, а знак меняется
+/// ровно в нуле. В самом нуле остаётся прежний `kept`. Порог η здесь погасил бы
+/// реле: непрерывный вход проходит |x| < η всегда. М-F-008.
+fn sign_kept(x: f64, kept: f64) -> f64 {
+    if x == 0.0 { kept.signum() } else { x.signum() }
 }
 
 /// Число точек таблицы типа 12: первая пара берётся всегда, затем пары до
@@ -144,14 +184,22 @@ impl Nonlinearity {
     /// [`Nonlinearity::remember`] после принятого шага. М-F-008, М-F-009.
     #[must_use]
     pub fn output(&self, x: f64, memory: &Memory) -> f64 {
-        self.law(x, memory, memory.outside)
+        self.law(x, memory, memory.outside, sign_kept)
+    }
+
+    /// Выход в начале опыта и после скачка входа. Вход встал в |x| < η — знака у
+    /// него нет, и реле с полосой вокруг нуля выключено, как и при выборке 1.1:
+    /// модуль хранит только непрерывный проход через ноль. М-F-008.
+    #[must_use]
+    pub fn output_landed(&self, x: f64, memory: &Memory) -> f64 {
+        self.law(x, memory, memory.outside, |x, _| sign(x))
     }
 
     /// То же по выборке 1.1: «после внешней области» у типа 4 решает вход
     /// предыдущего полного шага. М-F-008.
     #[must_use]
     pub fn output_sampled(&self, x: f64, memory: &Memory) -> f64 {
-        self.law(x, memory, memory.input > self.p[1] + RELAY_BAND)
+        self.law(x, memory, memory.input > self.p[1] + RELAY_BAND, |x, _| sign(x))
     }
 
     /// Память после принятого шага со входом `x` и выходом `y`. Полоса
@@ -199,9 +247,9 @@ impl Nonlinearity {
                 if self.kind != 3 && inner > 0.0 {
                     both(inner);
                 }
-                // Полоса вокруг нуля: в ней знак выхода меняется вместе со входом
+                // Полоса накрывает ноль: знак выхода меняется в нём вместе со входом
                 if !matches!(self.kind, 3 | 4) && inner <= 0.0 && p2 > ETA {
-                    both(ETA);
+                    put(0.0);
                 }
             }
             8 => both(p2 / p1),
@@ -223,10 +271,118 @@ impl Nonlinearity {
         near
     }
 
-    fn law(&self, x: f64, m: &Memory, was_outside: bool) -> f64 {
+    /// Ветвь закона, которой принадлежит вход `x` при памяти `memory`: края —
+    /// уровни поверхностей событий, внутри — готовая формула. М-F-008, М-F-009,
+    /// М-F-015.
+    ///
+    /// Внутри шага выход считается по [`Line`], а не по [`Nonlinearity::output`]:
+    /// проба, заступившая за край, продолжает прежнюю ветвь. Вход ровно на пороге
+    /// относится к той ветви, где закон даёт такой же выход. После пересечения
+    /// порога ветвь берут по входу сразу за ним: `f64::next_up` или `next_down`
+    /// уровня.
+    ///
+    /// Люфт. Без контакта ветвь — зона удержания при памяти `memory`. На ходу
+    /// (вход за зоной) выход следует за входом, пока тот не развернётся, поэтому
+    /// кончается ветвь не на краю, а в нуле скорости входа.
+    #[must_use]
+    pub fn branch(&self, x: f64, memory: &Memory) -> Branch {
+        let ends = |x: f64| {
+            let [low, high] = self.thresholds(x, memory);
+            // Квант меньше шага f64: порогов нет, выход — сам вход
+            let edge = MAX_QUANTA * self.p[0];
+            if self.kind == 10 && x.abs() / self.p[0] >= MAX_QUANTA {
+                return if x > 0.0 { (edge, f64::INFINITY) } else { (f64::NEG_INFINITY, -edge) };
+            }
+            (low.unwrap_or(f64::NEG_INFINITY), high.unwrap_or(f64::INFINITY))
+        };
+        let part = |(low, high): (f64, f64)| Branch {
+            low,
+            high,
+            line: self.line(interior(low, high), memory),
+        };
+        let (low, high) = ends(x);
+        if ends(x.next_up()).0 != x {
+            return part((low, high));
+        }
+        // x — сам порог: решает выход в нём
+        let (below, above) = (part((low, x)), part((x, high)));
+        let y = self.output(x, memory);
+        let miss = |b: &Branch| b.line.map_or(0.0, |l| (l.output(x) - y).abs());
+        if miss(&below) < miss(&above) { below } else { above }
+    }
+
+    /// Кусок закона вокруг `p` — внутренней точки ветви.
+    fn line(&self, p: f64, memory: &Memory) -> Option<Line> {
+        let [p1, p2, p3, ..] = self.p;
+        let (r, s) = (p.abs(), if p < 0.0 { -1.0 } else { 1.0 });
+        let through = |at: f64, value: f64, slope: f64| Line { at, value, slope };
+        let level = self.p[0].abs();
+        Some(match self.kind {
+            2 if self.is_relay() && r > p2 + RELAY_BAND => through(s * p2, s * level, self.slope()),
+            2 if !self.is_relay() && r > p3 => through(s * p3, s * level, self.slope()),
+            2 if !self.is_relay() && r > p2 => through(s * p2, 0.0, level / (p3 - p2)),
+            7 => return None,
+            8 if r <= p2 / p1.abs() => through(0.0, 0.0, p1),
+            9 if r > p2 => through(s * p2, 0.0, p1),
+            10 if r / p1 >= MAX_QUANTA => through(0.0, 0.0, 1.0),
+            11 => {
+                let z = memory.output / p1;
+                if p > z + p2 {
+                    through(p2, 0.0, p1)
+                } else if p < z - p2 {
+                    through(-p2, 0.0, p1)
+                } else {
+                    through(p, memory.output, 0.0)
+                }
+            }
+            12 => {
+                let point = |i: usize| (self.p[2 * i], self.p[2 * i + 1]);
+                match (1..self.points).find(|&i| p < point(i).0) {
+                    Some(i) if p > point(0).0 => {
+                        let ((x0, y0), (x1, y1)) = (point(i - 1), point(i));
+                        through(x0, y0, (y1 - y0) / (x1 - x0))
+                    }
+                    _ => through(p, self.output(p, memory), 0.0),
+                }
+            }
+            2..=6 | 8..=10 => through(p, self.output(p, memory), 0.0),
+            _ => through(0.0, 0.0, 1.0),
+        })
+    }
+
+    /// Наклон типа 2 за b; при πα/180 < η — ноль. М-F-008.
+    pub(crate) fn slope(&self) -> f64 {
+        let angle = core::f64::consts::PI * self.p[3] / 180.0;
+        if angle < ETA { 0.0 } else { tan(angle) }
+    }
+
+    /// Наибольший наклон закона |dN/dx|; у реле — наклон за порогом, у многочлена
+    /// — при |x| ≤ 1. По нему допуск выхода переносится на вход (М-F-013).
+    #[must_use]
+    pub fn steepness(&self) -> f64 {
+        let [p1, p2, p3, ..] = self.p;
+        match self.kind {
+            2 if self.is_relay() => self.slope(),
+            2 => (p1.abs() / (p3 - p2)).max(self.slope()),
+            3..=6 => 0.0,
+            7 => (1..=5).zip(self.p).fold(0.0, |a, (i, p)| a + f64::from(i) * p.abs()),
+            8 | 9 | 11 => p1.abs(),
+            12 => {
+                let part = |i: usize| {
+                    let [x0, y0, x1, y1] = [0, 1, 2, 3].map(|j| self.p[2 * i + j]);
+                    ((y1 - y0) / (x1 - x0)).abs()
+                };
+                (0..self.points - 1).map(part).fold(0.0, f64::max)
+            }
+            _ => 1.0,
+        }
+    }
+
+    /// `sign_of(x, P)` — знак входа в полосе: он у двух режимов разный.
+    fn law(&self, x: f64, m: &Memory, was_outside: bool, sign_of: fn(f64, f64) -> f64) -> f64 {
         let [p1, p2, p3, p4, p5, ..] = self.p;
         match self.kind {
-            2..=6 => self.relay_law(x, m, was_outside),
+            2..=6 => self.relay_law(x, m, was_outside, sign_of),
             7 => x * (p1 + x * (p2 + x * (p3 + x * (p4 + x * p5)))),
             8 if p1 * x > p2 => p2,
             8 if p1 * x < -p2 => -p2,
@@ -242,18 +398,20 @@ impl Nonlinearity {
     }
 
     /// Типы 2–6. Обозначения — М-F-008.
-    fn relay_law(&self, x: f64, m: &Memory, was_outside: bool) -> f64 {
-        let [c, a, b, alpha, ..] = self.p;
+    fn relay_law(
+        &self,
+        x: f64,
+        m: &Memory,
+        was_outside: bool,
+        sign_of: fn(f64, f64) -> f64,
+    ) -> f64 {
+        let [c, a, b, ..] = self.p;
         let (r, s, level) = (x.abs(), sign(x), c.abs());
         let inner = r < a - RELAY_BAND;
         let beyond = |edge: f64| r > edge + RELAY_BAND;
         // H: в полосе установленная память даёт |c|·sign x
-        let held = || if m.output.abs() > ETA && a > ETA { level * s } else { m.output };
-        // Наклон за b; при πα/180 < η — ноль
-        let slope = || {
-            let angle = core::f64::consts::PI * alpha / 180.0;
-            if angle < ETA { 0.0 } else { tan(angle) }
-        };
+        let set = m.output.abs() > ETA && a > ETA;
+        let held = || if set { level * sign_of(x, m.output) } else { m.output };
         match self.kind {
             2 if !self.is_relay() => {
                 if r < a {
@@ -261,10 +419,10 @@ impl Nonlinearity {
                 } else if r <= b {
                     level * (x - a * s) / (b - a)
                 } else {
-                    s * (level + (r - b) * slope())
+                    s * (level + (r - b) * self.slope())
                 }
             }
-            2 if beyond(a) => s * (level + (r - a) * slope()),
+            2 if beyond(a) => s * (level + (r - a) * self.slope()),
             3 | 4 if beyond(a) => level * s,
             3 => m.output,
             4 if inner && was_outside => -m.output,
@@ -291,6 +449,16 @@ impl Nonlinearity {
         let i = (1..self.points).find(|&i| x < point(i).0).unwrap_or(self.points - 1);
         let ((x0, y0), (x1, y1)) = (point(i - 1), point(i));
         y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    }
+}
+
+/// Точка строго внутри промежутка, у бесконечного — рядом с конечным краем.
+fn interior(low: f64, high: f64) -> f64 {
+    match (low.is_finite(), high.is_finite()) {
+        (true, true) => 0.5 * low + 0.5 * high,
+        (true, false) => low + low.abs() + 1.0,
+        (false, true) => high - high.abs() - 1.0,
+        _ => 0.0,
     }
 }
 

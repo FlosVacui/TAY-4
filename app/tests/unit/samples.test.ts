@@ -37,7 +37,10 @@ describe('выбор образца', () => {
     const reversed = pick({ ...uc, answers: [...uc.answers].reverse() }, request);
     expect(reversed?.study).toMatchObject({ kind: 'nyquist' });
     expect((reversed?.study as { marks?: unknown }).marks ?? null).toBeNull();
-    expect(marks({ ...nyquist, marks: MARKS }).map((m) => m.value?.value.n)).toEqual([0, 0.25, 0.5, 0.75, 1, 1.25, 1.5]);
+    expect(marks({ ...nyquist, marks: MARKS }).map((m) => m.value?.value.n)).toEqual([
+      // Ряд начинается с наименьшей частоты, а не с нуля (FR-INP-018)
+      0.000001, 0.25, 0.5, 0.75, 1, 1.25, 1.5,
+    ]);
   });
 
   it('UC-06: интегратор и числа use-cases.md', () => {
@@ -50,9 +53,9 @@ describe('выбор образца', () => {
   });
 
   it('вторая кривая процесса — у запроса с ней', () => {
-    const curves = (second?: 'u') =>
+    const curves = (second?: 'x') =>
       ask('uc-07', { kind: 'process', band: 'five', ...(second && { second }) }, '1')?.result?.meta.diagrams[0]?.curves;
     expect(curves()?.map((c) => c.role)).toEqual(['main']);
-    expect(curves('u')?.map((c) => c.role)).toEqual(['main', 'second']);
+    expect(curves('x')?.map((c) => c.role)).toEqual(['main', 'second']);
   });
 });

@@ -8,6 +8,8 @@ import en from '../../i18n/en.json';
 import msgEn from '../../i18n/msg.en.json';
 import msgRu from '../../i18n/msg.ru.json';
 import ru from '../../i18n/ru.json';
+import { Words } from '../../view/words';
+import { loadWasm } from './wasm';
 
 const root = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
 const slots = (text: string) => [...new Set([...text.matchAll(/(?<![_^])\{(\w+)[,}]/g)].map((m) => m[1]))].sort();
@@ -51,11 +53,14 @@ describe('словари (ADR-0005, раздел 6)', () => {
     expect(reasons.length).toBeGreaterThan(30);
     expect(Object.keys(msgRu.reasons).sort()).toEqual(reasons);
     expect(Object.keys(msgEn.reasons).sort()).toEqual(reasons);
+    for (const [reason, text] of Object.entries(msgRu.reasons)) {
+      expect(slots(msgEn.reasons[reason as keyof typeof msgEn.reasons]), reason).toEqual(slots(text));
+    }
   });
 
   it('неиспользуемых ключей нет', () => {
     const app = new URL('../../', import.meta.url);
-    const layers = ['view', 'ui', 'dev', 'i18n', 'plot'].flatMap((layer) =>
+    const layers = ['view', 'ui', 'dev', 'i18n', 'plot', 'shell'].flatMap((layer) =>
       readdirSync(new URL(layer, app), { recursive: true, encoding: 'utf8' })
         .filter((name) => /\.(ts|svelte|json)$/.test(name) && !/^(ru|en)\.json$/.test(name))
         .map((name) => readFileSync(new URL(`${layer}/${name.replaceAll('\\', '/')}`, app), 'utf8')),
@@ -109,5 +114,26 @@ describe('подстановка', () => {
       { text: '2', style: 'sup' },
     ]);
     expect(parseRich('a_b {x}')).toEqual([{ text: 'a_b {x}', style: 'normal' }]);
+  });
+});
+
+describe('числа замечаний', () => {
+  it('минус — U+2212 и у числа, и у показателя степени (R-4.3c-21)', () => {
+    const words = (lang: 'ru' | 'en') => new Words(new Dictionary(lang), loadWasm());
+    const args = { name: 'A', value: '-6.16298E-33', omega: '1E-5', next: 'same', right: 1 };
+    const note = { reason: 'axisHeld' as const, args, severity: 'info' as const };
+    expect(words('ru').problem(note).title).toContain('A = \u22126,16298E\u221233');
+    expect(words('ru').problem(note).title).toContain('ω = 1E\u22125 рад/с');
+    expect(words('en').problem(note).title).toContain('A = \u22126.16298E\u221233');
+  });
+
+  it('поиск не по всем узлам назван: сколько из скольких, отказ — с причиной', () => {
+    const words = new Words(new Dictionary('ru'), loadWasm());
+    const note = (reason: 'searchThinned' | 'searchTooCostly') =>
+      words.problem({ reason, args: { name: 'A', count: 330, total: 10001 }, severity: 'info' }).title;
+    expect(note('searchThinned')).toMatch(/^Пересечения искались не по всем значениям A: по 330 из 10\s?001\./);
+    expect(note('searchTooCostly')).toMatch(/^Пересечения не определены: .* 330 шагах из 10\s?001/);
+    // Совет «увеличьте шаг» терял бы пересечения молча (R-4.3c-23, R-4.3c-25)
+    expect(note('searchTooCostly')).toMatch(/Уменьшите диапазон A\.$/);
   });
 });

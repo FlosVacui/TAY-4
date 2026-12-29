@@ -1,8 +1,9 @@
 //! Долгий счёт: один вход для всех исследований (ADR-0004, раздел 1).
 //!
-//! Модели CONTROL в этой ветке ещё нет, поэтому каждое исследование честно
-//! отвечает отказом `notReady`. `summary` и `transferFunctions` подключаются
-//! здесь после слияния 5.2, остальные виды — по мере слияния 5.3–5.7.
+//! Подключены сводка, передаточные функции, корни, Раус, Гурвиц, частотные
+//! характеристики, D-разбиение, процесс, весовая, портрет, поиск минимума,
+//! гармоническая линеаризация и переходная по корням (`study`); остальные виды
+//! честно отвечают отказом `notReady`.
 
 use tay4_core::cancel::Cancel;
 
@@ -11,10 +12,13 @@ use crate::check::{check, check_chunk};
 use crate::problem::Problem;
 use crate::reply::{Chunk, StudyResult};
 use crate::request::JobRequest;
+use crate::study;
 
 /// Приёмник событий долгого счёта. Частоту кусков ограничивает он, а не счёт:
 /// часов в `api` нет (ADR-0003, раздел 2).
-pub trait Sink {
+///
+/// `Send`: поиск минимума отдаёт варианты из того потока, который их посчитал.
+pub trait Sink: Send {
     /// Оси и кривые без точек: перед первым куском.
     fn begin(&mut self, frame: Envelope<StudyResult>);
     /// Сделано частей из общего числа.
@@ -78,14 +82,7 @@ pub enum Outcome {
 
 /// Посчитать.
 pub fn run(request: &Envelope<JobRequest>, sink: &mut dyn Sink, cancel: &dyn Cancel) -> Outcome {
-    // Когда виды подключатся, сюда придёт разбор `request.meta.study`.
-    let _ = request;
-    checked(sink, |_| {
-        if cancel.is_cancelled() {
-            return Outcome::Cancelled(None);
-        }
-        Outcome::Failed(Problem::not_ready(), None)
-    })
+    checked(sink, |sink| study::run(&request.meta, &request.columns, sink, cancel))
 }
 
 /// Выполнить счёт под проверкой: каркас, куски и итог уходят наружу, только

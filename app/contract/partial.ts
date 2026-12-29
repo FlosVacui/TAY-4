@@ -1,8 +1,18 @@
 import type { Chunk, Envelope, StudyResult } from './generated';
 
+const streams = new WeakMap<Float64Array, object>();
+
+/**
+ * Один ли это столбец в двух снимках: пока он только растёт, метка та же, и
+ * обработанные точки можно не перебирать снова. Готовый столбец — сам себе метка.
+ */
+export const streamOf = (column: Float64Array): object => streams.get(column) ?? column;
+
 /** Столбец, который растёт без копирования на каждом куске. */
 class Column {
   #data: Float64Array;
+  #stream = {};
+  #view: Float64Array | null = null;
   length: number;
 
   constructor(start: Float64Array) {
@@ -15,6 +25,9 @@ class Column {
     // Столбец x общий у нескольких кривых: его точки приходят с каждой из них.
     if (length <= this.length && more.every((v, i) => Object.is(v, this.#data[from + i]))) return;
     // Прежние снимки смотрят в тот же буфер: перезаписывать показанное нельзя.
+    // Прежние точки заменены: это уже другой столбец
+    if (from < this.length) this.#stream = {};
+    this.#view = null;
     if (length > this.#data.length || from < this.length) {
       // Запас — от нужной длины: от прежнего буфера он рос бы с каждым повтором.
       const next = new Float64Array(Math.max(2 * length, 256));
@@ -26,7 +39,11 @@ class Column {
   }
 
   view(): Float64Array {
-    return this.#data.subarray(0, this.length);
+    if (!this.#view) {
+      this.#view = this.#data.subarray(0, this.length);
+      streams.set(this.#view, this.#stream);
+    }
+    return this.#view;
   }
 }
 

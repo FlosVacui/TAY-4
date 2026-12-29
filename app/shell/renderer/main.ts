@@ -1,14 +1,16 @@
 // Точка входа окна: соединяет ui, сеанс через мост и ядро через порт.
 import { mount } from 'svelte';
-import type { FromCore, PortLike, Problem, ToCore } from '../../contract';
+import type { PortLike, ToCore, ToWindow } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
 import type { CommandReply, SessionClient, Snapshot } from '../../session';
 import App from '../../ui/App.svelte';
+import type { CommandId } from '../../view';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
-import type { CoreNews } from '../bridge';
+import type { CoreNews, Notice, Question } from '../bridge';
 import { CHANNELS } from '../bridge';
+import { follow } from './core-news';
 import { Latest } from './latest';
 
 declare global {
@@ -40,18 +42,23 @@ class BridgeClient implements SessionClient {
   send: SessionClient['send'] = (command): Promise<CommandReply> => window.tay4.send(command);
 }
 
-const wrap = (port: MessagePort): PortLike<ToCore, FromCore> => ({
+const wrap = (port: MessagePort): PortLike<ToCore, ToWindow> => ({
   post: (message) => port.postMessage(message),
   listen(receive) {
-    port.onmessage = (event: MessageEvent<FromCore>) => receive(event.data);
+    port.onmessage = (event: MessageEvent<ToWindow>) => receive(event.data);
   },
   onClose: (run) => port.addEventListener('close', run),
   close: () => port.close(),
 });
 
 let view: AppView | null = null;
-/** Уведомления, которые пришли раньше вида. */
-const early: Problem[] = [];
+/** Уведомления и вопросы, которые пришли раньше вида. */
+const early: ((ready: AppView) => void)[] = [];
+/** Выполнить сейчас или когда вид откроется. */
+const later = (run: (ready: AppView) => void): void => {
+  if (view) run(view);
+  else early.push(run);
+};
 let faults = 0;
 /** Непойманное исключение: журнал и MSG-067; до открытия вида окно закрывает главный процесс. */
 function fault(error: unknown): void {
@@ -73,10 +80,15 @@ const snapshots = new Latest<Snapshot>((snapshot) => snapshot.version);
 const news = new Latest<CoreNews>(({ n }) => n);
 window.tay4.onSnapshot(snapshots.offer);
 window.tay4.onCore(news.offer);
-window.tay4.onNotice((reason) => {
-  if (view) view.notify(reason, 'error');
-  else early.push(reason);
-});
+window.tay4.onNotice(({ problem: reason, kind, actions }: Notice) =>
+  later((ready) => ready.notify(reason, kind, actions)),
+);
+window.tay4.onAsk(({ id, problem: reason, buttons }: Question) =>
+  later((ready) => {
+    const answer = (button: string | null) => void window.tay4.send({ t: 'shell.answer', id, button });
+    ready.ask(reason, Object.fromEntries(buttons.map((key) => [key, () => answer(key)])), () => answer(null));
+  }),
+);
 // Порт может прийти раньше, чем готов вид: задачи подождут в CoreClient
 window.addEventListener('message', (event) => {
   const [port] = event.ports;
@@ -102,19 +114,34 @@ async function start(): Promise<void> {
     careful: hello.careful,
   });
   news.offer(hello.core);
-  news.listen(({ state }) => {
-    if (state.t === 'lost') {
-      // MSG-063 «остановился» — его уже поднимают; прочее — до «Перезапустить расчёт»
-      const { msg, reason } = state.problem;
-      client.lose(state.problem, msg !== 'MSG-063' || reason !== 'coreStopped');
-    }
-    opened.setCore(state);
-  });
+  news.listen(({ state }) => follow(state, client, opened));
   if (hello.reopened) opened.notify(problem('MSG-069'));
+  opened.outputs.deliver = ({ format, bytes }) => {
+    if (format === 'clipboard') opened.send({ t: 'shell.copy', text: new TextDecoder().decode(bytes) });
+    // Рисунки и таблицы в файл — 4.6: молчать нельзя
+    else opened.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info');
+  };
   provideView(opened);
-  mount(App, { target: document.getElementById('app') as HTMLElement });
+  // На macOS меню рисует система: окно присылает ей своё, когда оно меняется
+  if (hello.mac) {
+    let sent = '';
+    window.tay4.onMenu((id) => {
+      // Cmd+Z и Cmd+Shift+Z в недописанном поле — о тексте, а не о варианте (ADR-0005, раздел 2, п. 6)
+      const field = document.activeElement as HTMLElement | null;
+      const text = field?.dataset.draft === 'true' ? { 'edit.undo': 'undo', 'edit.redo': 'redo' }[id] : undefined;
+      if (text) document.execCommand(text);
+      else opened.run(id as CommandId);
+    });
+    opened.menu.subscribe(() => {
+      const sections = opened.systemMenu;
+      const text = JSON.stringify(sections);
+      if (text !== sent) opened.send({ t: 'shell.menu', sections });
+      sent = text;
+    });
+  }
+  mount(App, { target: document.getElementById('app') as HTMLElement, props: { menu: !hello.mac } });
   view = opened;
-  for (const reason of early.splice(0)) view.notify(reason, 'error');
+  for (const run of early.splice(0)) run(view);
 }
 
 void start().catch(fault);

@@ -1,7 +1,6 @@
 import { Acceptance } from './acceptance';
 import type {
   Envelope,
-  FromCore,
   JobRequest,
   Priority,
   Problem,
@@ -11,12 +10,14 @@ import type {
 } from './generated';
 import { CONTRACT_HASH } from './hash';
 import { PartialResult } from './partial';
-import type { PortLike } from './ports';
+import type { PortLike, ToWindow } from './ports';
 import { problem } from './problem';
 
 /** Событие задачи, которое прошло правило приёма. */
 export type TaskEvent =
   | { t: 'progress'; done: number; total: number }
+  /** Место для долгих занято: см. `Waits`. */
+  | { t: 'waits'; by: number | null }
   /** Кривая по ходу счёта: `begin` и куски, собранные вместе. */
   | { t: 'partial'; result: Envelope<StudyResult> }
   | { t: 'done'; coreMs: number; result: Envelope<StudyResult> }
@@ -51,7 +52,7 @@ const keyOf = (place: string, part = '') => `${place}\n${part}`;
  * Транспорт — любой `PortLike`: порт Electron, Worker или подставное ядро.
  */
 export class CoreClient {
-  #port: PortLike<ToCore, FromCore> | null = null;
+  #port: PortLike<ToCore, ToWindow> | null = null;
   #open = false;
   #refusal: Problem | null = null;
   #outbox: ToCore[] = [];
@@ -63,8 +64,16 @@ export class CoreClient {
    * Новый порт: при запуске и после перезапуска ядра. Прежний порт работал —
    * его задачи новое ядро не знает: они получают отказ, номера — заново. Ещё не
    * отправленные ждут нового порта.
+   *
+   * Пока расчёты выключены, порт не принимается: он от ядра, которого уже нет, — шёл
+   * дольше новости о падении. Настоящему перезапуску предшествует `expect`. Чужая
+   * версия — другое дело: ядро живо, и новый порт может быть своим.
    */
-  connect(port: PortLike<ToCore, FromCore>): void {
+  connect(port: PortLike<ToCore, ToWindow>): void {
+    if (this.#refusal && this.#refusal.reason !== 'contractMismatch') {
+      port.close();
+      return;
+    }
     if (this.#open) this.lose(problem('MSG-063', 'coreStopped'));
     this.#port?.close();
     this.#port = port;
@@ -97,6 +106,15 @@ export class CoreClient {
     }
   }
 
+  /**
+   * Ядро поднимают снова. Прежний отказ «расчёты выключены» больше не действует:
+   * задачи ждут порта. Новость «ядро готово» и сам порт приходят разными путями, и
+   * порт бывает вторым. Чужая версия ядра — отказ до нового порта: ждать нечего.
+   */
+  expect(): void {
+    if (this.#refusal?.reason !== 'contractMismatch') this.#refusal = null;
+  }
+
   start(options: StartOptions): Ticket {
     const id = this.#next++;
     const { place, part, priority, replace, request } = options;
@@ -116,13 +134,19 @@ export class CoreClient {
     if (this.#live.has(ticket.id)) this.#send({ t: 'priority', id: ticket.id, priority });
   }
 
-  /** Esc: прервать задачи вида. Их готовая часть ещё нужна. */
-  stop(place: string): void {
-    const ids = [...this.#live].filter(([, task]) => task.place === place).map(([id]) => id);
+  /** Прервать одну задачу: её ответа никто не ждёт. */
+  cancel(ticket: Ticket): void {
+    if (this.#live.has(ticket.id)) this.#send({ t: 'cancel', id: ticket.id });
+  }
+
+  /** Esc: прервать задачи вида. Их готовая часть ещё нужна. `parts: false` — кроме снимков. */
+  stop(place: string, parts = true): void {
+    const mine = (task: Live) => task.place === place && (parts || task.part === undefined);
+    const ids = [...this.#live].filter(([, task]) => mine(task)).map(([id]) => id);
     for (const id of ids) this.#send({ t: 'cancel', id });
   }
 
-  /** Перед новым семейством: всё, что было у места, больше не нужно. */
+  /** Другой вариант: всё, что было у места, больше не нужно. */
   cancelPlace(place: string): void {
     for (const [key, rule] of this.#rules) {
       if (key.startsWith(`${place}\n`)) rule.raise(this.#next);
@@ -154,7 +178,7 @@ export class CoreClient {
     else this.#outbox.push(message);
   }
 
-  #receive(message: FromCore): void {
+  #receive(message: ToWindow): void {
     if (message.t === 'ready') {
       if (message.version.hash !== CONTRACT_HASH) {
         this.lose(problem('MSG-064', 'contractMismatch'), true);
@@ -168,6 +192,7 @@ export class CoreClient {
     }
     const task = this.#live.get(message.id);
     if (!task) return;
+    if (message.t === 'waits') return task.on({ t: 'waits', by: message.by });
     const last = message.t === 'done' || message.t === 'cancelled' || message.t === 'failed';
     if (last) this.#live.delete(message.id);
     if (message.t === 'begin') task.partial = new PartialResult(message.frame);
@@ -183,7 +208,7 @@ export class CoreClient {
 }
 
 function toEvent(
-  message: Exclude<FromCore, { t: 'ready' }>,
+  message: Exclude<ToWindow, { t: 'ready' | 'waits' }>,
   partial: PartialResult | undefined,
 ): TaskEvent {
   switch (message.t) {

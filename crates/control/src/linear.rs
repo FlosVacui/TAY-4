@@ -1,11 +1,15 @@
 //! Сборка «многочлены»: характеристический многочлен D, Wраз и Φ
 //! (М-B-030…М-B-041, М-B-060, М-B-061).
 
+mod family;
+
 use std::borrow::Cow;
 
 use tay4_core::pade::PadeOrder;
 use tay4_core::poly::{Reduced, reduce_ratio};
 use tay4_core::{Bounded, Dd, Poly, Tf};
+
+pub use family::CharacteristicFamily;
 
 use crate::error::{BuildError, LoopReason, Result};
 use crate::link::{Links, Substitution, direct_loop, is_degenerate, system_order};
@@ -126,7 +130,7 @@ impl LinearModel {
         let substitute = |i: usize| links[i].with_pade(pade).map_err(BuildError::assembly);
         let with_pade = [substitute(0)?, substitute(1)?, substitute(2)?, substitute(3)?];
         system_order([0, 1, 2, 3].map(|i: usize| with_pade[i].1.degree()))?;
-        let (direct, k_loop) = direct_loop(variant, &links)?;
+        let (direct, k_loop) = direct_loop(variant, links.each_ref())?;
 
         let [(nw, dw), (nr, dr), (nh, dh), (ng, dg)] = &with_pade;
         let p0 = assemble(&[dr, dw, dh, dg])?.into_owned();

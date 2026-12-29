@@ -70,6 +70,18 @@ impl Scalar {
         Self { value, decimal: None }
     }
 
+    /// Число так, как его печатают: 0.1 — это 1/10, а не двоичное отношение.
+    /// Кратчайшая запись (М-I-015) бывает и длиннее поля в 16 знаков. Для модуля
+    /// Python: там 0.1 и '0.1' — одно и то же.
+    ///
+    /// # Errors
+    /// [`tay4_core::Error::NotFinite`].
+    pub fn printed(x: f64) -> tay4_core::Result<Self> {
+        let number = Self::try_from(x)?;
+        // Цифр не больше 17, порядок обязателен: запись разбирается всегда
+        Ok(parse_number(&crate::tables::number::exponential(number.value)).unwrap_or(number))
+    }
+
     /// Ближайшее f64. Минус-ноль хранится как ноль.
     #[must_use]
     pub const fn value(&self) -> f64 {
@@ -179,7 +191,7 @@ fn parse_number(t: &str) -> Result<Scalar, EntryError> {
     for (i, c) in t.chars().enumerate() {
         let next = state.next(c).ok_or(fail(i + 1, EntryReason::UnexpectedChar))?;
         match (next, c.to_digit(10)) {
-            // не больше 16 цифр: в u64 помещаются
+            // не больше 17 цифр: в u64 помещаются
             (State::Int | State::Frac, Some(x)) => {
                 d.digits = d.digits.saturating_mul(10).saturating_add(x.into());
                 d.exp10 -= i32::from(next == State::Frac);
@@ -215,6 +227,14 @@ pub struct NumberText {
 impl Default for NumberText {
     fn default() -> Self {
         Self { text: String::new(), number: Scalar::ZERO }
+    }
+}
+
+impl From<Scalar> for NumberText {
+    /// Число, у которого текста не было, — для расчёта. Текст — кратчайшая запись с
+    /// порядком; он бывает длиннее [`MAX_VALUE_LEN`], поэтому в файл не годится.
+    fn from(number: Scalar) -> Self {
+        Self { text: crate::tables::number::exponential(number.value), number }
     }
 }
 

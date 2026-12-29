@@ -11,21 +11,33 @@ import { DEFAULT_SETTINGS } from './snapshot';
  */
 export class SessionHost {
   readonly #core: SyncCore;
-  /** Сравнимое имя файла: настоящее, на Windows и macOS — без регистра. */
-  readonly #same: (path: string) => string;
   readonly #sessions = new Map<number, Session>();
+  /**
+   * Занятые пути. Диска здесь нет, поэтому сравниваются сами строки; один ли файл
+   * за двумя разными путями, решает `shell/documents.ts` до обращения сюда.
+   */
   readonly #paths = new Map<string, number>();
   #settings: Settings;
+  readonly #changed: (patch: Partial<Settings>) => void;
+  /** Что пользователь сменил за этот запуск. */
+  #own: Partial<Settings> = {};
   #next = 1;
 
-  constructor(core: SyncCore, same: (path: string) => string, settings = DEFAULT_SETTINGS) {
+  /** `changed` — что сменил пользователь: владелец это запишет. */
+  constructor(core: SyncCore, settings = DEFAULT_SETTINGS, changed: (patch: Partial<Settings>) => void = () => undefined) {
     this.#core = core;
-    this.#same = same;
     this.#settings = settings;
+    this.#changed = changed;
   }
 
   get settings(): Settings {
     return this.#settings;
+  }
+
+  /** Настройки прочитались позже, чем открылось окно: то, что уже сменили, остаётся. */
+  adopt(settings: Settings): void {
+    this.#settings = { ...settings, ...this.#own };
+    for (const session of this.#sessions.values()) session.setSettings(this.#settings);
   }
 
   /** Новый сеанс. Файл уже открыт — `null`: владелец активирует то окно. */
@@ -34,13 +46,18 @@ export class SessionHost {
     if (path !== undefined && this.ownerOf(path) !== null) return null;
     const session = new Session(this.#next++, this.#core, { ...load, settings: this.#settings });
     this.#sessions.set(session.id, session);
-    if (path !== undefined) this.#paths.set(this.#same(path), session.id);
+    if (path !== undefined) this.#paths.set(path, session.id);
     return session;
   }
 
   /** Сеанс, который держит файл. */
   ownerOf(path: string): number | null {
-    return this.#paths.get(this.#same(path)) ?? null;
+    return this.#paths.get(path) ?? null;
+  }
+
+  /** Все занятые пути и их сеансы. */
+  get held(): [path: string, id: number][] {
+    return [...this.#paths];
   }
 
   /**
@@ -54,8 +71,8 @@ export class SessionHost {
     if (owner !== null && owner !== id) {
       return { ok: false, problem: problem('MSG-071', undefined, { args: { name } }) };
     }
-    this.#release(id);
-    this.#paths.set(this.#same(path), id);
+    this.release(id);
+    this.#paths.set(path, id);
     session.setFile({ name, path });
     return { ok: true, version: session.snapshot.version };
   }
@@ -66,7 +83,7 @@ export class SessionHost {
   }
 
   close(id: number): void {
-    this.#release(id);
+    this.release(id);
     this.#sessions.delete(id);
   }
 
@@ -92,11 +109,14 @@ export class SessionHost {
       for (const other of this.#sessions.values()) {
         if (other !== session) other.setSettings(this.#settings);
       }
+      this.#own = { ...this.#own, ...command.patch };
+      this.#changed(command.patch);
     }
     return reply;
   }
 
-  #release(id: number): void {
+  /** Сеанс больше не держит файла: вариант стал «без имени». */
+  release(id: number): void {
     for (const [path, owner] of this.#paths) if (owner === id) this.#paths.delete(path);
   }
 }

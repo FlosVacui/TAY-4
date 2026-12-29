@@ -10,6 +10,9 @@ import { CONTRACT_HASH, CoreClient, envelope } from '../../contract';
 import type { EngineEvent, NativeModule } from '../../core-host';
 import { Dispatcher, nativeEngine } from '../../core-host';
 import { fromNative, toNative } from '../../core-host/native';
+import { SCENARIOS } from '../../dev/samples';
+import { DEFAULT_VARIANT, systemOf } from '../../session';
+import { BAD_FILES, EXAMPLES } from '../unit/schemas';
 import { SYNC_CASES } from '../unit/sync-cases';
 import { channel, job } from '../unit/tools';
 import { loadWasm } from '../unit/wasm';
@@ -62,12 +65,114 @@ describe.skipIf(!present)('два транспорта, один контрак�
     }
   });
 
-  it('расчёт отвечает одинаково; пока — честным «ещё не подключён»', async () => {
+  it('расчёт отвечает одинаково до бита: каждый образец ядра', async () => {
+    const [engine, wasm] = [nativeEngine(load(), () => undefined), loadWasm()];
+    const run = (request: Envelope<JobRequest>) =>
+      new Promise<EngineEvent>((done) => {
+        engine.start(request, (event) => {
+          if (event.t !== 'begin' && event.t !== 'chunk' && event.t !== 'progress') done(event);
+        });
+      });
+    const print = (value: unknown) =>
+      // В JSON нет NaN, а у пустых точек он и должен быть одинаков
+      JSON.stringify(value, (_, v: unknown) => (typeof v === 'number' && !Number.isFinite(v) ? String(v) : v));
+    let connected = 0;
+    for (const { answers, system } of SCENARIOS.filter((s) => s.id !== 'special')) {
+      for (const { study, letters, elements, source, problem } of answers) {
+        const own = system.elements.map((e) => elements.find((o) => o.position === e.position) ?? e);
+        const request = job(study);
+        request.meta.system = { ...system, elements: own, letters };
+        const mine = await run(request);
+        const theirs = wasm.run(request);
+        if (source.kind === 'staged') {
+          expect(mine).toMatchObject({ t: 'failed', problem: { msg: 'MSG-034', reason: 'notReady' } });
+          expect(theirs.meta).toMatchObject({ t: 'failed', problem: { msg: 'MSG-034', reason: 'notReady' } });
+          continue;
+        }
+        connected += 1;
+        if (problem) {
+          expect(mine).toMatchObject({ t: 'failed', problem });
+          expect(theirs.meta).toMatchObject({ t: 'failed', problem });
+          // Готовая часть остановленного счёта — тоже одинаковая
+          const parts = [mine.t === 'failed' ? mine.result : undefined, theirs.meta.t === 'failed' && theirs.meta.result ? theirs : undefined];
+          expect(print(parts[0]?.columns.map((c) => [...c]))).toBe(print(parts[1]?.columns.map((c) => [...c])));
+          continue;
+        }
+        if (mine.t !== 'done' || theirs.meta.t !== 'done') throw new Error(`${study.kind}: нет ответа`);
+        expect(print(mine.result.meta)).toBe(print(theirs.meta.result));
+        expect(print(mine.result.columns.map((c) => [...c]))).toBe(print(theirs.columns.map((c) => [...c])));
+      }
+    }
+    expect(connected).toBeGreaterThan(100);
+  }, 60_000);
+
+  it('дорогой годограф: на упрощённой сетке те же пересечения, что на полной (R-4.3c-16)', async () => {
     const engine = nativeEngine(load(), () => undefined);
-    const end = await new Promise<EngineEvent>((done) => void engine.start(job(), done));
-    const { t, problem } = loadWasm().run(job()).meta as { t: string; problem: unknown };
-    expect(end).toEqual({ t, problem });
-    expect(problem).toMatchObject({ msg: 'MSG-034', reason: 'notReady' });
+    const poles = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, i) => `(p/${2000 + 900 * (from + i)}+1)`).join('*');
+    // Резонанс ω₀ = 100, τ = A: ось пересекают каждые 0,06, а крупный шаг — 0,08
+    const formulas: Record<string, string> = {
+      W: '2040*exp(-A*p)/(p^2+20*p+10000)',
+      R: `1/(${poles(0, 16)})`,
+      H: `1/(${poles(16, 32)})`,
+    };
+    const locus = async (from: number, to: number) => {
+      const request = job({ kind: 'rootLocus', a: { from: String(from), to: String(to), step: '0.01' } });
+      request.meta.calc.pade = 10;
+      const elements = DEFAULT_VARIANT.elements.map((e) => {
+        const formula = formulas[e.position];
+        return formula ? { ...e, type: 21, params: [], formula } : e;
+      });
+      request.meta.system = systemOf({ ...DEFAULT_VARIANT, letters: { A: '1' }, elements });
+      const event = await new Promise<EngineEvent>((done) => {
+        engine.start(request, (e) => e.t !== 'begin' && e.t !== 'chunk' && e.t !== 'progress' && done(e));
+      });
+      if (event.t !== 'done') throw new Error(JSON.stringify(event));
+      const { diagrams, notes, indicators } = event.result.meta;
+      const marks = (diagrams[0]?.marks ?? []).filter((m) => m.kind === 'critical' && m.value);
+      const critical = indicators[0]?.items.find((i) => i.id === 'criticalA')?.value?.n;
+      return {
+        events: marks.map((m) => [m.value?.value.n ?? NaN, m.y] as const),
+        thinned: notes.find((n) => n.reason === 'searchThinned')?.args,
+        critical,
+      };
+    };
+    const whole = await locus(0, 20);
+    expect(whole.thinned).toMatchObject({ total: 2001 });
+    expect(whole.thinned?.count).toBeLessThan(1000);
+    // Те же узлы кусками по 200 шагов: такая сетка ищется целиком
+    const full: (readonly [number, number])[] = [];
+    for (let from = 0; from < 20; from += 2) {
+      const part = await locus(from, from + 2);
+      expect(part.thinned).toBeUndefined();
+      full.push(...part.events);
+    }
+    expect(full.length).toBe(10);
+    expect(whole.events.length).toBe(full.length);
+    whole.events.forEach(([value, omega], i) => {
+      expect(value).toBeCloseTo(full[i]?.[0] ?? NaN, 9);
+      expect(omega).toBeCloseTo(full[i]?.[1] ?? NaN, 6);
+    });
+    expect(whole.critical).toBeCloseTo(full[0]?.[0] ?? NaN, 9);
+  }, 60_000);
+
+  it('файлы читаются одинаково: примеры и порченые', () => {
+    const [native, wasm] = [load(), loadWasm()];
+    const ask = (request: SyncRequest, bytes: Uint8Array) => {
+      const mine = JSON.parse(native.sync(toNative(envelope<SyncRequest>(request, [], [bytes])))) as SyncReply;
+      const theirs = wasm.ask(request, [], [bytes]);
+      const other = theirs.ok ? theirs.reply : { kind: 'refused', problem: theirs.problem };
+      expect(JSON.stringify(mine)).toBe(JSON.stringify(other));
+      return mine;
+    };
+    for (const { file: name, bytes } of BAD_FILES) {
+      expect(ask({ kind: 'parseVariant', name }, bytes).kind, name).toBe('refused');
+    }
+    for (const bytes of EXAMPLES.values()) {
+      const got = ask({ kind: 'parseVariant', name: 'x.json' }, bytes);
+      if (got.kind !== 'parseVariant') throw new Error('пример не прочитан');
+      ask({ kind: 'writeVariant', variant: got.variant, format: 'control2', name: 'x.json', rule: 'exact' }, bytes);
+    }
   });
 
   it('негодный запрос — отказ, а не падение', async () => {

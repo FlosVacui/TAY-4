@@ -24,6 +24,7 @@ pub use partition::{
     EtaNode, NodeKind, Partition1, Partition2, Segment, partition_1d, partition_1d_in_portions,
     partition_2d, partition_2d_in_rows,
 };
+pub(crate) use sweep::map_ordered;
 pub use sweep::{Degeneracy, NodePoly, NodeResult, RouthTable, routh_table, routh_table_in_rows};
 
 use crate::cancel::Cancel;

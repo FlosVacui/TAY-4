@@ -198,7 +198,11 @@ fn job(work: Work, flag: &CancelFlag, emit: Emit) -> AsyncTask<Job> {
 pub fn start(request: Message, flag: &CancelFlag, on_event: Emit) -> AsyncTask<Job> {
     // Разбор — в потоке счёта: сотня тысяч точек не держит цикл событий.
     let work: Work = Box::new(move |sink, flag| match read::<JobRequest>(&request) {
-        Some(request) => tay4_api::run(&request, sink, flag),
+        // Потоки ядра — из пула своей очереди: долгий счёт не займёт быстрые
+        Some(request) => {
+            let lane = tay4_api::quick::lane(&request.meta);
+            pools::install(lane, || tay4_api::run(&request, sink, flag))
+        }
         None => Outcome::Failed(bad_request(), None),
     });
     job(work, flag, on_event)

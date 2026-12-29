@@ -1,13 +1,12 @@
 //! Проверка и запись поля ввода: М-V-001, М-V-003, М-V-004. Одно правило для
-//! окна и сеанса. После слияния 5.2 разбор числа перейдёт к `tay4-control`
-//! (`NumberText::entry`), здесь останутся пределы поля.
+//! окна и сеанса. Разбирает число и букву `tay4-control`, здесь — пределы поля и
+//! коды причин.
 
 use serde::{Deserialize, Serialize};
 
-use crate::problem::{Place, Problem, ReasonCode};
+use tay4_control::{EntryReason, Letter, Value};
 
-/// Длина поля в знаках (М-V-001: W = 16).
-pub const FIELD_LENGTH: usize = 16;
+use crate::problem::{Place, Problem, ReasonCode};
 
 /// Что допустимо в поле.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,49 +70,48 @@ pub struct FieldValue {
 /// # Errors
 /// [`Problem`] с местом `at.char` (с единицы; может указывать за конец строки).
 pub fn check_field(draft: &str, rule: &FieldRule) -> Result<FieldValue, Problem> {
-    let text: String = draft.chars().take(FIELD_LENGTH).collect::<String>().replace(',', ".");
-    // Trim в Delphi срезает пробелы и управляющие знаки, но не пробелы Юникода
-    let text = text.trim_matches(|c: char| c <= ' ');
     let refuse = |char: usize, reason: ReasonCode| {
         let char = u32::try_from(char).unwrap_or(u32::MAX);
         let place = Place { char: Some(char), ..Place::default() };
         Problem::field(reason).at(place)
     };
-    if text.is_empty() {
-        return if rule.empty {
-            Ok(FieldValue { stored: String::new(), number: 0.0 })
-        } else {
-            Err(refuse(1, ReasonCode::Incomplete))
-        };
+    let value = Value::entry(draft).map_err(|e| refuse(e.position, entry_reason(e.reason)))?;
+    let stored = value.text().to_owned();
+    let number = match &value {
+        Value::Letter(letter) => {
+            let allowed = match rule.letters {
+                LetterRule::None => false,
+                LetterRule::Ab => matches!(letter, Letter::A | Letter::B),
+                LetterRule::Abcd => true,
+            };
+            if !allowed {
+                return Err(refuse(1, ReasonCode::LetterNotAllowed));
+            }
+            0.0
+        }
+        Value::Number(_) if stored.is_empty() => {
+            if !rule.empty {
+                return Err(refuse(1, ReasonCode::Incomplete));
+            }
+            0.0
+        }
+        Value::Number(n) => {
+            let x = n.number().value();
+            check_number(x, rule.number).map_err(|reason| refuse(1, reason))?;
+            x
+        }
+    };
+    Ok(FieldValue { stored, number })
+}
+
+fn entry_reason(reason: EntryReason) -> ReasonCode {
+    match reason {
+        EntryReason::UnexpectedChar => ReasonCode::UnexpectedChar,
+        EntryReason::Incomplete => ReasonCode::Incomplete,
+        EntryReason::Overflow => ReasonCode::Overflow,
+        // Новая причина ядра: см. тест таблицы отказов
+        _ => ReasonCode::NotANumber,
     }
-    if let Some(letter) = letter(text) {
-        let allowed = match rule.letters {
-            LetterRule::None => false,
-            LetterRule::Ab => letter <= 'B',
-            LetterRule::Abcd => true,
-        };
-        return if allowed {
-            Ok(FieldValue { stored: letter.to_string(), number: 0.0 })
-        } else {
-            Err(refuse(1, ReasonCode::LetterNotAllowed))
-        };
-    }
-    let good = numeric_prefix(text);
-    let length = text.chars().count();
-    if good < length {
-        return Err(refuse(good + 1, ReasonCode::UnexpectedChar));
-    }
-    if !ends_a_number(text) {
-        return Err(refuse(length + 1, ReasonCode::Incomplete));
-    }
-    let number: f64 = text.parse().map_err(|_| refuse(1, ReasonCode::NotANumber))?;
-    if !number.is_finite() {
-        return Err(refuse(length, ReasonCode::Overflow));
-    }
-    check_number(number, rule.number).map_err(|reason| refuse(1, reason))?;
-    // «−0» хранится без знака и читается как 0
-    let number = if number == 0.0 { 0.0 } else { number };
-    Ok(FieldValue { stored: normalize(text), number })
 }
 
 fn check_number(v: f64, rule: NumberRule) -> Result<(), ReasonCode> {
@@ -129,93 +127,6 @@ fn check_number(v: f64, rule: NumberRule) -> Result<(), ReasonCode> {
         }
         NumberRule::Integer { .. } => Ok(()),
     }
-}
-
-fn letter(text: &str) -> Option<char> {
-    let mut chars = text.chars();
-    let c = chars.next()?.to_ascii_uppercase();
-    (chars.next().is_none() && matches!(c, 'A'..='D')).then_some(c)
-}
-
-/// Сколько первых знаков ещё можно дописать до числа (М-V-004, п. 4).
-fn numeric_prefix(text: &str) -> usize {
-    let (mut state, mut taken) = (State::Start, 0);
-    for c in text.chars() {
-        let Some(next) = state.step(c) else { break };
-        state = next;
-        taken += 1;
-    }
-    taken
-}
-
-fn ends_a_number(text: &str) -> bool {
-    let mut state = State::Start;
-    for c in text.chars() {
-        let Some(next) = state.step(c) else { return false };
-        state = next;
-    }
-    matches!(state, State::Whole | State::Fraction | State::Exponent)
-}
-
-/// Автомат грамматики М-V-001.
-#[derive(Clone, Copy)]
-enum State {
-    Start,
-    Minus,
-    /// Цифры до точки.
-    Whole,
-    /// Точка без цифр перед ней.
-    BareDot,
-    /// После точки, цифра уже была.
-    Fraction,
-    ExponentStart,
-    ExponentSign,
-    Exponent,
-}
-
-impl State {
-    fn step(self, c: char) -> Option<Self> {
-        Some(match (self, c) {
-            (Self::Start, '-') => Self::Minus,
-            (Self::Start | Self::Minus | Self::Whole, '0'..='9') => Self::Whole,
-            (Self::Start | Self::Minus, '.') => Self::BareDot,
-            (Self::Whole, '.') | (Self::BareDot | Self::Fraction, '0'..='9') => Self::Fraction,
-            (Self::Whole | Self::Fraction, 'e' | 'E') => Self::ExponentStart,
-            (Self::ExponentStart, '+' | '-') => Self::ExponentSign,
-            (Self::ExponentStart | Self::ExponentSign | Self::Exponent, '0'..='9') => {
-                Self::Exponent
-            }
-            _ => return None,
-        })
-    }
-}
-
-/// М-V-003: `text` — уже проверенное число.
-fn normalize(text: &str) -> String {
-    let (mantissa, exponent) = match text.find(['e', 'E']) {
-        Some(i) => (&text[..i], format!("e{}", &text[i + 1..])),
-        None => (text, String::new()),
-    };
-    let (negative, mantissa) = match mantissa.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, mantissa),
-    };
-    let mut mantissa = mantissa.trim_start_matches('0');
-    if mantissa.contains('.') {
-        mantissa = mantissa.trim_end_matches('0');
-        mantissa = mantissa.strip_suffix('.').unwrap_or(mantissa);
-    }
-    let mut mantissa = mantissa.to_owned();
-    let sign = usize::from(negative);
-    if mantissa.starts_with('.') && sign + mantissa.len() + exponent.len() < FIELD_LENGTH {
-        mantissa.insert(0, '0');
-    }
-    if mantissa.is_empty() {
-        mantissa.push('0');
-    }
-    let minus =
-        if negative && mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b)) { "-" } else { "" };
-    format!("{minus}{mantissa}{exponent}")
 }
 
 #[cfg(test)]
@@ -327,7 +238,7 @@ mod tests {
     fn normal_form_is_stable() {
         for draft in ["-.123456", "1e-005", "00.50", "12345678901234567890"] {
             let once = check_field(draft, &ANY).unwrap();
-            assert!(once.stored.len() <= FIELD_LENGTH);
+            assert!(once.stored.len() <= tay4_control::value::MAX_VALUE_LEN);
             assert_eq!(check_field(&once.stored, &ANY).unwrap(), once);
         }
     }

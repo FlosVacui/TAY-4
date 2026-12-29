@@ -1,0 +1,246 @@
+//! Проверка чувствительности: та же схема с допусками вдесятеро строже.
+//!
+//! После частых переключений ошибка бывает много больше допуска: каждое сдвигает
+//! моменты следующих, и сдвиг растёт. По самой кривой этого не видно, поэтому такой
+//! расчёт повторяется, и кривые сравниваются (М-F-016).
+
+use tay4_core::ode::{Dopri5, Event, Kind, Options, Sink, Step, WithIntegrals};
+use tay4_core::{Error, Result};
+
+use crate::process::flow::Flow;
+
+/// Столько пересечений порогов N — уже частые переключения. Повтор удваивает
+/// работу, поэтому обычным релейным схемам он не достаётся.
+const MANY: u32 = 100;
+/// Моментов сравнения на окно.
+const POINTS: usize = 256;
+/// Во сколько раз строже допуски двойника.
+const TIGHTER: f64 = 0.1;
+/// Пределы переключений и шагов двойника: две-три секунды счёта. Дальше кривая не
+/// проверена.
+const MAX_SWITCHES: u32 = 150_000;
+const MAX_STEPS: u64 = 700_000;
+
+/// С какого момента кривая расходится с проверочной. М-F-016.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sensitivity {
+    /// Первый момент, где разность y больше допуска траектории или где проверка
+    /// остановилась, с.
+    pub from: f64,
+    /// Наибольшая разность y. `None` — неизвестна: переключений слишком много, и
+    /// дальше `from` кривая не проверена.
+    pub error: Option<f64>,
+}
+
+/// Интегратор основного режима — с интегралами или без них.
+#[derive(Clone, Debug)]
+pub(crate) enum Solver {
+    Main(Box<Dopri5<Flow>>),
+    Integrals(Box<Dopri5<WithIntegrals<Flow>>>),
+}
+
+/// Одинаковый вызов для обоих видов.
+macro_rules! each {
+    ($solver:expr, $s:ident => $body:expr) => {
+        match $solver {
+            Solver::Main($s) => $body,
+            Solver::Integrals($s) => $body,
+        }
+    };
+}
+pub(crate) use each;
+
+/// y без воздействия g в равномерных моментах окна: само g у обоих расчётов одно.
+#[derive(Clone, Debug)]
+pub(crate) struct Samples {
+    first: usize,
+    weights: Vec<f64>,
+    from: f64,
+    to: f64,
+    values: Vec<f64>,
+    /// Пересечений порогов и переключений скачком с начала расчёта.
+    crossings: u32,
+    switches: u32,
+    /// Когда переключения стали частыми.
+    many_at: f64,
+}
+
+impl Samples {
+    fn new((first, weights): (usize, &[f64]), from: f64, to: f64) -> Self {
+        let values = Vec::with_capacity(POINTS);
+        Self {
+            first,
+            weights: weights.to_vec(),
+            from,
+            to,
+            values,
+            crossings: 0,
+            switches: 0,
+            many_at: 0.0,
+        }
+    }
+
+    fn moment(&self, i: usize) -> f64 {
+        self.from + (self.to - self.from) * (i + 1) as f64 / POINTS as f64
+    }
+
+    pub(crate) fn pass(&mut self, step: &Step<'_>) {
+        let mut line = None;
+        while self.values.len() < POINTS && self.moment(self.values.len()) <= step.end() {
+            let line = line.get_or_insert_with(|| step.combine(self.first, &self.weights));
+            self.values.push(line.value(self.moment(self.values.len())));
+        }
+    }
+
+    pub(crate) fn count(&mut self, event: &Event) {
+        // Нуль ошибки e делит шаг ради I₁, к N он не относится
+        let own = |id| id != WithIntegrals::<Flow>::ZERO;
+        let crossed = matches!(event.kind, Kind::Cross(s) if own(s.id));
+        self.switches = self.switches.saturating_add(u32::from(event.counted));
+        if crossed {
+            self.crossings = self.crossings.saturating_add(1);
+            if self.crossings == MANY {
+                self.many_at = event.t;
+            }
+        }
+    }
+}
+
+/// Приёмник двойника: кривая не нужна, только моменты сравнения.
+impl Sink for &mut Samples {
+    fn node(&mut self, _: f64, _: &[f64]) -> Result<()> {
+        Ok(())
+    }
+    fn event(&mut self, event: Event) -> Result<()> {
+        self.count(&event);
+        Ok(())
+    }
+    fn step(&mut self, step: &Step<'_>) -> Result<()> {
+        self.pass(step);
+        Ok(())
+    }
+}
+
+/// Проверка расчёта: снимок в начале окна, а после частых переключений — двойник.
+#[derive(Clone, Debug)]
+pub(crate) struct Check {
+    /// Двойник или снимок, из которого он получится.
+    solver: Solver,
+    runs: bool,
+    /// Что показал основной расчёт на этом окне и что — двойник.
+    pub(crate) own: Samples,
+    twin: Samples,
+    found: Option<Sensitivity>,
+}
+
+impl Check {
+    /// Проверка нужна только там, где у N есть пороги.
+    pub(crate) fn new(solver: &Solver, to: f64) -> Option<Self> {
+        let flow = flow(solver);
+        if !flow.has_thresholds() {
+            return None;
+        }
+        let from = each!(solver, s => s.time());
+        let own = Samples::new(flow.output_weights(), from, to);
+        let twin = own.clone();
+        Some(Self { solver: solver.clone(), runs: false, own, twin, found: None })
+    }
+
+    /// Следующее окно до `to`. Двойник, если он уже есть, продолжает сам себя:
+    /// иначе накопленная разность пропала бы.
+    pub(crate) fn next(&mut self, solver: &Solver, to: f64) {
+        let from = each!(solver, s => s.time());
+        if !self.runs {
+            self.solver = solver.clone();
+        }
+        for all in [&mut self.own, &mut self.twin] {
+            all.values.clear();
+            (all.from, all.to) = (from, to);
+        }
+    }
+
+    pub(crate) fn solver_mut(&mut self) -> &mut Solver {
+        &mut self.solver
+    }
+
+    pub(crate) fn found(&self) -> Option<Sensitivity> {
+        self.found
+    }
+
+    /// Нужен ли двойник после счёта основного расчёта.
+    pub(crate) fn is_needed(&self) -> bool {
+        self.own.crossings >= MANY && self.found.is_none_or(|f| f.error.is_some())
+    }
+
+    /// Довести двойника до `end` — времени основного расчёта — и сравнить.
+    /// `top` — наибольшее |y| основного расчёта.
+    ///
+    /// # Errors
+    /// Только отмена: остальные отказы двойника — тоже ответ.
+    pub(crate) fn run(
+        &mut self,
+        end: f64,
+        top: f64,
+        cancel: &impl tay4_core::cancel::Cancel,
+    ) -> Result<()> {
+        if self.own.switches > MAX_SWITCHES {
+            // Двойник до конца не дойдёт: считать его незачем
+            let from = self.found.map_or(self.own.many_at, |f| f.from);
+            self.found = Some(Sensitivity { from, error: None });
+            return Ok(());
+        }
+        if !self.runs {
+            self.runs = true;
+            each!(&mut self.solver, s => s.tighten(TIGHTER, MAX_SWITCHES, MAX_STEPS));
+        }
+        let mut sink = &mut self.twin;
+        let result = if each!(&self.solver, s => s.time()) < end {
+            each!(&mut self.solver, s => s.run(&[end], cancel, &mut sink))
+        } else {
+            Ok(())
+        };
+        if result == Err(Error::Cancelled) {
+            return Err(Error::Cancelled);
+        }
+        let Options { rtol, atol, .. } = Options::default();
+        let tolerance = 100.0 * (rtol * top + atol);
+        let mut worst = 0.0_f64;
+        let mut from = None;
+        for (i, (a, b)) in self.own.values.iter().zip(&self.twin.values).enumerate() {
+            let apart = (a - b).abs();
+            worst = worst.max(apart);
+            if apart > tolerance && from.is_none() {
+                from = Some(self.own.moment(i));
+            }
+        }
+        let error = self.found.and_then(|f| f.error).unwrap_or(0.0).max(worst);
+        let from = self.found.map(|f| f.from).or(from);
+        self.found = match result {
+            Ok(()) => from.map(|from| Sensitivity { from, error: Some(error) }),
+            Err(_) => {
+                let from = from.unwrap_or_else(|| each!(&self.solver, s => s.time()));
+                Some(Sensitivity { from, error: None })
+            }
+        };
+        Ok(())
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        let samples = size_of_val(&self.own.values[..]) + size_of_val(&self.twin.values[..]);
+        each!(&self.solver, s => s.snapshot_bytes()) + samples
+    }
+}
+
+pub(crate) fn flow(solver: &Solver) -> &Flow {
+    match solver {
+        Solver::Main(s) => s.system(),
+        Solver::Integrals(s) => s.system().inner(),
+    }
+}
+
+pub(crate) fn flow_mut(solver: &mut Solver) -> &mut Flow {
+    match solver {
+        Solver::Main(s) => s.system_mut(),
+        Solver::Integrals(s) => s.system_mut().inner_mut(),
+    }
+}
