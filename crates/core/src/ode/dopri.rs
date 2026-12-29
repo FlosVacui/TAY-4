@@ -22,10 +22,37 @@ const MAX_LOCALIZE: u32 = 50;
 /// Наибольшее округление сигнала истории, доля суммы модулей его слагаемых: в сто
 /// раз строже допуска самих слагаемых.
 const ROUNDING: f64 = 1e-11;
+/// Округление времени в запасном шаге — не больше этой доли размаха сигнала на
+/// участке. У крутого сигнала размах убывает вместе с участком, у скачка — нет, и
+/// проверка ошибается на нём не меньше чем на 0,27 скачка в истории и на 0,016 у
+/// функции события. Поэтому необъявленный скачок истории не пройдёт и здесь. М-F-013.
+const STEEP_SIGNAL: f64 = 1.0 / 16.0;
+const STEEP_GUARD: f64 = 0.01;
+/// На участке короче стольких u·max(1, |t|) дрожание — десятая часть размаха, а крутой
+/// сигнал от скачка не отличить. Предел [`STEEP_GUARD`] там снят: скачок сдвинется не
+/// больше чем на 3·10⁻¹⁴ с, и если он проходит порог, событие найдётся на своём месте.
+const BRIEF: f64 = 256.0;
+/// Отказов обычной пробы до запасной, если запасные шаги уже были: сигнал крут, и
+/// ждать наименьшей длины каждый раз — сотни проб впустую.
+const PATIENCE: u32 = 3;
+/// Запасных шагов на окно. Верным расчётам хватало ста тысяч; где их больше, сигнал
+/// быстрее разрешения по времени всюду, и до конца окна не дойти.
+const MAX_COARSE: u32 = 300_000;
+/// Округление времени в допуске координаты — не больше этой доли её размаха.
+const BLUR: f64 = 1e-2;
+/// Наименьшая первая проба запасного шага, в разрешениях по времени.
+const WIDE: f64 = 1e3;
 /// Предел участков истории на один шаг.
 const MAX_PARTS: usize = 4096;
+/// То же после первого запасного шага: сигнал уже крут, через запаздывание каждый
+/// участок читается снова, и тысячи участков на шаг растягивали бы счёт на минуты.
+const COARSE_PARTS: usize = 64;
 /// Наименьшая доля пробы, до которой делится участок истории.
 const MIN_PART: f64 = 1.0 / 1_048_576.0;
+
+/// За столько разрешений по времени решение, которое уходит в бесконечность, обязано
+/// вырасти вдвое. М-F-016.
+const SOON: f64 = 1e3;
 
 /// Столько пересечений подряд, между которыми почти ничего не произошло, — уже
 /// скольжение: функция события не ушла дальше [`CROWD_NOISE`] порогов шума, время
@@ -85,6 +112,8 @@ pub struct Stats {
     pub rejected: u64,
     /// Пробы, укороченные до события.
     pub shortened: u64,
+    /// Принятые запасные шаги: обычный допуск был меньше округления времени.
+    pub coarse: u64,
     /// Наибольшее число участков истории в памяти.
     pub history: usize,
 }
@@ -150,6 +179,8 @@ pub struct Dopri5<S: System> {
     started: bool,
     /// Шаг после начала или события ещё не принят.
     unverified: bool,
+    /// Момент последнего события или начала расчёта.
+    event_at: f64,
     /// Предложенный шаг; 0 — ещё не выбран.
     h: f64,
     readers: Vec<Reader>,
@@ -157,6 +188,17 @@ pub struct Dopri5<S: System> {
     history: History,
     /// atol каждой координаты с её множителем.
     units: Vec<f64>,
+    /// Наибольший модуль каждой координаты с начала расчёта.
+    tops: Vec<f64>,
+    /// Каким он был не меньше чем [`SOON`] разрешений назад и на последней отметке.
+    marks: [Vec<f64>; 2],
+    marked_at: f64,
+    /// Идёт запасная проба: к допускам прибавлено округление времени.
+    coarse: bool,
+    /// Запасных шагов на текущее окно.
+    coarse_spent: u32,
+    /// Начало первого принятого запасного шага.
+    coarse_at: Option<f64>,
     /// Наибольший шаг в текущем режиме: четверть периода.
     quarter: f64,
     surfaces: Vec<Surface>,
@@ -281,10 +323,17 @@ impl<S: System> Dopri5<S> {
             fresh: false,
             started: false,
             unverified: true,
+            event_at: t,
             h: 0.0,
             tau_min,
             history: History::new(signals, options.max_bytes),
             units,
+            tops: y.iter().map(|v| v.abs()).collect(),
+            marks: [vec![0.0; n], vec![0.0; n]],
+            marked_at: t,
+            coarse: false,
+            coarse_spent: 0,
+            coarse_at: None,
             quarter: f64::INFINITY,
             surfaces: Vec::new(),
             muted: Vec::new(),
@@ -387,6 +436,13 @@ impl<S: System> Dopri5<S> {
         self.stats
     }
 
+    /// Начало первого запасного шага: с этого момента точность держит уже не
+    /// допуск, а округление времени. `None` — таких шагов не было. М-F-013.
+    #[must_use]
+    pub fn coarse_from(&self) -> Option<f64> {
+        self.coarse_at
+    }
+
     /// Сколько байт занимает снимок для продолжения — копия этого объекта: сам
     /// объект, массивы, история, пройденные режимы, оставшиеся узлы. Память,
     /// которую держат вне себя режим и система, не входит.
@@ -394,11 +450,24 @@ impl<S: System> Dopri5<S> {
     pub fn snapshot_bytes(&self) -> usize {
         let b = &self.buf;
         let numbers =
-            [&self.y, &self.carry, &self.y1, &self.carry1, &self.k, &self.units, &b.inc, &b.y]
+            [&self.y, &self.carry, &self.y1, &self.carry1, &self.k, &self.units, &self.tops]
                 .into_iter()
                 .chain([
-                    &b.delayed, &b.r, &b.guards, &b.noise, &b.edges, &b.row, &b.out, &b.joints,
-                    &b.signals, &b.values, &b.grid,
+                    &self.marks[0],
+                    &self.marks[1],
+                    &b.inc,
+                    &b.y,
+                    &b.delayed,
+                    &b.r,
+                    &b.guards,
+                    &b.noise,
+                    &b.edges,
+                    &b.row,
+                    &b.out,
+                    &b.joints,
+                    &b.signals,
+                    &b.values,
+                    &b.grid,
                 ])
                 .map(|v| size_of_val(&v[..]))
                 .sum::<usize>();
@@ -437,7 +506,7 @@ impl<S: System> Dopri5<S> {
     /// пробе, он не продвинется); [`Error::TimeGrid`] — узлы не возрастают, раньше текущего времени
     /// или не те, что остались; [`Error::NotFinite`] — узел не число;
     /// [`Error::StepAccuracy`], [`Error::StepBudget`], [`Error::HistoryMemory`],
-    /// [`Error::EventFailure`], [`Error::Sliding`], [`Error::RangeHigh`], [`Error::NotFinite`] —
+    /// [`Error::EventFailure`], [`Error::SwitchBudget`], [`Error::Sliding`], [`Error::RangeHigh`], [`Error::NotFinite`] —
     /// причины М-F-010, 013, 016.
     pub fn run(&mut self, nodes: &[f64], cancel: &impl Cancel, out: &mut impl Sink) -> Result<()> {
         check_nodes(nodes, self.t)?;
@@ -448,6 +517,7 @@ impl<S: System> Dopri5<S> {
         let limit = self.options.max_steps;
         if self.unfinished.0.is_empty() {
             self.spent = 0;
+            self.coarse_spent = 0;
             self.switches = 0;
             if !self.readers.is_empty() && !fits(last - self.t, self.tau_min, limit)? {
                 return Err(Error::StepBudget);
@@ -638,6 +708,7 @@ impl<S: System> Dopri5<S> {
         }
         self.fresh = false;
         self.unverified = true;
+        self.event_at = self.t;
         let right_signals = self.signals()?;
         for (i, level) in levels.into_iter().enumerate() {
             let jumped = left_signals[i] != right_signals[i];
@@ -664,7 +735,7 @@ impl<S: System> Dopri5<S> {
             self.switches += 1;
             self.streak.add(&cause, self.t, self.tau_min);
             if self.switches > self.options.max_switches {
-                return Err(if self.streak.slides { Error::Sliding } else { Error::EventFailure });
+                return Err(if self.streak.slides { Error::Sliding } else { Error::SwitchBudget });
             }
         }
         Ok(())
@@ -701,6 +772,7 @@ impl<S: System> Dopri5<S> {
         let mut localized = 0;
         let mut at_cut = false;
         let mut reason = Error::StepAccuracy;
+        self.coarse = false;
         loop {
             if cancel.is_cancelled() {
                 return Err(Error::Cancelled);
@@ -708,9 +780,23 @@ impl<S: System> Dopri5<S> {
             let h = t1 - t;
             // Короче наименьшего шага — только ровно до события или узла.
             let exact = t1 == target || localized > 0;
-            if h <= 0.0 || (h < resolution(t) && !exact) || rejects >= MAX_REJECTS {
-                let ends = reason == Error::StepAccuracy && self.explodes();
-                return Err(if ends { Error::RangeHigh } else { reason });
+            let over = h <= 0.0 || (h < resolution(t) && !exact) || rejects >= MAX_REJECTS;
+            if over || (self.coarse_at.is_some() && !self.coarse && rejects >= PATIENCE) {
+                let stuck = reason == Error::StepAccuracy;
+                let more = !self.coarse && self.coarse_spent < MAX_COARSE;
+                if stuck && more && !self.explodes(true) {
+                    // Запасной шаг: проба с начала, к допускам прибавлено округление
+                    // времени. Там, где обычный шаг проходит, его нет.
+                    self.coarse = true;
+                    let limit = limit.max(WIDE * resolution(t)).min(self.tau_min).min(self.quarter);
+                    t1 = if limit + resolution(t) >= target - t { target } else { t + limit };
+                    (rejects, localized, at_cut) = (0, 0, false);
+                    continue;
+                }
+                if over {
+                    let ends = stuck && self.explodes(false);
+                    return Err(if ends { Error::RangeHigh } else { reason });
+                }
             }
             self.refresh()?;
             let error = match self.check(t1, h) {
@@ -772,7 +858,7 @@ impl<S: System> Dopri5<S> {
                 continue;
             }
             let dense = Dense { t, t1, h, y0: &self.y, y1: &self.y1, r: &self.buf.r };
-            out.step(&Step::new(dense))?;
+            out.step(&Step::new(dense, self.sizes))?;
             let end = Point { t: t1, y: &self.y1, delayed: &self.buf.delayed, mode: &self.mode };
             for (top, x) in self.sizes.iter_mut().zip(self.system.sizes(&end)) {
                 *top = top.max(x);
@@ -789,10 +875,29 @@ impl<S: System> Dopri5<S> {
     /// что умножится за тысячу наименьших шагов. Последней пробе там всё равно,
     /// кончиться переполнением или отказом точности, и причина зависела бы от
     /// сетки выдачи. М-F-016.
-    fn explodes(&self) -> bool {
-        let soon = 1e3 * resolution(self.t);
-        self.y.iter().zip(&self.k).zip(&self.units).any(|((y, k), atol)| {
-            y * k > 0.0 && k.abs() * soon >= y.abs() && y.abs() >= 1e12 * atol
+    ///
+    /// `sure` — координата вдобавок не меньше половины своего наибольшего значения.
+    /// Иначе она могла лишь быстро пройти через нуль: сразу за ним рост выглядит так
+    /// же.
+    ///
+    /// Быстро растёт и ограниченное решение, у которого постоянная времени или период
+    /// короче разрешения. Но его размах стоит, а у взрыва за то же время удваивается.
+    /// Сразу после события размах сравнить не с чем: там скорость обязана расти от
+    /// стадии к стадии последней пробы.
+    fn explodes(&self, sure: bool) -> bool {
+        let soon = SOON * resolution(self.t);
+        let calm = self.t - self.event_at >= 3.0 * soon;
+        let n = self.y.len();
+        (0..n).any(|i| {
+            let (y, k, next) = (self.y[i], self.k[i], self.k[n + i]);
+            let gains = if calm {
+                self.tops[i] >= 2.0 * self.marks[0][i]
+            } else {
+                k * next > 0.0 && next.abs() >= 1.5 * k.abs()
+            };
+            let grows = y * k > 0.0 && k.abs() * soon >= y.abs() && gains;
+            let large = y.abs() >= 1e12 * self.units[i];
+            grows && large && (!sure || y.abs() >= 0.5 * self.tops[i])
         })
     }
 
@@ -863,7 +968,14 @@ impl<S: System> Dopri5<S> {
         let mut worst = 0.0_f64;
         for i in 0..n {
             let size = self.y[i].abs().max(self.y1[i].abs());
-            let unit = self.units[i] + self.options.rtol * size;
+            let mut unit = self.units[i] + self.options.rtol * size;
+            if self.coarse {
+                // Координата известна не точнее, чем время, в которое она взята.
+                let rate = self.k[i].abs().max(self.k[(STAGES - 1) * n + i].abs());
+                let blur = 4.0 * U * self.t.abs().max(1.0) * rate;
+                // Больше — сигнал быстрее времени: на таком шаге верного ответа нет.
+                unit += blur.min(BLUR * self.tops[i].max(size));
+            }
             let part = self.buf.inc[i].abs();
             if part.is_nan() {
                 return Err(Error::RangeHigh);
@@ -957,7 +1069,13 @@ impl<S: System> Dopri5<S> {
                         continue;
                     }
                     let v: &[f64] = &samples[5 * s.guard..5 * s.guard + 5];
-                    let slack = self.buf.noise[s.guard] + self.options.atol;
+                    let mut slack = self.buf.noise[s.guard] + self.options.atol;
+                    if self.coarse {
+                        let length = (b - a) * h;
+                        let brief = length < BRIEF * U * t1.abs().max(1.0);
+                        let share = if brief { f64::INFINITY } else { STEEP_GUARD };
+                        slack += time_rounding(v, t1, length, share);
+                    }
                     if !model.fits(s.guard, v, row[s.guard], fifth_power(b - a), slack)? {
                         return Ok(Scan::Refine);
                     }
@@ -1099,6 +1217,8 @@ impl<S: System> Dopri5<S> {
             delayed: &mut self.buf.delayed,
         };
         let mut bad = None;
+        let steep = self.coarse || self.coarse_at.is_some();
+        let limit = if steep { COARSE_PARTS } else { MAX_PARTS };
         if (0..signals).all(|s| delays.constant(s, &self.mode)) {
             stack.clear();
             delays.record(&point.at(0.0), &mut row);
@@ -1122,7 +1242,11 @@ impl<S: System> Dopri5<S> {
                 (0..signals).all(|s| {
                     let v = [0, 1, 2, 3, 4].map(|j| grid[2 * j * signals + s]);
                     let size = v.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
-                    let rounding = signal_rounding(&v, terms[s], t1, h * (b - a));
+                    let length = h * (b - a);
+                    let mut rounding = signal_rounding(&v, terms[s], t1, length);
+                    if self.coarse {
+                        rounding = rounding.max(time_rounding(&v, t1, length, STEEP_SIGNAL));
+                    }
                     let unit = self.options.atol + self.options.rtol * size + rounding;
                     CHECKS.iter().all(|(i, w)| {
                         let p = weighted(w, &v);
@@ -1147,7 +1271,7 @@ impl<S: System> Dopri5<S> {
                 for s in 0..signals {
                     values.extend((0..5).map(|j| grid[2 * j * signals + s]));
                 }
-            } else if b - a <= MIN_PART || parts.len() >= MAX_PARTS {
+            } else if b - a <= MIN_PART || parts.len() >= limit {
                 break;
             } else {
                 let m = 0.5 * (a + b);
@@ -1189,6 +1313,19 @@ impl<S: System> Dopri5<S> {
             }
         }
         let n = self.y.len();
+        if self.coarse {
+            self.coarse_at.get_or_insert(self.t);
+            self.stats.coarse += 1;
+            self.coarse_spent += 1;
+        }
+        if t1 - self.marked_at >= SOON * resolution(t1) {
+            self.marks.swap(0, 1);
+            self.marks[1].copy_from_slice(&self.tops);
+            self.marked_at = t1;
+        }
+        for (top, y) in self.tops.iter_mut().zip(&self.y1) {
+            *top = top.max(y.abs());
+        }
         self.k.copy_within((STAGES - 1) * n.., 0);
         self.fresh = true;
         core::mem::swap(&mut self.y, &mut self.y1);
@@ -1221,9 +1358,20 @@ fn weighted(w: &[f64; 5], v: &[f64]) -> f64 {
 /// 16u·t·Δs/Δt — времени, в которое оно взято; `v` — пять узлов участка. Не больше
 /// 10⁻¹¹Σ: крутизна необъявленного скачка — не повод его пропустить. М-F-010.
 fn signal_rounding(v: &[f64; 5], terms: f64, t: f64, length: f64) -> f64 {
-    let step = v.windows(2).fold(0.0, |a: f64, w| a.max((w[1] - w[0]).abs()));
-    let time = 16.0 * U * t.abs() * (4.0 * step / length);
+    let time = 16.0 * U * t.abs() * (4.0 * largest_step(v) / length);
     (4.0 * U * terms + time).min(ROUNDING * terms)
+}
+
+/// Округление времени на участке в запасном шаге: 16u·t·Δs/Δt, но не больше доли
+/// `share` размаха — см. [`STEEP_SIGNAL`]. М-F-013.
+fn time_rounding(v: &[f64], t: f64, length: f64, share: f64) -> f64 {
+    let step = largest_step(v);
+    (16.0 * U * t.abs() * (4.0 * step / length)).min(share * step)
+}
+
+/// Наибольшая разность соседних узлов участка.
+fn largest_step(v: &[f64]) -> f64 {
+    v.windows(2).fold(0.0, |a: f64, w| a.max((w[1] - w[0]).abs()))
 }
 
 /// Переключения подряд на одном пороге: по периодам, то есть парам «туда и

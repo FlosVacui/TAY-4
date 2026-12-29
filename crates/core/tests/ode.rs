@@ -896,7 +896,7 @@ fn m_f_016_switch_limit_is_per_window() {
         s.run(nodes, &(), &mut ()).unwrap();
         assert_eq!(*s.mode(), 100);
         let mut s = ladder(101.0);
-        assert_eq!(s.run(nodes, &(), &mut ()), Err(Error::EventFailure));
+        assert_eq!(s.run(nodes, &(), &mut ()), Err(Error::SwitchBudget));
         assert!((s.time() - 100.5 / 101.0).abs() < 1e-9, "{}", s.time());
     }
     // Следующее окно начинает новый счёт
@@ -1811,8 +1811,8 @@ fn m_f_019_snapshot_counts_every_array() {
     let decay =
         Smooth(3, |_, y: &[f64], d: &mut [f64]| d.iter_mut().zip(y).for_each(|(d, y)| *d = -y));
     let mut s = start(decay, &[1.0; 3], ());
-    // Семь массивов по n, стадии 7n, плотный вывод 4n, выходы n: 19n чисел.
-    let own = size_of_val(&s) + 19 * 3 * 8;
+    // Десять массивов по n, стадии 7n, плотный вывод 4n, выходы n: 22n чисел.
+    let own = size_of_val(&s) + 22 * 3 * 8;
     assert_eq!(s.snapshot_bytes(), own);
     let mut out = Trajectory::new();
     assert_eq!(s.run(&nodes, &After(AtomicU64::new(5)), &mut out), Err(Error::Cancelled));

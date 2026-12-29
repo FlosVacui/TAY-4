@@ -2,10 +2,10 @@
 //! М-K-080, М-K-081), фазовый портрет (М-K-051, М-K-052).
 
 use tay4_core::cancel::Cancel;
-use tay4_core::ode::Trajectory;
 
 use crate::process::error::{ProcessError, Result};
-use crate::process::run::{Process, Quantity, Settings};
+use crate::process::run::{Quantity, Settings, Settled, settle};
+use crate::process::twin::Sensitivity;
 use crate::process::window::Grid;
 use crate::process::{Curve, ProcessModel};
 
@@ -29,6 +29,8 @@ pub struct StepStudy {
     /// N включена: w — производная этого отклика, а не импульсная
     /// характеристика. Это надо сказать на панели.
     pub nonlinear: bool,
+    /// Кривая чувствительна к данным: см. [`crate::Process::sensitivity`].
+    pub sensitivity: Option<Sensitivity>,
 }
 
 /// Реакция на единичную ступеньку f от нулевого состояния; остальные входы —
@@ -38,7 +40,7 @@ pub struct StepStudy {
 /// интегралы — свои.
 ///
 /// # Errors
-/// Как у [`Process::new`] и [`Process::run`]. Неполный ответ не отдаётся.
+/// Как у [`crate::Process::new`] и [`crate::Process::run`]. Неполный ответ не отдаётся.
 /// MSG-049, «не задано воздействие f», возникнуть не может: у варианта в каждой
 /// позиции выбрана ровно одна запись.
 pub fn step_response(
@@ -53,8 +55,8 @@ pub fn step_response(
         integrals: false,
         ..settings.clone()
     };
-    let mut out = Trajectory::new();
-    Process::new(&model.with_unit_step(), grid, &settings)?.run(cancel, &mut out)?;
+    let Settled { process, out, end } = settle(&model.with_unit_step(), grid, &settings, cancel)?;
+    end?;
     let curve = Curve::new(&out, &[0, 1]);
     let (t, w) = (&curve.t, curve.column(1));
     let (mut w_max, mut w_max_at) = (0.0, 0.0);
@@ -73,6 +75,7 @@ pub fn step_response(
         w_max,
         w_max_at,
         nonlinear: !model.nonlinearity().is_linear(),
+        sensitivity: process.sensitivity(),
     })
 }
 
@@ -86,6 +89,8 @@ pub struct PhaseTrack {
     pub s: f64,
     /// Столбцы y(t) и ẏ(t).
     pub curve: Curve,
+    /// Траектория чувствительна к данным: см. [`crate::Process::sensitivity`].
+    pub sensitivity: Option<Sensitivity>,
 }
 
 /// Фазовый портрет. М-K-051, М-K-052.
@@ -119,11 +124,11 @@ pub fn portrait(
             integrals: false,
             ..settings.clone()
         };
-        let mut out = Trajectory::new();
-        let mut process = Process::new(model, grid, &settings)?;
-        process.run(cancel, &mut out)?;
+        let Settled { process, out, end } = settle(model, grid, &settings, cancel)?;
+        end?;
         let first = process.state().first().copied().unwrap_or(0.0);
-        Ok((PhaseTrack { s, curve: Curve::new(&out, &[0, 1]) }, first))
+        let sensitivity = process.sensitivity();
+        Ok((PhaseTrack { s, curve: Curve::new(&out, &[0, 1]), sensitivity }, first))
     };
     let zero = vec![0.0; model.order()];
     let (first, end) = track(0.0, zero.clone())?;

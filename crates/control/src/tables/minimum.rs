@@ -169,6 +169,7 @@ pub const fn skip_code(skip: Skip) -> &'static str {
             Halt::Memory => "memoryLimit",
             Halt::StepAccuracy => "stepAccuracy",
             Halt::Event => "tooManySwitches",
+            Halt::Switches => "switchLimit",
             Halt::Sliding => "slidingMode",
             Halt::Rk4Unstable => "unstableStep",
             Halt::NotFinite => "notANumber",

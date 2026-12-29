@@ -207,6 +207,27 @@ impl History {
         }
     }
 
+    /// Первый участок не раньше `from`, который кончается не раньше `s`; иначе —
+    /// последний. Обычно он рядом, но крутой сигнал записан тысячами участков, и один
+    /// шаг проходит их все: перебор стоил бы квадрат их числа.
+    fn segment_at(&self, from: usize, s: f64) -> usize {
+        const NEAR: usize = 8;
+        let last = self.end() - 1;
+        let mut i = from;
+        while i < last && s > self.field(i, 1) {
+            i += 1;
+            if i - from == NEAR {
+                let (mut lo, mut hi) = (i, last);
+                while lo < hi {
+                    let m = lo + (hi - lo) / 2;
+                    (lo, hi) = if s > self.field(m, 1) { (m + 1, hi) } else { (lo, m) };
+                }
+                return lo;
+            }
+        }
+        i
+    }
+
     /// Значение запаздывающего входа в момент `t`. Сторона у разрыва следует из
     /// того, пришёл он или нет.
     pub(super) fn read(&self, r: &Reader, t: f64) -> f64 {
@@ -216,10 +237,7 @@ impl History {
         }
         let hi = self.pending(r).map_or(self.field(last - 1, 1), |(t, _)| t);
         let s = (t - r.delay.tau).max(r.lo).min(hi);
-        let mut i = r.cursor;
-        while i + 1 < last && s > self.field(i, 1) {
-            i += 1;
-        }
+        let i = self.segment_at(r.cursor, s);
         let (t0, t1) = (self.field(i, 0), self.field(i, 1));
         let at = 2 + 5 * r.delay.signal;
         let v = [0, 1, 2, 3, 4].map(|j| self.field(i, at + j));
@@ -356,6 +374,23 @@ mod tests {
             h.push(a, b, &v).unwrap();
         }
         (h, Reader::new(Delay { signal: 0, tau: 0.3, direct: false }))
+    }
+
+    #[test]
+    fn m_f_010_segment_search_equals_a_walk() {
+        let mut h = History::new(1, 1 << 20);
+        for i in 0..100 {
+            // Участки разной длины, есть и пустые
+            let end = |i: i32| f64::from(i / 3 * 3) + f64::from(i % 3).min(1.0) * 0.5;
+            h.push(end(i), end(i + 1), &[0.0; 5]).unwrap();
+        }
+        for from in [0, 1, 50, 95, 99] {
+            for j in -4..420 {
+                let s = f64::from(j) / 4.0;
+                let walk = (from..99).find(|&i| s <= h.field(i, 1)).unwrap_or(99);
+                assert_eq!(h.segment_at(from, s), walk, "{from} {s}");
+            }
+        }
     }
 
     #[test]

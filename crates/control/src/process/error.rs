@@ -18,9 +18,12 @@ pub enum Halt {
     Memory,
     /// «Точность шага». М-F-013.
     StepAccuracy,
-    /// «Событие»: переключений больше предела `max_switches` — полмиллиона на окно и
-    /// на вариант поиска минимума, — или они неразличимы. М-F-016.
+    /// «Событие»: момент переключения не найти, или переключения неразличимы.
+    /// М-F-016.
     Event,
+    /// «Слишком много переключений»: больше предела `max_switches` — полмиллиона на
+    /// окно и на вариант поиска минимума. М-F-016.
+    Switches,
     /// «Скользящий режим»: переключения идут на одном пороге, а время стоит. У
     /// закона нет гистерезиса (тип 6, квантователь), и дальше основной режим не
     /// продвинется. Процесс можно посчитать в режиме 1.1: его шаг постоянен. Этот
@@ -102,6 +105,7 @@ impl ProcessError {
             Error::HistoryMemory => Halt::Memory,
             Error::StepAccuracy => Halt::StepAccuracy,
             Error::EventFailure => Halt::Event,
+            Error::SwitchBudget => Halt::Switches,
             Error::Sliding => Halt::Sliding,
             Error::Rk4Unstable => Halt::Rk4Unstable,
             Error::RangeHigh | Error::RangeLow => Halt::Overflow,

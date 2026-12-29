@@ -425,6 +425,9 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
     show: false,
     title: 'ТАУ-4: CONTROL',
     webPreferences: {
+      // Окно, которое не показывали, рисует кадр раз в секунду, и поток окна ждёт этого кадра:
+      // замеры отзывчивости врали. В память оно рисует с обычной частотой
+      offscreen: hidden,
       preload: join(here, 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,

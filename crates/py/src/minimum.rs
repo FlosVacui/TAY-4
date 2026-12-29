@@ -128,6 +128,7 @@ fn best<'py>(py: Python<'py>, b: &Best) -> PyResult<Bound<'py, PyDict>> {
     }
     d.set_item("edge", edge)?;
     d.set_item("close", b.rival.filter(|r| r.close).map(|r| r.number))?;
+    d.set_item("doubt", b.sensitivity.map(|s| crate::doubt(s.from, s.error)))?;
     Ok(d)
 }
 
