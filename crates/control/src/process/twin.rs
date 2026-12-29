@@ -1,11 +1,11 @@
 //! Проверка чувствительности: та же схема с допусками вдесятеро строже.
 //!
 //! Интегратор держит в допуске ошибку одного шага. Дальше она растёт так, как велит
-//! сама схема, и по кривой этого не видно. Быстро растёт она в двух случаях: после
-//! частых переключений, когда каждое сдвигает моменты следующих, и у полинома, наклон
-//! которого при большом входе не ограничен. Такой расчёт повторяется, и кривые
-//! сравниваются (М-F-016). Так же проверяется расчёт с запасными шагами: на них
-//! точность держит не допуск, а округление времени (М-F-013).
+//! сама схема, и по кривой этого не видно. Быстро растёт она в двух случаях: у закона с
+//! порогами каждое переключение сдвигает моменты следующих, а у полинома наклон при
+//! большом входе не ограничен. Поэтому расчёт с таким законом всегда повторяется, и
+//! кривые сравниваются (М-F-016). На запасных шагах точность держит округление времени
+//! (М-F-013), и это видно там же.
 
 use tay4_core::ode::{Dopri5, Event, Kind, Options, Sink, Step, WithIntegrals};
 use tay4_core::{Error, Result};
@@ -14,20 +14,19 @@ use crate::process::flow::Flow;
 use crate::scheme::Position;
 use crate::signal::Side;
 
-/// Столько пересечений порогов N — уже частые переключения. Повтор удваивает
-/// работу, поэтому обычным релейным схемам он не достаётся.
+/// Столько пересечений порогов N — уже частые переключения. С этого момента кривая не
+/// проверена, если повторять расчёт бесполезно.
 const MANY: u32 = 100;
 /// Моментов сравнения на окно.
 const POINTS: usize = 256;
 /// Во сколько раз строже допуски двойника.
 const TIGHTER: f64 = 0.1;
-/// Пределы переключений и шагов двойника: две-три секунды счёта. Дальше кривая не
-/// проверена.
+/// Предел переключений двойника. Дальше кривая не проверена.
 const MAX_SWITCHES: u32 = 150_000;
-const MAX_STEPS: u64 = 700_000;
-/// Двойнику полинома хватает 10^(1/5) ≈ 1,6 от шагов основного расчёта: порядок
-/// метода — пятый. Здесь — с запасом.
+/// Шагов у двойника — не больше `SHARE` от основного расчёта и ещё `SPARE`. Порядок
+/// метода пятый, и обычно хватает 10^(1/5) ≈ 1,6. Кому не хватило, дальше не проверен.
 const SHARE: u64 = 3;
+const SPARE: u64 = 10_000;
 /// Запас при пересчёте с меньшим допуском: ошибка ему пропорциональна, но не ровно.
 const RESERVE: f64 = 5.0;
 /// Наименьший rtol, при котором ошибка ещё убывает вместе с допуском: дальше её
@@ -36,6 +35,9 @@ const FINEST: f64 = 1e-14;
 /// Двойник сделал больше шагов хотя бы на эту долю — значит, шаг держит допуск.
 /// Меньше — его держат запаздывание, сетка или события, и пересчёт повторил бы то же.
 const HELD: f64 = 1e-3;
+
+/// Половина единицы пятой значащей цифры, доля наибольшего |y|.
+const VISIBLE: f64 = 5e-6;
 
 /// С какого момента кривая расходится с проверочной. М-F-016.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +48,15 @@ pub struct Sensitivity {
     /// Наибольшая разность y. `None` — неизвестна: переключений слишком много, и
     /// дальше `from` кривая не проверена.
     pub error: Option<f64>,
+}
+
+impl Sensitivity {
+    /// Видно ли расхождение в числах, которые берут с кривой: показатели пишутся пятью
+    /// значащими цифрами. `top` — наибольшее |y|. Неизвестное расхождение видно всегда.
+    #[must_use]
+    pub fn is_visible(&self, top: f64) -> bool {
+        self.error.is_none_or(|e| e.is_nan() || e > VISIBLE * top)
+    }
 }
 
 /// Допуск траектории E_тр при наибольшем |y| = `top`, κ = 100. ПД-1.
@@ -152,8 +163,8 @@ pub(crate) struct Check {
     /// Двойник или снимок, из которого он получится.
     solver: Solver,
     runs: bool,
-    /// Полином: проверка нужна и без переключений.
-    curved: bool,
+    /// Шагов сделано основным расчётом до этого окна.
+    before: u64,
     /// Что показал основной расчёт на этом окне и что — двойник.
     pub(crate) own: Samples,
     twin: Samples,
@@ -168,22 +179,22 @@ impl Check {
     /// Проверка нужна там, где у N есть пороги или нет предела у наклона.
     pub(crate) fn new(solver: &Solver, to: f64) -> Option<Self> {
         let flow = flow(solver);
-        let curved = flow.is_curved();
-        if !flow.has_thresholds() && !curved {
+        if !flow.has_thresholds() && !flow.is_curved() {
             return None;
         }
         let from = each!(solver, s => s.time());
         let own = Samples::new(flow.output_weights(), from, to);
         let twin = own.clone();
-        let solver = solver.clone();
         let (found, excess, held) = (None, 0.0, false);
-        Some(Self { solver, runs: false, curved, own, twin, found, excess, held })
+        let (before, solver) = (steps(solver), solver.clone());
+        Some(Self { solver, runs: false, before, own, twin, found, excess, held })
     }
 
     /// Следующее окно до `to`. Двойник, если он уже есть, продолжает сам себя:
     /// иначе накопленная разность пропала бы.
     pub(crate) fn next(&mut self, solver: &Solver, to: f64) {
         let from = each!(solver, s => s.time());
+        self.before = steps(solver);
         if !self.runs {
             self.solver = solver.clone();
         }
@@ -212,16 +223,14 @@ impl Check {
         (options.rtol >= FINEST).then_some(options)
     }
 
-    /// Нужен ли двойник после счёта основного расчёта. `coarse` — в нём были запасные
-    /// шаги.
-    pub(crate) fn is_needed(&self, coarse: bool) -> bool {
-        (self.curved || coarse || self.own.crossings >= MANY)
-            && self.found.is_none_or(|f| f.error.is_some())
+    /// Нужен ли двойник после основного расчёта: кривую, которая уже не проверена,
+    /// дальше проверять нечем.
+    pub(crate) fn is_needed(&self) -> bool {
+        self.found.is_none_or(|f| f.error.is_some())
     }
 
-    /// Довести двойника до `end` — времени основного расчёта — и сравнить.
-    /// `steps` — шаги основного расчёта, `halted` — он остановился раньше конца окна,
-    /// `coarse` — в нём были запасные шаги.
+    /// Довести двойника до времени основного расчёта `main` и сравнить. `halted` —
+    /// основной расчёт остановился раньше конца окна.
     ///
     /// Ошибка в момент t сравнивается с допуском по наибольшему |y| **до** t. По всему
     /// окну нельзя: рост в его конце спрятал бы ошибку, которая была раньше.
@@ -230,22 +239,22 @@ impl Check {
     /// Только отмена: остальные отказы двойника — тоже ответ.
     pub(crate) fn run(
         &mut self,
-        end: f64,
-        steps: u64,
+        main: &Solver,
         halted: bool,
-        coarse: bool,
         cancel: &impl tay4_core::cancel::Cancel,
     ) -> Result<()> {
         if self.own.switches > MAX_SWITCHES {
             // Двойник до конца не дойдёт: считать его незачем
             let from = self.found.map_or(self.own.many_at, |f| f.from);
-            self.found = Some(Sensitivity { from, error: None });
+            self.found = self.unchecked(from);
             return Ok(());
         }
-        // Проверка нужна и без частых переключений
-        let whole = self.curved || coarse;
-        let limit = if whole { MAX_STEPS.max(SHARE.saturating_mul(steps)) } else { MAX_STEPS };
+        let (end, all) = (each!(main, s => s.time()), steps(main));
+        let limit = SHARE.saturating_mul(all - self.before).saturating_add(SPARE);
         let factor = if self.runs { 1.0 } else { TIGHTER };
+        if !self.runs {
+            flow_mut(&mut self.solver).nudge();
+        }
         self.runs = true;
         each!(&mut self.solver, s => s.tighten(factor, MAX_SWITCHES, limit));
         let mut sink = &mut self.twin;
@@ -257,8 +266,7 @@ impl Check {
         if result == Err(Error::Cancelled) {
             return Err(Error::Cancelled);
         }
-        let twin = each!(&self.solver, s => s.stats());
-        self.held = (twin.accepted + twin.rejected) as f64 > (1.0 + HELD) * steps as f64;
+        self.held = steps(&self.solver) as f64 > (1.0 + HELD) * all as f64;
         let (line, _) = flow(&self.solver).disturbance();
         let mut worst = 0.0_f64;
         let mut from = None;
@@ -277,22 +285,33 @@ impl Check {
         let from = self.found.map(|f| f.from).or(from);
         // Процесс уходит в бесконечность: двойник останавливается там же, и это не
         // расхождение, если моменты сравнения он прошёл все
-        let same_end = halted && whole && self.twin.values.len() >= self.own.values.len();
+        let same_end = halted && self.twin.values.len() >= self.own.values.len();
         let result = if same_end { Ok(()) } else { result };
         self.found = match result {
             Ok(()) => from.map(|from| Sensitivity { from, error: Some(error) }),
-            Err(_) => {
-                let from = from.unwrap_or_else(|| each!(&self.solver, s => s.time()));
-                Some(Sensitivity { from, error: None })
-            }
+            Err(_) => self.unchecked(from.unwrap_or_else(|| each!(&self.solver, s => s.time()))),
         };
         Ok(())
+    }
+
+    /// Кривая не проверена после `from`. Расчёт, который сам остановился там же, дальше
+    /// ничего и не показал: о нём говорит причина остановки.
+    fn unchecked(&self, from: f64) -> Option<Sensitivity> {
+        let last = self.own.values.len().checked_sub(1).map(|i| self.own.moment(i));
+        let shown = self.found.is_some() || last.is_some_and(|t| t > from);
+        shown.then_some(Sensitivity { from, error: None })
     }
 
     pub(crate) fn bytes(&self) -> usize {
         let samples = 2 * (size_of_val(&self.own.values[..]) + size_of_val(&self.twin.values[..]));
         each!(&self.solver, s => s.snapshot_bytes()) + samples
     }
+}
+
+/// Шаги с начала расчёта, вместе с отклонёнными.
+fn steps(solver: &Solver) -> u64 {
+    let stats = each!(solver, s => s.stats());
+    stats.accepted + stats.rejected
 }
 
 pub(crate) fn flow(solver: &Solver) -> &Flow {

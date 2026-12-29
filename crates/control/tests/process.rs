@@ -964,7 +964,8 @@ fn m_f_016_limit_names_the_reason() {
         assert_eq!(halted(&r.end), Some(Halt::Sliding));
         assert_eq!(r.out.events.iter().filter(|e| e.counted).count(), 1001);
     }
-    // Циклы, которые держатся на запаздывании, — «событие», и замечания у них нет:
+    // Циклы, которые держатся на запаздывании, — «слишком много переключений», и
+    // замечания у них нет:
     // установившийся; с медленным дрейфом; дрейф у схемы без запаздывания
     let late = (W, 21, &["exp(-0.1p)/(p+1)"][..]);
     for cells in [
@@ -974,7 +975,7 @@ fn m_f_016_limit_names_the_reason() {
     ] {
         let m = model(&cells);
         let r = run(&m, &grid("0", "50", 1), &at_most(100));
-        assert_eq!(halted(&r.end), Some(Halt::Event));
+        assert_eq!(halted(&r.end), Some(Halt::Switches));
         let r = ok(&m, &grid("0", "50", 1), &main_mode());
         assert!(r.out.events.iter().filter(|e| e.counted).count() > 200);
         assert_eq!(r.process.sensitivity(), None);
@@ -1182,11 +1183,104 @@ fn plain(cells: &[Cell<'_>], nr: bool) -> ProcessModel {
     if nr { model_nr(cells) } else { model(cells) }
 }
 
+/// W = 1/(p + 1), вокруг N — G через чистое запаздывание, H = 0: u кусочно-постоянно.
+fn delayed_map(law: Cell<'_>, tau: &str, gain: &str) -> ProcessModel {
+    model_nr(&[LAG, OPEN, (G, 20, &[gain, tau]), law, STEP])
+}
+
+#[test]
+fn m_f_016_every_law_with_thresholds_is_checked() {
+    // Осциллятор с ломаной, 74 пересечения порогов: ошибка доходит до 10⁶ E_тр, а
+    // проверка прежде ждала сотого пересечения. R-bug007-1
+    let law = [
+        "-1952", "-2013", "-781", "486.4", "-0.7536", "0", "0.7536", "0", "781", "-520.1", "1952",
+        "2541",
+    ];
+    let m = model_nr(&[
+        LAG,
+        OPEN,
+        (G, 21, &["12.81/(p^2+0.861p)"]),
+        (N, 12, &law),
+        (InV, 3, &["447.1", "3.563", "0"]),
+        (InF, 1, &["0"]),
+    ]);
+    let r = ok(&m, &grid("0", "30", 40), &main_mode());
+    let found = r.process.sensitivity().unwrap();
+    near(found.from, 8.2, 0.5);
+    assert!(found.error.unwrap() > 1.0, "{found:?}");
+    let crossed = |e: &&Event| matches!(e.kind, Kind::Cross(_));
+    assert!(r.out.events.iter().filter(crossed).count() < 100);
+}
+
+#[test]
+fn m_f_016_piecewise_constant_curve_is_checked() {
+    // u(t) = N(1 − u(t − τ)): оба расчёта округляют одинаково и без сдвига совпали бы до
+    // бита, а верной цифры к концу нет ни одной. y — точная итерация, 400 знаков
+    for (law, tau, end, wrong) in [
+        ((N, 7, &["0", "1.9"][..]), "0.1", "10", 0.834_15),
+        ((N, 7, &["0", "1.7"]), "0.1", "10", 0.704_27),
+        ((N, 7, &["0", "1.9"]), "0.125", "10", 0.864_06),
+        ((N, 7, &["0", "1.9"]), "0.37", "30", 0.801_11),
+    ] {
+        let r = ok(&delayed_map(law, tau, "1"), &grid("0", end, 100), &main_mode());
+        let found = r.process.sensitivity().unwrap();
+        assert!(found.error.unwrap() > 0.01, "{found:?}");
+        assert!((r.last(Y) - wrong).abs() > 0.01, "{}", r.last(Y));
+    }
+    // Та же петля без растяжения: верно, и замечания нет
+    let calm = [
+        delayed_map((N, 7, &["0", "0.5"]), "0.1", "1"),
+        delayed_map((N, 9, &["3", "0.2"]), "0.1", "0.3"),
+        delayed_map((N, 10, &["0.25"]), "0.1", "0.4"),
+        delayed_map((N, 3, &["1", "0.1"]), "0.1", "0.5"),
+    ];
+    for m in calm {
+        let r = ok(&m, &grid("0", "10", 100), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{:?}", m.nonlinearity());
+    }
+}
+
+#[test]
+fn m_f_016_nudge_and_a_relay_at_its_threshold() {
+    // Вход реле стоит ровно на пороге. Сдвигаются только запаздывающие сигналы, поэтому
+    // без них покой остаётся покоем: порог 0,5 — половина кванта, 0,1001 = a + δ
+    let rest = |law: Cell<'_>, f: &str, g: Cell<'_>| {
+        let m = model_nr(&[LAG, OPEN, g, law, (InF, 1, &[f])]);
+        ok(&m, &grid("0", "10", 100), &main_mode()).process.sensitivity()
+    };
+    let none = (G, 1, &["0"][..]);
+    assert_eq!(rest((N, 10, &["1"]), "0.5", none), None);
+    assert_eq!(rest((N, 3, &["1", "0.1"]), "0.1001", none), None);
+    // Запаздывающий ноль сдвигать нечем
+    assert_eq!(rest((N, 3, &["1", "0.6"]), "0.6001", (G, 20, &["1", "0.1"])), None);
+    // А здесь на пороге держит сам запаздывающий сигнал: 1 − 0,5·u = 0,5. Последний
+    // разряд решает, ноль или единица, и об этом сказано
+    let found = rest((N, 10, &["1"]), "1", (G, 20, &["0.5", "0.1"]));
+    assert!(found.unwrap().error.unwrap() > 0.01);
+}
+
+#[test]
+fn m_f_016_check_gets_three_times_the_steps() {
+    // Проверке дают втрое больше шагов, чем сделал расчёт, и ещё десять тысяч. На
+    // обычных схемах этого хватает с запасом
+    let m = model(&[
+        (W, 21, &["2.5/((0.7p+1)*(0.2p+1))"]),
+        (H, 20, &["1", "0.4"]),
+        (N, 3, &["1", "0.1"]),
+        (InF, 1, &["0.2"]),
+    ]);
+    for n in [1, 100, 5000] {
+        let r = ok(&m, &grid("0", "50", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None);
+        assert!(r.out.events.len() > 50);
+    }
+}
+
 #[test]
 fn m_f_016_curve_after_a_coarse_step_is_checked() {
     // Местная связь через запаздывание вокруг звеньев без инерции: фронт u на каждом
-    // обороте круче. Запасной шаг его проходит, а проверочный расчёт — нет: у него
-    // допуск строже. Ответ обязан сказать, что дальше кривая не проверена
+    // обороте круче, но пересечений порогов — десятки. Запасной шаг фронт проходит, и
+    // второй расчёт — тоже: кривая верна
     let m = plain(
         &[
             (W, 21, &["1.1935/((2.2849p+1)*(0.0465p+1))"]),
@@ -1199,9 +1293,7 @@ fn m_f_016_curve_after_a_coarse_step_is_checked() {
         true,
     );
     let r = ok(&m, &grid("0", "2", 50), &main_mode());
-    let found = r.process.sensitivity().unwrap();
-    near(found.from, 1.6445, 0.01);
-    assert_eq!((found.error, r.process.finer()), (None, None));
+    assert_eq!((r.process.sensitivity(), r.process.finer()), (None, None));
     assert!(r.process.stats().unwrap().coarse > 0);
     // Проверка не заказана — замечания нет, кривая та же
     let free = ok(&m, &grid("0", "2", 50), &unchecked());
@@ -1283,6 +1375,59 @@ fn bug_007_growing_loop_with_a_dead_zone_is_finished() {
             assert!((y[i] - want).abs() <= 100.0 * 1e-9 * top, "{n} {i}: {} {want}", y[i]);
         }
     }
+}
+
+#[test]
+fn bug_007_growing_loop_is_finished_with_the_integrals() {
+    // Интегралы добавляют к событиям нули ошибки, и укороченный шаг длится десяток
+    // единиц времени. Отказ был в 2,335 с. R-bug007-2
+    let m = model_nr(&[
+        (W, 21, &["7.027/((0.126p+1)*(1.45p+1))"]),
+        (R, 1, &["3.695"]),
+        (H, 20, &["1", "0.239"]),
+        (N, 9, &["5.497", "0.794"]),
+        (InF, 1, &["1.868"]),
+    ]);
+    let run = |integrals, n| ok(&m, &grid("0", "5", n), &Settings { integrals, ..main_mode() });
+    let want = run(false, 50);
+    for n in [5, 50, 2000] {
+        let r = run(true, n);
+        assert_eq!(r.process.sensitivity(), None);
+        assert!((r.last(Y) / want.last(Y) - 1.0).abs() < 1e-7, "{n}");
+        let (first, second) = r.process.integrals().unwrap().unwrap();
+        assert!(first > 0.0 && second > first);
+    }
+}
+
+#[test]
+fn m_f_016_fast_bounded_answer_is_not_an_overflow() {
+    // Постоянная времени короче разрешения времени: y не больше 10. Шаг по ней возможен,
+    // только пока она не короче его самого, и до конца окна шагов не хватит.
+    // R-bug007-4
+    let options = Options { max_steps: 20_000, ..Options::default() };
+    for (t, want) in [
+        ("0.00000000000001", Halt::StepBudget),
+        ("0.000000000000001", Halt::StepAccuracy),
+        ("0.0000000000000001", Halt::StepAccuracy),
+    ] {
+        let w = format!("10/({t}p+1)");
+        for law in [(N, 1, &[][..]), (N, 8, &["1", "5"])] {
+            let m = model(&[(W, 21, &[&w]), OPEN, law, STEP]);
+            let r = run(&m, &grid("0", "1", 10), &Settings { options, ..unchecked() });
+            assert_eq!(halted(&r.end), Some(want), "{t}");
+        }
+    }
+}
+
+#[test]
+fn m_f_016_switch_limit_has_its_own_reason() {
+    // Обычное реле, а не квантователь: переключений больше полумиллиона. R-bug007-7
+    let m = model(&[(W, 21, &["100/(p+1)"]), (N, 3, &["1", "0.001"]), (InF, 1, &["0"])]);
+    let r = run(&m, &grid("0", "50", 10), &unchecked());
+    let Err(ProcessError::Halted { halt: Halt::Switches, at }) = r.end else {
+        panic!("{:?}", r.end)
+    };
+    near(at, 11.0, 0.5);
 }
 
 #[test]

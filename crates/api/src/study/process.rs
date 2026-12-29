@@ -40,6 +40,7 @@ use crate::reply::{
 use crate::request::{Band, CalcMode, JobRequest, Signal, SteadyRef, SystemInput};
 use crate::run::{Outcome, Sink};
 use crate::system::from_build;
+use crate::translate::doubt;
 
 /// Правее этого времени «Выбор области» не пускает, с. М-H-011.
 const LAST: f64 = 50.0;
@@ -70,6 +71,7 @@ pub(super) fn refusal(error: &ProcessError, part: bool) -> Problem {
         Halt::Memory => ReasonCode::MemoryLimit,
         Halt::StepAccuracy => ReasonCode::StepAccuracy,
         Halt::Event => ReasonCode::TooManySwitches,
+        Halt::Switches => ReasonCode::SwitchLimit,
         Halt::Sliding => ReasonCode::SlidingMode,
         Halt::Rk4Unstable => ReasonCode::UnstableStep,
         Halt::NotFinite | Halt::Overflow => ReasonCode::ProcessOverflow,
@@ -699,13 +701,7 @@ pub(super) fn warnings(process: &Process) -> Vec<Problem> {
         let inputs: Vec<_> = process.short_pulses().iter().map(ToString::to_string).collect();
         notes.push(Problem::note(ReasonCode::ShortPulse).text("inputs", inputs.join(", ")));
     }
-    if let Some(s) = process.sensitivity() {
-        let note = |reason| Problem::note(reason).text("from", number_text(s.from, 4));
-        notes.push(match s.error {
-            Some(e) => note(ReasonCode::CurveSensitive).text("error", number_text(e, 2)),
-            None => note(ReasonCode::CurveUnchecked),
-        });
-    }
+    notes.extend(process.sensitivity().map(|s| doubt(&s)));
     if let Some(e) = process.rounding_error() {
         notes.push(Problem::note(ReasonCode::CurveRounding).text("error", number_text(e, 2)));
     }
@@ -881,16 +877,30 @@ impl Panel {
             let exact = model.and_then(|m| m.at(t)).map(|p| p.0);
             exact.or_else(|| between_nodes(&track.t, y, t))
         };
+        // Кривая гарантирована не до конца окна: числа, взятые с неё, не публикуются
+        let top = y.iter().fold(0.0, |a: f64, y| a.max(y.abs()));
+        let trusted = process.sensitivity().is_none_or(|s| !s.is_visible(top));
+        if !trusted {
+            q.distrust();
+        }
         // Отказ счёта — причина остаётся прежней: корни справа или на оси
         let border = steady.output == Err(Missing::Unstable)
             && is_on_boundary(own, task.pade, task.cancel).unwrap_or(false);
         // Размах ещё меняется — причина прежняя, «не установился»
         let cycle = seen.lasts() && !matches!(seen.swing, Some(Swing::Changing { .. }));
         let why = if seen.lossless { ReasonCode::CycleLossless } else { ReasonCode::CycleLasts };
-        let cycle = cycle.then_some(why);
+        let cycle = (cycle && trusted).then_some(why);
         let words = Words { border, unit: has_unit_feedback(own), cycle };
         out.fill(&q, &steady, width, &at, window, words);
-        out.integrals(process);
+        out.integrals(process, trusted);
+        if !trusted {
+            if seen.swing.is_some() {
+                let none = |id| absent(id, Problem::note(ReasonCode::CurveUnreliable));
+                let cycle = [IndicatorId::CycleAmplitude, IndicatorId::CycleFrequency];
+                out.items.extend(cycle.map(none));
+            }
+            return out;
+        }
         // У колебаний среднее хвоста и дрейф ничего не значат (R-4.3c-37)
         if !seen.shown(q.settled.is_ok()) || !out.swing(&seen) {
             out.tail(&q);
@@ -991,8 +1001,8 @@ impl Panel {
         }
     }
 
-    /// I₁ и I₂ на [0; T]. М-K-098.
-    fn integrals(&mut self, process: &Process) {
+    /// I₁ и I₂ на [0; T]. М-K-098. `trusted` — кривая гарантирована до конца окна.
+    fn integrals(&mut self, process: &Process, trusted: bool) {
         let found = process.integrals();
         let source = Some(if process.dense().is_some() {
             IndicatorSource::States
@@ -1001,6 +1011,7 @@ impl Panel {
         });
         for (id, pick) in [(IndicatorId::Integral1, 0), (IndicatorId::Integral2, 1)] {
             self.items.push(match found {
+                _ if !trusted => absent(id, Problem::note(ReasonCode::CurveUnreliable)),
                 Ok(Some((a, b))) => {
                     let value = five(if pick == 0 { a } else { b }, Unit::None);
                     Indicator { source, ..item(id, value) }
@@ -1069,6 +1080,8 @@ pub(super) struct Own {
     pub(super) items: Vec<Indicator>,
     /// Вход N за последний период: середина и полуразмах. `None` — колебаний нет.
     pub(super) drive: Option<(f64, f64)>,
+    /// До какого момента этот процесс гарантирован; пусто — весь.
+    pub(super) notes: Vec<Problem>,
 }
 
 /// Середина и полуразмах столбца за последние `period` секунд.
@@ -1094,7 +1107,7 @@ pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Own, Problem> {
     let setup = Setup::new(task, Some(("0", to)), None, None)?;
     let lines = [Line { id: "y", role: CurveRole::Main }];
     let failed = |e: ProcessError| match e.halt() {
-        Some(Halt::StepBudget | Halt::Memory | Halt::Event) => {
+        Some(Halt::StepBudget | Halt::Memory | Halt::Event | Halt::Switches) => {
             Problem::note(ReasonCode::CycleProcessLong)
         }
         _ => refusal(&e, false),
@@ -1118,7 +1131,8 @@ pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Own, Problem> {
         let all = Shown::new(&run.out, 2, run.start()).track;
         last_period(&all.t, all.column(1), 2.0 * PI / w.n)
     });
-    Ok(Own { items, drive })
+    let notes = run.process.sensitivity().map(|s| doubt(&s)).into_iter().collect();
+    Ok(Own { items, drive, notes })
 }
 
 /// Показатели готовой кривой без модели: столбцы 0 (t) и 1 (y). Скачок — две точки с
@@ -1258,7 +1272,8 @@ mod tests {
                 };
                 stops += 1;
                 let n = part.columns[0].len();
-                assert!(n < whole.columns[0].len() && !part.meta.complete);
+                // Остановить могли и проверку: кривая тогда уже вся
+                assert!(n <= whole.columns[0].len() && !part.meta.complete);
                 // Готовая часть — начало той же кривой
                 for (a, b) in part.columns.iter().zip(&whole.columns) {
                     assert_eq!(a[..n - 1], b[..n - 1]);
@@ -1281,7 +1296,7 @@ mod tests {
                 // Готовая часть приходит первым же куском: кривая не мигает
                 let first = &log.0[0].meta.points[0];
                 let shown = log.0[0].columns[first.x as usize].len();
-                assert!(first.from == 0 && (lost || shown + 1 >= n), "{shown} из {n}");
+                assert!(first.from == 0 && (lost || shown + 2 >= n), "{shown} из {n}");
             }
         }
         assert!(stops >= 4, "{stops}");

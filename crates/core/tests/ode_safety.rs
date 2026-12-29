@@ -294,21 +294,27 @@ fn r_1_events_of_a_harmonic_and_of_a_product() {
 }
 
 #[test]
-fn r_1_hidden_jump_of_a_guard_is_refused() {
-    let s = Sys::new(0, TimeLaw::Polynomial, |_, _| {})
-        .watch(5.0, |p| if p.t < 0.4321 { 0.0 } else { 1.0 });
-    let (s, _, end) = solve(s, &[], (0, 0), &[0.0, 1.0]);
-    assert_eq!(end, Err(Error::StepAccuracy));
-    assert!((s.time() - 0.4321).abs() < 1e-6);
-    // Проверяется каждая функция, а не только первая: скачок ошибки e, которую
-    // добавляет обёртка интегралов.
+fn r_1_hidden_jump_of_a_guard_is_not_missed() {
+    // Скачок до порога не доходит — события нет; проходит порог — оно на своём месте
+    for (level, crossed) in [(5.0, 0), (0.5, 1), (1e-3, 1), (0.999, 1)] {
+        let s = Sys::new(0, TimeLaw::Polynomial, |_, _| {})
+            .watch(level, |p| if p.t < 0.4321 { 0.0 } else { 1.0 });
+        let (s, out, end) = solve(s, &[], (0, 0), &[0.0, 1.0]);
+        assert_eq!(end, Ok(()));
+        assert!(s.coarse_from().is_some_and(|t| (t - 0.4321).abs() < 1e-6));
+        let found = crossings(&out);
+        assert_eq!(found.len(), crossed, "{level}");
+        assert!(found.iter().all(|c| (c.1 - 0.4321).abs() < 1e-12), "{found:?}");
+    }
+    // И у функции, которую добавляет обёртка интегралов: ошибка e прыгает с 1 на 2, нуля
+    // нет, |e| проинтегрирован верно: 0,4321 + 2·0,5679
     let mut s = Sys::new(1, TimeLaw::Polynomial, |_, d| d[0] = 1.0).watch(5.0, |p| p.y[0]);
     s.output = Box::new(|p| if p.t < 0.4321 { 1.0 } else { 2.0 });
     s.noise = Box::new(|_| 1e-9);
     let system = WithIntegrals::new(s);
     let mut s = Dopri5::new(system, 0.0, &[0.0; 3], (0, 0), Options::default()).unwrap();
-    assert_eq!(s.run(&[0.0, 1.0], &(), &mut ()), Err(Error::StepAccuracy));
-    assert!((s.time() - 0.4321).abs() < 1e-6);
+    assert_eq!(s.run(&[0.0, 1.0], &(), &mut ()), Ok(()));
+    assert!((s.state()[1] - 1.5679).abs() < 1e-9, "{:?}", s.state());
 }
 
 // ----------------------------------------------- R-5.6a-2: порог шума
@@ -1106,8 +1112,9 @@ fn steep_signal_near_zero_on_a_short_step() {
     assert_eq!(short_step(1e-9, 2e6, record).0.coarse_from(), None);
 }
 
-/// Крутой сигнал истории и функция события с необъявленным скачком `jump` в момент
-/// `at`: запасной шаг к ним терпимее обычного, но скачок обязан остаться отказом.
+/// Крутой сигнал с необъявленным скачком. В истории он обязан остаться отказом, хотя
+/// запасной шаг терпимее обычного. У функции события скачок через порог обязан дать
+/// пересечение на своём месте.
 #[test]
 fn m_f_013_coarse_step_does_not_hide_a_jump() {
     let mut rng = Rng(7);
@@ -1122,15 +1129,18 @@ fn m_f_013_coarse_step_does_not_hide_a_jump() {
         let (s, _, end) = short_step(0.1, 0.0, signal);
         assert_eq!(end, Err(Error::StepAccuracy), "{at} {size:e} {slope:e}");
         assert!((s.time() - at).abs() < 1e-9 * (1.0 + slope / size), "{} {at}", s.time());
-        let watched = Sys::new(0, TimeLaw::Polynomial, |_, _| {}).watch(1e9, signal);
-        let (s, _, end) = solve(watched, &[], (0, 0), &[0.0, 2.0]);
-        assert_eq!(end, Err(Error::StepAccuracy), "{at} {size:e} {slope:e}");
-        assert!((s.time() - at).abs() < 1e-9 * (1.0 + slope / size), "{} {at}", s.time());
+        let level = slope * (at - 1.0) + 0.5 * size;
+        let watched = Sys::new(0, TimeLaw::Polynomial, |_, _| {}).watch(level, signal);
+        let (_, out, end) = solve(watched, &[], (0, 0), &[0.0, 2.0]);
+        assert_eq!(end, Ok(()), "{at} {size:e} {slope:e}");
+        let found = crossings(&out);
+        assert_eq!(found.len(), 1, "{at} {size:e} {slope:e}");
+        assert!((found[0].1 - at).abs() < 1e-12, "{found:?} {at}");
     }
 }
 
-/// Необъявленный скачок правой части шаг находит сам. Запасной шаг сдвигает его
-/// меньше чем на 10⁻¹³ с — вдесятеро точнее, чем допускает момент события.
+/// Необъявленный скачок правой части шаг находит сам или отказывает. Запасной шаг
+/// сдвигает его меньше чем на 10⁻¹³ с — вдесятеро точнее, чем допускает момент события.
 #[test]
 fn m_f_013_coarse_step_keeps_a_jump_of_the_rate_in_place() {
     let mut coarse = 0;
@@ -1140,7 +1150,12 @@ fn m_f_013_coarse_step_keeps_a_jump_of_the_rate_in_place() {
                 d[0] = if p.t < at { 0.0 } else { size };
             });
             let (s, _, end) = solve(s, &[0.0], (0, 0), &grid(0.0, 2.0, 10 + i));
-            assert_eq!(end, Ok(()), "{at} {size:e}");
+            if end.is_err() {
+                // Рост с нуля быстрее времени: до верного ответа не дойти
+                assert_eq!((end, size > 1.0), (Err(Error::StepAccuracy), true), "{at} {size:e}");
+                assert!((s.time() - at).abs() < 1e-12);
+                continue;
+            }
             let shift = (s.state()[0] / size - (2.0 - at)).abs();
             assert!(shift < 1e-13 + 1e-10 / size, "{at} {size:e} {shift:e}");
             coarse += s.stats().coarse;

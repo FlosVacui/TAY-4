@@ -129,7 +129,7 @@ pub(super) fn omega_text(omega: f64) -> String {
 }
 
 /// Число текстом для сообщения, `digits` значащих цифр.
-pub(super) fn number_text(x: f64, digits: u32) -> String {
+pub(crate) fn number_text(x: f64, digits: u32) -> String {
     let value = Value::significant(x, Unit::None, digits);
     format_value(&value, Lang::En).unwrap_or_default().replace('\u{2212}', "-")
 }

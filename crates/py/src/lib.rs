@@ -679,13 +679,18 @@ fn plan(tmax: Option<Bound<'_, PyAny>>, tpoints: i128) -> PyResult<StepPlan> {
     Ok(StepPlan { to, intervals: count("tpoints", tpoints, 10..=2_000_000)? })
 }
 
+/// До какого момента кривая гарантирована: код и числа.
+fn doubt(from: f64, error: Option<f64>) -> String {
+    match error {
+        Some(e) => format!("sensitive after t={from} apart={e}"),
+        None => format!("unverified after t={from}"),
+    }
+}
+
 /// Оговорка к процессу: код и числа.
 fn note(n: &StepNote) -> String {
     match n {
-        StepNote::Sensitive { from, error: Some(e) } => {
-            format!("sensitive after t={from} apart={e}")
-        }
-        StepNote::Sensitive { from, error: None } => format!("unverified after t={from}"),
+        StepNote::Sensitive { from, error } => doubt(*from, *error),
         StepNote::DefaultDuration => "defaultDuration".into(),
         StepNote::StepUnchecked => "stepUnchecked".into(),
         StepNote::ShortPulses(list) => {

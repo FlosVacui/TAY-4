@@ -482,9 +482,10 @@ pub(super) fn harmonic(task: &Task<'_>, to: Option<&str>) -> Answer {
         Err(p) if p.reason == Some(ReasonCode::Interrupted) => return Err(p),
         Err(p) => {
             let items = [I::CycleAmplitude, I::CycleFrequency].map(|id| absent(id, p.clone()));
-            process::Own { items: items.into(), drive: None }
+            process::Own { items: items.into(), drive: None, notes: Vec::new() }
         }
     };
+    notes.extend(own.notes.iter().cloned());
     notes.extend(compared(&report, &groups, &own));
     let own = own.items;
     if groups.is_empty() {
@@ -835,7 +836,7 @@ mod tests {
             ],
         };
         let own = row(CycleKind::Process, 1.0, 2.0).items;
-        let own = process::Own { items: own, drive: Some((0.0, 1.0)) };
+        let own = process::Own { items: own, drive: Some((0.0, 1.0)), notes: Vec::new() };
         let known = |found: usize, checked| {
             let one = Cycle {
                 amplitude: 1.0,
@@ -860,7 +861,7 @@ mod tests {
         assert!(share(&[near]).0.contains("\"1\""));
         // У процесса числа нет — сравнивать нечего
         let none = [absent(I::CycleAmplitude, Problem::internal())];
-        let none = process::Own { items: none.into(), drive: None };
+        let none = process::Own { items: none.into(), drive: None, notes: Vec::new() };
         assert_eq!(compared(&report, &[], &none), None);
         // Решений нет: доказано — метод не видит, не доказано — ответа не дал
         let reason = |report: &HarmonicReport, own: &process::Own| {
@@ -869,7 +870,11 @@ mod tests {
         assert_eq!(reason(&known(0, all), &own), Some(ReasonCode::CycleOnlyProcess));
         assert_eq!(reason(&known(0, (0.0, 1.0)), &own), Some(ReasonCode::CycleUnresolved));
         // Сдвиг до 0,05 амплитуды — тот же режим
-        let moved = |by| process::Own { drive: Some((by, 1.0)), items: own.items.clone() };
+        let moved = |by| process::Own {
+            drive: Some((by, 1.0)),
+            items: own.items.clone(),
+            notes: Vec::new(),
+        };
         assert_eq!(reason(&report, &moved(-0.06)), Some(ReasonCode::CycleShiftedInput));
         assert_eq!(reason(&report, &moved(0.04)), None);
     }

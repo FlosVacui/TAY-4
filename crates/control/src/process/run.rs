@@ -429,7 +429,7 @@ impl Process {
         &self.short
     }
 
-    /// Кривая чувствительна к данным: частые переключения, полином N или запасные шаги
+    /// Кривая чувствительна к данным: переключения, полином N или запасные шаги
     /// интегратора ([`Stats::coarse`]) увели её от расчёта с допусками вдесятеро строже дальше допуска траектории. Сдвиг входа на
     /// 10⁻¹² способен изменить y во втором знаке. Это обязано попасть в замечания
     /// ответа. `None` — расхождения нет, проверять нечего, проверка не заказана или
@@ -547,16 +547,13 @@ impl Process {
         self.integrals().map(|_| ())
     }
 
-    /// Проверка чувствительности: после частых переключений, у полинома и после
-    /// запасных шагов.
+    /// Проверка вторым расчётом: у закона с порогами и у полинома — всегда.
     fn check_twin(&mut self, halted: bool, cancel: &impl Cancel) -> Result<()> {
         let Engine::Main(solver) = &self.engine else { return Ok(()) };
-        let (time, stats) = each!(solver, s => (s.time(), s.stats()));
-        let (steps, coarse) = (stats.accepted + stats.rejected, stats.coarse > 0);
-        match self.twin.as_mut().filter(|t| t.is_needed(coarse)) {
+        match self.twin.as_mut().filter(|t| t.is_needed()) {
             Some(twin) => twin
-                .run(time, steps, halted, coarse, cancel)
-                .map_err(|e| ProcessError::core(e, time)),
+                .run(solver, halted, cancel)
+                .map_err(|e| ProcessError::core(e, each!(solver, s => s.time()))),
             None => Ok(()),
         }
     }

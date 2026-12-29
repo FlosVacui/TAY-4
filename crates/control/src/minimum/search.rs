@@ -22,6 +22,7 @@ use crate::minimum::variant::{Marks, Scores, Skip, Trace, Variant as Evaluated, 
 use crate::process::curve::Curve;
 use crate::process::error::{Halt, ProcessError};
 use crate::process::run::StepCheck;
+use crate::process::twin::Sensitivity;
 use crate::process::{Grid, Process, ProcessModel, Quantity, Settings, poles};
 use crate::scheme::BlockOrder;
 use crate::value::Scalar;
@@ -200,6 +201,8 @@ struct State {
     tally: Tally,
     /// Кривые лучших среди всех посчитанных, в том числе после ошибки.
     kept: [Option<Kept>; 3],
+    /// Лучшие, проверенные вторым расчётом, и что он сказал. М-F-016.
+    checked: BTreeMap<u64, Option<Sensitivity>>,
     /// Ошибка с наименьшим номером из любого прохода.
     failure: Option<(u64, SearchError)>,
 }
@@ -266,6 +269,17 @@ pub enum CurveError {
     NotReady,
 }
 
+/// Как считать вариант.
+#[derive(Clone, Copy)]
+struct Wish {
+    /// Общий отрезок; `None` — свой.
+    common: Option<f64>,
+    /// Предел памяти скачков кривой; `None` — кривая не нужна.
+    draw: Option<usize>,
+    /// Проверить вторым расчётом.
+    verify: bool,
+}
+
 /// Почему вариант не дал записи.
 enum Stop {
     Cancelled,
@@ -318,13 +332,16 @@ impl Search {
     /// Отмена опрашивается и внутри варианта. Прерванный вариант не засчитан;
     /// повторный вызов досчитает его и остальные, и итог будет тот же до бита, что
     /// без отмены.
+    ///
+    /// Последними проверяются вторым расчётом лучшие варианты: проверять каждый —
+    /// в два с половиной раза дольше, а верить надо именно этим.
     pub fn run(&mut self, cancel: &dyn Cancel, watch: &dyn Watch) -> bool {
         if self.task.shares_horizon() {
             self.pass(Pass::Horizons, cancel, watch);
         }
         let Some(pass) = self.variants() else { return false };
         self.pass(pass, cancel, watch);
-        self.is_finished() && self.draw_best(cancel, watch)
+        self.is_finished() && self.draw_best(cancel, watch) && self.check_best(cancel, watch)
     }
 
     /// Второй проход; `None` — общий отрезок ещё не известен.
@@ -345,21 +362,23 @@ impl Search {
     /// # Errors
     /// [`CurveError`].
     pub fn curve(&self, number: u64, cancel: &dyn Cancel) -> Result<Evaluated, CurveError> {
-        self.recount(number, cancel, &|_| {})
+        self.recount(number, false, cancel, &|_| {}).map(|v| v.0)
     }
 
     fn recount(
         &self,
         number: u64,
+        verify: bool,
         cancel: &dyn Cancel,
         tell: &dyn Fn(f64),
-    ) -> Result<Evaluated, CurveError> {
+    ) -> Result<(Evaluated, Marks), CurveError> {
         let common = match self.variants() {
             Some(Pass::Variants(common)) if number < self.state.end(self.total()) => common,
             _ => return Err(CurveError::NotReady),
         };
-        match self.task.evaluate(number, common, Some(ONE_CURVE_BYTES), &Asked(cancel), tell) {
-            Ok((variant, _)) => Ok(variant),
+        let wish = Wish { common, draw: Some(ONE_CURVE_BYTES), verify };
+        match self.task.evaluate(number, wish, &Asked(cancel), tell) {
+            Ok(found) => Ok(found),
             Err(Stop::Cancelled) => Err(CurveError::Cancelled),
             Err(Stop::Failed(_)) => Err(CurveError::NotReady),
         }
@@ -396,8 +415,8 @@ impl Search {
                 None => {
                     watch.started(best.number);
                     let tell = |share| watch.progress(best.number, share);
-                    match self.recount(best.number, cancel, &tell) {
-                        Ok(variant) => variant.curve.map(Arc::new),
+                    match self.recount(best.number, false, cancel, &tell) {
+                        Ok((variant, _)) => variant.curve.map(Arc::new),
                         Err(CurveError::Cancelled) => return false,
                         Err(CurveError::NotReady) => None,
                     }
@@ -405,6 +424,28 @@ impl Search {
             };
             let value = best.scores.values[k];
             self.state.kept[k] = Some(Kept { number: best.number, value, curve });
+        }
+        true
+    }
+
+    /// Проверить лучших вторым расчётом. `false` — отмена. Линейной системе он не нужен,
+    /// а режим 1.1 о точности не судит.
+    fn check_best(&mut self, cancel: &dyn Cancel, watch: &dyn Watch) -> bool {
+        if self.task.mode == Mode::Compat11 || !self.task.variant.is_nonlinear() {
+            return true;
+        }
+        for best in self.report().best.iter().flatten() {
+            if self.state.checked.contains_key(&best.number) {
+                continue;
+            }
+            watch.started(best.number);
+            let tell = |share| watch.progress(best.number, share);
+            let found = match self.recount(best.number, true, cancel, &tell) {
+                Ok((_, marks)) => marks.sensitivity,
+                Err(CurveError::Cancelled) => return false,
+                Err(CurveError::NotReady) => continue,
+            };
+            self.state.checked.insert(best.number, found);
         }
         true
     }
@@ -442,6 +483,9 @@ impl Search {
         let curves = self.task.every().map(|every| Curves { given: tally.curves, every });
         let mut report = tally.report(self.task.last_index(), criteria, failure.clone(), complete);
         report.curves = curves;
+        for best in report.best.iter_mut().flatten() {
+            best.sensitivity = self.state.checked.get(&best.number).copied().flatten();
+        }
         // Пока первый проход не закончен, отрезок не известен
         let longest = self.state.longest.filter(|_| self.variants().is_some());
         report.slowest = longest.map(|(horizon, number)| {
@@ -547,7 +591,8 @@ impl Shared<'_> {
                     self.watch.started(number);
                     let tell = |share| self.watch.progress(number, share);
                     let draw = self.task.curves.then_some(self.task.limits.max_bytes);
-                    self.task.evaluate(number, common, draw, &guard, &tell).map(|(mut v, marks)| {
+                    let wish = Wish { common, draw, verify: false };
+                    self.task.evaluate(number, wish, &guard, &tell).map(|(mut v, marks)| {
                         let done = self.finish(&mut v, marks);
                         self.watch.variant(v, done);
                     })
@@ -651,18 +696,16 @@ impl Task {
     }
 
     /// Вариант с номером обхода `number`. Всё — с начала: ни состояния, ни
-    /// генератора от соседних вариантов. `draw` — предел памяти скачков кривой; `None`
-    /// — кривая не нужна. М-G-006.
+    /// генератора от соседних вариантов. М-G-006.
     fn evaluate(
         &self,
         number: u64,
-        common: Option<f64>,
-        draw: Option<usize>,
+        wish: Wish,
         cancel: &impl Cancel,
         tell: &dyn Fn(f64),
     ) -> Result<(Evaluated, Marks), Stop> {
         let (index, letters) = self.node(number);
-        let (outcome, marks, curve) = match self.scores(letters, common, draw, cancel, tell) {
+        let (outcome, marks, curve) = match self.scores(letters, wish, cancel, tell) {
             Ok((scores, marks, curve)) => (Ok(scores), marks, curve),
             Err(Refused::Skip(reason)) => (Err(reason), Marks::default(), None),
             Err(Refused::Stop(stop)) => return Err(stop),
@@ -674,8 +717,7 @@ impl Task {
     fn scores(
         &self,
         letters: [Option<f64>; 2],
-        common: Option<f64>,
-        draw: Option<usize>,
+        wish: Wish,
         cancel: &impl Cancel,
         tell: &dyn Fn(f64),
     ) -> Result<(Scores, Marks, Option<Curve>), Refused> {
@@ -693,7 +735,8 @@ impl Task {
             Some(t) => t,
             None => settling_time(found.as_deref().unwrap_or(&[]))?,
         };
-        let end = common.map_or_else(|| horizon(settling), Ok).map_err(|_| Refused::internal())?;
+        let end =
+            wish.common.map_or_else(|| horizon(settling), Ok).map_err(|_| Refused::internal())?;
         let to = RBig::try_from(end).map_err(|_| Refused::internal())?;
         let grid = Grid::new(&RBig::ZERO, &to, self.intervals)?;
         let settings = Settings {
@@ -701,7 +744,7 @@ impl Task {
             outputs: vec![Quantity::Error, Quantity::Y],
             integrals: true,
             poles: found,
-            verify: false,
+            verify: wish.verify,
             options: Options {
                 max_steps: self.limits.max_steps,
                 max_switches: self.limits.max_switches,
@@ -711,7 +754,7 @@ impl Task {
             ..Settings::default()
         };
         let mut process = Process::new(&model, &grid, &settings)?;
-        let mut trace = Trace::new(draw, end, tell);
+        let mut trace = Trace::new(wish.draw, end, tell);
         process.run(cancel, &mut trace)?;
         // Интегралы заказаны, поэтому есть всегда.
         let (first, second) = process.integrals()?.ok_or_else(Refused::internal)?;
@@ -724,6 +767,7 @@ impl Task {
             step_unchecked: process.step_check() == StepCheck::NoPoles,
             short_pulse: !process.short_pulses().is_empty(),
             rounding: process.rounding_error().is_some(),
+            sensitivity: process.sensitivity(),
         };
         let step = compat.then(|| grid.step().to_f64().value());
         let errors = trace.errors(step);

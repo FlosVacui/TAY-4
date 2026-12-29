@@ -9,6 +9,7 @@ use tay4_api::request::{
 };
 use tay4_api::run::{Outcome, Sink};
 use tay4_api::{Envelope, Problem, StudyResult, reply::Chunk, text, translate};
+use tay4_control::process::Sensitivity;
 use tay4_control::tables::number::significant;
 use tay4_control::tables::{Quality, RootSet, Session, StepNote, TableError};
 use tay4_control::{Letter, Mode, Opening, Position, Value};
@@ -79,11 +80,7 @@ pub(crate) fn linear_only(session: &Session) -> Option<String> {
 pub(crate) fn step_note(note: &StepNote) -> String {
     match note {
         StepNote::Sensitive { from, error } => {
-            let by = error.map_or_else(
-                || "дальше кривая не проверена".to_owned(),
-                |e| format!("два расчёта расходятся на {}", show(e)),
-            );
-            format!("кривая чувствительна к точности счёта: после t = {} {by}", show(*from))
+            text::line(&translate::doubt(&Sensitivity { from: *from, error: *error }))
         }
         StepNote::DefaultDuration => "корни не найдены, длительность взята 10 с".into(),
         StepNote::StepUnchecked => {
@@ -121,6 +118,7 @@ fn missing(reason: Missing) -> &'static str {
         Missing::Unresolved => "пересечение не определено, нужен меньший шаг",
         Missing::UndampedPair => "пара корней не сходит с мнимой оси",
         Missing::NotOnCurve => "точка не лежит на кривой",
+        Missing::Unreliable => "кривая к этому времени не гарантирована",
     }
 }
 
@@ -513,9 +511,11 @@ mod tests {
         let sensitive = |error| step_note(&StepNote::Sensitive { from: 1.5, error });
         assert_eq!(
             sensitive(Some(0.25)),
-            "кривая чувствительна к точности счёта: после t = 1.5 два расчёта расходятся на 0.25"
+            "Кривая гарантирована до t = 1.5 с. Дальше второй, более точный расчёт расходится с \
+             ней на 0.25: система усиливает малые ошибки счёта. После этого момента судите о \
+             характере процесса, а не о числах."
         );
-        assert!(sensitive(None).ends_with("дальше кривая не проверена"));
+        assert!(sensitive(None).starts_with("Кривая проверена до t = 1.5 с."));
         let pulses = StepNote::ShortPulses(vec![Position::InF, Position::InZ]);
         assert_eq!(step_note(&pulses), "импульсы короче шага счёта: f, z");
         assert!(step_note(&StepNote::DefaultDuration).contains("10 с"));

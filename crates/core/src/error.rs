@@ -60,7 +60,7 @@ pub enum Error {
     /// История запаздывания не помещается в отведённую память
     /// (М-F-010, «исчерпана память истории»).
     HistoryMemory,
-    /// Дребезг или неразличимые переключения (М-F-016, «событие»).
+    /// Переключение не найти или не различить (М-F-016, «событие»).
     EventFailure,
     /// Шаг РК4 раскачивает устойчивую моду (М-F-011, «неустойчивость шага РК4»).
     Rk4Unstable,
@@ -72,6 +72,8 @@ pub enum Error {
     /// Скольжение: переключения сгущаются на одном пороге, время почти не
     /// движется (М-F-016, «скользящий режим»).
     Sliding,
+    /// Переключений больше предела на окно (М-F-016, «слишком много переключений»).
+    SwitchBudget,
 }
 
 impl Error {
@@ -106,6 +108,7 @@ impl Error {
             Self::DelayTooLong => "CORE-065",
             Self::TimeGrid => "CORE-066",
             Self::Sliding => "CORE-067",
+            Self::SwitchBudget => "CORE-068",
         }
     }
 }
@@ -171,6 +174,7 @@ mod tests {
             Error::DelayTooLong,
             Error::TimeGrid,
             Error::Sliding,
+            Error::SwitchBudget,
         ];
         for (i, e) in all.iter().enumerate() {
             assert_eq!(e.code(), format!("CORE-{:03}", i + 60));

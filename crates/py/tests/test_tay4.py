@@ -243,15 +243,15 @@ def test_sensitive_process_is_reported():
     kind, after, at, apart = p["notes"][0].split()
     assert (p["stop"].reason, kind, after) == ("overflow", "sensitive", "after")
     assert 8 < float(at.removeprefix("t=")) < 10 and float(apart.removeprefix("apart=")) > 1e-3
-    # Проверка не дошла до конца: фронты в местной связи короче наименьшего шага
+    # Проверка не дошла до конца: квант 10⁻⁵, переключений больше ста тысяч
     v = tay4.Variant()
-    v.order = "N"
-    v.set_formula("W", "1.1935/((2.2849p+1)*(0.0465p+1))")
-    for place, kind, values in (("R", 1, ["4.675"]), ("G", 20, ["0.615", "0.1121"]), ("N", 2, ["1.008", "0.437", "0.937", "0.1"]),
-                                ("f", 1, ["0.539"]), ("v", 3, ["0.3", "2"])):
+    v.order = "R"
+    v.set_formula("W", "1/(p+1)")
+    v.set_formula("R", "1/p")
+    for place, kind, values in (("H", 1, [0]), ("N", 10, ["0.00001"]), ("f", 1, [1])):
         v.set(place, kind, values)
-    note = tay4.System(v).step(tmax="2", tpoints=50)["notes"]
-    assert len(note) == 1 and note[0].startswith("unverified after t=1.6")
+    note = tay4.System(v).step(tmax=3, tpoints=50)["notes"]
+    assert len(note) == 1 and note[0].startswith("unverified after t=0.000")
 
 
 def test_errors_have_codes():

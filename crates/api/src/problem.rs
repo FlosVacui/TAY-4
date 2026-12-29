@@ -161,8 +161,10 @@ reasons! {
     MemoryLimit = "memoryLimit",
     /// Не достигнута точность шага.
     StepAccuracy = "stepAccuracy",
-    /// Слишком частые переключения.
+    /// Слишком частые переключения: момент не найти или их не различить.
     TooManySwitches = "tooManySwitches",
+    /// Переключений больше предела на окно.
+    SwitchLimit = "switchLimit",
     /// Скользящий режим: у закона N нет гистерезиса, переключения идут на одном
     /// пороге, а время стоит. Процесс можно посчитать в режиме 1.1.
     SlidingMode = "slidingMode",
@@ -382,6 +384,8 @@ reasons! {
     SkipStepAccuracy = "skipStepAccuracy",
     /// Пропуск: предел переключений.
     SkipSwitches = "skipSwitches",
+    /// Пропуск: переключения не различить.
+    SkipEvent = "skipEvent",
     /// Пропуск: скользящий режим.
     SkipSliding = "skipSliding",
     /// Пропуск: шаг РК4 неустойчив.
@@ -404,6 +408,10 @@ reasons! {
     BestAtEdge = "bestAtEdge",
     /// Второй вариант не хуже в пределах ошибки счёта.
     BestIsClose = "bestIsClose",
+    /// Кривая лучшего варианта разошлась со вторым расчётом.
+    BestSensitive = "bestSensitive",
+    /// Кривую лучшего варианта проверить удалось не до конца.
+    BestUnchecked = "bestUnchecked",
     /// У скольких вариантов шаг РК4 не проверен.
     VariantsStepUnchecked = "variantsStepUnchecked",
     /// У скольких вариантов импульс короче шага РК4.
@@ -442,10 +450,12 @@ reasons! {
     StepUnchecked = "stepUnchecked",
     /// Импульс короче шага РК4: его площадь не сохраняется.
     ShortPulse = "shortPulse",
-    /// После частых переключений кривая чувствительна к данным.
+    /// Второй, более точный расчёт с кривой разошёлся: с какого момента и на сколько.
     CurveSensitive = "curveSensitive",
-    /// Переключений слишком много: дальше кривая не проверена.
+    /// Проверить кривую вторым расчётом удалось не до конца.
     CurveUnchecked = "curveUnchecked",
+    /// Показателя нет: он зависит от части кривой, которая не гарантирована.
+    CurveUnreliable = "curveUnreliable",
     /// Точность y ограничена вычитанием больших воздействий.
     CurveRounding = "curveRounding",
     /// Процесс не установился: значение — по посчитанному окну.
@@ -600,6 +610,10 @@ reasons! {
     PortraitWindow = "portraitWindow",
     /// Траектория портрета не посчиталась.
     TrackFailed = "trackFailed",
+    /// Траектория портрета разошлась со вторым расчётом.
+    TrackSensitive = "trackSensitive",
+    /// Траекторию портрета проверить удалось не до конца.
+    TrackUnchecked = "trackUnchecked",
     /// Что такое K на годографе по K.
     GainMeaning = "gainMeaning",
     /// Файл больше 4 МиБ.
@@ -929,6 +943,7 @@ fn process_reason(error: tay4_core::Error) -> Option<ReasonCode> {
         E::StepBudget => ReasonCode::StepLimit,
         E::HistoryMemory => ReasonCode::MemoryLimit,
         E::EventFailure => ReasonCode::TooManySwitches,
+        E::SwitchBudget => ReasonCode::SwitchLimit,
         E::Sliding => ReasonCode::SlidingMode,
         E::Rk4Unstable => ReasonCode::UnstableStep,
         _ => return None,
@@ -1001,6 +1016,7 @@ mod tests {
             E::StepBudget,
             E::HistoryMemory,
             E::EventFailure,
+            E::SwitchBudget,
             E::Rk4Unstable,
             E::DelayTooLong,
             E::TimeGrid,
@@ -1029,6 +1045,7 @@ mod tests {
             (E::StepBudget, ReasonCode::StepLimit),
             (E::HistoryMemory, ReasonCode::MemoryLimit),
             (E::EventFailure, ReasonCode::TooManySwitches),
+            (E::SwitchBudget, ReasonCode::SwitchLimit),
             (E::Sliding, ReasonCode::SlidingMode),
             (E::Rk4Unstable, ReasonCode::UnstableStep),
         ] {

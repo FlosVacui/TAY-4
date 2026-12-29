@@ -87,11 +87,14 @@ pub enum Missing {
     UndampedPair,
     /// Точка события не лежит на изображённой кривой.
     NotOnCurve,
+    /// Кривая к этому времени уже не гарантирована: второй расчёт с ней разошёлся.
+    /// М-F-016.
+    Unreliable,
 }
 
 impl Missing {
     /// Все причины.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::TooFewPoints,
         Self::TimeNotIncreasing,
         Self::NotFinite,
@@ -115,6 +118,7 @@ impl Missing {
         Self::Unresolved,
         Self::UndampedPair,
         Self::NotOnCurve,
+        Self::Unreliable,
     ];
 }
 

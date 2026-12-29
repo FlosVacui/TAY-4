@@ -588,12 +588,16 @@ impl Session {
         let model = dense.map(|d| {
             ModelFn::new(move |t: f64| d.at(t, Side::At), d.moments().collect::<Vec<_>>())
         });
-        let quality = quality::step_quality(
+        let mut quality = quality::step_quality(
             &curve,
             steady,
             band,
             model.as_ref().map(|m| m as &dyn quality::Model),
         );
+        let top = step.y.iter().fold(0.0, |a: f64, y| a.max(y.abs()));
+        if step.process.sensitivity().is_some_and(|s| s.is_visible(top)) {
+            quality.distrust();
+        }
         Ok(StepIndicators { error: state.error_for(&quality), quality })
     }
 
