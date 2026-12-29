@@ -137,7 +137,7 @@ test('R-ui1-8, 9. У всех перенесённых видов есть ра�
   await openState(page, 'analysis-ready');
   const tab = part(page, 'tab');
   const views = tab.getByRole('tab');
-  await expect(views).toHaveCount(12);
+  await expect(views).toHaveCount(14);
   await expect.poll(() => views.evaluateAll((items) => items.every((e) => {
     const css = getComputedStyle(e);
     return [css.borderLeftWidth, css.borderRightWidth, css.borderTopWidth, css.borderBottomWidth]
