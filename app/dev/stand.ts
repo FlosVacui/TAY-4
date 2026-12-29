@@ -3,7 +3,7 @@ import { CoreClient, problem } from '../contract';
 import { Dispatcher } from '../core-host';
 import type { Key } from '../i18n';
 import { Dictionary } from '../i18n';
-import type { CommandReply, FileCommand, Settings, ShellCommand } from '../session';
+import type { AnyCommand, CommandReply, FileCommand, Settings, ShellCommand } from '../session';
 import { DEFAULT_SETTINGS, DirectClient, Session } from '../session';
 import type { TabId } from '../view';
 import { AppView } from '../view';
@@ -16,6 +16,11 @@ export interface Stand {
   engine: FakeEngine;
   session: Session;
   client: CoreClient;
+  /**
+   * Через сколько мс сеанс выполнит команду окна; сначала ноль. В программе ответ всегда не
+   * сразу: сеанс живёт в главном процессе.
+   */
+  latency: number;
   /** Открыть сценарий: другой вариант и другие образцы. */
   open(id: string): void;
   /** «Уронить» ядро и поднять заново. */
@@ -29,6 +34,33 @@ export interface StandOptions {
   tab?: TabId;
   /** Показать стартовый экран. */
   start?: boolean;
+}
+
+/** Задержка страниц стенда, если в адресе нет `?latency=`. */
+export const LATENCY = 20;
+
+/** Задержка из адреса страницы. */
+export function latencyOf(query: URLSearchParams): number {
+  const asked = Number(query.get('latency') ?? LATENCY);
+  return asked >= 0 && asked <= 5000 ? asked : LATENCY;
+}
+
+/** Сеанс за очередью сообщений: команды исполняются по порядку, но позже. */
+class SlowClient extends DirectClient {
+  readonly #clock: Clock;
+  latency = 0;
+
+  constructor(clock: Clock, ...rest: ConstructorParameters<typeof DirectClient>) {
+    super(...rest);
+    this.#clock = clock;
+  }
+
+  override send(command: AnyCommand): Promise<CommandReply> {
+    if (this.latency === 0) return super.send(command);
+    return new Promise((done) => {
+      this.#clock.setTimeout(() => void super.send(command).then(done), this.latency);
+    });
+  }
 }
 
 /** Окно программы целиком, только сеанс — на этой же странице, а ядро подставное. */
@@ -66,6 +98,7 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
         session.setFile({ dirty: false });
         break;
       case 'shell.restartCore':
+        client.expect();
         connect();
         view.setCore({ t: 'ready' });
         break;
@@ -77,8 +110,9 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
   };
 
   const words = new Dictionary(options.settings?.lang ?? 'ru');
+  const slow = new SlowClient(clock, session, outside);
   const view = new AppView({
-    session: new DirectClient(session, outside),
+    session: slow,
     core,
     client,
     clock,
@@ -104,5 +138,19 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
     client.lose(problem('MSG-063', 'coreStopped'));
     connect();
   };
-  return { view, engine, session, client, open, crash, dispose: () => view.dispose() };
+  return {
+    view,
+    engine,
+    session,
+    client,
+    get latency() {
+      return slow.latency;
+    },
+    set latency(ms) {
+      slow.latency = ms;
+    },
+    open,
+    crash,
+    dispose: () => view.dispose(),
+  };
 }

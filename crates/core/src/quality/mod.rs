@@ -22,7 +22,7 @@ mod roots;
 mod step;
 
 pub use critical::{
-    Boundary, Critical, Crossing, Direction, LocusNode, StepView, critical, survey,
+    Boundary, Critical, Crossing, Direction, Escape, LocusNode, StepView, critical, survey,
 };
 pub use curve::{Curve, Exit, Method, Model, ModelFn, Peak, Profile};
 pub use integral::{IntegralSource, Integrals, integrals_of_record, integrals_of_state};

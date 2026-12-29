@@ -1,12 +1,18 @@
 //! Исследования, которые считает ядро. Здесь выбор вида и общее для видов;
 //! чего здесь нет, отвечает «ещё не подключено».
 
+mod cycle;
 mod frequency;
 mod functions;
+mod harmonic;
+mod minimum;
 mod partition;
 mod plot;
+mod process;
+mod response;
 mod roots;
 mod routh;
+mod step;
 mod summary;
 
 pub(crate) use functions::link_formula;
@@ -49,7 +55,16 @@ struct Task<'a> {
 }
 
 /// Посчитать подключённое исследование.
-pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel) -> Outcome {
+pub(crate) fn run(
+    request: &JobRequest,
+    columns: &[Vec<f64>],
+    sink: &mut dyn Sink,
+    cancel: &dyn Cancel,
+) -> Outcome {
+    // Готовая кривая: система не нужна
+    if let Study::CurveIndicators { diagram, band, steady } = &request.study {
+        return finished(process::of_points(*diagram, *band, *steady, columns));
+    }
     let connected = matches!(
         request.study,
         Study::Summary {}
@@ -69,6 +84,14 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
             | Study::FreqTable { .. }
             | Study::Nichols { .. }
             | Study::Sensitivity { .. }
+            | Study::Process { .. }
+            | Study::Weight {}
+            | Study::PhasePortrait {}
+            | Study::Minimum { .. }
+            | Study::DescribingFunction {}
+            | Study::Harmonic { .. }
+            | Study::CycleRegion { .. }
+            | Study::StepByRoots {}
     );
     if !connected {
         return Outcome::Failed(Problem::not_ready(), None);
@@ -91,6 +114,24 @@ pub(crate) fn run(request: &JobRequest, sink: &mut dyn Sink, cancel: &dyn Cancel
         Study::PoleZero { open } => roots::pole_zero(&task, *open),
         Study::RootLocus { a } => return roots::by_letter(&task, a, sink),
         Study::RootLocusK { open } => return roots::by_gain(&task, *open, sink),
+        Study::Process { from, to, second, band, resume } => {
+            // Без левой границы окно начинается с нуля, без правой его подбирает ядро
+            let from = from.as_deref().unwrap_or("0");
+            let window = to.as_deref().map(|to| (from, to));
+            let (second, band) = (*second, *band);
+            let wish = process::Wish { window, second, band, resume: resume.as_ref() };
+            return process::process(&task, request, &wish, sink);
+        }
+        Study::Minimum { a, b, settling, show } => {
+            let wish = minimum::Wish { a, b: b.as_ref(), settling, show: *show };
+            return minimum::minimum(&task, request, &wish, sink);
+        }
+        Study::DescribingFunction {} => harmonic::describing_function(&task),
+        Study::Harmonic { to } => harmonic::harmonic(&task, to.as_deref()),
+        Study::CycleRegion { by, from, to } => harmonic::region(&task, *by, from, to),
+        Study::StepByRoots {} => step::step(&task),
+        Study::Weight {} => response::weight(&task),
+        Study::PhasePortrait {} => response::phase_portrait(&task),
         other => return frequency_answer(&task, other),
     };
     finished(answer)

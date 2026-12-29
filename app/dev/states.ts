@@ -1,12 +1,13 @@
 // Витрина: каждая вкладка и каждый диалог во всех состояниях. Состояния
 // получаются настоящим путём — диспетчер, сеанс и вид те же, что в программе.
-import type { MsgCode } from '../contract';
+import type { MsgCode, Study } from '../contract';
 import { problem } from '../contract';
 import { entry } from '../i18n';
 import catalog from '../i18n/catalog.json';
-import type { TabId, TabModel } from '../view';
+import type { CommandId, TabId, TabModel } from '../view';
 import { TAB_IDS } from '../view';
 import { FORM_NAMES, sampleDialog } from './dialogs';
+import type { Behaviour } from './fake-core';
 import { NORMAL } from './fake-core';
 import type { Stand, StandOptions } from './stand';
 import { stress } from './stress';
@@ -37,6 +38,17 @@ const LONG_PATH =
 const nudge = (stand: Stand) => {
   // Любая правка, от которой меняется запрос
   stand.session.run({ t: 'edit.seed', seed: (stand.session.snapshot.variant.randomSeed ?? 0) + 1 });
+};
+
+/** После первого вопроса этого вида ядро ведёт себя иначе. */
+const once = (engine: Stand['engine'], kind: Study['kind'], next: Behaviour) => {
+  const { onAnswer } = engine;
+  engine.onAnswer = (study, answer) => {
+    onAnswer(study, answer);
+    if (study.kind !== kind) return;
+    engine.behaviour = next;
+    engine.onAnswer = onAnswer;
+  };
 };
 
 const reach: Record<TabModel['status'], NonNullable<StateSpec['prepare']>> = {
@@ -105,11 +117,14 @@ const viewStates: StateSpec[] = (
     ['uc-07', 'process', 'process'],
     ['uc-05', 'minimum', 'minimum'],
     ['uc-05', 'minimum', 'minimumTable'],
-    ...(['poleZero', 'nichols', 'phasePortrait', 'closedBode', 'sensitivity', 'weight', 'stepByRoots'] as const).map(
+    ...(['poleZero', 'nichols', 'phasePortrait', 'closedBode', 'sensitivity', 'weight', 'stepByRoots', 'stepFormula'] as const).map(
       (view) => ['uc-05', 'analysis', view] as const,
     ),
     ['uc-08', 'analysis', 'harmonic'],
     ['uc-08', 'analysis', 'describingFunction'],
+    ['uc-08', 'analysis', 'cycleRegion'],
+    ['doubt', 'analysis', 'harmonic'],
+    ['uc-05', 'analysis', 'harmonic'],
     ['uc-03b', 'analysis', 'rootLocusK'],
     ['holes', 'freq', 'bode'],
     ['holes', 'freq', 'nyquist'],
@@ -232,6 +247,60 @@ const specials: StateSpec[] = [
     },
   },
   {
+    id: 'special-continued',
+    group: 'Особые случаи',
+    title: 'процесс после «Продолжить»: окно 50…100 с (UC-07)',
+    options: { scenario: 'uc-07', tab: 'process' },
+    prepare: async ({ view }, pause) => {
+      await pause(200);
+      view.run('calc.continue');
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-sliding',
+    group: 'Особые случаи',
+    title: 'скользящий режим: счёт остановлен, часть готова',
+    options: { scenario: 'sliding', tab: 'process' },
+  },
+  {
+    id: 'special-sensitive',
+    group: 'Особые случаи',
+    title: 'частые переключения: точность кривой названа, выход реле — второй кривой',
+    options: { scenario: 'sensitive', tab: 'process' },
+    prepare: async ({ session }, pause) => {
+      session.run({ t: 'params.set', patch: { second: 'x' } });
+      await pause(200);
+    },
+  },
+  {
+    id: 'special-band',
+    group: 'Особые случаи',
+    title: 'закреплённый процесс и полоса ±2 % (UC-05)',
+    options: { scenario: 'uc-05', tab: 'process' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'letters.set', letter: 'A', text: '4.07396' });
+      await pause(200);
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '2.03698' });
+      session.run({ t: 'params.set', patch: { band: 'two' } });
+      await pause(200);
+    },
+  },
+  ...(['skipped', 'chosen'] as const).map(
+    (name): StateSpec => ({
+      id: `special-search-${name}`,
+      group: 'Особые случаи',
+      title: name === 'skipped' ? 'поиск минимума: часть вариантов не посчитана' : 'поиск минимума: кривая выбранного варианта',
+      options: { scenario: 'search', tab: 'minimum' },
+      prepare: async ({ view, session }, pause) => {
+        if (name === 'chosen') session.run({ t: 'params.set', patch: { minimumVariant: '4' } });
+        view.recalc();
+        await pause(200);
+      },
+    }),
+  ),
+  {
     id: 'special-stale-summary',
     group: 'Особые случаи',
     title: 'строка состояния: устойчивость прежней системы',
@@ -255,6 +324,86 @@ const specials: StateSpec[] = [
         session.run({ t: 'letters.set', letter: 'A', text });
         await pause(200);
       }
+    },
+  },
+  {
+    id: 'special-series-eight',
+    group: 'Сравнение',
+    title: 'восемь снимков, девятый — с причиной (UC-02)',
+    options: { scenario: 'uc-02', tab: 'process' },
+    prepare: async ({ view, session }, pause) => {
+      for (const h of ['0', '1']) {
+        session.run({ t: 'edit.param', position: 'H', type: 1, index: 0, text: h });
+        for (const text of ['0.2', '0.35', '0.55', '0.8']) {
+          session.run({ t: 'letters.set', letter: 'A', text });
+          view.run('curves.hold');
+        }
+      }
+      session.run({ t: 'letters.set', letter: 'A', text: '0.7' });
+      await pause(600);
+    },
+  },
+  {
+    id: 'special-series-family',
+    group: 'Сравнение',
+    title: 'семейство одной группой и снимок вручную (UC-05)',
+    options: { scenario: 'uc-05', tab: 'process' },
+    prepare: async ({ view, session }, pause) => {
+      view.run('curves.hold');
+      session.run({ t: 'edit.param', position: 'R', type: 10, index: 0, text: '2' });
+      view.tab.family(['1.01849', '1.527735', '2.03698', '2.546225', '3.05547', '3.564715', '4.07396']);
+      await pause(600);
+    },
+  },
+  {
+    id: 'special-series-refused',
+    group: 'Сравнение',
+    title: 'один снимок не посчитался, другой в этом виде не строится (UC-08)',
+    options: { scenario: 'uc-08', tab: 'analysis' },
+    prepare: async ({ view, session, engine }, pause) => {
+      session.run({ t: 'edit.type', position: 'N', type: 1 });
+      view.run('curves.hold');
+      session.run({ t: 'edit.type', position: 'N', type: 2 });
+      session.run({ t: 'letters.set', letter: 'A', text: '0.35' });
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '2.15' });
+      // Текущая считается как обычно, снимки после неё — с отказом
+      once(engine, 'harmonic', { ...NORMAL, failure: problem('MSG-034', 'overflow') });
+      view.selectView('analysis', 'harmonic');
+      await pause(400);
+    },
+  },
+  {
+    id: 'special-series-pending',
+    group: 'Сравнение',
+    title: 'текущая готова, снимки ещё считаются (UC-04)',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: async ({ view, session, engine }, pause) => {
+      await pause(150);
+      for (const text of ['0.1755', '0.351', '0.5265']) {
+        view.run('curves.hold');
+        session.run({ t: 'letters.set', letter: 'A', text });
+        await pause(100);
+      }
+      once(engine, 'process', { ...NORMAL, delay: 3_600_000 });
+      view.selectTab('process');
+      await pause(300);
+    },
+  },
+  {
+    id: 'special-series-selected',
+    group: 'Сравнение',
+    title: 'выбран снимок: его дуга запаса, отметки и показатели (UC-04)',
+    options: { scenario: 'uc-04', tab: 'freq' },
+    prepare: async ({ view, session }, pause) => {
+      session.run({ t: 'params.set', patch: { marginArc: true } });
+      session.run({ t: 'letters.set', letter: 'A', text: '0.1755' });
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '0.702' });
+      view.run('curves.hold');
+      session.run({ t: 'letters.set', letter: 'A', text: '0' });
+      await pause(400);
+      view.selectSeries('freq', 'pin-1');
     },
   },
   {
@@ -440,13 +589,12 @@ const specials: StateSpec[] = [
   {
     id: 'special-notices-five',
     group: 'Особые случаи',
-    title: 'пять уведомлений сразу: больше не копится',
+    title: 'пять уведомлений сразу: шестое — давний успех — только в списке',
     options: { scenario: 'uc-05', tab: 'freq' },
     prepare: ({ view }) => {
-      const args = { count: 49, value: '2,5' };
-      // Первое из шести вытеснено
       view.notify(problem('MSG-039'), 'info');
-      view.notify(problem('MSG-016', undefined, { args }), 'info');
+      // Успех вытесняется первым, даже если он не самый давний
+      view.notify(problem('MSG-021', undefined, { args: { name: 'page01.png' } }), 'ok');
       view.notify(problem('MSG-021', undefined, { args: { name: LONG_PATH } }), 'ok', ['output.picture']);
       view.notify({ reason: 'unknown_kept', args: { names: 'note, color (3)', more: 2 }, severity: 'info' }, 'info');
       view.notify(problem('MSG-059', undefined, { args: { items: 'значения букв: A = 3' } }), 'warn', ['file.saveAs']);
@@ -488,6 +636,25 @@ const specials: StateSpec[] = [
     title: 'стартовый экран',
     options: { scenario: 'uc-05', tab: 'freq', start: true },
   },
+];
+
+/** Раскладка: размер окна сообщает корневой компонент, прежний вид её не рисует. */
+const windowState = (id: string, title: string, commands: CommandId[], size: [number, number] = [1280, 640]): StateSpec => ({
+  id: `window-${id}`,
+  group: 'Окно',
+  title,
+  options: { scenario: 'uc-04', tab: 'freq' },
+  prepare: async ({ view }, pause) => {
+    view.resize(...size);
+    for (const command of commands) view.run(command);
+    await pause(200);
+  },
+});
+const windows: StateSpec[] = [
+  windowState('pair', 'соседнее исследование: Найквист и процесс', ['pair.process']),
+  windowState('icons', 'обе колонки свёрнуты', ['layout.left', 'layout.right']),
+  windowState('presentation', 'презентация', ['layout.presentation']),
+  windowState('tight', 'узкое окно, колонка поверх поля', ['layout.right'], [853, 427]),
 ];
 
 const dialogs: StateSpec[] = [
@@ -553,4 +720,4 @@ const messages: StateSpec[] = (Object.keys(catalog) as MsgCode[])
     },
   }));
 
-export const STATES: StateSpec[] = [...tabStates, ...viewStates, ...specials, ...dialogs, ...messages];
+export const STATES: StateSpec[] = [...tabStates, ...viewStates, ...specials, ...windows, ...dialogs, ...messages];

@@ -5,6 +5,7 @@ import type {
   Envelope,
   Guide,
   Mark,
+  MarkKind,
   PointCode,
   Quantity,
   Range,
@@ -18,7 +19,10 @@ import { streamOf } from '../contract';
 import type { Rich } from '../i18n';
 import type { AxisMap } from './geometry';
 import { axisMap, equalize } from './geometry';
+import type { FieldLabel } from './labels';
+import { placeLabels } from './labels';
 import type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from './model';
+import { thin } from './thin';
 import type { Points } from './trace';
 import { markersAlong, nearest, trace } from './trace';
 
@@ -40,7 +44,18 @@ export interface PlotTexts {
 export interface Plotted {
   diagram: Diagram;
   columns: Float64Array[];
+  /** Серия снимка; у текущей не задана. */
+  series?: string;
+  /** Стиль всей серии. Не задан — стили по порядку кривых. */
+  style?: CurveStyle;
+  /** Подпись у конца кривой: значение A у семейства. */
+  tag?: Rich;
+  /** Прежний ответ, пока считается новый: кривая видна, чисел её на поле нет. */
+  stale?: boolean;
 }
+
+/** Имя текущей серии. */
+const CURRENT = 'current';
 
 /** Что показать помимо самих кривых. */
 export interface PlotOptions {
@@ -48,6 +63,8 @@ export interface PlotOptions {
   marginArc: boolean;
   /** Отметки показателей. */
   indicatorMarks: boolean;
+  /** Параметр тянут ползунком: подписи — только обязательные (`labels.md`). */
+  moving?: boolean;
 }
 
 interface Shown {
@@ -57,6 +74,9 @@ interface Shown {
   style: CurveStyle;
   caption: Rich;
   held: boolean;
+  series: string;
+  tag?: Rich;
+  stale: boolean;
   diagram: Diagram;
 }
 
@@ -112,7 +132,25 @@ const BOX = 4;
 const STYLES = 9;
 /** Подписей об участках без значения — не больше этого: остальное в замечаниях. */
 const HOLES = 4;
+/**
+ * Радиусы отметок вместе с обводкой: токены `plot.marker-r`, `marker-r-small` и
+ * `crit-r`. Корень рисуется в 0,6 радиуса.
+ */
+const RADIUS = { mark: 4.75, root: 3.15, small: 3.4, critical: 4.5 };
+const radiusOf = (kind: MarkKind) => (kind === 'root' ? RADIUS.root : RADIUS.mark);
+/** Ближе этого числа сетки и среза совпадают во всех знаках подписи сетки. */
+const NEAR = 5e-4;
+/** Высота, которую у поля отнимает строка замечаний, с переносом на вторую. */
+const NOTE = 64;
 const EMPTY = new Float64Array();
+const EMPTY_SPOTS = new Float32Array();
+/** Стиль фона: последний, у лучших вариантов его не бывает. */
+const QUIET = STYLES - 1;
+
+/** Рядовой вариант поиска минимума. */
+const quietly = ({ kind }: Diagram, { role }: Curve): boolean => kind === 'minimumError' && role === 'branch';
+/** Опорные линии, общие для всех серий. */
+const COMMON = new Set<Guide['kind']>(['criticalPoint', 'criticalLevel', 'unitCircle']);
 const INDICATOR_MARKS = new Set([
   'gainCrossover',
   'phaseCrossover',
@@ -122,6 +160,37 @@ const INDICATOR_MARKS = new Set([
   'settling',
   'critical',
 ]);
+
+/**
+ * Приоритет подписи отметки (`labels.md`, «Что показывать»). У прочих — 3:
+ * сетка частот и остальные характеристики кривой.
+ */
+const PRIORITY: Partial<Record<MarkKind, 1 | 2>> = {
+  critical: 1,
+  gainCrossover: 2,
+  phaseCrossover: 2,
+  peak: 2,
+  settling: 2,
+  stableCycle: 2,
+  unstableCycle: 2,
+};
+/** Экстремумы: над максимумом свободно. */
+const EXTREMA = new Set<MarkKind>(['peak', 'resonance']);
+
+/** Отметка в точках поля. */
+interface FieldMark {
+  mark: Mark;
+  /** Постоянное имя: номер расчёта и отметки в нём. */
+  id: string;
+  /** Номер кривой в легенде. */
+  series: number;
+  /** Чья: имя серии. */
+  owner: string;
+  point: number;
+  x: number;
+  y: number;
+  style: CurveStyle;
+}
 
 /** Параметр вдоль кривой: ω, A, время; без него — растущая абсцисса. */
 const alongOf = ({ param, points, curve }: Shown): Float64Array | null =>
@@ -160,13 +229,25 @@ export class PlotController implements PlotInput {
   #metrics: PlotMetrics = { markerStep: 90, fontSize: 12 };
   #current: Plotted | null = null;
   #held: Plotted[] = [];
+  /** Чьи показатели отмечены на поле. */
+  #selected = CURRENT;
   #view: Viewport | null = null;
   #history: Viewport[] = [];
   #cursors: Cursor[] = [];
   #drag: { x: number; y: number; view: Viewport } | null = null;
+  /** Поле сейчас двигают мышью. */
+  #panning = false;
   #cache: PlotModel | null = null;
+  /** Курсоры в `#cache` — нынешние. */
+  #aimed = true;
+  /** Модель пересобирается из-за нового размера поля, а не новой картины. */
+  #resized = false;
+  /** Поле, на котором не вошли подписи, и сколько их. */
+  #crowded: { width: number; height: number; count: number } | null = null;
   /** Разложенные облака: растущему столбцу досчитываются только новые точки. */
   readonly #clouds = new WeakMap<object, Cloud>();
+  /** Ломаные вариантов перебора по столбцу y. */
+  readonly #lines = new WeakMap<Float64Array, { field: string; lines: Float32Array[] }>();
 
   /** `changed` вызывается, когда жест изменил модель. */
   constructor(core: SyncCore, texts: PlotTexts, changed: () => void) {
@@ -182,7 +263,11 @@ export class PlotController implements PlotInput {
 
   setOptions(options: PlotOptions): void {
     const now = this.#options;
-    if (options.marginArc === now.marginArc && options.indicatorMarks === now.indicatorMarks) return;
+    const same =
+      options.marginArc === now.marginArc &&
+      options.indicatorMarks === now.indicatorMarks &&
+      (options.moving ?? false) === (now.moving ?? false);
+    if (same) return;
     this.#options = options;
     this.#cache = null;
   }
@@ -190,9 +275,10 @@ export class PlotController implements PlotInput {
   /** Новый ответ. Область пользователя остаётся, пока вид диаграммы тот же. */
   show(next: Plotted | null, held: Plotted[] = []): void {
     if (next === this.#current && held === this.#held) return;
-    if (next?.diagram.kind !== this.#current?.diagram.kind) this.#forget();
+    const before = this.#lead?.diagram.kind;
     this.#current = next;
     this.#held = held;
+    if (this.#lead?.diagram.kind !== before) this.#forget();
     const shown = this.#shown();
     this.#cursors = this.#cursors.flatMap((c) => {
       const s = shown[c.curve];
@@ -203,21 +289,40 @@ export class PlotController implements PlotInput {
     this.#cache = null;
   }
 
+  /** Выбрать серию: её отметки показаны вместо отметок текущей. */
+  select(series: string): void {
+    if (series === this.#selected) return;
+    this.#selected = series;
+    this.#cache = null;
+  }
+
+  /** По чему построены оси: текущая, а пока её нет — выбранный или первый снимок. */
+  get #lead(): Plotted | null {
+    return this.#current ?? this.#held.find((h) => h.series === this.#selected) ?? this.#held[0] ?? null;
+  }
+
   /** Другой вариант: область и курсоры — от прежней диаграммы. */
   reset(): void {
     this.#forget();
     this.#current = null;
     this.#held = [];
+    this.#selected = CURRENT;
     this.#cache = null;
   }
 
   get source(): Plotted | null {
-    return this.#current;
+    return this.#lead;
+  }
+
+  /** Диаграмма выбранной серии: её берут рисунок и таблица кривых. `null` — её ещё нет. */
+  get chosen(): Plotted | null {
+    if (this.#selected === CURRENT) return this.#current;
+    return this.#held.find((h) => h.series === this.#selected && !h.stale) ?? null;
   }
 
   /** Видимая область: для рисунка в файл и «Выбора области». */
   get viewport(): Viewport | null {
-    const diagram = this.#current?.diagram;
+    const diagram = this.#lead?.diagram;
     if (!diagram) return null;
     const { width, height } = this.#size;
     const view = this.#view ?? this.#home(diagram.home);
@@ -226,7 +331,7 @@ export class PlotController implements PlotInput {
 
   /** Исходная область: в ней видны и закреплённые кривые (FR-GRF-028). */
   #home(own: Viewport): Viewport {
-    const kind = this.#current?.diagram.kind;
+    const kind = this.#lead?.diagram.kind;
     const span = (a: Range, b: Range | undefined): Range =>
       b ? { from: Math.min(a.from, b.from), to: Math.max(a.to, b.to) } : a;
     return this.#held
@@ -242,6 +347,7 @@ export class PlotController implements PlotInput {
     this.#history = [];
     this.#cursors = [];
     this.#drag = null;
+    this.#panning = false;
   }
 
   // ---------------------------------------------------------------- жесты
@@ -249,6 +355,7 @@ export class PlotController implements PlotInput {
   resize(width: number, height: number): void {
     if (width === this.#size.width && height === this.#size.height) return;
     this.#size = { width, height };
+    this.#resized = true;
     this.#update();
   }
 
@@ -277,14 +384,20 @@ export class PlotController implements PlotInput {
     if (!from) return;
     if (phase === 'cancel') {
       this.#drag = null;
+      this.#panning = false;
       if (mode === 'pan') this.#restore(from.view);
       return;
     }
+    // Поле могло остаться без размера: жест всё равно кончился
+    if (phase === 'end') {
+      this.#drag = null;
+      this.#panning = false;
+    }
     const maps = this.#maps(from.view);
     if (!maps) return;
-    if (phase === 'end') this.#drag = null;
     if (mode === 'pan') {
-      this.#apply(
+      if (phase === 'move') this.#panning = true;
+      const moved = this.#apply(
         {
           kind: 'pan',
           fromX: maps.x.from(from.x),
@@ -295,6 +408,8 @@ export class PlotController implements PlotInput {
         from.view,
         phase === 'end',
       );
+      // Отпустили: подписи расставляются полностью, даже если область прежняя
+      if (!moved && phase === 'end') this.#update();
       return;
     }
     if (phase !== 'end') return;
@@ -309,32 +424,43 @@ export class PlotController implements PlotInput {
     this.#apply({ kind: 'set', view: next });
   }
 
-  click(x: number, y: number, add: boolean): void {
+  /** Серия под указателем; `null` — кривой рядом нет. */
+  click(x: number, y: number, add: boolean, only?: string): string | null {
     const maps = this.#maps();
-    if (!maps) return;
+    if (!maps) return null;
     let best: Hit | null = null;
-    this.#shown().forEach((shown, curve) => {
+    const all = this.#shown();
+    all.forEach((shown, curve) => {
       const my = maps.y[shown.curve.axis];
-      const found = my && nearest(shown.points, maps.x, my, x, y);
+      const found = my && (only === undefined || shown.series === only) && nearest(shown.points, maps.x, my, x, y);
       if (found && (!best || found.far < best.far)) best = { curve, ...found };
     });
     const hit = best as Hit | null;
-    if (!hit || hit.far > SNAP ** 2) this.#cursors = [];
+    const near = hit !== null && hit.far <= SNAP ** 2;
+    if (!near) this.#cursors = [];
     else {
       const cursor = this.#cursorAt(hit.curve, hit.index);
       this.#cursors = add ? [...this.#cursors.slice(0, 1), cursor] : [cursor];
     }
-    this.#update();
+    this.#aim();
+    return near ? (all[hit.curve]?.series ?? null) : null;
   }
 
-  key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): void {
+  /** Серия, на кривой которой стоит курсор. */
+  key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): string | null {
+    this.#move(key, byPixel);
+    const now = this.#cursors.at(-1);
+    return (now && this.#shown()[now.curve]?.series) ?? null;
+  }
+
+  #move(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): void {
     const maps = this.#maps();
     const shown = this.#shown();
     if (!maps || shown.length === 0) return;
     const now = this.#cursors.at(-1);
     if (!now) {
       this.#cursors = [this.#cursorAt(0, this.#visible(shown[0], maps, 0, 1) ?? 0)];
-      this.#update();
+      this.#aim();
       return;
     }
     const from = shown[now.curve];
@@ -365,7 +491,7 @@ export class PlotController implements PlotInput {
     }
     if (!next) return;
     this.#cursors = [...this.#cursors.slice(0, -1), next];
-    this.#update();
+    this.#aim();
   }
 
   #cursorAt(curve: number, index: number): Cursor {
@@ -394,9 +520,9 @@ export class PlotController implements PlotInput {
   }
 
   /** Поставить курсор на точку с этими координатами: щелчок по показателю. */
-  point(x: number, y: number): void {
+  point(x: number, y: number, series?: string): void {
     const maps = this.#maps();
-    if (maps) this.click(maps.x.to(x), (maps.y[0] as AxisMap).to(y), false);
+    if (maps) this.click(maps.x.to(x), (maps.y[0] as AxisMap).to(y), false, series);
   }
 
   get hasCursor(): boolean {
@@ -406,7 +532,7 @@ export class PlotController implements PlotInput {
   clearCursor(): void {
     if (!this.hasCursor) return;
     this.#cursors = [];
-    this.#update();
+    this.#aim();
   }
 
   /** «Масштаб назад». */
@@ -436,7 +562,7 @@ export class PlotController implements PlotInput {
   }
 
   #apply(action: ViewAction, from = this.viewport, remember = true): boolean {
-    const diagram = this.#current?.diagram;
+    const diagram = this.#lead?.diagram;
     if (!diagram || !from) return false;
     const answer = this.#core.ask({
       kind: 'applyView',
@@ -458,10 +584,16 @@ export class PlotController implements PlotInput {
     this.#changed();
   }
 
+  /** Сдвинулся только курсор: места подписей от него не зависят. */
+  #aim(): void {
+    this.#aimed = false;
+    this.#changed();
+  }
+
   // ---------------------------------------------------------------- модель
 
   #maps(view = this.viewport): { x: AxisMap; y: AxisMap[] } | null {
-    const diagram = this.#current?.diagram;
+    const diagram = this.#lead?.diagram;
     const { width, height } = this.#size;
     if (!diagram || !view || width <= 0 || height <= 0) return null;
     return {
@@ -471,23 +603,35 @@ export class PlotController implements PlotInput {
   }
 
   #shown(): Shown[] {
-    const current = this.#current;
-    if (!current) return [];
+    const lead = this.#lead;
+    if (!lead) return [];
     const all: Shown[] = [];
-    const sources = [current, ...this.#held.filter((h) => h.diagram.kind === current.diagram.kind)];
+    const held = this.#held.filter((h) => h.diagram.kind === lead.diagram.kind);
+    const sources = [...(this.#current ? [this.#current] : []), ...held];
+    // Серия — один стиль. Пока снимков нет, стили делят кривые самого расчёта
+    const styled = held.some((h) => h.style);
     let index = 0;
-    sources.forEach(({ diagram, columns }, n) => {
+    sources.forEach((source, n) => {
+      const { diagram, columns } = source;
+      const series = source === this.#current ? CURRENT : (source.series ?? `held-${n}`);
+      const whole = styled ? (source.style?.index ?? 0) : null;
+      const family = source.style?.role === 'family';
       // У ЛАЧХ обе кривые одного расчёта — одного цвета, у семейства — разного
       const own = diagram.y.length > 1 && diagram.curves.length === 2;
       diagram.curves.forEach((curve, i) => {
         const col = (k: number) => columns[k] ?? EMPTY;
+        const number = quietly(diagram, curve) ? QUIET : (whole ?? (index + (own ? 0 : i)) % STYLES);
+        const second = curve.role === 'second';
         all.push({
           curve,
           points: { x: col(curve.x), y: col(curve.y) },
           param: curve.param ? col(curve.param.col) : null,
-          style: { role: curve.role, index: (index + (own ? 0 : i)) % STYLES },
+          style: family ? { role: 'family', index: number, ...(second && { second }) } : { role: curve.role, index: number },
           caption: this.#texts.curve(diagram, curve),
-          held: n > 0,
+          held: source !== this.#current,
+          series,
+          ...(source.tag && i === 0 && { tag: source.tag }),
+          stale: source.stale ?? false,
           diagram,
         });
       });
@@ -498,37 +642,85 @@ export class PlotController implements PlotInput {
 
   /** Модель для рисования. `undefined` — рисовать нечего или поле без размера. */
   model(): PlotModel | undefined {
-    if (this.#cache) return this.#cache;
-    const source = this.#current;
+    if (this.#cache && this.#aimed) return this.#cache;
+    const source = this.#lead;
     const view = this.viewport;
     const maps = this.#maps();
     if (!source || !view || !maps) return undefined;
-    const { diagram } = source;
     const { width, height } = this.#size;
     const shown = this.#shown();
+    this.#aimed = true;
+    if (this.#cache) {
+      this.#cache = { ...this.#cache, cursors: this.#cursorTexts(shown, maps) };
+      return this.#cache;
+    }
+    // Дуга запаса, полоса, предел — выбранной серии; на поле её нет — только общие
+    const chosen = shown.find((s) => s.series === this.#selected && !s.stale)?.diagram;
     const curves = shown.map((s) => {
       const my = maps.y[s.curve.axis] as AxisMap;
       // Кривая из одних точек видна только маркерами
       const line = s.curve.join === 'line';
-      const path = line ? trace(s.points, maps.x, my, width) : [];
+      const quiet = quietly(s.diagram, s.curve);
+      const path = quiet ? this.#background(s.points, maps.x, my) : line ? trace(s.points, maps.x, my, width) : [];
       const tangled = s.curve.role === 'branch' && path.reduce((n, l) => n + l.length / 2, 0) > PATH;
       const lines = tangled ? [] : path;
+      // Сотни одинаковых линий: ни цветов, ни маркеров на них не хватит
+      if (quiet) {
+        return { series: s.series, style: s.style, caption: s.caption, held: true, quiet: true, lines, markers: EMPTY_SPOTS };
+      }
       const markers =
         line && !tangled
           ? markersAlong(lines, this.#metrics.markerStep, s.style.index, width, height)
           : this.#spots(s.points, maps.x, my);
-      return { style: s.style, caption: s.caption, held: s.held, lines, markers };
+      const stale = s.stale && { stale: true };
+      return { series: s.series, style: s.style, caption: s.caption, held: s.held, ...stale, lines, markers };
     });
-    const marks = this.#marks(source, shown, maps);
+    const { drawn: marks, named, left } = thin(this.#marks(shown, maps), (series) => {
+      const { diagram: own, curve } = shown[series] ?? {};
+      return (own?.marks ?? []).findIndex((m) => m.kind === 'frequency' && m.curve === curve?.id);
+    });
+    const xTicks = this.#ticks(view, maps.x, -1);
+    const yTicks = maps.y.map((m, i) => this.#ticks(view, m, i));
+    const { diagram } = source;
+    const own = (chosen ?? diagram).guides.filter((g) => chosen || COMMON.has(g.kind));
+    const guides = own.flatMap((g) => this.#guide(g, maps) ?? []);
+    const holes = this.#holes(shown, maps);
+    const placed = placeLabels(
+      this.#core,
+      {
+        width,
+        height,
+        fontSize: this.#metrics.fontSize,
+        curves: curves.map((c) => c.lines),
+        guides,
+        markers: [
+          ...curves.map((c) => ({ radius: RADIUS.small, at: c.markers })),
+          ...[RADIUS.mark, RADIUS.root].map((radius) => ({
+            radius,
+            at: marks.flatMap(({ mark, x, y }) => (radiusOf(mark.kind) === radius ? [x, y] : [])),
+          })),
+          ...guides.filter((g) => g.kind === 'criticalPoint').map((g) => ({ radius: RADIUS.critical, at: g.line })),
+        ],
+        xTicks,
+        yTicks: yTicks[0] ?? [],
+        moving: this.#panning || (this.#options.moving ?? false),
+      },
+      [...this.#labels(named), ...holes.labels, ...this.#ends(shown, maps)],
+    );
     const model: PlotModel = {
       frame: { width, height },
-      xTicks: this.#ticks(view, maps.x, -1),
-      yTicks: maps.y.map((m, i) => this.#ticks(view, m, i)),
+      xTicks,
+      yTicks,
       axisNames: [diagram.x, ...diagram.y].map((a) => this.#texts.axis(a.quantity, a.unit)),
       curves,
-      labels: [...this.#labels(marks), ...this.#holes(shown, maps)],
-      marks: marks.map(({ mark, x, y, style }) => ({ kind: mark.kind, x, y, style })),
-      guides: diagram.guides.flatMap((g) => this.#guide(g, maps) ?? []),
+      labels: placed.labels,
+      missed: [
+        ...placed.missed,
+        ...holes.rest,
+        ...(left > 0 ? [{ text: [], reason: 'thinned' as const, required: false, count: left }] : []),
+      ],
+      marks: marks.map(({ mark, owner, x, y, style }) => ({ series: owner, kind: mark.kind, x, y, style })),
+      guides: [...guides, ...placed.leaders],
       cursors: this.#cursorTexts(shown, maps),
       drawnPoints: curves.reduce(
         (n, c) => n + (c.lines.length > 0 ? c.lines.reduce((m, l) => m + l.length / 2, 0) : c.markers.length / 2),
@@ -537,8 +729,23 @@ export class PlotController implements PlotInput {
       sourcePoints: shown.reduce((n, s) => n + s.points.x.length, 0),
       zoomed: this.#history.length > 0,
     };
+    this.#countLost(model.missed ?? [], model.frame);
     this.#cache = model;
     return model;
+  }
+
+  /**
+   * Вариант перебора: пока поле то же, готовую ломаную незачем строить заново — на
+   * каждом куске счёта их сотни, а новых единицы.
+   */
+  #background(points: Points, mx: AxisMap, my: AxisMap): Float32Array[] {
+    const { width, height } = this.#size;
+    const field = [width, height, mx.from(0), mx.from(width), my.from(0), my.from(height)].join();
+    const known = this.#lines.get(points.y);
+    if (known?.field === field) return known.lines;
+    const lines = trace(points, mx, my, width);
+    this.#lines.set(points.y, { field, lines });
+    return lines;
   }
 
   /**
@@ -583,8 +790,29 @@ export class PlotController implements PlotInput {
     return cloud.spots.subarray(0, cloud.length);
   }
 
+  /** Сколько подписей не вошло. Пока поле двигают — сколько было до этого. */
+  get unnamed(): number {
+    return this.#crowded?.count ?? 0;
+  }
+
+  /**
+   * Запомнить, сколько подписей не вошло. Строка об этом сама отнимает у поля
+   * высоту, и на меньшем поле подписи могут войти. Тогда число держится: без
+   * строки поле выросло бы, подписи снова не вошли бы, и окно мигало бы.
+   */
+  #countLost(missed: NonNullable<PlotModel['missed']>, { width, height }: PlotModel['frame']): void {
+    const resized = this.#resized;
+    this.#resized = false;
+    if (missed.some((m) => m.reason === 'moving')) return;
+    const count = missed.reduce((n, m) => n + (m.count ?? 1), 0);
+    const was = this.#crowded;
+    const near = was?.width === width && was.height >= height && was.height - height <= NOTE;
+    if (count > 0) this.#crowded = { width, height, count };
+    else if (!resized || !near) this.#crowded = null;
+  }
+
   #ticks(view: Viewport, map: AxisMap, axis: number): Tick[] {
-    const diagram = this.#current?.diagram;
+    const diagram = this.#lead?.diagram;
     const range = axis < 0 ? view.x : view.y[axis];
     const spec = axis < 0 ? diagram?.x : diagram?.y[axis];
     if (!range || !spec) return [];
@@ -602,63 +830,92 @@ export class PlotController implements PlotInput {
     return answer.reply.ticks.map(({ at, label }) => ({ at: map.to(at), label }));
   }
 
-  #marks({ diagram }: Plotted, shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }) {
+  /** Отметки выбранной серии, у остальных — только заказанная сетка частот. */
+  #marks(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): FieldMark[] {
     const { width, height } = this.#size;
-    return diagram.marks
-      .filter((mark) => this.#options.indicatorMarks || !INDICATOR_MARKS.has(mark.kind))
-      .flatMap((mark) => {
+    // Хозяин — серия: у равных снимков диаграмма одна
+    const owners = new Map(shown.flatMap((s) => (s.stale ? [] : [[s.series, s.diagram]])));
+    return [...owners].flatMap(([name, diagram], n) =>
+      diagram.marks.flatMap((mark, point) => {
+        if (!this.#options.indicatorMarks && INDICATOR_MARKS.has(mark.kind)) return [];
+        if (name !== this.#selected && mark.kind !== 'frequency') return [];
         const my = maps.y[mark.axis];
         if (!my) return [];
         const [x, y] = [maps.x.to(mark.x), my.to(mark.y)];
-        if (x < 0 || x > width || y < 0 || y > height) return [];
-        const owner = shown.find((s) => !s.held && s.curve.id === mark.curve);
-        return [{ mark, x, y, style: owner?.style ?? { role: 'main' as const, index: 0 } }];
-      });
+        if (!(x >= 0 && x <= width && y >= 0 && y <= height)) return [];
+        const owner = shown.findIndex((s) => s.series === name && s.curve.id === mark.curve);
+        const style = shown[owner]?.style ?? { role: 'main' as const, index: 0 };
+        return [{ mark, id: `mark-${n}-${point}`, series: Math.max(0, owner), owner: name, point, x, y, style }];
+      }),
+    );
   }
 
-  /**
-   * Подписи отметок: справа сверху, у края — с другой стороны. Временно: места с
-   * учётом кривых и выноски посчитает `placeLabels` (ADR-0004).
-   */
-  #labels(marks: { mark: Mark; x: number; y: number }[]): PlotModel['labels'] {
-    const named = marks.filter(({ mark }) => mark.value);
+  /** Подписи отметок. Место каждой найдёт ядро. */
+  #labels(marks: FieldMark[]): FieldLabel[] {
+    const all = marks.flatMap((m) => (m.mark.value ? [{ ...m, value: m.mark.value }] : []));
+    // Срез на частоте сетки назван точнее: «ω = 1,671» рядом с «ω = 1,6714» — повтор
+    const exact = all.filter((m) => m.mark.kind !== 'frequency' && m.value.quantity === 'omega').map((m) => m.value.value.n);
+    const near = (n: number) => exact.some((other) => Math.abs(other - n) <= NEAR * Math.abs(n));
+    const named = all.filter((m) => m.mark.kind !== 'frequency' || !near(m.value.value.n));
     if (named.length === 0) return [];
     const answer = this.#core.ask({
       kind: 'formatNumber',
-      values: named.flatMap(({ mark }) => mark.value?.value ?? []),
+      values: named.map(({ value }) => value.value),
       lang: this.#texts.lang,
     });
     if (!answer.ok) return [];
-    const { fontSize } = this.#metrics;
-    const { width } = this.#size;
-    return named.flatMap(({ mark, x, y }, i) => {
+    // То же число ещё раз — повтор: сначала место у остальных
+    const known = new Set<string>();
+    return named.flatMap(({ mark, value, id, series, point, x, y }, i): FieldLabel[] => {
       const text = answer.reply.texts[i];
-      if (text === undefined || !mark.value) return [];
-      const right = x + 8 * fontSize < width;
+      if (text === undefined) return [];
+      const event = `${mark.kind} ${value.value.n}`;
+      const priority = known.has(event) ? 4 : (PRIORITY[mark.kind] ?? 3);
+      known.add(event);
+      const free = mark.kind === 'peak' && mark.y < 0 ? 'below' : 'above';
       return [
         {
-          x: x + (right ? 0.7 : -7) * fontSize,
-          y: y - 0.7 * fontSize < fontSize ? y + 1.4 * fontSize : y - 0.7 * fontSize,
-          text: this.#texts.mark(mark.value.quantity, text),
+          id,
+          priority,
+          series,
+          point,
+          // Частота сетки подписана один раз на все кривые, срез — и на ЛФЧХ тоже
+          ...(mark.kind === 'frequency' && { event }),
+          x,
+          y,
+          radius: radiusOf(mark.kind),
+          ...(EXTREMA.has(mark.kind) && { free }),
+          text: this.#texts.mark(value.quantity, text),
         },
       ];
+    });
+  }
+
+  /** Значения A у концов семейства: стиль у его кривых один (FR-GRF-029). */
+  #ends(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): FieldLabel[] {
+    return shown.flatMap((s, series): FieldLabel[] => {
+      const map = maps.y[s.curve.axis];
+      const last = s.tag && this.#visible(s, maps, s.points.x.length - 1, -1);
+      if (!s.tag || !map || last === undefined || last === null) return [];
+      const [x, y] = [maps.x.to(s.points.x[last] ?? 0), map.to(s.points.y[last] ?? 0)];
+      return [{ id: `end-${s.series}`, priority: 3, series, point: last, x, y, radius: 0, text: s.tag }];
     });
   }
 
   /**
    * Участки без значения подписаны у края линии: разрыв виден, и рядом сказано,
    * почему. Подпись — у последней точки перед участком, а если её нет в поле — у
-   * первой после него.
+   * первой после него. Сверх `HOLES` — в списке невошедших.
    */
-  #holes(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }): PlotModel['labels'] {
-    const { fontSize } = this.#metrics;
+  #holes(shown: Shown[], maps: { x: AxisMap; y: AxisMap[] }) {
     const { width, height } = this.#size;
-    const labels: PlotModel['labels'] = [];
-    for (const s of shown) {
-      if (s.held) continue;
+    const labels: FieldLabel[] = [];
+    const rest: NonNullable<PlotModel['missed']> = [];
+    shown.forEach((s, series) => {
+      if (s.series !== this.#selected || s.stale) return;
       for (const run of s.curve.runs) {
         const word = run.empty ? this.#texts.point(run.code) : '';
-        if (!word || labels.length >= HOLES) continue;
+        if (!word) continue;
         const edges = [run.from - 1, run.to + 1].map((i) => [
           maps.x.to(s.points.x[i] ?? NaN),
           maps.y[s.curve.axis]?.to(s.points.y[i] ?? NaN) ?? NaN,
@@ -666,15 +923,16 @@ export class PlotController implements PlotInput {
         const inside = ([x = NaN, y = NaN]: number[]) => x >= 0 && x <= width && y >= 0 && y <= height;
         const [x, y] = edges.find(inside) ?? [];
         if (x === undefined || y === undefined) continue;
-        const right = x + 0.7 * word.length * fontSize < width;
-        labels.push({
-          x: x + (right ? 0.7 : -0.7 * word.length) * fontSize,
-          y: y < 2 * fontSize ? y + 1.4 * fontSize : y - 0.7 * fontSize,
-          text: [{ text: word, style: 'normal' }],
-        });
+        const text: Rich = [{ text: word, style: 'normal' }];
+        if (labels.length >= HOLES) {
+          rest.push({ text, reason: 'noRoom', required: true });
+          continue;
+        }
+        const id = `hole-${series}-${run.from}`;
+        labels.push({ id, priority: 1, series, point: run.from, x, y, radius: 0, text });
       }
-    }
-    return labels;
+    });
+    return { labels, rest };
   }
 
   #guide(guide: Guide, maps: { x: AxisMap; y: AxisMap[] }) {
@@ -738,12 +996,14 @@ export class PlotController implements PlotInput {
       }
       const answer = this.#core.ask({ kind: 'cursorText', parts, lang: this.#texts.lang });
       if (!answer.ok) return [];
-      const text = answer.reply.parts
-        .map((p) => this.#texts.value(p.quantity, p.unit, p.text))
+      // У вариантов перебора подписей в легенде нет: чья это кривая, говорит курсор
+      const name = s.diagram.kind === 'minimumError' ? [s.caption.map((part) => part.text).join('')] : [];
+      const text = name
+        .concat(answer.reply.parts.map((p) => this.#texts.value(p.quantity, p.unit, p.text)))
         .concat(s.curve.runs.flatMap((r) => (r.from <= index && index <= r.to ? this.#texts.point(r.code) : [])))
         .filter(Boolean)
         .join('   ');
-      return [{ x: maps.x.to(x), y: my.to(y), text }];
+      return [{ series: s.series, x: maps.x.to(x), y: my.to(y), text }];
     });
   }
 }

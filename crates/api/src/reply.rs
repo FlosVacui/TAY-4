@@ -164,6 +164,8 @@ pub enum IndicatorId {
     CycleAmplitude,
     /// Частота автоколебаний.
     CycleFrequency,
+    /// Середина размаха автоколебаний, если она не ноль.
+    CycleMean,
     /// Ms — наибольший модуль функции чувствительности S.
     SensitivityPeak,
     /// Частота Ms.
@@ -180,6 +182,30 @@ pub enum IndicatorId {
     GainMarginBound,
     /// Нижняя оценка запаса по фазе по Ms.
     PhaseMarginBound,
+    /// Переходная функция в конце окна.
+    StepEnd,
+    /// Площадь под весовой функцией.
+    WeightArea,
+    /// Наибольшее |w|.
+    WeightPeak,
+    /// Когда |w| наибольший.
+    WeightPeakTime,
+    /// Масштаб начальных состояний портрета u.
+    PortraitScale,
+    /// Амплитуда на входе нелинейности: решение гармонического баланса.
+    CycleInput,
+    /// Доля высших гармоник на входе нелинейности: мера точности метода.
+    CycleDistortion,
+    /// Наибольшее Re N(a).
+    GainPeak,
+    /// При какой амплитуде.
+    GainPeakAmplitude,
+    /// h(0) по формуле: должно быть 0.
+    StepAtZero,
+    /// Наибольшая разница формулы с численной кривой.
+    StepDeviation,
+    /// Когда она.
+    StepDeviationTime,
 }
 
 /// Откуда взято значение: опора y∞, источник интегралов.
@@ -241,8 +267,29 @@ pub struct Indicator {
 pub struct IndicatorGroup {
     /// При каких A, B.
     pub subject: Vec<Subject>,
+    /// Гармоническая линеаризация: что за строка.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cycle: Option<CycleKind>,
     /// Показатели, порядок — как на экране.
     pub items: Vec<Indicator>,
+}
+
+/// Строка панели гармонической линеаризации. FR-ANL-006.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum CycleKind {
+    /// Устойчивое автоколебание.
+    Stable,
+    /// Неустойчивое.
+    Unstable,
+    /// Устойчивость не определена: причина — у амплитуды.
+    Undetermined,
+    /// Решений нет: вывод метода.
+    Method,
+    /// Процесс той же схемы, для сравнения.
+    Process,
 }
 
 /// Вид таблицы.
@@ -262,6 +309,8 @@ pub enum TableKind {
     Frequencies,
     /// Результаты поиска минимума.
     Minimum,
+    /// Область автоколебаний по усилению или букве.
+    CycleRegion,
 }
 
 /// Столбец таблицы.
@@ -317,6 +366,26 @@ pub enum CellCode {
     Best,
     /// «?»: точность корня снижена (FR-ROO-014).
     Doubtful,
+    /// Область по классической формуле, без полосы реле.
+    ByFormula,
+    /// Область по закону N процесса, с полосой реле δ.
+    ByLaw,
+    /// Автоколебания есть: проверено в точках.
+    CyclePresent,
+    /// Есть только неустойчивое решение: проверено в точках.
+    CycleUnstable,
+    /// Нет: доказано на всём участке.
+    CycleAbsent,
+    /// Нет: на части участка проверено только в точках.
+    CycleAbsentPartly,
+    /// Нет в проверенных точках.
+    CycleAbsentAtNodes,
+    /// Граница области.
+    CycleBorder,
+    /// Не определено: границу уточнить не удалось.
+    CycleUnknown,
+    /// Метод ответа не даёт: причина — в клетке.
+    CycleUndetermined,
 }
 
 /// Клетка таблицы.

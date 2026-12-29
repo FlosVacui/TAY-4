@@ -497,6 +497,36 @@ fn table_texts(o: &mut Bytes) {
         }
         o.text(&format!("{:?}", tables::layout::frequencies(&s, &())));
     }
+    // Строки поиска минимума, в том числе с буквой без диапазона
+    let text = |t: &str| NumberText::parse(t).unwrap();
+    let a = search::Range { from: text("0.3"), to: text("1.5"), step: text("0.4") };
+    for i in 0..40 {
+        let mut v = random_variant(&mut r);
+        v.select(Position::InF, 1).unwrap();
+        v.set_param(Position::InF, 1, 0, Value::parse("1").unwrap()).unwrap();
+        v.select(Position::R, 6).unwrap();
+        for (k, t) in ["A", "B"].into_iter().enumerate() {
+            v.set_param(Position::R, 6, k, Value::parse(t).unwrap()).unwrap();
+        }
+        v.letters.set(tay4_control::Letter::B, text("0.7"));
+        let fields = tables::Fields {
+            a: Some(a.clone()),
+            settling: text(if i % 2 == 0 { "3" } else { "" }),
+            ..tables::Fields::default()
+        };
+        let letters = LetterValues::from(&v.letters);
+        match tables::Minimum::new(&v, &letters, Setup::default(), &fields) {
+            Err(e) => o.text(&format!("{e:?}")),
+            Ok(mut m) => {
+                m.run(&(), &());
+                for row in m.rows() {
+                    o.text(row.code());
+                    row.letters.iter().flatten().for_each(|&x| o.f(x));
+                    row.scores().iter().flat_map(|s| s.values).for_each(|x| o.f(x));
+                }
+            }
+        }
+    }
 }
 
 fn main() {

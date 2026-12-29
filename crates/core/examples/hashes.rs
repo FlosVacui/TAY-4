@@ -500,6 +500,35 @@ fn response(o: &mut Bytes) {
             Err(e) => o.text(e.code()),
         }
     }
+    // кратные и почти кратные полюсы, интеграторы
+    for i in 0..60 {
+        let (a, b) = (r.uniform(0.2, 3.0), r.uniform(0.1, 2.0));
+        let gap = if i % 3 == 0 { 0.0 } else { math::exp10(-r.uniform(2.0, 13.0)) };
+        let mut den = poly(vec![1.0]);
+        for k in 0..2 + i % 4 {
+            let near = a * (1.0 + gap * f64::from(k));
+            den = den
+                .mul(&poly(if i % 2 == 0 { vec![1.0, near] } else { vec![1.0, b, near] }))
+                .unwrap();
+        }
+        if i % 5 == 0 {
+            den = den.mul(&poly(vec![1.0, 0.0, 0.0])).unwrap();
+        }
+        let x = RootResponse::new(&poly(vec![1.0, b]), &den, &()).unwrap();
+        o.f(x.constant());
+        for m in x.modes() {
+            for c in m.step.iter().chain(&m.residue) {
+                o.f(c.re);
+                o.f(c.im);
+            }
+        }
+        for t in [0.0, 0.01, 0.4, 2.0, 9.0] {
+            for v in [x.step(t).unwrap(), x.weight(t).unwrap()] {
+                o.f(v.value);
+                o.f(v.error);
+            }
+        }
+    }
 }
 
 fn hex(data: &[u8]) -> String {

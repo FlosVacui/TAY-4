@@ -3,8 +3,10 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use tay4_control::files::{self, MAX_FILE_SIZE};
 use tay4_control::tables::is_sheet;
@@ -202,6 +204,32 @@ pub(crate) fn say(line: &str) {
 /// Строка в вывод ошибок.
 pub(crate) fn complain(line: &str) {
     _ = writeln!(io::stderr().lock(), "{line}");
+}
+
+/// Вывод ошибок — консоль, а не файл и не канал?
+pub(crate) fn is_console() -> bool {
+    io::stderr().is_terminal()
+}
+
+/// Переписать текущую строку консоли.
+pub(crate) fn overwrite(line: &str) {
+    let mut out = io::stderr().lock();
+    _ = write!(out, "\r{line}").and_then(|()| out.flush());
+}
+
+/// Не чаще десяти раз в секунду.
+#[derive(Default)]
+pub(crate) struct Pace(Mutex<Option<Instant>>);
+
+impl Pace {
+    pub(crate) fn is_due(&self) -> bool {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let due = last.is_none_or(|t| t.elapsed() >= Duration::from_millis(100));
+        if due {
+            *last = Some(Instant::now());
+        }
+        due
+    }
 }
 
 #[cfg(test)]

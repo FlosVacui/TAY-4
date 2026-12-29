@@ -142,7 +142,7 @@ describe('очереди', () => {
     const { client } = stand(engine);
     const order: string[] = [];
     const start = (place: string, priority: 'active' | 'visible' | 'held' | 'detached') =>
-      client.start({ place, priority, replace: 'cancel', request: job(MINIMUM), on: () => order.push(place) });
+      client.start({ place, priority, replace: 'cancel', request: job(MINIMUM), on: ({ t }) => t === 'done' && order.push(place) });
     start('first', 'detached');
     start('detached', 'detached');
     start('held', 'held');
@@ -151,6 +151,32 @@ describe('очереди', () => {
     client.setPriority(late, 'active');
     for (let i = 0; i < 5; i += 1) engine.started[i]?.emit({ t: 'done', coreMs: 1, result: result() });
     expect(order).toEqual(['first', 'raised', 'visible', 'held', 'detached']);
+  });
+
+  it('ждущему долгого места сказано, кто его держит; своё окно, чужое, место получено (R-6.0c-11)', () => {
+    const engine = new ManualEngine();
+    const { client, open } = stand(engine);
+    const news: [string, number | null][] = [];
+    const start = (own: CoreClient, place: string, priority: 'active' | 'visible', study = MINIMUM) =>
+      own.start({ place, priority, replace: 'cancel', request: job(study), on: (e) => e.t === 'waits' && news.push([place, e.by]) }).id;
+    const other = open().client;
+    const first = start(client, 'first', 'visible');
+    // Быстрой задаче долгая не помеха, даже если ждёт и она: у быстрых места свои
+    for (let i = 0; i < 4; i += 1) start(client, `fast${i}`, 'active', { kind: 'summary' });
+    start(client, 'late', 'visible');
+    const urgent = start(client, 'urgent', 'active');
+    start(other, 'other', 'visible');
+    expect(news.splice(0)).toEqual([['late', first], ['urgent', first], ['other', 0]]);
+    const finish = (n: number) => engine.started[n]?.emit({ t: 'done', coreMs: 1, result: result() });
+    // Начато: поиск и три быстрых
+    expect(engine.started).toHaveLength(4);
+    // Место берёт не тот, кто раньше начат, а тот, кто важнее
+    finish(0);
+    expect(news.splice(0)).toEqual([['urgent', null], ['late', urgent]]);
+    finish(4);
+    expect(news.splice(0)).toEqual([['late', null]]);
+    finish(5);
+    expect(news.splice(0)).toEqual([['other', null]]);
   });
 
   it('при движении ползунка кусков нет, а при обычном счёте есть', () => {
@@ -350,6 +376,41 @@ describe('сторона окна', () => {
     start();
     const refusal = { t: 'failed', problem: problem('MSG-064', 'contractMismatch') };
     expect(seen).toEqual([refusal, refusal]);
+  });
+
+  it('порт мёртвого ядра после «расчёты выключены» отказа не снимает (R-4.3c-26)', () => {
+    const client = new CoreClient();
+    const version = { hash: CONTRACT_HASH, core: '0' };
+    const off = problem('MSG-063', 'coreDisabled');
+    const seen: TaskEvent[] = [];
+    const start = () =>
+      client.start({ place: 'p', priority: 'active', replace: 'cancel', request: job(), on: (e) => seen.push(e) });
+    // Окно было занято: ядро поднялось и упало в третий раз, а порт пришёл после новости
+    client.lose(off, true);
+    const [dead, gone] = channel();
+    let closed = false;
+    gone.onClose(() => (closed = true));
+    client.connect(dead);
+    start();
+    expect(seen).toEqual([{ t: 'failed', problem: off }]);
+    expect(closed).toBe(true);
+    // «Перезапустить расчёт»: новость, порт, «готово»
+    client.expect();
+    const [near, far] = channel();
+    const got: ToCore[] = [];
+    far.listen((m) => got.push(m));
+    client.connect(near);
+    start();
+    far.post({ t: 'ready', version });
+    expect([seen.length, got.length]).toEqual([1, 1]);
+    // Чужая версия порт не закрывает: следующий может быть своим
+    client.lose(problem('MSG-064', 'contractMismatch'), true);
+    expect(seen).toHaveLength(2);
+    const [own, core] = channel();
+    client.connect(own);
+    core.post({ t: 'ready', version });
+    start();
+    expect(seen).toHaveLength(2);
   });
 
   it('до готовности ядра задачи ждут и уходят по порядку', () => {

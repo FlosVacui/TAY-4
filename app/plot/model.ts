@@ -1,11 +1,17 @@
-import type { CurveRole, MarkKind, Scale } from '../contract';
+import type { CurveRole, LabelReason, MarkKind, Scale } from '../contract';
 import type { Rich } from '../i18n';
 
 /** По роли и номеру берутся токены: цвет, штрих, маркер. */
 export interface CurveStyle {
-  role: CurveRole;
-  /** 0…8. */
+  /**
+   * `family` — семейство: один свой цвет, тонкие линии, значения подписаны у концов.
+   * Кривые семейства номером не различают.
+   */
+  role: CurveRole | 'family';
+  /** 0…8: ноль — у текущей серии, снимки — с единицы. */
   index: number;
+  /** Вторая кривая семейства: у остальных это говорит роль `second`. */
+  second?: boolean;
 }
 
 export interface Tick {
@@ -14,8 +20,15 @@ export interface Tick {
   label: string;
 }
 
-/** Опорная линия: стиль — по виду. */
-export type GuideKind = 'criticalPoint' | 'unitCircle' | 'marginArc' | 'level' | 'band' | 'vertical';
+/** Опорная линия: стиль — по виду. `leader` — выноска от отметки к её подписи. */
+export type GuideKind =
+  | 'criticalPoint'
+  | 'unitCircle'
+  | 'marginArc'
+  | 'level'
+  | 'band'
+  | 'vertical'
+  | 'leader';
 
 /**
  * Диаграмма, готовая к рисованию. Всё — в логических точках поля, начало — его
@@ -29,19 +42,36 @@ export interface PlotModel {
   /** Оси x, y и вторая y. */
   axisNames: Rich[];
   curves: {
+    /** Чья кривая и её маркеры: `id` серии, `current` или `pin-7`. */
+    series: string;
     style: CurveStyle;
     caption: Rich;
     /** Закреплённая — рисуется тоньше. */
     held: boolean;
+    /** Один из сотен вариантов перебора: фон, в легенде его нет. */
+    quiet?: boolean;
+    /** Кривая — прежняя, рисуется бледно: у текущей — с её отметками, у снимка их нет. */
+    stale?: boolean;
     /** Ломаные x0, y0, x1, y1…; разрыв — новая ломаная. */
     lines: Float32Array[];
     /** Места маркеров: x0, y0, x1, y1… */
     markers: Float32Array;
   }[];
+  /** Места нашло ядро (`placeLabels`): сдвигать нельзя. Выноски — среди `guides`. */
   labels: { x: number; y: number; text: Rich; leader?: [number, number] }[];
-  marks: { kind: MarkKind; x: number; y: number; style: CurveStyle }[];
+  /** Подписи, которым места не нашлось. `required` — без неё рисунок неполон. */
+  missed?: {
+    text: Rich;
+    /** `thinned` — сетка частот слишком частая, `failed` — ядро отказало. */
+    reason: LabelReason | 'thinned' | 'failed';
+    required: boolean;
+    /** Одной записью за всех: сколько их. Текста у такой нет. */
+    count?: number;
+  }[];
+  /** Отметки показателей — только у выбранной серии, сетка частот — у всех. */
+  marks: { series: string; kind: MarkKind; x: number; y: number; style: CurveStyle }[];
   guides: { kind: GuideKind; line: Float32Array; closed: boolean }[];
-  cursors: { x: number; y: number; text: string }[];
+  cursors: { series: string; x: number; y: number; text: string }[];
   /** Точек после прореживания. */
   drawnPoints: number;
   /** Из скольких точек ответа. */
@@ -70,9 +100,10 @@ export interface PlotInput {
     y: number,
     mode: 'pan' | 'box',
   ): void;
-  /** `add` — второй маркер. */
-  click(x: number, y: number, add: boolean): void;
-  key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): void;
+  /** `add` — второй маркер. Ответ — серия под указателем: её можно выбрать. */
+  click(x: number, y: number, add: boolean): string | null;
+  /** Ответ — серия, на кривой которой теперь курсор. */
+  key(key: 'left' | 'right' | 'up' | 'down', byPixel: boolean): string | null;
 }
 
 export type AxisScale = Scale;

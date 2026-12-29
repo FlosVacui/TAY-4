@@ -98,7 +98,7 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
         add(Study::RouthGrid { a: Some(grid('A')), b: None }, "rthgrid", build::routh(fx));
     }
     if fx.has("min", "count") {
-        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new() };
+        let study = Study::Minimum { a: grid('A'), b: None, settling: String::new(), show: None };
         add(study, "min, cls.e", build::minimum(fx));
     }
     let how = "scheme, freqq; точки между узлами — по многочленам scheme";
@@ -126,12 +126,19 @@ fn answers_of(fx: &Fixture, to: f64) -> Vec<Answer> {
     let how = "scheme, freqqa; точки между узлами — по многочленам scheme";
     add(Study::Magnitude { log: false }, how, build::magnitude(fx, &s));
     add(Study::ClosedBode {}, how, build::bode(fx, &s, false));
-    let process =
-        |second| Study::Process { from: None, to: None, second, band: Band::Five, resume: None };
+    // Окно сценария; у UC-04 оно не задано, и его подбирает ядро
+    let own = !fx.id.starts_with("UC04");
+    let process = |second| Study::Process {
+        from: own.then(|| "0".to_owned()),
+        to: own.then(|| build::letter_text(to)),
+        second,
+        band: Band::Five,
+        resume: None,
+    };
     if nonlinear {
         let how = "оракул relay_process, точки через 0,1 с";
         add(process(None), how, build::process_relay(fx, false));
-        add(process(Some(Signal::U)), how, build::process_relay(fx, true));
+        add(process(Some(Signal::X)), how, build::process_relay(fx, true));
     } else if s.delay != 0.0 {
         let how = "cls, stepq; точки между узлами — РК4 по многочленам scheme";
         add(process(None), how, build::process_delayed(fx, &s));
@@ -261,7 +268,12 @@ pub(crate) fn all() -> Vec<Scenario> {
                 ("UC07_5", 50.0),
             ],
         ),
-        scenario("uc-08", "UC-08 гармоническая линеаризация", relay, &[("UC07_3", 50.0)]),
+        scenario(
+            "uc-08",
+            "UC-08 гармоническая линеаризация",
+            with(relay, json!({ "cycleBy": "A", "cycleFrom": "0.01", "cycleTo": "10" })),
+            &[("UC07_3", 50.0)],
+        ),
         scenario(
             "uc-09",
             "UC-09 непрерывный аналог дискретного ПИ",
@@ -272,7 +284,7 @@ pub(crate) fn all() -> Vec<Scenario> {
     let uc08 = all.iter_mut().find(|s| s.id == "uc-08").unwrap();
     let fx = Fixture::load("UC07_3");
     for (study, result) in [
-        (Study::Harmonic {}, build::harmonic(&Linear::read(&fx))),
+        (Study::Harmonic { to: Some("50".into()) }, build::harmonic(&Linear::read(&fx))),
         (Study::DescribingFunction {}, build::describing()),
     ] {
         uc08.answers.push(Answer {

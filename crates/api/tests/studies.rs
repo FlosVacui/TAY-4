@@ -16,12 +16,16 @@ use tay4_api::problem::{ArgValue, MsgCode, Position, Problem, ReasonCode};
 use tay4_api::quick::{SliderAt, SyncReply, SyncRequest};
 use tay4_api::reply::{
     Cell, CellCode, Chunk, FormulaId, NearAxis, StabilityState, StudyResult, Summary, Table,
+    TableKind,
 };
 use tay4_api::request::*;
 use tay4_api::{Envelope, Outcome, Sink, run, sync};
 use tay4_core::cancel::Cancel;
 
+mod analysis;
 mod curves;
+mod minimum;
+mod process;
 
 const POSITIONS: [Position; 9] = [
     Position::W,
@@ -547,17 +551,17 @@ fn partition_refusals() {
 
 #[test]
 fn what_is_not_connected_says_so() {
-    let band = Band::Five;
-    let steady = SteadyRef::Tail;
     let studies = [
-        Study::Process { from: None, to: None, second: None, band, resume: None },
-        Study::Minimum { a: step("0", "1", "1"), b: None, settling: String::new() },
-        Study::DescribingFunction {},
-        Study::Harmonic {},
-        Study::PhasePortrait {},
-        Study::Weight {},
-        Study::StepByRoots {},
-        Study::CurveIndicators { diagram: tay4_api::diagram::DiagramKind::Process, band, steady },
+        Study::CurvesCsv { diagrams: Vec::new(), decimal: DecimalSign::Comma },
+        Study::TableText {
+            table: Box::new(Table {
+                kind: TableKind::Roots,
+                columns: Vec::new(),
+                rows: Vec::new(),
+                preamble: Vec::new(),
+            }),
+            lang: Lang::Ru,
+        },
     ];
     for study in studies {
         // И у системы, которая не собирается: причина одна

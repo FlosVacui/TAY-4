@@ -10,15 +10,18 @@ import { WasmCore, problem } from '../contract';
 import { Supervisor } from '../core-host';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { CommandReply, CoreState, FileCommand, ShellCommand, Variant } from '../session';
-import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand } from '../session';
+import type { CommandReply, CoreState, FileCommand, ShellCommand, SystemMenu, Variant } from '../session';
+import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand, readSettings } from '../session';
 import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
 import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
+import { diskProblem, unanswered } from './disk';
 import { Documents } from './documents';
 import { folders, programFolder } from './folders';
 import { Journal, faultName } from './journal';
+import { menuTemplate } from './menu';
+import { FIRST_WAIT, Preferences } from './preferences';
 import { harden, lockContents, registerScheme } from './security';
 import { senderOf } from './trust';
 import type { Reopen } from './windows';
@@ -43,9 +46,28 @@ const chromium = hidden
   : place.chromium;
 app.setPath('userData', chromium);
 app.setPath('sessionData', chromium);
-const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal);
+const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal, nodeClock);
 // «Документы» пользователя проверка не трогает
 const variants = hidden ? join(chromium, 'documents') : place.variants;
+const preferences = new Preferences(hidden ? join(chromium, 'settings.json') : place.settings, nodeClock, (reason) =>
+  tellAll({ problem: reason, kind: 'warn', actions: [] }),
+);
+/** Читаются, пока готовится Electron. */
+const saved = preferences.read();
+/** Меню рисует система. Проверка включает это и на Windows. */
+const mac = process.platform === 'darwin' || (hidden && process.env.TAY4_MAC === '1');
+
+/** Сколько ждать последние ответы диска при выходе, мс. */
+const LAST_WAIT = 1000;
+/** Дождаться дела, но не дольше срока. */
+const within = (work: () => Promise<void>): Promise<void> =>
+  Promise.race([work(), pause(LAST_WAIT)]);
+const pause = (ms: number): Promise<void> => new Promise((done) => void setTimeout(done, ms));
+/** Диск ответил на всё, журнал и настройки записаны. */
+async function lastCalls(): Promise<void> {
+  await Promise.all([journal.idle(), preferences.finish()]);
+  while (unanswered() > 0) await pause(10);
+}
 
 /** Хоть одно окно открылось: до этого сбой запуска заканчивает программу. */
 let started = false;
@@ -62,7 +84,8 @@ function fail(): void {
   // app.exit служебный процесс не гасит: он остался бы без хозяина
   supervisor.stop();
   if (!hidden) showFault();
-  app.exit(1);
+  // Причина — в журнале, но ждать его диск дольше срока незачем
+  void within(() => journal.idle()).then(() => app.exit(1));
 }
 
 function showFault(): void {
@@ -79,11 +102,13 @@ function caught(error: unknown): void {
   faults += 1;
   // Сбой в таймере повторялся бы без конца
   if (faults > 20) return;
+  tellAll({ problem: problem('MSG-067'), kind: 'error', actions: [] });
+}
+
+/** Уведомление во все открытые окна. */
+function tellAll(notice: Notice): void {
   for (const { window, greeted } of windows.values()) {
-    if (greeted && !window.isDestroyed()) {
-      const notice: Notice = { problem: problem('MSG-067'), kind: 'error', actions: [] };
-      window.webContents.send(CHANNELS.notice, notice);
-    }
+    if (greeted && !window.isDestroyed()) window.webContents.send(CHANNELS.notice, notice);
   }
 }
 
@@ -106,6 +131,8 @@ interface Opened {
   greeted: boolean;
   /** Уведомления, которые пришли раньше страницы. */
   late: Notice[];
+  /** macOS: меню этого окна. */
+  menu: SystemMenu;
   /** Страница не отвечает: ответа на вопрос от неё не дождаться. */
   hung: boolean;
   /** `asked` — идут вопросы перед закрытием, `agreed` — закрывать можно, `dead` —
@@ -418,6 +445,7 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
     careful: how === 'careful',
     greeted: false,
     late: [],
+    menu: [],
     hung: false,
     closing: 'no',
   };
@@ -431,6 +459,7 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   webContents.once('did-finish-load', () => {
     webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
   });
+  if (mac) window.on('focus', () => showMenu(opened));
   window.once('ready-to-show', () => {
     if (!hidden) window.show();
   });
@@ -499,10 +528,32 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   });
 }
 
+/** macOS: меню одно на программу и принадлежит окну в фокусе. */
+function showMenu(opened: Opened): void {
+  const { window, menu } = opened;
+  if (menu.length === 0) return;
+  const run = (id: string) => {
+    if (!window.isDestroyed()) window.webContents.send(CHANNELS.menu, id);
+  };
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(menu, words(), run)));
+}
+
 /** Окно, от которого пришло сообщение, или `null` — отправителю не верим. */
 const sender = (event: IpcMainInvokeEvent | IpcMainEvent) => senderOf(event, windows);
 
 const refused: CommandReply = { ok: false, problem: problem('MSG-067', 'badRequest') };
+
+/** «Сохранить журнал…»: не вышло — причина уведомлением. */
+async function saveLog(window: BrowserWindow): Promise<void> {
+  const answer = await dialog.showSaveDialog(window, { defaultPath: 'control.log' });
+  if (answer.canceled) return;
+  try {
+    await journal.copyTo(answer.filePath);
+  } catch (error) {
+    const notice: Notice = { problem: { ...diskProblem(error), severity: 'error' }, kind: 'error', actions: [] };
+    if (!window.isDestroyed()) window.webContents.send(CHANNELS.notice, notice);
+  }
+}
 
 function outside(command: FileCommand | ShellCommand, from: Opened): CommandReply | Promise<CommandReply> {
   switch (command.t) {
@@ -530,10 +581,14 @@ function outside(command: FileCommand | ShellCommand, from: Opened): CommandRepl
       }
       break;
     }
+    case 'shell.menu':
+      if (!mac) return refused;
+      from.menu = command.sections;
+      // Невидимое окно проверки фокуса не получает
+      if (from.window.isFocused() || windows.size === 1) showMenu(from);
+      break;
     case 'shell.saveLog':
-      void dialog.showSaveDialog(from.window, { defaultPath: 'control.log' }).then((answer) => {
-        if (!answer.canceled) journal.copyTo(answer.filePath);
-      });
+      void saveLog(from.window);
       break;
     default:
       return documents.run(from.session, command);
@@ -549,7 +604,6 @@ ipcMain.handle(CHANNELS.hello, (event): Hello | null => {
   from.greeted = true;
   started = true;
   connect(from.window);
-  const mac = process.platform === 'darwin';
   const { careful, reopened, late } = from;
   for (const notice of late.splice(0)) from.window.webContents.send(CHANNELS.notice, notice);
   return { snapshot, core: news, version: app.getVersion(), mac, careful, reopened };
@@ -577,25 +631,29 @@ ipcMain.on(CHANNELS.fault, (event, raw: unknown) => {
 
 /** Язык системы, если он есть в программе. */
 function language(): 'ru' | 'en' {
+  // Проверки идут на обоих языках, какой бы ни был у системы
+  const asked = hidden ? process.env.TAY4_LANG : undefined;
+  if (asked === 'ru' || asked === 'en') return asked;
   const system = app.getPreferredSystemLanguages().map((name) => name.slice(0, 2));
   return system.find((name) => name === 'ru' || name === 'en') ?? 'ru';
 }
 
-const whenReady = () => {
-  // Без меню у Electron нет своих сочетаний (Ctrl+R, F11); на macOS без него не
-  // работают Cmd+C и Cmd+V в полях. Меню из реестра команд — 6.1
+const whenReady = async () => {
+  // Без меню у Electron нет своих сочетаний (Ctrl+R, F11). На macOS без него не
+  // работают Cmd+C и Cmd+V в полях: своё меню пришлёт окно, до него — это
   const menu =
-    process.platform === 'darwin'
+    mac
       ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
       : null;
   Menu.setApplicationMenu(menu);
   harden(session.fromPartition('tay4'), join(here, '../renderer'));
   const wasm = new WasmCore(new WebAssembly.Module(readFileSync(join(here, 'tay4.wasm'))));
-  const insensitive = process.platform !== 'linux';
-  host = new SessionHost(wasm, (path) => (insensitive ? path.toLowerCase() : path), {
-    ...DEFAULT_SETTINGS,
-    lang: language(),
-  });
+  // Диск молчит — окно открывается с умолчаниями, а прочитанное позже догоняет его
+  const defaults = { ...DEFAULT_SETTINGS, lang: language() };
+  const late = Symbol('поздно');
+  const found = await Promise.race([saved, pause(FIRST_WAIT).then(() => late)]);
+  host = new SessionHost(wasm, readSettings(found, defaults), (patch) => preferences.write(patch));
+  if (found === late) void saved.then((raw) => raw && host.adopt(readSettings(raw, defaults)));
   documents = createDocuments(wasm);
   journal.write({
     e: 'start',
@@ -624,7 +682,21 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   quit().catch(caught);
 });
-app.on('will-quit', () => {
-  supervisor.stop();
-  journal.write({ e: 'quit' });
+let waited = false;
+app.on('will-quit', (event) => {
+  // Сбой запуска: сейчас будет выход с кодом 1
+  if (failing) return event.preventDefault();
+  // Обычный выход Node ждёт все потоки, а поток с повисшим вызовом не кончится
+  // никогда. Electron на Windows не ждёт, про другие ОС не обещано: остался бы
+  // процесс без окон. Варианты к этому времени записаны, остались журнал, настройки и уборка
+  // временных файлов: им — секунда, потом процесс снимается
+  if (!waited) {
+    event.preventDefault();
+    waited = true;
+    supervisor.stop();
+    journal.write({ e: 'quit' });
+    void within(lastCalls).then(() => app.quit());
+    return;
+  }
+  if (unanswered() > 0) process.kill(process.pid, 'SIGKILL');
 });

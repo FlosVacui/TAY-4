@@ -642,6 +642,7 @@ impl System for Flow {
             *o = match q {
                 Quantity::Error => w.error(),
                 Quantity::Rate => self.net.w.output(dy) + self.slopes(at.t, at.mode)[1],
+                Quantity::Drive => w.xi,
                 q => w.all[q.wire()],
             };
         }

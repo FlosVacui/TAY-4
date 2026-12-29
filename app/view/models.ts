@@ -40,6 +40,73 @@ export interface FieldModel {
 
 export type TabStatus = 'empty' | 'computing' | 'ready' | 'stale' | 'partial' | 'error';
 
+/** Параметр по частям: ничего из этого не повторяется в другом поле. */
+export interface ParamModel {
+  /** Звено; нет — это не параметр звена: режим, окно, буква в нескольких местах. */
+  position?: Position;
+  /** Обозначение; пусто — его нет, есть только название. */
+  symbol: Rich;
+  name: string;
+  value: string;
+  unit: string;
+}
+
+/**
+ * Серия: строка сравнения, кривая диаграммы (или группа ветвей) и набор показателей.
+ * Имя у всех трёх одно.
+ */
+export interface SeriesModel {
+  /** `current` или `pin-7`: живёт до снятия, номер не переиспользуется. */
+  id: string;
+  current: boolean;
+  style: CurveStyle;
+  /** Коротко: «τ = 0,1755». */
+  title: Rich;
+  /** Все отличия снимка от текущего варианта. */
+  differences: ParamModel[];
+  /**
+   * Лежит точно под текущей: отличий в этом исследовании нет, а ответы обоих —
+   * нынешние. Пока текущая устарела или считается, — `false`.
+   */
+  same: boolean;
+  /**
+   * Последний ответ — не на нынешний вопрос. У текущей прежние кривая, таблица и числа
+   * остаются. У снимка чисел нигде нет, а прежняя кривая видна, только пока считается новая.
+   */
+  stale: boolean;
+  stability: { state: StabilityState; text: string } | null;
+  /** В этом исследовании ещё считается или ждёт очереди. */
+  pending: boolean;
+  /** Не посчиталась, прервана или в этом исследовании не строится. */
+  problem?: ProblemModel;
+  /** Семейство: `id` из `TabModel.families`. */
+  group?: string;
+  remove?: () => void;
+  /** «Сделать текущим»: одна отмена. Под защитой от правки его нет. */
+  restore?: () => void;
+  /** Кривую семейства — отдельным снимком. */
+  hold?: () => void;
+}
+
+/** Семейство по A: заголовок группы и действия с ней целиком. */
+export interface FamilyModel {
+  id: string;
+  /** «Семейство A = 1…4 · 7 кривых»; начало и конец — те, что посчитаны. */
+  title: Rich;
+  /** Что ввели: «от, до, шаг». */
+  range: { from: string; to: string; step: string };
+  /** Кривых вместе с текущей, пока она — последняя в семействе. */
+  curves: number;
+  /** Текущая серия — последняя кривая семейства. */
+  current: boolean;
+  /** Готово снимков в этом исследовании и сколько их всего. */
+  ready: number;
+  total: number;
+  style: CurveStyle;
+  /** Снять целиком: одна отмена. */
+  remove(): void;
+}
+
 /** Причина, готовая к показу. */
 export interface ProblemModel {
   problem: Problem;
@@ -55,6 +122,11 @@ export interface TabModel {
   /** Состояние словами. */
   statusText: string;
   progress?: { done: number; total: number; text: string };
+  /**
+   * Счёт ещё не начат: единственное место для долгих занято. `stop` прерывает того, кто его
+   * держит; у другого окна её нет — остановить его можно только там.
+   */
+  waiting?: { text: string; stop?: () => void };
   /** Показать на месте диаграммы; прежний ответ остаётся под пометкой. */
   problem?: ProblemModel;
   /** Замечания к ответу: «запаздывание заменено дробью Паде». */
@@ -68,9 +140,28 @@ export interface TabModel {
   plot?: PlotModel;
   /** Подпись «A = 0,1755» и стиль — по кривой. */
   legend: { style: CurveStyle; text: Rich; held: boolean }[];
+  /** Текущая — первой, остальные — в порядке закрепления. Список у всех видов один. */
+  series: SeriesModel[];
+  /** Закреплено вручную и сколько можно: «3/8». Семейство не в счёт. */
+  held: number;
+  limit: number;
+  /** Семейства среди серий: сейчас не больше одного. */
+  families: FamilyModel[];
+  /** Чьи показатели, отметки, таблица и формулы показаны: `id` серии. */
+  selected: string;
+  /** Чьи это данные: «Снимок · τ = 0,702», «Текущий · τ = 0,1755». Есть у всех видов. */
+  whose: Rich;
+  /** Два главных показателя: крупно и столбцами сравнения. */
+  summary: IndicatorId[];
+  /** Почему этот вид серии не сравнивает; пусто — сравнивает. */
+  noCompare: string;
+  /** «Продолжить» — только у процесса. */
+  resumable: boolean;
   table?: TableModel;
   formulas?: FormulaModel[];
   input: PlotInput;
+  /** Кнопки у готового ответа: «Продолжить» процесс. */
+  actions: CommandId[];
   /** Долгий расчёт: сам не запускается. */
   onDemand: boolean;
   /** Раздел показателей закреплён «на виду». */
@@ -118,6 +209,8 @@ export interface SchemeModel {
     latex: string;
     caption: string;
     letters: Letter[];
+    /** Параметры выбранного типа по порядку. */
+    params: ParamModel[];
     delay: boolean;
     problem?: ProblemModel;
   }[];
@@ -133,7 +226,7 @@ export interface PropertiesModel {
   types: { type: number; name: string; latex: string; icon: string }[];
   chooseType(type: number): void;
   latex: string;
-  params: (FieldModel & { group?: 'num' | 'den'; slider?: SliderModel })[];
+  params: (FieldModel & { group?: 'num' | 'den'; slider?: SliderModel; param?: ParamModel })[];
   /** Тип 21: приведённый вид или почему его нет. */
   reduced?:
     | {
@@ -155,6 +248,7 @@ export interface ValuesModel {
     field: FieldModel;
     /** «W: K», «R: T». */
     usedIn: Rich;
+    param: ParamModel;
     scope: 'all' | 'process';
     slider?: SliderModel;
     /** Только что принято с годографа или из Рауса. */
@@ -216,13 +310,15 @@ export interface IndicatorsModel {
   sections: {
     tab: TabId;
     title: string;
-    /** Держится на виду, хотя вкладка не активна. */
+    /** Держится на виду, хотя вкладка не активна. У соседнего исследования — `false`. */
     held: boolean;
     stale: boolean;
     /** Почему раздел пуст. */
     empty: string;
     columns: { id: IndicatorId; label: Rich; info: string }[];
     rows: {
+      /** Чья строка: `id` серии. У годографа и линеаризации строк у серии несколько. */
+      series: string;
       style: CurveStyle;
       caption: Rich;
       current: boolean;
@@ -231,6 +327,8 @@ export interface IndicatorsModel {
         text: string | null;
         reason?: string;
         source?: IndicatorSource;
+        /** Опора словами: «точный предел», «по хвосту кривой». */
+        sourceText?: string;
         goTo?: () => void;
       }[];
     }[];
@@ -239,12 +337,41 @@ export interface IndicatorsModel {
   copyText: string;
 }
 
+/**
+ * Раскладка окна. Колонки и ширины — из настроек программы: одни на все окна. Остальное —
+ * этого окна, и между запусками не помнится.
+ */
+export interface LayoutModel {
+  /** Исследования: с подписями или одни значки. */
+  left: 'full' | 'icons';
+  /** `overlay` — поверх поля; `closed` — внизу окна остаются A и кнопка колонки. */
+  right: 'open' | 'overlay' | 'closed';
+  /** Сколько точек CSS занимает колонка сейчас. */
+  leftWidth: number;
+  rightWidth: number;
+  /** Пределы ширины при нынешнем размере окна. */
+  limits: { left: { min: number; max: number }; right: { min: number; max: number } };
+  /** Соседнее исследование: его модель — тот же `useTab(id)`. */
+  pair: TabId | null;
+  /** Где его поставить: справа от текущего или под ним; `null` — окно мало. */
+  pairAt: 'beside' | 'below' | null;
+  /** Чьи клавиши, главная кнопка и команды: текущее исследование или соседнее. */
+  focused: TabId;
+  /** Вид для показа: без колонок, крупным кеглем. A остаётся внизу. */
+  presentation: boolean;
+  /** Новая ширина — когда границу отпустили. За пределы не выходит. */
+  resize(column: 'left' | 'right', width: number): void;
+}
+
 export interface NoticeModel {
   id: number;
   kind: 'info' | 'ok' | 'warn' | 'error';
   text: MessageText;
   /** Подпись, клавиша и доступность — в хранилище `commands`. */
   actions: CommandId[];
+  /** Убрать с экрана: в списке `noticeLog` остаётся. Так уходит по времени. */
+  hide(): void;
+  /** Закрыть совсем. */
   close(): void;
 }
 
@@ -272,6 +399,8 @@ export interface CommandModel {
   /** Сочетание для показа: «Ctrl+S». */
   key: string;
   enabled: boolean;
+  /** Почему недоступна: есть у каждой недоступной команды. */
+  reason?: string;
   checked?: boolean;
   run(): void;
 }
@@ -279,7 +408,21 @@ export interface CommandModel {
 /** Все команды по имени, вместе с теми, которых нет в меню и на панели. */
 export type CommandsModel = Readonly<Record<CommandId, CommandModel>>;
 
+/** Подменю: «Рядом с… ▸». Глубже меню не бывает. */
+export interface SubmenuModel {
+  title: string;
+  items: CommandModel[];
+}
+
 export interface MenuModel {
-  sections: { title: string; groups: CommandModel[][] }[];
+  sections: {
+    title: string;
+    /** Всё меню 3.2; между группами — черта. */
+    items: (CommandModel | SubmenuModel)[][];
+    /** Для прежнего вида: без подменю и без команд, которых ещё нет. */
+    groups: CommandModel[][];
+  }[];
   toolbar: CommandModel[][];
+  /** Главная кнопка: «Стоп», пока идёт счёт, «Продолжить» прерванный процесс, иначе «Пересчитать». */
+  main: CommandModel;
 }

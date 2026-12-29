@@ -29,6 +29,13 @@ const gridOf = (grid: unknown): string => {
   return [from, to, step].join();
 };
 
+/** Узлов в окне процесса: 20/S интервалов при S = 0,01. */
+const WINDOW = 2001;
+
+/** Какое по счёту окно процесса просят: прерванное досчитывают, готовое сдвигают. */
+const windowOf = (study: Study): number =>
+  study.kind === 'process' && study.resume ? study.resume.shifts + (study.resume.nodes >= WINDOW ? 1 : 0) : 0;
+
 /** Насколько образец подходит запросу; `null` — не о том. */
 function distance(scenario: Scenario, answer: SampleAnswer, request: JobRequest): number | null {
   const [mine, wanted] = [answer.study, request.study] as unknown as Record<string, unknown>[];
@@ -39,6 +46,10 @@ function distance(scenario: Scenario, answer: SampleAnswer, request: JobRequest)
   if (mine.marks && !wanted.marks) return null;
   let far = wanted.marks && !mine.marks ? ALIEN : 0;
   if ((mine.second ?? null) !== (wanted.second ?? null)) far += ALIEN;
+  if ((mine.show ?? null) !== (wanted.show ?? null)) far += 1;
+  if ((mine.band ?? null) !== (wanted.band ?? null)) far += 1;
+  // Другое окно процесса — другой ответ: «Продолжить» без образца честно не готово
+  if (windowOf(request.study) !== (answer.result?.meta.path?.shifts ?? 0)) return null;
   // Годограф на другой сетке A — другой рисунок: сетку сверяют прежде буквы
   if (gridOf(mine.a) !== gridOf(wanted.a)) far += 1000;
   // Другое звено важнее другой буквы
@@ -155,6 +166,7 @@ export class FakeEngine implements Engine {
       if (!full || sent === 0) return undefined;
       // Готовая часть целиком: тем же путём, что собирает её окно
       const chunk = chunkOf(full, 0, sent, parts);
+      const { path } = full.meta;
       const frame = frameOf(full);
       const points = chunk.meta.points ?? [];
       const rows = chunk.meta.rows ?? [];
@@ -168,6 +180,8 @@ export class FakeEngine implements Engine {
       return envelope(
         {
           ...frame.meta,
+          // Прервано посреди окна: «Продолжить» досчитает его
+          ...(path && { path: { ...path, nodes: Math.round((sent / parts) * (WINDOW - 1)) } }),
           diagrams: first ? [{ ...first, curves }, ...rest] : [],
           tables: frame.meta.tables.map((t, i) => ({ ...t, rows: rows[i]?.rows ?? [] })),
         },
@@ -175,7 +189,9 @@ export class FakeEngine implements Engine {
       );
     };
     const finish = () => {
-      if (refusal || !full) emit({ t: 'failed', problem: refusal ?? notReady });
+      // Счёт остановился сам: готовая часть приходит вместе с отказом
+      const own = refusal && refusal === sample?.problem && full ? { result: full } : {};
+      if (refusal || !full) emit({ t: 'failed', problem: refusal ?? notReady, ...own });
       else emit({ t: 'done', coreMs: delay, result: full });
     };
     if (parts > 0 && full && !refusal && !summary) {

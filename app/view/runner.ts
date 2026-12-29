@@ -27,6 +27,8 @@ export const MARK_MS = 100;
 /** Отказы выключенного ядра, а не самой задачи. */
 const OFF: ReadonlySet<ReasonCode | undefined> = new Set<ReasonCode>(['coreDisabled', 'startTimeout']);
 
+export const isOff = ({ reason }: Problem): boolean => OFF.has(reason);
+
 /** Ответ и запрос, по которому он посчитан. */
 export interface Answer {
   key: string;
@@ -42,6 +44,8 @@ export interface Wish {
   sliding: boolean;
   /** F9: посчитать, даже если ответ свежий. */
   force?: boolean;
+  /** Не чаще раза в столько мс показывать готовую часть. */
+  pace?: number;
   /** Показанный ответ — от другой схемы: он устарел сразу, без срока `MARK_MS`. */
   other?: boolean;
 }
@@ -58,13 +62,18 @@ export class Runner {
   answer: Answer | null = null;
   /** Последний отказ и запрос, на который он пришёл. */
   failure: { key: string; problem: Problem } | null = null;
-  running: { key: string; id: number } | null = null;
+  /** `waits` — кто держит единственное долгое место: см. `Waits`; `null` — счёт идёт. */
+  running: { key: string; id: number; waits: number | null } | null = null;
   progress: { done: number; total: number } | null = null;
   /** Прервано пользователем: этот запрос сам снова не считается. */
   #halted: string | null = null;
   /** Последние времена счёта, мс. */
   #times: number[] = [];
   #started = -Infinity;
+  /** Не чаще раза в столько мс показывать готовую часть. */
+  #pace = 0;
+  #painted = -Infinity;
+  #told = -Infinity;
   #timer: unknown = null;
   #lag: unknown = null;
   /**
@@ -171,7 +180,8 @@ export class Runner {
    */
   stop(): void {
     this.#clock.clearTimeout(this.#timer);
-    this.#client.stop(this.place);
+    // Снимки того же места прерывает вкладка: здесь бывает и просто ненужный счёт
+    this.#client.stop(this.place, false);
     if (!this.running) return;
     this.#halted = this.running.key;
     this.#unmark();
@@ -180,12 +190,22 @@ export class Runner {
     this.#changed();
   }
 
+  /** Уступить долгое место: этот же счёт начнётся заново, в конце очереди. */
+  yield(): void {
+    const { running } = this;
+    if (!running) return;
+    // Раньше отмены: её ответ уже ничей и счёт прерванным не пометит
+    this.running = null;
+    this.progress = null;
+    this.#client.cancel(running);
+  }
+
   /**
    * Ядро снова работает. Отказ «расчёты выключены» к нему не относится: до ядра
    * задача не дошла, и сделать с этим сообщением уже нечего.
    */
   revive(): void {
-    if (this.failure && OFF.has(this.failure.problem.reason)) this.failure = null;
+    if (this.failure && isOff(this.failure.problem)) this.failure = null;
   }
 
   /** Другой вариант или режим стенда: прежние ответы больше не нужны. */
@@ -201,13 +221,16 @@ export class Runner {
     this.#unmark();
   }
 
-  #start({ key, request, priority, sliding }: Wish): void {
+  #start({ key, request, priority, sliding, pace = 0 }: Wish): void {
     this.#started = this.#clock.now();
+    this.#pace = pace;
+    this.#painted = -Infinity;
+    this.#told = -Infinity;
     this.#halted = null;
     this.progress = null;
     // Отказ до отправки приходит внутри start: билета ещё нет
     let refused = false;
-    const mine = { key, id: -1 };
+    const mine = { key, id: -1, waits: null };
     this.running = mine;
     const ticket = this.#client.start({
       place: this.place,
@@ -223,7 +246,12 @@ export class Runner {
     if (!refused) this.#changed();
   }
 
-  #receive(key: string, mine: { key: string; id: number }, event: TaskEvent, sliding: boolean): void {
+  /** Пора показать: прошлый показ был не меньше `pace` назад. */
+  #due(last: number): boolean {
+    return this.#clock.now() - last >= this.#pace;
+  }
+
+  #receive(key: string, mine: NonNullable<Runner['running']>, event: TaskEvent, sliding: boolean): void {
     const last = event.t === 'done' || event.t === 'cancelled' || event.t === 'failed';
     if (last && this.running === mine) {
       this.#unmark();
@@ -232,10 +260,18 @@ export class Runner {
       this.progress = null;
     }
     switch (event.t) {
+      case 'waits':
+        mine.waits = event.by;
+        break;
       case 'progress':
         if (this.running === mine) this.progress = { done: event.done, total: event.total };
+        if (!this.#due(this.#told)) return;
+        this.#told = this.#clock.now();
         break;
       case 'partial':
+        // Куски копит сторона окна: пропущенный здесь придёт со следующим или с итогом
+        if (!this.#due(this.#painted)) return;
+        this.#painted = this.#clock.now();
         this.answer = { key, data: event.result };
         break;
       case 'done':

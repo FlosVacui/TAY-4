@@ -924,6 +924,7 @@ dependencies = [
  "serde_json",
  "tay4-control",
  "tay4-core",
+ "tay4-figure",
  "ts-rs",
 ]
 
@@ -933,6 +934,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "ctrlc",
+ "rayon",
  "serde_json",
  "tay4-api",
  "tay4-control",
@@ -965,6 +967,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tay4-figure"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "tay4-core",
+]
+
+[[package]]
 name = "tay4-node"
 version = "0.1.0"
 dependencies = [
@@ -975,6 +985,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tay4-api",
+ "tay4-control",
  "tay4-core",
 ]
 
@@ -984,6 +995,7 @@ version = "0.1.0"
 dependencies = [
  "pyo3",
  "pyo3-build-config",
+ "rayon",
  "tay4-api",
  "tay4-control",
  "tay4-core",
