@@ -766,6 +766,8 @@ test('вывод: рисунок трёх форматов, кривые и ка
   await page.keyboard.press('Control+Shift+KeyP');
   await setA('0.702');
   await view(BODE);
+  // Снимок считается после текущей: до того вывод отвечает «кривые ещё не посчитаны»
+  await expect(page.getByRole('button', { name: /^(Рисунок|Picture)$/ })).toBeEnabled();
   const notices = part(page, 'notices');
   // F7 и Shift+F7: формат выбирает расширение в диалоге
   for (const [key, name, head] of [
