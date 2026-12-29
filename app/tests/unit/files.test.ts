@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileFormat, Problem } from '../../contract';
 import type { Key } from '../../i18n';
 import { Dictionary } from '../../i18n';
-import type { FileCommand, Session, Variant } from '../../session';
+import type { Content, FileCommand, Session } from '../../session';
 import { AUTOSAVE, SessionHost, selected } from '../../session';
 import type { Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
@@ -1168,7 +1168,7 @@ describe('сохранить как и новый вариант', () => {
     const p = program();
     await p.open(at('a.json'));
     p.edit('3');
-    expect(await p.documents.leave(p.id)).toBe(p.session.snapshot.variant);
+    expect(await p.documents.leave(p.id)).toBe(p.session.content);
     expect(p.asked).toEqual([]);
     expect(text('a.json')).toContain('"A": "3"');
   });
@@ -1267,7 +1267,7 @@ describe('расставание с вариантом', () => {
     const p = program();
     p.edit('3');
     p.answers.push('dlg.dontSave');
-    const left = (await p.documents.leave(p.id)) as Variant;
+    const left = (await p.documents.leave(p.id)) as Content;
     expect(p.documents.settled(p.id, left)).toBe(true);
     p.edit('4');
     expect(p.documents.settled(p.id, left)).toBe(false);

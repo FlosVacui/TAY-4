@@ -10,7 +10,7 @@ import type {
   StabilityState,
 } from '../contract';
 import type { MessageText, Rich } from '../i18n';
-import type { CurveStyle, PlotInput, PlotModel } from '../plot';
+import type { CurveStyle, LegendItem, PlotInput, PlotModel } from '../plot';
 import type { CommandId } from './command-ids';
 import type { TabId, ViewId } from './studies';
 
@@ -139,7 +139,7 @@ export interface TabModel {
   activeView: ViewId;
   plot?: PlotModel;
   /** Подпись «A = 0,1755» и стиль — по кривой. */
-  legend: { style: CurveStyle; text: Rich; held: boolean }[];
+  legend: LegendItem[];
   /** Текущая — первой, остальные — в порядке закрепления. Список у всех видов один. */
   series: SeriesModel[];
   /** Закреплено вручную и сколько можно: «3/8». Семейство не в счёт. */
@@ -271,10 +271,18 @@ export interface SliderModel {
   problem?: ProblemModel;
 }
 
+/** Стартовый экран. Есть сам, пока в окне ничего не сделали, и по команде `file.start`. */
 export interface StartModel {
-  recent: { id: number; name: string; path: string }[];
+  /** `reason` — почему файл сейчас не открыть: запись остаётся, нажать её можно. */
+  recent: { id: number; name: string; path: string; reason?: string; forget(): void }[];
+  /** Почему списка последних нет: переносный режим. */
+  noRecent: string | null;
   examples: { id: string; title: string; note: string }[];
   drafts: { id: string; name: string | null; time: string }[];
+  /** MSG-070 над черновиками; `null` — их нет. */
+  unsaved: MessageText | null;
+  /** Прошлый запуск кончился аварией. */
+  crashed: boolean;
   open(what: { recent: number } | { example: string } | { draft: string }): void;
   removeDraft(id: string): void;
 }
@@ -342,8 +350,8 @@ export interface IndicatorsModel {
  * этого окна, и между запусками не помнится.
  */
 export interface LayoutModel {
-  /** Исследования: с подписями или одни значки. */
-  left: 'full' | 'icons';
+  /** Исследования: с подписями, одни значки или, в презентации, ничего. */
+  left: 'full' | 'icons' | 'hidden';
   /** `overlay` — поверх поля; `closed` — внизу окна остаются A и кнопка колонки. */
   right: 'open' | 'overlay' | 'closed';
   /** Сколько точек CSS занимает колонка сейчас. */
@@ -369,6 +377,8 @@ export interface NoticeModel {
   text: MessageText;
   /** Подпись, клавиша и доступность — в хранилище `commands`. */
   actions: CommandId[];
+  /** О чём: новое о том же заменяет прежнее. */
+  topic?: string;
   /** Убрать с экрана: в списке `noticeLog` остаётся. Так уходит по времени. */
   hide(): void;
   /** Закрыть совсем. */
@@ -376,7 +386,8 @@ export interface NoticeModel {
 }
 
 export interface StatusModel {
-  file: { name: string; path?: string; dirty: boolean; problem?: string };
+  /** `partial` — записано не всё: снимков в файле нет. При закрытии программа спросит. */
+  file: { name: string; path?: string; dirty: boolean; problem?: string; partial?: string };
   /** `null` — сводка ещё не пришла. */
   stability: {
     state: StabilityState;

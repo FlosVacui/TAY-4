@@ -1,6 +1,7 @@
 //! Исследования, которые считает ядро. Здесь выбор вида и общее для видов;
 //! чего здесь нет, отвечает «ещё не подключено».
 
+mod csv;
 mod cycle;
 mod frequency;
 mod functions;
@@ -66,6 +67,13 @@ pub(crate) fn run(
     // Готовая кривая: система не нужна
     if let Study::CurveIndicators { diagram, band, steady } = &request.study {
         return finished(process::of_points(*diagram, *band, *steady, columns));
+    }
+    match &request.study {
+        Study::Figure(figure) => return crate::figure::run(figure, columns, cancel),
+        Study::CurvesCsv { diagrams, series, names, header, decimal } => {
+            return csv::curves(diagrams, series, names, header, *decimal, columns, cancel);
+        }
+        _ => {}
     }
     let connected = matches!(
         request.study,

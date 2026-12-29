@@ -91,7 +91,9 @@ fn examples_fit_the_model_and_build() {
     for file in fs::read_dir(dir).unwrap() {
         let path = file.unwrap().path();
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-        let doc: Json = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut doc: Json = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        // Снимки на модель не влияют: их проверяют тесты файлов
+        doc.as_object_mut().unwrap().remove("snapshots");
         let v = read(&doc);
         assert_eq!(write(&v), doc, "{name}");
         let letters = LetterValues::from(&v.letters);
@@ -108,5 +110,5 @@ fn examples_fit_the_model_and_build() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 54);
+    assert_eq!(seen, 55);
 }

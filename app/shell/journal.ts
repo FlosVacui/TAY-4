@@ -12,6 +12,8 @@ import { Pulse, patient } from './pulse';
 export type LogEvent =
   | { e: 'start'; version: string; os: string; electron: string }
   | { e: 'quit' }
+  /** Прошлый запуск кончился аварией; запуск без замка; компьютер выключают. */
+  | { e: 'crashed' | 'alone' | 'shutdown' }
   | { e: 'core'; state: 'ready' | 'lost' | 'off'; msg?: MsgCode; reason?: ReasonCode }
   /** Паника Rust: файл и строка исходника. */
   | { e: 'panic'; at: string }

@@ -71,7 +71,7 @@ codes! {
     M056 = "MSG-056", M057 = "MSG-057", M058 = "MSG-058", M059 = "MSG-059", M060 = "MSG-060",
     M061 = "MSG-061", M062 = "MSG-062", M063 = "MSG-063", M064 = "MSG-064", M065 = "MSG-065",
     M066 = "MSG-066", M067 = "MSG-067", M068 = "MSG-068", M069 = "MSG-069", M070 = "MSG-070",
-    M071 = "MSG-071", M072 = "MSG-072", M073 = "MSG-073",
+    M071 = "MSG-071", M072 = "MSG-072", M073 = "MSG-073", M074 = "MSG-074",
 }
 
 macro_rules! reasons {
@@ -692,6 +692,10 @@ reasons! {
     ManySelected = "many_selected",
     /// Неизвестные поля больше 256 КиБ.
     UnknownTooLarge = "unknown_too_large",
+    /// `snapshots` не список, или снимков больше 19: лишние не прочитаны.
+    BadSnapshots = "bad_snapshots",
+    /// Снимок негоден и не прочитан: поле называет место.
+    BadSnapshot = "bad_snapshot",
     /// В старом файле выбрано несколько записей позиции.
     SeveralSelected = "several_selected",
     /// Пара «позиция, тип» записана несколько раз.
@@ -720,6 +724,12 @@ reasons! {
     LossSeed = "loss_seed",
     /// Не хранятся неизвестные поля.
     LossUnknown = "loss_unknown",
+    /// Снимки.
+    LossSnapshots = "loss_snapshots",
+    /// Снимки, которым не хватило места в файле v3.
+    LossSnapshotsLarge = "loss_snapshots_large",
+    /// Негодные снимки: вариант пишется без них.
+    LossSnapshotsBad = "loss_snapshots_bad",
     /// Типа нет в CONTROL 1.1.
     NoteNewType = "note_new_type",
     /// Записей больше, чем читает CONTROL 1.1.
@@ -748,6 +758,26 @@ reasons! {
     BackupFailed = "backup_failed",
     /// «Перечитать»: своя правка осталась в файле рядом.
     OwnEditKept = "own_edit_kept",
+    /// Черновик не записывается: работа пока только в окне.
+    DraftNotKept = "draft_not_kept",
+    /// Записано всё, кроме снимков: формат их не хранит.
+    SnapshotsNotKept = "snapshots_not_kept",
+    /// Записано всё, кроме снимков, которым не хватило места.
+    SnapshotsNotFit = "snapshots_not_fit",
+    /// Файлов принято не столько, сколько просили.
+    FilesSkipped = "files_skipped",
+    /// Настройки держит другая запущенная программа.
+    SettingsElsewhere = "settings_elsewhere",
+    /// Рисунок — в буфере обмена.
+    PictureCopied = "pictureCopied",
+    /// Буфер обмена не принял рисунок.
+    ClipboardFailed = "clipboardFailed",
+    /// Легенда рисунка не помещается даже на самый высокий лист.
+    LegendTooLong = "legendTooLong",
+    /// Готовый файл пишется на диск.
+    Saving = "saving",
+    /// Точки кривых записаны в файл.
+    CurvesSaved = "curvesSaved",
 }
 
 /// Подстановка в текст сообщения.
@@ -981,7 +1011,7 @@ mod tests {
 
     #[test]
     fn codes_are_consecutive() {
-        assert_eq!(MsgCode::ALL.len(), 73);
+        assert_eq!(MsgCode::ALL.len(), 74);
         for (i, code) in MsgCode::ALL.iter().enumerate() {
             assert_eq!(code.text(), format!("MSG-{:03}", i + 1));
             assert_eq!(serde_json::to_value(code).unwrap(), code.text());

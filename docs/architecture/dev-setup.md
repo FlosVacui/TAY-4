@@ -77,11 +77,13 @@ cd app && npm run core:wasm && npm run core:probe
 
 **Числа образцов.** Ответы подключённых исследований считает само ядро (`recorded`), и тест сверяет их с эталоном до записи. Остальные собраны из эталона (`staged`). Источники — `fixtures/delphi` и `crates/api/tests/staged/oracle.json`. Второй файл считает оракул mpmath: системы use-cases.md, которых в `fixtures` нет или которые там другие (UC-02 с H = 1, UC-06, UC-07), и показатели процесса с опорой на точный предел. Пересоздать: `python crates/api/scripts/staged_oracle.py`, проверить — с `--check`. Тест `samples` пересчитывает показатели каждого образца из его же кривых. В файле у точек девять значащих цифр, а «ЛАЧХ замкнутой», S и T, Николс хранятся по одному на сценарий; сверяются все и до округления.
 
-**Размеры знаков.** Ядро файлов не читает, поэтому числа Noto Sans лежат таблицей в `crates/figure/src/font/table.rs`. Сменились файлы шрифта — `python crates/figure/scripts/font_table.py`, проверить — с `--check`. Папка шрифтов — `app/ui/fonts`, другая задаётся ключом `--fonts`.
+**Размеры знаков.** Ядро файлов не читает, поэтому числа Noto Sans лежат таблицей в `crates/figure/src/font/table.rs`, а контуры знаков для рисунка в файл — в `outlines.bin` рядом. Лицензии лежат рядом с самими шрифтами, в `app/ui/fonts`, список изменений — в `crates/figure/fonts`. Сменились файлы шрифта — `python crates/figure/scripts/font_table.py`, проверить — с `--check`. Папка шрифтов — `app/ui/fonts`, другая задаётся ключом `--fonts`.
 
 **Образец подписей** `contract/samples/labels/place.json` — запрос и ответ `placeLabels` с координатами: по нему сверяются окно, файл SVG и ядро без WASM. Пересоздать после `npm run core:wasm`: `TAY4_WRITE=1 npx --no-install vitest run tests/unit/labels.test.ts` в папке `app`.
 
-**Руками не правятся:** `contract/generated.ts`, `contract/hash.ts`, `contract/tay4.wasm`, `contract/samples/**/*.json`, `crates/figure/src/font/table.rs`.
+**Рисунки глазами.** `TAY4_FIGURES=<папка> npx --no-install vitest run tests/unit/figure-look.test.ts` в папке `app` пишет SVG, PDF и PNG каждого вида каждого образца.
+
+**Руками не правятся:** `contract/generated.ts`, `contract/hash.ts`, `contract/tay4.wasm`, `contract/samples/**/*.json`, `crates/figure/src/font/table.rs`, `crates/figure/src/font/outlines.bin`.
 
 ## 5. Что где лежит
 
@@ -108,3 +110,15 @@ cd app && npm run core:wasm && npm run core:probe
 | `python tools/check.py --list` | Какие команды будут запущены |
 
 Нужны Rust, Node, `npm ci` в `app` и пакеты из `tools/requirements.txt`. Чтобы на Windows видеть ошибки сборки под Linux и macOS, один раз: `rustup target add x86_64-unknown-linux-gnu aarch64-apple-darwin`. Без них эти два шага названы непроверенными, а код возврата прежний, 0; строгий режим — ключ `--strict`. Чего нет — то названо непроверенным, остальное идёт дальше. Код 0 — всё прошло, 1 — есть ошибки, 2 — ошибок нет, но проверено не всё. Полный вывод команд — в `.scratch/check`. Окон набор не открывает; `contract/tay4.wasm` собирает заново и возвращает прежний.
+
+## 7. Скорость на своём ПК
+
+```bash
+cargo run --release -p tay4-control --features parallel --example speed
+```
+
+10–20 секунд после сборки. Печатает случаи ЭС-1…ЭС-3: медиана, наименьшее и наибольшее время 20 прогонов, эталонная работа и отношение к ней. «Отношение» — медиана по парам «прогон и работа», «по мин» — отношение наименьших времён. Таблица с нормами, как в CI: добавить к команде `-- target/speed.json`, затем `python tools/ci/speed.py target/speed.json`.
+
+- Нормы засчитываются только на `windows-latest` ([ci.md](ci.md), раздел 10). Свой ПК нужен, чтобы сравнить «до и после».
+- Машина занята — верить отношению «по мин», а не времени.
+- «Ответ не тот, что в fixtures/speed.json» — счёт изменился. Если так задумано, вписать названный хеш.

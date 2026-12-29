@@ -42,7 +42,7 @@ describe('UC-03 на настоящем ядре', () => {
     expect(of('D(p)')).toBe('0,316017·p^3 + 1,5571·p^2 + 2,27·p + 2');
     expect(m.notes).toEqual(['A = 1']);
     let copied = '';
-    p.view.outputs.deliver = ({ bytes }) => (copied = new TextDecoder().decode(bytes));
+    p.view.outputs.deliver = (output) => (copied = 'text' in output ? output.text : '');
     p.view.run('edit.copyLatex');
     expect(copied).toContain('W_{\\text{раз}}(p) = \\frac{');
   });

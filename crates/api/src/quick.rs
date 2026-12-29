@@ -13,8 +13,9 @@ use crate::Envelope;
 use crate::area::{self, ViewAction};
 use crate::diagram::{Quantity, Range, Scale, TickRule, Viewport, Zoom};
 use crate::field::{FieldRule, FieldValue, check_field};
+use crate::figure::{self, FigureLayout};
 use crate::formula::{FormulaStyle, MathNode, write};
-use crate::labels::{self, LabelPlacement, LabelRequest};
+use crate::labels::{self, LabelPart, LabelPlacement, LabelRequest};
 use crate::number::{Lang, Unit, Value, format_value, localize};
 use crate::problem::{MsgCode, Position, Problem, ReasonCode, from_core};
 use crate::request::{ElementInput, JobRequest, Lane, Letters, OpenAt, StepGrid, SystemInput};
@@ -174,6 +175,17 @@ pub enum SyncRequest {
         /// Поле, подписи и отступы.
         request: Box<LabelRequest>,
     },
+    /// Разметить лист рисунка: сколько места остаётся полю диаграммы.
+    FigureLayout {
+        /// Ширина листа, мм.
+        width_mm: f64,
+        /// Высота листа, мм.
+        height_mm: f64,
+        /// Числа каждой оси y: под самое длинное отводится место.
+        y_labels: Vec<Vec<String>>,
+        /// Подписи легенды.
+        legend: Vec<Vec<LabelPart>>,
+    },
     /// Проверить поле ввода.
     CheckField {
         /// Что набрано.
@@ -300,6 +312,11 @@ pub enum SyncReply {
     PlaceLabels {
         /// Кто где и кто не вошёл.
         placement: LabelPlacement,
+    },
+    /// Разметка листа. Негодные размеры — отказ MSG-023.
+    FigureLayout {
+        /// Поле, кегль и легенда.
+        layout: FigureLayout,
     },
     /// Поле принято.
     CheckField {
@@ -445,6 +462,10 @@ fn answer(request: &Envelope<SyncRequest>) -> Result<SyncReply, Problem> {
         }
         SyncRequest::PlaceLabels { request: field } => {
             SyncReply::PlaceLabels { placement: labels::place(field, &request.columns)? }
+        }
+        SyncRequest::FigureLayout { width_mm, height_mm, y_labels, legend } => {
+            let layout = figure::layout(*width_mm, *height_mm, y_labels, legend)?;
+            SyncReply::FigureLayout { layout }
         }
         SyncRequest::CheckField { draft, rule } => {
             SyncReply::CheckField { value: check_field(draft, rule)? }

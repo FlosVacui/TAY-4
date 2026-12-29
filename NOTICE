@@ -32,12 +32,16 @@ Copyright 2026 авторы проекта TAY-4
 код CORE-MATH в нём не использован.
 
 Приложение (app) собирается с пакетами npm. Их код в этот репозиторий не
-входит, но входит в готовую программу:
+входит, но входит в готовую программу. Шрифты Noto лежат в репозитории:
 
 - Electron и Chromium — MIT, BSD и другие; полный список — LICENSES.chromium.html
   в папке программы.
 - Svelte — MIT.
 - KaTeX — MIT, Khan Academy и другие авторы; его шрифты — SIL OFL 1.1.
+- Шрифт Noto Sans 2.015 — SIL OFL 1.1, Copyright 2022 The Noto Project Authors;
+  файлы, OFL.txt и FONTLOG.txt — app/ui/fonts/notosans.
+- Шрифт Noto Sans Math 3.000 — SIL OFL 1.1, Copyright 2022 The Noto Project
+  Authors; файлы, OFL.txt и FONTLOG.txt — app/ui/fonts/notosansmath.
 - intl-messageformat и пакеты @formatjs — BSD-3-Clause и MIT, FormatJS.
 
 Обёртки ядра (crates/api, crates/node, crates/wasm) собираются со сторонними
@@ -46,6 +50,16 @@ Copyright 2026 авторы проекта TAY-4
 - serde, serde_json, itoa, zmij, memchr — разбор и запись JSON.
 - napi, napi-derive, napi-sys, libloading (ISC), futures, ctor — модуль N-API.
 - rayon, crossbeam — пулы потоков.
+
+Рисунок в файл (crates/figure) собирается ещё и с такими крейтами Rust:
+
+- miniz_oxide (MIT, Zlib или Apache-2.0) и adler2 (0BSD, MIT или Apache-2.0) —
+  сжатие PDF и PNG.
+
+В crates/figure/src/font лежат контуры и размеры знаков шрифтов Noto Sans и Noto
+Sans Math (Copyright 2022 The Noto Project Authors). Лицензия — SIL OFL 1.1, под
+Apache они не подпадают. Тексты лицензии — app/ui/fonts, список изменений —
+crates/figure/fonts; вместе с программой они поставляются тоже.
 
 Командная строка (crates/cli) и модуль Python (crates/py) — ещё и с такими, все
 под MIT, Apache-2.0 или обеими сразу:
@@ -60,4 +74,4 @@ Copyright 2026 авторы проекта TAY-4
 ts-rs (MIT) нужен только при разработке: он создаёт app/contract/generated.ts.
 
 Файл app/contract/tay4.wasm — собранные crates/wasm, crates/api и crates/core
-вместе с крейтами, названными выше.
+вместе с крейтами и контурами шрифтов, названными выше.

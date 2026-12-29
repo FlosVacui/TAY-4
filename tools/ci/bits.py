@@ -60,7 +60,11 @@ def compare(folder: Path, must: list[str], want: list[str], min_runs: int) -> in
             print(f"**ОШИБКА: в {file.name} групп {len(groups)}, нужно не меньше {GROUPS} — биты не сравнены.**")
             return 1
     script = ROOT / "crates/core/scripts/compare_hashes.py"
-    code = subprocess.run([sys.executable, str(script), str(folder), "--min-runs", str(min_runs)]).returncode
+    # Все потоки заданы явно: под pytest у Windows остаются закрытые дескрипторы, и процесс получил бы их
+    done = subprocess.run([sys.executable, "-X", "utf8", str(script), str(folder), "--min-runs", str(min_runs)],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8")
+    print(done.stdout, end="")
+    code = done.returncode
     if code == 0:
         print(f"\nСравнены: {', '.join(NAMES[name] for name in NAMES if name in found)} и WASM.")
     absent = [NAMES[name] for name in want if name not in found]

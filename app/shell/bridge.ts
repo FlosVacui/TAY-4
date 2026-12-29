@@ -1,6 +1,6 @@
 // Мост окна: имена каналов и типы. Путей и обращений к Node в нём нет.
 import type { Problem } from '../contract';
-import type { CommandReply, CoreState, Snapshot, AnyCommand } from '../session';
+import type { CommandReply, CoreState, FileLists, Snapshot, AnyCommand } from '../session';
 
 /** Адрес окна: одно имя узла. */
 export const SCHEME = 'app';
@@ -18,6 +18,10 @@ export const CHANNELS = {
   core: 'tay4:core',
   /** Уведомление: сбой в главном процессе, замечания о файле. */
   notice: 'tay4:notice',
+  /** Последние варианты и черновики. */
+  lists: 'tay4:lists',
+  /** Окно → главный: файлы брошены мышью. Пути называет мост, а не страница. */
+  drop: 'tay4:drop',
   /** Вопрос о файле: ответ — командой `shell.answer`. */
   ask: 'tay4:ask',
   /** Нажат пункт системного меню: имя команды окна. */
@@ -43,7 +47,14 @@ export interface Notice {
   problem: Problem;
   kind: 'info' | 'ok' | 'warn' | 'error';
   /** Команды окна, которые помогут. */
-  actions: 'file.saveAs'[];
+  actions: ('file.saveAs' | 'file.start')[];
+  /** О чём: новое уведомление о том же заменяет прежнее. */
+  topic?: 'saving';
+}
+
+/** Уведомление об этом больше не верно. */
+export interface Hush {
+  hush: 'saving';
 }
 
 /** Вопрос главного процесса. */
@@ -63,6 +74,9 @@ export interface Hello {
   careful: boolean;
   /** Окно открыто заново после падения. */
   reopened: boolean;
+  lists: FileLists;
+  /** Окно открыли без файла: место стартовому экрану. */
+  start: boolean;
 }
 
 /** `window.tay4`. */
@@ -71,7 +85,10 @@ export interface Bridge {
   send(command: AnyCommand): Promise<CommandReply>;
   onSnapshot(run: (snapshot: Snapshot) => void): void;
   onCore(run: (news: CoreNews) => void): void;
-  onNotice(run: (notice: Notice) => void): void;
+  onNotice(run: (notice: Notice | Hush) => void): void;
+  onLists(run: (lists: FileLists) => void): void;
+  /** Файлы, брошенные в окно. */
+  drop(files: File[]): void;
   onAsk(run: (question: Question) => void): void;
   onMenu(run: (id: string) => void): void;
   fault(fault: Fault): void;

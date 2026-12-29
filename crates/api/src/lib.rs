@@ -13,6 +13,7 @@ pub mod area;
 pub mod check;
 pub mod diagram;
 pub mod field;
+pub mod figure;
 pub mod formula;
 pub mod labels;
 pub mod number;

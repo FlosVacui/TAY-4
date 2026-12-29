@@ -13,6 +13,7 @@ import { fromNative, toNative } from '../../core-host/native';
 import { SCENARIOS } from '../../dev/samples';
 import { DEFAULT_VARIANT, systemOf } from '../../session';
 import { BAD_FILES, EXAMPLES } from '../unit/schemas';
+import { jobOf, requestOf, shownOf } from '../unit/figure-tools';
 import { SYNC_CASES } from '../unit/sync-cases';
 import { channel, job } from '../unit/tools';
 import { loadWasm } from '../unit/wasm';
@@ -104,6 +105,38 @@ describe.skipIf(!present)('два транспорта, один контрак�
       }
     }
     expect(connected).toBeGreaterThan(100);
+  }, 60_000);
+
+  it('рисунок: SVG, PDF и PNG совпадают побайтно, повтор — тоже; отмена слышна', async () => {
+    const [native, wasm] = [load(), loadWasm()];
+    const engine = nativeEngine(native, () => undefined);
+    const run = (request: Envelope<JobRequest>, stop = false) =>
+      new Promise<EngineEvent>((done) => {
+        const task = engine.start(request, (event) => {
+          if (event.t !== 'begin' && event.t !== 'chunk' && event.t !== 'progress') done(event);
+        });
+        if (stop) task.cancel();
+      });
+    const kinds = new Set<string>();
+    for (const { result } of SCENARIOS.flatMap((s) => s.answers)) {
+      const kind = result?.meta.diagrams[0]?.kind;
+      if (!result || !kind || kinds.has(kind)) continue;
+      kinds.add(kind);
+      const [figure, columns] = requestOf(shownOf(result), { formats: ['svg', 'pdf', 'png'] });
+      const request = jobOf({ kind: 'figure', ...figure }, columns);
+      const [mine, again] = [await run(request), await run(request)];
+      const theirs = wasm.run(request);
+      if (mine.t !== 'done' || again.t !== 'done') throw new Error(`${kind}: ${JSON.stringify(mine)}`);
+      expect(theirs.blobs).toHaveLength(3);
+      for (const [i, bytes] of theirs.blobs.entries()) {
+        const name = `${kind}, ${figure.formats[i]}`;
+        expect(Buffer.compare(mine.result.blobs[i] ?? Buffer.alloc(0), bytes), name).toBe(0);
+        expect(Buffer.compare(again.result.blobs[i] ?? Buffer.alloc(0), bytes), name).toBe(0);
+      }
+      expect(await run(request, true)).toMatchObject({ t: 'cancelled' });
+    }
+    // Все виды диаграмм контракта
+    expect(kinds.size).toBe(18);
   }, 60_000);
 
   it('дорогой годограф: на упрощённой сетке те же пересечения, что на полной (R-4.3c-16)', async () => {

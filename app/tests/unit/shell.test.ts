@@ -51,6 +51,9 @@ describe('протокол app: (arc42, У-12)', () => {
 });
 
 describe('команды из окна (arc42, У-5)', () => {
+  const png = { format: 'png' as const, bytes: new Uint8Array(1) };
+  const csv = { format: 'csv' as const, bytes: new Uint8Array(1) };
+  const output = { t: 'shell.export' as const, kind: 'figure' as const, name: 'lah' };
   const good: AnyCommand[] = [
     { t: 'edit.param', position: 'W', type: 5, index: 0, text: '1' },
     { t: 'letters.accept', values: [{ letter: 'A', text: '2.5' }] },
@@ -58,6 +61,9 @@ describe('команды из окна (arc42, У-5)', () => {
     { t: 'params.set', patch: { marks: { from: '0', to: '1', step: '0.1' }, pade: 4, popov: true } },
     { t: 'settings.set', patch: { lang: 'en' } },
     { t: 'file.open', window: 'new' },
+    { t: 'shell.copyPicture', png: new Uint8Array(1) },
+    { ...output, files: [png, { ...png, format: 'svg' }] },
+    { ...output, kind: 'curves', files: [csv] },
   ];
   it('верные проходят', () => {
     for (const command of good) expect(parseCommand(command)).toBe(command);
@@ -81,6 +87,16 @@ describe('команды из окна (arc42, У-5)', () => {
     [{ t: 'settings.set', patch: { theme: 'pink' } }],
     [{ t: 'file.open', window: 'C:/x.json' }],
     [{ t: 'edit.swap', path: '/etc' }],
+    [{ t: 'shell.copyPicture', png: [1, 2] }],
+    [{ t: 'shell.copyPicture', png: new Uint8Array(0) }],
+    // Папку и расширение окно не выбирает
+    [{ ...output, name: '../lah', files: [png] }],
+    [{ ...output, name: 'a.exe', files: [png] }],
+    [{ ...output, files: [] }],
+    [{ ...output, files: [{ ...png, format: 'exe' }] }],
+    [{ ...output, files: [png, csv] }],
+    [{ ...output, files: [png, png, png, png] }],
+    [{ ...output, files: [{ ...png, path: 'C:/x' }] }],
   ])('%j — отказ', (command) => {
     expect(parseCommand(command)).toBeNull();
   });
