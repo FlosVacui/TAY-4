@@ -64,6 +64,10 @@
   --size-palette-field: 280px;
   --size-palette-field-min: 150px;
   --size-progress: 6px;
+  --layout-head: 52px;
+  --layout-head-wide: 60px;
+  --layout-foot: 30px;
+  --layout-foot-wide: 36px;
   --layout-menu: 24px;
   --layout-toolbar: 36px;
   --layout-status: 24px;
@@ -72,18 +76,11 @@
   --layout-cursorbar: 24px;
   --layout-legend: 24px;
   --layout-left: 320px;
-  --layout-left-wide: 380px;
   --layout-indicators: 260px;
-  --layout-indicators-wide: 440px;
-  --layout-strip: 32px;
   --layout-task: 260px;
-  --layout-task-wide: 320px;
-  --layout-view-min-w: 480px;
   --layout-values-max-h: 160px;
   --layout-view-min-h: 200px;
   --layout-tabs-min: 560px;
-  --layout-bp-narrow: 1280px;
-  --layout-bp-wide: 1600px;
   --layer-field-error: 1;
   --layer-notices: 20;
   --notice-timeout: 8000ms;
@@ -199,6 +196,7 @@
   --plot-unit: #6A7380;
   --plot-crit: #C81E1E;
   --plot-cursor: #0F7A55;
+  --plot-family-line: #9C4400;
   --plot-accent: #B0186A;
   --curve-0: #1F5FD1;
   --curve-1: #7E8904;
@@ -251,6 +249,7 @@
   --plot-unit: #8A93A0;
   --plot-crit: #FF6B6B;
   --plot-cursor: #4FD1A1;
+  --plot-family-line: #FFB259;
   --plot-accent: #F472B6;
   --curve-0: #6D96EC;
   --curve-1: #BBCA09;
@@ -303,6 +302,7 @@
   --plot-unit: #BDBDBD;
   --plot-crit: #FF6B6B;
   --plot-cursor: #00FFFF;
+  --plot-family-line: #FFD18A;
   --plot-accent: #FF80FF;
   --curve-0: #FFE500;
   --curve-1: #FFFFFF;
@@ -356,6 +356,7 @@
   --plot-unit: #8A93A0;
   --plot-crit: #FF6B6B;
   --plot-cursor: #4FD1A1;
+  --plot-family-line: #FFB259;
   --plot-accent: #F472B6;
   --curve-0: #6D96EC;
   --curve-1: #BBCA09;
@@ -410,6 +411,7 @@
   --plot-unit: #BDBDBD;
   --plot-crit: #FF6B6B;
   --plot-cursor: #00FFFF;
+  --plot-family-line: #FFD18A;
   --plot-accent: #FF80FF;
   --curve-0: #FFE500;
   --curve-1: #FFFFFF;
@@ -463,6 +465,7 @@
   --plot-unit: CanvasText;
   --plot-crit: CanvasText;
   --plot-cursor: LinkText;
+  --plot-family-line: CanvasText;
   --plot-accent: LinkText;
   --curve-0: Highlight;
   --curve-1: CanvasText;

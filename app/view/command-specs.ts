@@ -298,6 +298,9 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     {
       id: 'calc.stop',
       label: 'cmd.stop',
+      // Для меню и списка F2: порядок проверок у Esc — в `AppView.escape`
+      keys: ['Escape'],
+      areas: ['plot', 'table', 'settings'],
       why: () => (view.tab.busy ? null : 'why.idle'),
       run: () => view.tab.stop(),
     },
@@ -370,7 +373,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.rightColumn',
       checked: () => view.arrangement.right !== 'closed',
       run: (area) => {
-        if (view.arrangement.right === 'overlay') view.cover(false);
+        if (view.arrangement.right === 'overlay') view.uncover(area);
         else if (view.folded) view.reveal(area);
         else setting({ rightColumn: settings().rightColumn === 'open' ? 'closed' : 'open' })();
       },
@@ -397,7 +400,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.presentation',
       keys: ['F4'],
       checked: () => view.arrangement.presentation,
-      run: () => view.present(!view.arrangement.presentation),
+      run: (area) => view.present(!view.arrangement.presentation, area),
     }),
     soon('window.detach', 'cmd.detach'),
     soon('window.restore', 'cmd.restoreWindows'),

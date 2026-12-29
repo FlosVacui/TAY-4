@@ -182,6 +182,8 @@ export class Tab {
   #shown: Plotted[] = [];
   #faded: { from: PlotModel; to: PlotModel } | null = null;
   #selected = CURRENT;
+  /** Выбранный снимок сняли: отмена вернёт и выбор, если с тех пор не выбирали и не правили. */
+  #unpinned: string | null = null;
   /** Долгий ли последний спрошенный запрос. */
   readonly #lanes = new Map<string, boolean>();
   /** «Осторожное» окно: пользователь уже попросил считать. */
@@ -430,7 +432,11 @@ export class Tab {
   sync(snapshot: Snapshot, priority: Priority | null, force = false): void {
     this.#snapshot = snapshot;
     this.#dropResume();
-    if (!snapshot.pins.some((pin) => pin.id === this.#selected)) this.#selected = CURRENT;
+    const pinned = (id: string | null) => snapshot.pins.some((pin) => pin.id === id);
+    if (this.#selected !== CURRENT && !pinned(this.#selected)) {
+      this.#unpinned = this.#selected;
+      this.#selected = CURRENT;
+    } else if (this.#unpinned && pinned(this.#unpinned)) this.choose(this.#unpinned);
     if (priority !== null || force) {
       const wanted = this.#wanted();
       const { runner, view } = this;
@@ -477,6 +483,7 @@ export class Tab {
 
   /** Выбрать серию: чьи показатели и отметки показаны. Ничего не считает. */
   choose(id: string): void {
+    this.#unpinned = null;
     if (id === CURRENT || this.#snapshot.pins.some((pin) => pin.id === id)) this.#selected = id;
   }
 
