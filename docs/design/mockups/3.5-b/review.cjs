@@ -148,6 +148,27 @@ module.exports=async function review({p,open,click,key,size,shot}){
  assert.equal(await count('.familyEnd'),7)
  assert.equal(await p.inputValue('#A'),'4,07396')
  await click('select:f6');await shot('family')
+ for(const [theme,forced] of [['light',false],['dark',false],['hc',false],['light',true],['dark',true]]){
+   await p.emulateMedia({forcedColors:forced?'active':'none',colorScheme:theme==='dark'?'dark':'light'})
+   await p.evaluate(theme=>document.documentElement.dataset.theme=theme,theme)
+   const colors=await p.locator('.series .cFamily').first().evaluate(node=>{
+     const root=getComputedStyle(document.documentElement)
+     const sample=document.createElement('span')
+     sample.style.forcedColorAdjust='none'
+     document.body.append(sample)
+     function color(token){
+       sample.style.color=root.getPropertyValue(token)
+       return getComputedStyle(sample).color
+     }
+     const result=[getComputedStyle(node).color,color('--plot-family-line'),color('--plot-cursor')]
+     sample.remove()
+     return result
+   })
+   assert.equal(colors[0],colors[1])
+   assert.notEqual(colors[0],colors[2])
+ }
+ await p.emulateMedia({forcedColors:'none',colorScheme:'light'})
+ await p.evaluate(()=>document.documentElement.dataset.theme='light')
  await field('1,01849')
  assert.equal(await count('.series'),7)
  assert.equal(await count('.series .cFamily'),6)

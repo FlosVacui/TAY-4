@@ -62,10 +62,12 @@ async function check(){
   assert.equal(await p.inputValue('#A'),'2,54622')
   await click('select:7');await checkSelected('7')
   await key('ArrowUp');await checkSelected('now')
-  const hit=await p.locator('.series:not(.chosen) .trace').evaluate(el=>{
-    const pt=el.points[17],box=el.ownerSVGElement.getBoundingClientRect()
+  // На 1,7 с линии уже разошлись. Номер узла зависит от шага записи процесса.
+  const node=data.variants[7].process.x.findIndex(t=>t>=1.7)
+  const hit=await p.locator('.series:not(.chosen) .trace').evaluate((el,node)=>{
+    const pt=el.points[node],box=el.ownerSVGElement.getBoundingClientRect()
     return [box.x+pt.x,box.y+pt.y]
-  })
+  },node)
   await p.mouse.click(...hit);await checkSelected('7')
   assert.equal(await p.locator('#notifications>div').count(),0)
   await click('actions:7');await click('drop:7')

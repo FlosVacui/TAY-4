@@ -36,11 +36,15 @@ async function prepare(){
     const variants=[]
     for(const id of [4,5]){
       const s=sample(id)
-      for(const a of s.answers.filter(a=>a.study.kind==='process')){
+      // У последнего K есть ответы для двух полос. Сравниваем одну и ту же полосу ±5 %.
+      const processes=s.answers.filter(a=>a.study.kind==='process'&&a.study.band==='five')
+      // Минимум перебирает всю сетку A. В UC-05 один общий ответ для этого диапазона.
+      const grid=s.answers.find(x=>x.study.kind==='minimum')
+      for(const a of processes){
         const A=a.letters.A
         const variant={id,A}
         for(const k of ['summary','nyquist','process','rootTable','freqTable','poleZero','hurwitz','routhGrid','minimum','magnitude']){
-          const item=s.answers.find(x=>x.study.kind===k&&x.letters.A===A&&(id!==4||k!=='nyquist'||x.study.marks))
+          const item=k==='process'?a:k==='minimum'?grid:s.answers.find(x=>x.study.kind===k&&x.letters.A===A&&(id!==4||k!=='nyquist'||x.study.marks))
           if(item)variant[k]=k==='summary'?item.result.summary:k==='magnitude'?{metrics:collect(item).metrics}:collect(item)
         }
         variants.push(variant)
