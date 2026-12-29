@@ -97,7 +97,7 @@ const MENU: [Key, CommandId[][]][] = [
     'menu.edit',
     [
       ['edit.undo', 'edit.redo'],
-      ['edit.copyText', 'edit.copyLatex'],
+      ['edit.copyPicture', 'edit.copyText', 'edit.copyLatex'],
       ['curves.hold', 'curves.clear'],
     ],
   ],

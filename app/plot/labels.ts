@@ -58,7 +58,7 @@ const REACH = { small: 96, wide: 160 };
 const WIDE_FONT = 16;
 
 /** Ломаные одним столбцом; за каждой — пара NaN, это разрыв. */
-function column(lines: readonly ArrayLike<number>[]): Float64Array {
+export function column(lines: readonly ArrayLike<number>[]): Float64Array {
   const out = new Float64Array(lines.reduce((n, line) => n + line.length + 2, 0));
   let at = 0;
   for (const line of lines) {

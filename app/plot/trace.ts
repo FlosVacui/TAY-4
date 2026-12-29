@@ -33,9 +33,10 @@ const NEAR = 0.5;
 /**
  * Ломаные кривой. Нечисловая точка рвёт линию (М-H-018, п. 4). Прореживание
  * только выбирает из готовых точек: в каждом столбце экрана остаются первая,
- * последняя и крайние по высоте, то есть не больше четырёх.
+ * последняя и крайние по высоте, то есть не больше четырёх. `detail` — столбцов в
+ * одной точке поля.
  */
-export function trace({ x, y }: Points, mx: AxisMap, my: AxisMap, width: number): Float32Array[] {
+export function trace({ x, y }: Points, mx: AxisMap, my: AxisMap, width: number, detail = 1): Float32Array[] {
   const lines: Float32Array[] = [];
   let path: number[] = [];
   const close = () => {
@@ -45,10 +46,11 @@ export function trace({ x, y }: Points, mx: AxisMap, my: AxisMap, width: number)
   };
   const add = (i: number) => path.push(mx.to(x[i] ?? NaN), my.to(y[i] ?? NaN));
   const simple = isGrowing(x);
+  const right = Math.ceil(width * detail) + 1;
   // Столбец экрана: всё левее поля — один, всё правее — тоже один
   const columnOf = (i: number) => {
     const px = mx.to(x[i] ?? NaN);
-    return px < 0 ? -1 : px > width ? Math.ceil(width) + 1 : Math.floor(px);
+    return px < 0 ? -1 : px > width ? right : Math.floor(px * detail);
   };
 
   let column = NaN;
@@ -59,7 +61,7 @@ export function trace({ x, y }: Points, mx: AxisMap, my: AxisMap, width: number)
   const flush = () => {
     if (last < first) return;
     if (column === -1) add(last);
-    else if (column > width) add(first);
+    else if (column === right) add(first);
     else for (const i of new Set([first, low, high, last].sort((a, b) => a - b))) add(i);
     last = -1;
     first = 0;
@@ -77,7 +79,7 @@ export function trace({ x, y }: Points, mx: AxisMap, my: AxisMap, width: number)
     if (!simple) {
       const at: [number, number] = [mx.to(x[i] ?? 0), my.to(y[i] ?? 0)];
       const end = i + 1 === x.length || !Number.isFinite(x[i + 1]) || !Number.isFinite(y[i + 1]);
-      if (near && !end && Math.hypot(at[0] - near[0], at[1] - near[1]) < NEAR) continue;
+      if (near && !end && Math.hypot(at[0] - near[0], at[1] - near[1]) < NEAR / detail) continue;
       path.push(...at);
       near = at;
       continue;
@@ -99,8 +101,8 @@ export function trace({ x, y }: Points, mx: AxisMap, my: AxisMap, width: number)
 
 /**
  * Маркеры вдоль кривой через `step` точек пути, начало сдвинуто по номеру
- * кривой. Временно: место маркеров для окна и файла посчитает `placeLabels`
- * (ADR-0004), когда появится `tay4-figure`.
+ * кривой. Рисунок в файл берёт их отсюда же, со своим шагом. Ближе трети шага к
+ * отметкам `marks` (x0, y0, x1, y1…) маркер не ставится (3.4, раздел 4).
  */
 export function markersAlong(
   lines: Float32Array[],
@@ -108,15 +110,25 @@ export function markersAlong(
   index: number,
   width: number,
   height: number,
+  marks: readonly number[] = [],
 ): Float32Array {
+  const near = (x: number, y: number) => {
+    for (let i = 0; i < marks.length; i += 2) {
+      if (Math.hypot((marks[i] ?? 0) - x, (marks[i + 1] ?? 0) - y) < step / 3) return true;
+    }
+    return false;
+  };
   const out: number[] = [];
   let path = step * (0.35 + 0.07 * index);
   for (const line of lines) {
+    // Одинокая точка между разрывами: линии у неё нет, без маркера её не видно
+    const [ax = 0, ay = 0, bx, by] = line;
+    if (line.length === 4 && ax === bx && ay === by && ax >= 0 && ax <= width && ay >= 0 && ay <= height) out.push(ax, ay);
     for (let i = 2; i + 1 < line.length; i += 2) {
       const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = line.subarray(i - 2, i + 2);
       path += Math.hypot(x1 - x0, y1 - y0);
       if (path < step) continue;
-      if (x1 < 0 || x1 > width || y1 < 0 || y1 > height) continue;
+      if (x1 < 0 || x1 > width || y1 < 0 || y1 > height || near(x1, y1)) continue;
       path = 0;
       out.push(x1, y1);
     }

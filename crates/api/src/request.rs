@@ -4,8 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::diagram::{Diagram, DiagramKind, Letter, Viewport};
-use crate::number::{Lang, Unit};
+use crate::diagram::{Diagram, DiagramKind, Letter};
+use crate::figure::FigureRequest;
+use crate::number::Lang;
 use crate::problem::Position;
 use crate::reply::{ProcessPath, Table};
 
@@ -399,12 +400,16 @@ pub enum Study {
         /// Опора: y∞, с которым кривая посчитана.
         steady: SteadyRef,
     },
-    /// Рисунок в файл.
+    /// Рисунок в файл: по одному на формат, в порядке списка.
     Figure(Box<FigureRequest>),
-    /// Кривые в CSV (FR-OUT-020).
+    /// Кривые в CSV (FR-OUT-020); их точки — в столбцах обёртки.
     CurvesCsv {
-        /// Диаграммы: текущая и закреплённые.
+        /// Диаграммы. Номера столбцов у них общие.
         diagrams: Vec<Diagram>,
+        /// Названия кривых каждой диаграммы, по порядку.
+        names: Vec<Vec<String>>,
+        /// Заголовок: кривая, параметр, x, y, код.
+        header: Vec<String>,
         /// Десятичный знак и разделитель.
         decimal: DecimalSign,
     },
@@ -426,55 +431,6 @@ pub enum DecimalSign {
     Comma,
     /// Точка.
     Dot,
-}
-
-/// Формат файла рисунка.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
-pub enum FigureFormat {
-    /// SVG.
-    Svg,
-    /// PDF.
-    Pdf,
-    /// PNG.
-    Png,
-}
-
-/// Рисунок: модель, область, размер и готовые подписи (ADR-0004, раздел 6).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FigureRequest {
-    /// Текущая диаграмма.
-    pub diagram: Diagram,
-    /// Закреплённые.
-    pub held: Vec<Diagram>,
-    /// Видимая область.
-    pub view: Viewport,
-    /// Ширина, мм.
-    pub width_mm: f64,
-    /// Высота, мм.
-    pub height_mm: f64,
-    /// Форматы: по файлу на каждый, в порядке списка.
-    pub formats: Vec<FigureFormat>,
-    /// Язык чисел.
-    pub lang: Lang,
-    /// Подписи: ядро слов не знает.
-    pub labels: Vec<FigureLabel>,
-}
-
-/// Подпись для рисунка: ключ — что подписывается, текст — разметкой `ω_{с}`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct FigureLabel {
-    /// Ось, единица или кривая: `x`, `y0`, `curve:openL`.
-    pub key: String,
-    /// Готовый текст.
-    pub text: String,
-    /// Единица оси.
-    pub unit: Unit,
 }
 
 /// Запрос расчёта.

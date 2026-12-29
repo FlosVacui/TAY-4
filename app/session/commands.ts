@@ -51,6 +51,12 @@ export type FileCommand =
   | { t: 'file.example'; id: string }
   | { t: 'file.draft'; id: string; action: 'open' | 'remove' };
 
+/** Готовый файл на запись: байты посчитало ядро. */
+export interface ExportFile {
+  format: 'svg' | 'pdf' | 'png' | 'csv';
+  bytes: Uint8Array;
+}
+
 /** Прочее, что умеет только оболочка. */
 export type ShellCommand =
   | { t: 'shell.quit' }
@@ -60,7 +66,14 @@ export type ShellCommand =
   /** Ответ на вопрос главного процесса: имя нажатой кнопки или `null` — закрыли. */
   | { t: 'shell.answer'; id: number; button: string | null }
   /** Текст в буфер обмена: у окна такого права нет. */
-  | { t: 'shell.copy'; text: string };
+  | { t: 'shell.copy'; text: string }
+  /** Рисунок PNG в буфер обмена. */
+  | { t: 'shell.copyPicture'; png: Uint8Array }
+  /**
+   * Рисунок или кривые в файл. Папку, имя и один из форматов выбирает пользователь в
+   * системном диалоге, `name` — подсказка: короткое имя вида.
+   */
+  | { t: 'shell.export'; kind: 'figure' | 'curves'; name: string; files: ExportFile[] };
 
 export type AnyCommand = SessionCommand | FileCommand | ShellCommand;
 

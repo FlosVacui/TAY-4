@@ -1,3 +1,4 @@
+import { problem } from '../contract';
 import type { Key, Rich } from '../i18n';
 import { richText } from '../i18n';
 import type { Settings } from '../session';
@@ -28,6 +29,11 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
   const params = () => view.snapshot.params;
   const setting = (patch: Partial<Settings>) => () => view.send({ t: 'settings.set', patch });
   const hasPlot = () => view.tab.plot.source !== null;
+  /** Рисунок и кривые: есть у вида с диаграммой, а пока она считается — недоступны с причиной. */
+  const output = {
+    enabled: () => view.tab.view.show === 'plot',
+    refusal: () => view.outputs.refusal(view.tab),
+  };
   const formulas = () => view.tab.model.value.formulas;
   const file = (t: 'file.new' | 'file.save' | 'file.saveAs' | 'file.saveControl2') => () => view.send({ t });
 
@@ -56,11 +62,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
   /** Текст формул отдаёт владелец буфера обмена. */
   const copy = (style: 'text' | 'latex') => () => {
     const lines = (formulas() ?? []).map((f) => `${nameOf(f.name, style)} = ${f[style]}`);
-    view.outputs.deliver({
-      kind: 'table',
-      format: 'clipboard',
-      bytes: new TextEncoder().encode(lines.join('\n')),
-    });
+    view.outputs.deliver({ to: 'clipboard', text: lines.join('\n') });
   };
 
   return [
@@ -89,14 +91,14 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       id: 'output.picture',
       label: 'cmd.picture',
       keys: ['F7'],
-      enabled: hasPlot,
-      run: () => view.outputs.figure(view.tab),
+      ...output,
+      run: () => view.outputs.figure(view.tab, ['png', 'svg', 'pdf']),
     },
     {
       id: 'output.export',
       label: 'cmd.export',
       keys: ['Shift+F7'],
-      enabled: hasPlot,
+      ...output,
       run: () => view.outputs.figure(view.tab, ['svg', 'pdf', 'png']),
     },
     {
@@ -104,9 +106,10 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.print',
       keys: ['Mod+KeyP'],
       enabled: hasPlot,
-      run: () => view.outputs.figure(view.tab, ['svg']),
+      // Печать с предпросмотром — 6.6: молчать нельзя
+      run: () => view.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info'),
     },
-    { id: 'output.csv', label: 'cmd.csv', enabled: hasPlot, run: () => view.outputs.csv(view.tab) },
+    { id: 'output.csv', label: 'cmd.csv', ...output, run: () => view.outputs.csv(view.tab) },
     {
       id: 'output.table',
       label: 'cmd.tableOut',
@@ -128,6 +131,15 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       tail: () => (view.snapshot.redo ? view.words.history(view.snapshot.redo) : ''),
       enabled: () => view.snapshot.redo !== null && !params().locked,
       run: () => view.send({ t: 'history.redo' }),
+    },
+    {
+      id: 'edit.copyPicture',
+      label: 'cmd.copyPicture',
+      keys: ['Mod+KeyC'],
+      // В полях Ctrl+C копирует текст
+      areas: ['plot'],
+      ...output,
+      run: () => view.outputs.copy(view.tab),
     },
     { id: 'edit.copyText', label: 'cmd.copyText', enabled: () => !!formulas(), run: copy('text') },
     { id: 'edit.copyLatex', label: 'cmd.copyLatex', enabled: () => !!formulas(), run: copy('latex') },

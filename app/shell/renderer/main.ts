@@ -3,7 +3,7 @@ import { mount } from 'svelte';
 import type { FromCore, PortLike, ToCore } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
-import type { CommandReply, SessionClient, Snapshot } from '../../session';
+import type { CommandReply, ExportFile, SessionClient, Snapshot } from '../../session';
 import App from '../../ui/App.svelte';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
@@ -115,10 +115,15 @@ async function start(): Promise<void> {
   news.offer(hello.core);
   news.listen(({ state }) => follow(state, client, opened));
   if (hello.reopened) opened.notify(problem('MSG-069'));
-  opened.outputs.deliver = ({ format, bytes }) => {
-    if (format === 'clipboard') opened.send({ t: 'shell.copy', text: new TextDecoder().decode(bytes) });
-    // Рисунки и таблицы в файл — 4.6: молчать нельзя
-    else opened.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info');
+  opened.outputs.deliver = (output) => {
+    if (output.to === 'clipboard') {
+      opened.send('png' in output ? { t: 'shell.copyPicture', png: output.png } : { t: 'shell.copy', text: output.text });
+      return;
+    }
+    const { kind, name, files } = output;
+    // Таблицы — 5.9 и 6.6: молчать нельзя
+    if (kind === 'table') opened.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info');
+    else opened.send({ t: 'shell.export', kind, name, files: files as ExportFile[] });
   };
   provideView(opened);
   mount(App, { target: document.getElementById('app') as HTMLElement });

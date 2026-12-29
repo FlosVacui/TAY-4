@@ -14,6 +14,7 @@ export type CommandId =
   | 'output.table'
   | 'edit.undo'
   | 'edit.redo'
+  | 'edit.copyPicture'
   | 'edit.copyText'
   | 'edit.copyLatex'
   | 'curves.hold'

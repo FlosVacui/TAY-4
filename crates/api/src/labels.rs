@@ -366,7 +366,19 @@ impl From<figure::Reason> for LabelReason {
     }
 }
 
-fn part(LabelPart { text, style }: &LabelPart) -> figure::Part {
+impl From<figure::Part> for LabelPart {
+    fn from(figure::Part { text, style }: figure::Part) -> Self {
+        let style = match style {
+            figure::Style::Normal => LabelStyle::Normal,
+            figure::Style::Sub => LabelStyle::Sub,
+            figure::Style::Sup => LabelStyle::Sup,
+            figure::Style::Italic => LabelStyle::Italic,
+        };
+        Self { text, style }
+    }
+}
+
+pub(crate) fn part(LabelPart { text, style }: &LabelPart) -> figure::Part {
     let style = match style {
         LabelStyle::Normal => figure::Style::Normal,
         LabelStyle::Sub => figure::Style::Sub,

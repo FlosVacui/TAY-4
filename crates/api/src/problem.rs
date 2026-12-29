@@ -724,6 +724,12 @@ reasons! {
     BackupFailed = "backup_failed",
     /// «Перечитать»: своя правка осталась в файле рядом.
     OwnEditKept = "own_edit_kept",
+    /// Рисунок — в буфере обмена.
+    PictureCopied = "pictureCopied",
+    /// Буфер обмена не принял рисунок.
+    ClipboardFailed = "clipboardFailed",
+    /// Точки кривых записаны в файл.
+    CurvesSaved = "curvesSaved",
 }
 
 /// Подстановка в текст сообщения.

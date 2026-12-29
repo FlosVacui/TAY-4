@@ -4,7 +4,7 @@ import { readFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session } from 'electron';
+import { BrowserWindow, Menu, app, ClipboardItem, clipboard, dialog, ipcMain, session } from 'electron';
 import type { Problem } from '../contract';
 import { WasmCore, problem } from '../contract';
 import { Supervisor } from '../core-host';
@@ -18,6 +18,7 @@ import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
 import { diskProblem, unanswered } from './disk';
 import { Documents } from './documents';
+import { Exports } from './exports';
 import { folders, programFolder } from './folders';
 import { Journal, faultName } from './journal';
 import { harden, lockContents, registerScheme } from './security';
@@ -131,6 +132,7 @@ const windows = new Map<number, Opened>();
 const crashes = new Map<number, CrashCount>();
 let host: SessionHost;
 let documents: Documents;
+let outputs: Exports;
 let core: CoreLink | null = null;
 let news: CoreNews = { n: 0, state: { t: 'starting' } };
 
@@ -312,11 +314,7 @@ function createDocuments(core: WasmCore): Documents {
         return answer.canceled || answer.filePath === '' ? null : answer.filePath;
       },
       ask,
-      notify(id, notice) {
-        const opened = openedOf(id);
-        if (opened?.greeted) opened.window.webContents.send(CHANNELS.notice, notice);
-        else opened?.late.push(notice);
-      },
+      notify: tell,
       open: (id) => openWindow(id),
       activate(id) {
         const window = openedOf(id)?.window;
@@ -327,6 +325,36 @@ function createDocuments(core: WasmCore): Documents {
       },
       words,
       caught,
+      log: (action, code) => journal.write({ e: 'file', action, code }),
+    },
+    variants,
+  );
+}
+
+/** Уведомление окну; страница ещё не поздоровалась — подождёт. */
+function tell(id: number, notice: Notice): void {
+  const opened = openedOf(id);
+  if (opened?.greeted) opened.window.webContents.send(CHANNELS.notice, notice);
+  else opened?.late.push(notice);
+}
+
+function createExports(): Exports {
+  return new Exports(
+    nodeClock,
+    {
+      async pick(id, path, formats) {
+        const filters = formats.map((format) => ({ name: words().t(`file.${format}`), extensions: [format] }));
+        const window = openedOf(id)?.window;
+        if (!window) return null;
+        const answer = await dialog.showSaveDialog(window, {
+          defaultPath: path,
+          properties: ['showOverwriteConfirmation'],
+          filters,
+        });
+        return answer.canceled || answer.filePath === '' ? null : answer.filePath;
+      },
+      ask,
+      notify: tell,
       log: (action, code) => journal.write({ e: 'file', action, code }),
     },
     variants,
@@ -529,6 +557,19 @@ async function saveLog(window: BrowserWindow): Promise<void> {
   }
 }
 
+/** PNG — в буфер обмена. В проверке буфер подставной: см. `main.ts`. */
+async function copyPicture(id: number, png: Uint8Array): Promise<void> {
+  const tellOf = (reason: 'pictureCopied' | 'clipboardFailed', kind: 'ok' | 'error') =>
+    tell(id, { problem: { reason, args: {}, severity: kind === 'ok' ? 'info' : 'error' }, kind, actions: [] });
+  try {
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
+    tellOf('pictureCopied', 'ok');
+  } catch {
+    // Буфер держит другая программа
+    tellOf('clipboardFailed', 'error');
+  }
+}
+
 function outside(command: FileCommand | ShellCommand, from: Opened): CommandReply | Promise<CommandReply> {
   switch (command.t) {
     case 'shell.answer':
@@ -537,6 +578,12 @@ function outside(command: FileCommand | ShellCommand, from: Opened): CommandRepl
     case 'shell.copy':
       // Буфер обмена пользователя проверка не трогает
       if (!hidden) clipboard.writeText(command.text);
+      break;
+    case 'shell.copyPicture':
+      void copyPicture(from.session, command.png);
+      break;
+    case 'shell.export':
+      outputs.run(from.session, command).catch(caught);
       break;
     case 'shell.quit':
       app.quit();
@@ -619,6 +666,7 @@ const whenReady = () => {
   const wasm = new WasmCore(new WebAssembly.Module(readFileSync(join(here, 'tay4.wasm'))));
   host = new SessionHost(wasm, { ...DEFAULT_SETTINGS, lang: language() });
   documents = createDocuments(wasm);
+  outputs = createExports();
   journal.write({
     e: 'start',
     version: app.getVersion(),

@@ -76,11 +76,13 @@ cd app && npm run core:wasm && npm run core:probe
 
 **Числа образцов.** Ответы подключённых исследований считает само ядро (`recorded`), и тест сверяет их с эталоном до записи. Остальные собраны из эталона (`staged`). Источники — `fixtures/delphi` и `crates/api/tests/staged/oracle.json`. Второй файл считает оракул mpmath: системы use-cases.md, которых в `fixtures` нет или которые там другие (UC-02 с H = 1, UC-06, UC-07), и показатели процесса с опорой на точный предел. Пересоздать: `python crates/api/scripts/staged_oracle.py`, проверить — с `--check`. Тест `samples` пересчитывает показатели каждого образца из его же кривых. В файле у точек девять значащих цифр, а «ЛАЧХ замкнутой», S и T, Николс хранятся по одному на сценарий; сверяются все и до округления.
 
-**Размеры знаков.** Ядро файлов не читает, поэтому числа Noto Sans лежат таблицей в `crates/figure/src/font/table.rs`. Сменились файлы шрифта — `python crates/figure/scripts/font_table.py`, проверить — с `--check`. Папка шрифтов — `app/ui/fonts`, другая задаётся ключом `--fonts`.
+**Размеры знаков.** Ядро файлов не читает, поэтому числа Noto Sans лежат таблицей в `crates/figure/src/font/table.rs`, а контуры знаков для рисунка в файл — в `outlines.bin` рядом. Лицензия и список изменений — `crates/figure/fonts`. Сменились файлы шрифта — `python crates/figure/scripts/font_table.py`, проверить — с `--check`. Папка шрифтов — `app/ui/fonts`, другая задаётся ключом `--fonts`.
 
 **Образец подписей** `contract/samples/labels/place.json` — запрос и ответ `placeLabels` с координатами: по нему сверяются окно, файл SVG и ядро без WASM. Пересоздать после `npm run core:wasm`: `TAY4_WRITE=1 npx --no-install vitest run tests/unit/labels.test.ts` в папке `app`.
 
-**Руками не правятся:** `contract/generated.ts`, `contract/hash.ts`, `contract/tay4.wasm`, `contract/samples/**/*.json`, `crates/figure/src/font/table.rs`.
+**Рисунки глазами.** `TAY4_FIGURES=<папка> npx --no-install vitest run tests/unit/figure-look.test.ts` в папке `app` пишет SVG, PDF и PNG каждого вида каждого образца.
+
+**Руками не правятся:** `contract/generated.ts`, `contract/hash.ts`, `contract/tay4.wasm`, `contract/samples/**/*.json`, `crates/figure/src/font/table.rs`, `crates/figure/src/font/outlines.bin`.
 
 ## 5. Что где лежит
 

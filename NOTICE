@@ -47,6 +47,16 @@ Copyright 2026 авторы проекта TAY-4
 - napi, napi-derive, napi-sys, libloading (ISC), futures, ctor — модуль N-API.
 - rayon, crossbeam — пулы потоков.
 
+Рисунок в файл (crates/figure) собирается ещё и с такими крейтами Rust:
+
+- miniz_oxide (MIT, Zlib или Apache-2.0) и adler2 (0BSD, MIT или Apache-2.0) —
+  сжатие PDF и PNG.
+
+В crates/figure/src/font лежат контуры и размеры знаков шрифтов Noto Sans и Noto
+Sans Math (Copyright 2022 The Noto Project Authors). Лицензия — SIL OFL 1.1, под
+Apache они не подпадают. Тексты лицензии и список изменений — crates/figure/fonts;
+вместе с программой они поставляются тоже.
+
 Командная строка (crates/cli) и модуль Python (crates/py) — ещё и с такими, все
 под MIT, Apache-2.0 или обеими сразу:
 
@@ -60,4 +70,4 @@ Copyright 2026 авторы проекта TAY-4
 ts-rs (MIT) нужен только при разработке: он создаёт app/contract/generated.ts.
 
 Файл app/contract/tay4.wasm — собранные crates/wasm, crates/api и crates/core
-вместе с крейтами, названными выше.
+вместе с крейтами и контурами шрифтов, названными выше.

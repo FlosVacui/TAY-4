@@ -65,6 +65,8 @@ export interface PlotOptions {
   indicatorMarks: boolean;
   /** Параметр тянут ползунком: подписи — только обязательные (`labels.md`). */
   moving?: boolean;
+  /** Провести оси через ноль и −180° (3.4, разделы 8 и 10). */
+  axes?: boolean;
 }
 
 interface Shown {
@@ -320,7 +322,21 @@ export class PlotController implements PlotInput {
     return this.#held.find((h) => h.series === this.#selected && !h.stale) ?? null;
   }
 
-  /** Видимая область: для рисунка в файл и «Выбора области». */
+  /**
+   * Та же картина для листа: область, серии и показатели — нынешние, а размер поля
+   * свой. Курсоров и жестов на ней нет.
+   */
+  twin(): PlotController {
+    const twin = new PlotController(this.#core, this.#texts, () => undefined);
+    twin.#options = { ...this.#options, moving: false, axes: true };
+    twin.#current = this.#current;
+    twin.#held = this.#held;
+    twin.#selected = this.#selected;
+    twin.#view = this.#view;
+    return twin;
+  }
+
+  /** Видимая область: для «Выбора области». */
   get viewport(): Viewport | null {
     const diagram = this.#lead?.diagram;
     if (!diagram) return null;
@@ -656,12 +672,16 @@ export class PlotController implements PlotInput {
     }
     // Дуга запаса, полоса, предел — выбранной серии; на поле её нет — только общие
     const chosen = shown.find((s) => s.series === this.#selected && !s.stale)?.diagram;
-    const curves = shown.map((s) => {
+    const { drawn: marks, named, left } = thin(this.#marks(shown, maps), (series) => {
+      const { diagram: own, curve } = shown[series] ?? {};
+      return (own?.marks ?? []).findIndex((m) => m.kind === 'frequency' && m.curve === curve?.id);
+    });
+    const curves = shown.map((s, n) => {
       const my = maps.y[s.curve.axis] as AxisMap;
       // Кривая из одних точек видна только маркерами
       const line = s.curve.join === 'line';
       const quiet = quietly(s.diagram, s.curve);
-      const path = quiet ? this.#background(s.points, maps.x, my) : line ? trace(s.points, maps.x, my, width) : [];
+      const path = quiet ? this.#background(s.points, maps.x, my) : line ? trace(s.points, maps.x, my, width, this.#metrics.detail) : [];
       const tangled = s.curve.role === 'branch' && path.reduce((n, l) => n + l.length / 2, 0) > PATH;
       const lines = tangled ? [] : path;
       // Сотни одинаковых линий: ни цветов, ни маркеров на них не хватит
@@ -670,20 +690,25 @@ export class PlotController implements PlotInput {
       }
       const markers =
         line && !tangled
-          ? markersAlong(lines, this.#metrics.markerStep, s.style.index, width, height)
+          ? markersAlong(
+              lines,
+              this.#metrics.markerStep,
+              s.style.index,
+              width,
+              height,
+              marks.flatMap((m) => (m.series === n ? [m.x, m.y] : [])),
+            )
           : this.#spots(s.points, maps.x, my);
       const stale = s.stale && { stale: true };
-      return { series: s.series, style: s.style, caption: s.caption, held: s.held, ...stale, lines, markers };
-    });
-    const { drawn: marks, named, left } = thin(this.#marks(shown, maps), (series) => {
-      const { diagram: own, curve } = shown[series] ?? {};
-      return (own?.marks ?? []).findIndex((m) => m.kind === 'frequency' && m.curve === curve?.id);
+      // Полюсы и нули — кривые из одних точек: у выбранной серии на них стоят отметки
+      const mark = !line && marks.find((m) => m.series === n)?.mark.kind;
+      return { series: s.series, style: s.style, caption: s.caption, held: s.held, ...stale, lines, markers, ...(!line && { dots: true }), ...(mark && { mark }) };
     });
     const xTicks = this.#ticks(view, maps.x, -1);
     const yTicks = maps.y.map((m, i) => this.#ticks(view, m, i));
     const { diagram } = source;
     const own = (chosen ?? diagram).guides.filter((g) => chosen || COMMON.has(g.kind));
-    const guides = own.flatMap((g) => this.#guide(g, maps) ?? []);
+    const guides = [...this.#axes(diagram, maps), ...own.flatMap((g) => this.#guide(g, maps) ?? [])];
     const holes = this.#holes(shown, maps);
     const placed = placeLabels(
       this.#core,
@@ -933,6 +958,21 @@ export class PlotController implements PlotInput {
       }
     });
     return { labels, rest };
+  }
+
+  /** Оси через ноль; у фазы — через −180°. */
+  #axes({ x, y }: Diagram, maps: { x: AxisMap; y: AxisMap[] }): PlotModel['guides'] {
+    if (!this.#options.axes) return [];
+    const { width, height } = this.#size;
+    const zeros = y.map(({ quantity }) => (quantity === 'phase' ? -180 : 0));
+    const lines = [
+      ...(x.scale === 'linear' ? [this.#guide({ kind: 'vertical', x: x.quantity === 'phase' ? -180 : 0 }, maps)] : []),
+      ...zeros.map((at, axis) => this.#guide({ kind: 'level', axis, y: at }, maps)),
+    ];
+    // По краю поля идёт рамка
+    const inside = ({ line: [x0 = 0, y0 = 0, x1 = 0] }: PlotModel['guides'][number]) =>
+      x0 === x1 ? x0 > 0 && x0 < width : y0 > 0 && y0 < height;
+    return lines.flatMap((line) => (line && inside(line) ? [{ ...line, kind: 'axis' as const }] : []));
   }
 
   #guide(guide: Guide, maps: { x: AxisMap; y: AxisMap[] }) {

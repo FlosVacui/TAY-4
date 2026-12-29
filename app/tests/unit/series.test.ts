@@ -1028,7 +1028,7 @@ describe('доработка по RV-6.0a-1', () => {
     const csv = await last();
     expect(csv?.system.letters.A).toBe('0.1755');
     expect(csv?.study).not.toMatchObject({ diagrams: [own] });
-    p.view.outputs.figure(p.view.tab);
+    p.view.outputs.figure(p.view.tab, ['svg']);
     expect(await last()).toMatchObject({ system: { letters: { A: '0.1755' } }, study: { kind: 'figure' } });
     p.view.selectView('freq', 'freqTable');
     await p.live(100);

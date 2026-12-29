@@ -69,6 +69,14 @@ const texts: Check = (v) => Array.isArray(v) && v.length <= FAMILY_LIMIT && v.ev
 /** Какое окно процесса: см. `ProcessPath`. */
 const resume: Check = (v) => v === null || shaped(v, { from: field, to: field, shifts: whole, nodes: whole });
 
+/** Рисунок или кривые: 64 МБ — это миллион точек. */
+const bytes: Check = (v) => v instanceof Uint8Array && v.length > 0 && v.length <= 64 * 1024 * 1024;
+const FORMATS = { figure: ['svg', 'pdf', 'png'], curves: ['csv'] };
+const files: Check = (v) =>
+  Array.isArray(v) &&
+  v.length > 0 &&
+  Object.values(FORMATS).some((own) => v.length <= own.length && v.every((f) => shaped(f, { format: oneOf(...own), bytes })));
+
 const id = text(200);
 const SHAPES: Record<AnyCommand['t'], Shape> = {
   'edit.param': { position, type: whole, index: whole, text: field },
@@ -107,6 +115,9 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'shell.window': {},
   'shell.answer': { id: whole, button: (v) => v === null || text(40)(v) },
   'shell.copy': { text: text(1_000_000) },
+  'shell.copyPicture': { png: bytes },
+  // Имя — одно слово: папку окно не называет
+  'shell.export': { kind: oneOf('figure', 'curves'), name: (v) => typeof v === 'string' && /^[a-z0-9]{1,20}$/.test(v), files },
 };
 
 /**

@@ -735,6 +735,67 @@ test('снимок — вариант: закреплён в «Найквист�
   await expect(quality('overshoot', 1)).toContainText('%');
 });
 
+test('вывод: рисунок трёх форматов, кривые и картинка в буфер', async () => {
+  await openExample('uc-04.json');
+  await view(NYQUIST);
+  await setA('0.1755');
+  await page.keyboard.press('Control+Shift+KeyP');
+  await setA('0.702');
+  await view(BODE);
+  const notices = part(page, 'notices');
+  // F7 и Shift+F7: формат выбирает расширение в диалоге
+  for (const [key, name, head] of [
+    ['F7', 'рис 1.png', '\u0089PNG'],
+    ['Shift+F7', 'рис 1.svg', '<svg'],
+    ['F7', 'рис 1.pdf', '%PDF'],
+  ] as const) {
+    const path = join(profile, name);
+    await pick('save', path);
+    await page.keyboard.press(key);
+    await expect(notices).toContainText(name);
+    expect(readFileSync(path).subarray(0, 4).toString('latin1')).toBe(head);
+  }
+  await expect(notices).toContainText(/Рисунок записан|Picture saved/);
+  const svg = readFileSync(join(profile, 'рис 1.svg'), 'utf8');
+  // Две серии по две кривые; числа — на языке окна
+  expect(svg.match(/class="curve"/g)).toHaveLength(4);
+  expect(svg).toMatch(shown('ω = 1.6714'));
+  // Замена: тот же файл ещё раз, рядом ничего не остаётся
+  writeFileSync(join(profile, 'рис 1.svg'), 'прежний');
+  await pick('save', join(profile, 'рис 1.svg'));
+  await page.keyboard.press('F7');
+  await expect.poll(() => readFileSync(join(profile, 'рис 1.svg'), 'utf8') === svg).toBe(true);
+  expect(readdirSync(profile).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+  const csv = join(profile, 'кривые.csv');
+  await pick('save', csv);
+  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
+  await page.getByRole('menuitem', { name: /CSV/ }).click();
+  await expect(notices).toContainText('кривые.csv');
+  const lines = readFileSync(csv, 'utf8').trimEnd().split('\n');
+  expect(lines[0]).toMatch(/^\uFEFF(кривая;параметр|curve;parameter);x;y;/);
+  expect(lines.length).toBeGreaterThan(500);
+
+  // Буфер обмена подставной: настоящий проверка не трогает
+  await program.evaluate(({ clipboard }) => {
+    const seen: number[][] = [];
+    Object.assign(globalThis, { copied: seen });
+    Object.assign(clipboard, {
+      write: async ([item]: Electron.ClipboardItem[]) => {
+        const blob = (await item?.getType('image/png')) as Blob;
+        seen.push([...new Uint8Array(await blob.arrayBuffer())]);
+      },
+    });
+  });
+  await area(page, 'plot').focus();
+  await page.keyboard.press('Control+C');
+  await expect(notices).toContainText(/скопирована в буфер|copied to the clipboard/);
+  const [png = []] = await program.evaluate(() => (globalThis as unknown as { copied: number[][] }).copied);
+  // Та же картинка, что в файле
+  expect(Buffer.compare(Buffer.from(png), readFileSync(join(profile, 'рис 1.png')))).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test('UC-05: σ, tр, ε, M, η и μ при семи K; полоса ±2 % и обратно', async () => {
   await openExample('uc-05.json');
   // K = 0,1…0,4 Kкр без округления: последняя цифра таблицы сценария зависит от него

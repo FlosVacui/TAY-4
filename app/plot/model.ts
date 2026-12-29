@@ -20,7 +20,10 @@ export interface Tick {
   label: string;
 }
 
-/** Опорная линия: стиль — по виду. `leader` — выноска от отметки к её подписи. */
+/**
+ * Опорная линия: стиль — по виду. `leader` — выноска от отметки к её подписи, `axis`
+ * — ось через ноль, а у фазы −180°: пока только на рисунке в файл.
+ */
 export type GuideKind =
   | 'criticalPoint'
   | 'unitCircle'
@@ -28,7 +31,8 @@ export type GuideKind =
   | 'level'
   | 'band'
   | 'vertical'
-  | 'leader';
+  | 'leader'
+  | 'axis';
 
 /**
  * Диаграмма, готовая к рисованию. Всё — в логических точках поля, начало — его
@@ -56,6 +60,10 @@ export interface PlotModel {
     lines: Float32Array[];
     /** Места маркеров: x0, y0, x1, y1… */
     markers: Float32Array;
+    /** Точки не соединены: полюсы, узлы. Видны маркерами. */
+    dots?: boolean;
+    /** Точки кривой стоят ещё и отметками этого вида: полюсы, нули, корни. */
+    mark?: MarkKind;
   }[];
   /** Места нашло ядро (`placeLabels`): сдвигать нельзя. Выноски — среди `guides`. */
   labels: { x: number; y: number; text: Rich; leader?: [number, number] }[];
@@ -86,6 +94,8 @@ export interface PlotMetrics {
   markerStep: number;
   /** Кегль подписей поля. */
   fontSize: number;
+  /** Точек рисунка на логическую точку: у печати они мельче, и прореживание тоже. */
+  detail?: number;
 }
 
 /** Жесты. Координаты — от левого верхнего угла поля. */
