@@ -5,5 +5,5 @@ export type * from './commands';
 export { HISTORY_LIMIT, History } from './history';
 export { Session, blocksOf, dataOf, handHeld, repeated, pinKey, systemOf } from './session';
 export { SessionHost } from './session-host';
-export { parseCommand } from './parse';
+export { parseCommand, readSettings } from './parse';
 export * from './snapshot';

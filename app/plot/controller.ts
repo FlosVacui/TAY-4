@@ -151,6 +151,7 @@ const QUIET = STYLES - 1;
 
 /** Рядовой вариант поиска минимума. */
 const quietly = ({ kind }: Diagram, { role }: Curve): boolean => kind === 'minimumError' && role === 'branch';
+const MINUS_ONE: Rich = [{ text: '\u22121', style: 'normal' }];
 /** Опорные линии, общие для всех серий. */
 const COMMON = new Set<Guide['kind']>(['criticalPoint', 'criticalLevel', 'unitCircle']);
 const INDICATOR_MARKS = new Set([
@@ -708,7 +709,9 @@ export class PlotController implements PlotInput {
     const yTicks = maps.y.map((m, i) => this.#ticks(view, m, i));
     const { diagram } = source;
     const own = (chosen ?? diagram).guides.filter((g) => chosen || COMMON.has(g.kind));
-    const guides = [...this.#axes(diagram, maps), ...own.flatMap((g) => this.#guide(g, maps) ?? [])];
+    const axes = this.#axes(diagram, maps);
+    const lines = own.flatMap((g) => this.#guide(g, maps) ?? []);
+    const guides = [...(this.#options.axes ? axes : []), ...lines];
     const holes = this.#holes(shown, maps);
     const placed = placeLabels(
       this.#core,
@@ -717,7 +720,8 @@ export class PlotController implements PlotInput {
         height,
         fontSize: this.#metrics.fontSize,
         curves: curves.map((c) => c.lines),
-        guides,
+        // Оси обходят и там, где их не рисуют: места у окна и файла одни
+        guides: [...axes, ...lines],
         markers: [
           ...curves.map((c) => ({ radius: RADIUS.small, at: c.markers })),
           ...[RADIUS.mark, RADIUS.root].map((radius) => ({
@@ -730,7 +734,7 @@ export class PlotController implements PlotInput {
         yTicks: yTicks[0] ?? [],
         moving: this.#panning || (this.#options.moving ?? false),
       },
-      [...this.#labels(named), ...holes.labels, ...this.#ends(shown, maps)],
+      [...this.#critical(own, maps), ...this.#labels(named), ...holes.labels, ...this.#ends(shown, maps)],
     );
     const model: PlotModel = {
       frame: { width, height },
@@ -891,7 +895,7 @@ export class PlotController implements PlotInput {
     if (!answer.ok) return [];
     // То же число ещё раз — повтор: сначала место у остальных
     const known = new Set<string>();
-    return named.flatMap(({ mark, value, id, series, point, x, y }, i): FieldLabel[] => {
+    return named.flatMap(({ mark, value, id, owner, series, point, x, y }, i): FieldLabel[] => {
       const text = answer.reply.texts[i];
       if (text === undefined) return [];
       const event = `${mark.kind} ${value.value.n}`;
@@ -901,6 +905,7 @@ export class PlotController implements PlotInput {
       return [
         {
           id,
+          owner,
           priority,
           series,
           point,
@@ -923,7 +928,7 @@ export class PlotController implements PlotInput {
       const last = s.tag && this.#visible(s, maps, s.points.x.length - 1, -1);
       if (!s.tag || !map || last === undefined || last === null) return [];
       const [x, y] = [maps.x.to(s.points.x[last] ?? 0), map.to(s.points.y[last] ?? 0)];
-      return [{ id: `end-${s.series}`, priority: 3, series, point: last, x, y, radius: 0, text: s.tag }];
+      return [{ id: `end-${s.series}`, owner: s.series, priority: 3, series, point: last, x, y, radius: 0, text: s.tag }];
     });
   }
 
@@ -950,19 +955,27 @@ export class PlotController implements PlotInput {
         if (x === undefined || y === undefined) continue;
         const text: Rich = [{ text: word, style: 'normal' }];
         if (labels.length >= HOLES) {
-          rest.push({ text, reason: 'noRoom', required: true });
+          rest.push({ series: s.series, text, reason: 'noRoom', required: true });
           continue;
         }
         const id = `hole-${series}-${run.from}`;
-        labels.push({ id, priority: 1, series, point: run.from, x, y, radius: 0, text });
+        labels.push({ id, owner: s.series, priority: 1, series, point: run.from, x, y, radius: 0, text });
       }
     });
     return { labels, rest };
   }
 
+  /** «−1» у критической точки Найквиста: подписана всегда, когда видна (R-uib-33). */
+  #critical(guides: Guide[], maps: { x: AxisMap; y: AxisMap[] }): FieldLabel[] {
+    if (!guides.some((g) => g.kind === 'criticalPoint')) return [];
+    const [x, y] = [maps.x.to(-1), (maps.y[0] as AxisMap).to(0)];
+    const { width, height } = this.#size;
+    if (x < 0 || x > width || y < 0 || y > height) return [];
+    return [{ id: 'critical', priority: 1, series: 0, point: 0, x, y, radius: RADIUS.critical, text: MINUS_ONE }];
+  }
+
   /** Оси через ноль; у фазы — через −180°. */
   #axes({ x, y }: Diagram, maps: { x: AxisMap; y: AxisMap[] }): PlotModel['guides'] {
-    if (!this.#options.axes) return [];
     const { width, height } = this.#size;
     const zeros = y.map(({ quantity }) => (quantity === 'phase' ? -180 : 0));
     const lines = [

@@ -68,6 +68,13 @@ fn glyph(runs: &[Run], c: char) -> [i16; 3] {
 }
 
 impl Font {
+    /// Подпись кеглем `size`: индекс — три четверти кегля, но не мельче 12 точек и
+    /// не крупнее самой подписи. 12 точек — это 9 pt на бумаге (3.4, раздел 10).
+    pub(crate) fn of(size: f64) -> Self {
+        let script = (0.75 * size).max(size.min(12.0));
+        Self { size, script, sub: 0.25 * size, sup: 0.35 * size }
+    }
+
     /// Размер готовой строки с индексами.
     #[must_use]
     pub fn measure(&self, text: &[Part]) -> Size {
@@ -125,6 +132,12 @@ mod tests {
         assert!(sub.below > plain.below && sup.above > plain.above);
         assert!(sub.width < plain.width && sup.width == sub.width);
         assert_eq!(FONT.measure(&[part("2", Style::Sup)]).width, 5.72 * 0.75);
+    }
+
+    #[test]
+    fn an_index_is_never_tiny() {
+        let script = |size| Font::of(size).script;
+        assert_eq!([10.0, 12.0, 13.0, 16.0, 20.0].map(script), [10.0, 12.0, 12.0, 12.0, 15.0]);
     }
 
     /// Куски таблицы идут по возрастанию и не перекрываются: иначе поиск врёт.

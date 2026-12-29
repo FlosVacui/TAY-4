@@ -4,7 +4,7 @@ import type { MsgCode, Study } from '../contract';
 import { problem } from '../contract';
 import { entry } from '../i18n';
 import catalog from '../i18n/catalog.json';
-import type { TabId, TabModel } from '../view';
+import type { CommandId, TabId, TabModel } from '../view';
 import { TAB_IDS } from '../view';
 import { FORM_NAMES, sampleDialog } from './dialogs';
 import type { Behaviour } from './fake-core';
@@ -589,13 +589,12 @@ const specials: StateSpec[] = [
   {
     id: 'special-notices-five',
     group: 'Особые случаи',
-    title: 'пять уведомлений сразу: больше не копится',
+    title: 'пять уведомлений сразу: шестое — давний успех — только в списке',
     options: { scenario: 'uc-05', tab: 'freq' },
     prepare: ({ view }) => {
-      const args = { count: 49, value: '2,5' };
-      // Первое из шести вытеснено
       view.notify(problem('MSG-039'), 'info');
-      view.notify(problem('MSG-016', undefined, { args }), 'info');
+      // Успех вытесняется первым, даже если он не самый давний
+      view.notify(problem('MSG-021', undefined, { args: { name: 'page01.png' } }), 'ok');
       view.notify(problem('MSG-021', undefined, { args: { name: LONG_PATH } }), 'ok', ['output.picture']);
       view.notify({ reason: 'unknown_kept', args: { names: 'note, color (3)', more: 2 }, severity: 'info' }, 'info');
       view.notify(problem('MSG-059', undefined, { args: { items: 'значения букв: A = 3' } }), 'warn', ['file.saveAs']);
@@ -637,6 +636,25 @@ const specials: StateSpec[] = [
     title: 'стартовый экран',
     options: { scenario: 'uc-05', tab: 'freq', start: true },
   },
+];
+
+/** Раскладка: размер окна сообщает корневой компонент, прежний вид её не рисует. */
+const windowState = (id: string, title: string, commands: CommandId[], size: [number, number] = [1280, 640]): StateSpec => ({
+  id: `window-${id}`,
+  group: 'Окно',
+  title,
+  options: { scenario: 'uc-04', tab: 'freq' },
+  prepare: async ({ view }, pause) => {
+    view.resize(...size);
+    for (const command of commands) view.run(command);
+    await pause(200);
+  },
+});
+const windows: StateSpec[] = [
+  windowState('pair', 'соседнее исследование: Найквист и процесс', ['pair.process']),
+  windowState('icons', 'обе колонки свёрнуты', ['layout.left', 'layout.right']),
+  windowState('presentation', 'презентация', ['layout.presentation']),
+  windowState('tight', 'узкое окно, колонка поверх поля', ['layout.right'], [853, 427]),
 ];
 
 const dialogs: StateSpec[] = [
@@ -702,4 +720,4 @@ const messages: StateSpec[] = (Object.keys(catalog) as MsgCode[])
     },
   }));
 
-export const STATES: StateSpec[] = [...tabStates, ...viewStates, ...specials, ...dialogs, ...messages];
+export const STATES: StateSpec[] = [...tabStates, ...viewStates, ...specials, ...windows, ...dialogs, ...messages];

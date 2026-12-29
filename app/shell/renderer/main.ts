@@ -1,10 +1,11 @@
 // Точка входа окна: соединяет ui, сеанс через мост и ядро через порт.
 import { mount } from 'svelte';
-import type { FromCore, PortLike, ToCore } from '../../contract';
+import type { PortLike, ToCore, ToWindow } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
 import type { CommandReply, ExportFile, SessionClient, Snapshot } from '../../session';
 import App from '../../ui/App.svelte';
+import type { CommandId } from '../../view';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
 import type { CoreNews, Notice, Question } from '../bridge';
@@ -41,10 +42,10 @@ class BridgeClient implements SessionClient {
   send: SessionClient['send'] = (command): Promise<CommandReply> => window.tay4.send(command);
 }
 
-const wrap = (port: MessagePort): PortLike<ToCore, FromCore> => ({
+const wrap = (port: MessagePort): PortLike<ToCore, ToWindow> => ({
   post: (message) => port.postMessage(message),
   listen(receive) {
-    port.onmessage = (event: MessageEvent<FromCore>) => receive(event.data);
+    port.onmessage = (event: MessageEvent<ToWindow>) => receive(event.data);
   },
   onClose: (run) => port.addEventListener('close', run),
   close: () => port.close(),
@@ -126,7 +127,24 @@ async function start(): Promise<void> {
     else opened.send({ t: 'shell.export', kind, name, files: files as ExportFile[] });
   };
   provideView(opened);
-  mount(App, { target: document.getElementById('app') as HTMLElement });
+  // На macOS меню рисует система: окно присылает ей своё, когда оно меняется
+  if (hello.mac) {
+    let sent = '';
+    window.tay4.onMenu((id) => {
+      // Cmd+Z и Cmd+Shift+Z в недописанном поле — о тексте, а не о варианте (ADR-0005, раздел 2, п. 6)
+      const field = document.activeElement as HTMLElement | null;
+      const text = field?.dataset.draft === 'true' ? { 'edit.undo': 'undo', 'edit.redo': 'redo' }[id] : undefined;
+      if (text) document.execCommand(text);
+      else opened.run(id as CommandId);
+    });
+    opened.menu.subscribe(() => {
+      const sections = opened.systemMenu;
+      const text = JSON.stringify(sections);
+      if (text !== sent) opened.send({ t: 'shell.menu', sections });
+      sent = text;
+    });
+  }
+  mount(App, { target: document.getElementById('app') as HTMLElement, props: { menu: !hello.mac } });
   view = opened;
   for (const run of early.splice(0)) run(view);
 }

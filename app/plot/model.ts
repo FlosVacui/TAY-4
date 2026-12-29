@@ -69,6 +69,8 @@ export interface PlotModel {
   labels: { x: number; y: number; text: Rich; leader?: [number, number] }[];
   /** Подписи, которым места не нашлось. `required` — без неё рисунок неполон. */
   missed?: {
+    /** Чья: имя серии. Нет — подпись общая или запись за многих. */
+    series?: string;
     text: Rich;
     /** `thinned` — сетка частот слишком частая, `failed` — ядро отказало. */
     reason: LabelReason | 'thinned' | 'failed';

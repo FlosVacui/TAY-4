@@ -155,6 +155,29 @@ describe('подписи', () => {
     for (const [name, shown] of SHOWN) tidy(draw(shown, { lang }), name);
   });
 
+  it('ни одна не лежит на кривой', () => {
+    for (const [name, shown] of SHOWN) {
+      const [request, columns] = requestOf(shown);
+      const file = parse(filesOf(request, columns)[0] ?? new Uint8Array());
+      const curves = of(file, 'curve').flatMap(({ lines }) => lines);
+      for (const { text, box } of of(file, 'label')) {
+        const center: [number, number] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+        for (const line of curves) {
+          for (let i = 0; i + 1 < line.length; i += 1) {
+            const [a, b] = [line[i] as [number, number], line[i + 1] as [number, number]];
+            // Далёкие отрезки перебирать незачем
+            if (far2(center, a, b) > (box.right - box.left) ** 2 + 1) continue;
+            const steps = Math.ceil(10 * Math.hypot(b[0] - a[0], b[1] - a[1])) || 1;
+            for (let k = 0; k <= steps; k += 1) {
+              const dot: [number, number] = [a[0] + ((b[0] - a[0]) * k) / steps, a[1] + ((b[1] - a[1]) * k) / steps];
+              if (inside(dot, box)) expect.fail(`${name}: «${text}» на кривой`);
+            }
+          }
+        }
+      }
+    }
+  });
+
   it('то же у половины ширины и у самого узкого рисунка', () => {
     for (const [name, shown] of SHOWN) {
       for (const size of [{ widthMm: 80, heightMm: 80 }, { widthMm: 45, heightMm: 100 }]) {

@@ -238,11 +238,6 @@ pub struct Picture<'a> {
     pub legend: Vec<Sample>,
 }
 
-/// Доли кегля для индексов — те же, что у окна.
-const fn font(size: f64) -> Font {
-    Font { size, script: 0.75 * size, sub: 0.25 * size, sup: 0.35 * size }
-}
-
 fn plain(text: &str) -> Vec<Part> {
     vec![Part { text: text.to_owned(), style: Style::Normal }]
 }
@@ -303,7 +298,7 @@ pub fn layout(
         return Err(WrongSize);
     }
     let size = (FONT * width / LEAST_WIDTH).clamp(LEAST_FONT, FONT);
-    let font = font(size);
+    let font = Font::of(size);
     let (width, height) = (width / MM, height / MM);
     let widest = |axis: usize| {
         let labels = y_labels.get(axis).map_or(&[][..], Vec::as_slice);
@@ -450,7 +445,10 @@ impl Canvas<'_> {
     /// Текст: `at` — начало на линии шрифта, точки листа.
     fn text(&mut self, class: &'static str, text: &[Part], at: Point, size: f64) {
         let mut steps = Vec::new();
-        font(size * MM).outline(text, Self::on_sheet(at), &mut steps);
+        // Правило индексов — в точках, контуры — в миллиметрах
+        let Font { size, script, sub, sup } = Font::of(size);
+        let own = Font { size: size * MM, script: script * MM, sub: sub * MM, sup: sup * MM };
+        own.outline(text, Self::on_sheet(at), &mut steps);
         let words = text.iter().map(|part| part.text.as_str()).collect();
         self.items.push(Item {
             class,
@@ -493,7 +491,7 @@ impl Canvas<'_> {
     /// Под подписью сетки и опорных линий нет, иначе они перечёркивают буквы.
     /// Кривых подложка не закрывает: она под ними.
     fn pads(&mut self) {
-        let font = font(self.picture.layout.font);
+        let font = Font::of(self.picture.layout.font);
         let mut steps = Vec::new();
         for (at, text) in &self.picture.labels {
             let size = font.measure(text);
@@ -566,7 +564,7 @@ impl Canvas<'_> {
     fn scales(&mut self) {
         let picture = self.picture;
         let Layout { font: size, field, .. } = *picture.layout;
-        let (own, sheet) = (font(size), picture.width / MM);
+        let (own, sheet) = (Font::of(size), picture.width / MM);
         let base = field.bottom() + TICK + 0.8 * size;
         // Числа, которые налезли бы на соседа слева, пропускаются
         let mut free = f64::NEG_INFINITY;
@@ -591,7 +589,7 @@ impl Canvas<'_> {
         let big = NAME * size;
         let above = field.y - 0.5 * size;
         for (i, name) in picture.names.iter().enumerate() {
-            let width = font(big).measure(name).width;
+            let width = Font::of(big).measure(name).width;
             let end = field.right() - width;
             let at = match i {
                 0 => Point { x: end, y: base + 1.3 * size },

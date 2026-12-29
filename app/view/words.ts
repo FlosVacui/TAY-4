@@ -143,6 +143,13 @@ export class Words {
     return this.dict.message({ ...problem, args: Object.fromEntries(args) });
   };
 
+  /** Почему команда недоступна, одной строкой. */
+  why(reason: Key | Problem): string {
+    if (typeof reason === 'string') return this.t(reason);
+    const { title, text } = this.problem(reason);
+    return [title, text].filter(Boolean).join('. ');
+  }
+
   /** Подпись записи истории: «K в W». */
   history(label: HistoryLabel): string {
     switch (label.t) {

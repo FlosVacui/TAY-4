@@ -39,10 +39,11 @@ const envFor = (more: Record<string, string> = {}) => ({
 });
 /** Процесс программы: закрытая программа его уже не отдаёт. */
 let child: ReturnType<ElectronApplication['process']>;
-const launch = async (more?: Record<string, string>) => {
+const launch = async (more?: Record<string, string>, preload?: string) => {
   requireShell(app);
   const started = await electron.launch({
-    args: argsFor(app),
+    // Файл `-r` выполняется раньше самой программы
+    args: [...(preload ? ['-r', preload] : []), ...argsFor(app)],
     ...(executablePath && { executablePath }),
     env: envFor(more),
   });
@@ -175,7 +176,7 @@ test('правка идёт через главный процесс и возв
   await expect(k).toHaveValue('');
 });
 
-test('песочница: в окне нет Node, моста хватает только на семь вызовов', async () => {
+test('песочница: в окне нет Node, моста хватает только на восемь вызовов', async () => {
   const inside = await page.evaluate(() => ({
     require: typeof (globalThis as Record<string, unknown>).require,
     process: typeof (globalThis as Record<string, unknown>).process,
@@ -184,7 +185,7 @@ test('песочница: в окне нет Node, моста хватает т�
   expect(inside).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['fault', 'hello', 'onAsk', 'onCore', 'onNotice', 'onSnapshot', 'send'],
+    bridge: ['fault', 'hello', 'onAsk', 'onCore', 'onMenu', 'onNotice', 'onSnapshot', 'send'],
   });
   const prefs = await program.evaluate(({ webContents }) => {
     const [contents] = webContents.getAllWebContents();
@@ -796,6 +797,186 @@ test('вывод: рисунок трёх форматов, кривые и ка
   expect(errors).toEqual([]);
 });
 
+/** Набрать числа подряд, не дожидаясь ни сеанса, ни счёта. `select` — выделять прежнее самому. */
+const typeInRow = async (texts: readonly string[], select: boolean) => {
+  await letterA().focus();
+  await page.keyboard.press('ControlOrMeta+KeyA');
+  for (const [i, text] of texts.entries()) {
+    if (select && i > 0) await page.keyboard.press('ControlOrMeta+KeyA');
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+  }
+};
+const ROW = ['-1', '2', '4,0740', '1', '0,50'];
+
+test('числа подряд без пауз: приняты все, отмена возвращает их по одному', async () => {
+  await openExample('uc-04.json');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await typeInRow(ROW, true);
+  await expect(letterA()).toHaveValue(/^0[,.]5$/);
+  await expect(letterA()).toBeFocused();
+  // Из поля без черновика Ctrl+Z отменяет правку варианта
+  for (const text of [/^1$/, /^4[,.]074$/, /^2$/, /^\u22121$/, /^0[,.]1755$/]) {
+    await page.keyboard.press('Control+KeyZ');
+    await expect(letterA()).toHaveValue(text);
+  }
+  // И так же подряд, без ожидания
+  await typeInRow(ROW, true);
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('Control+KeyZ');
+  await expect(letterA()).toHaveValue(/^2$/);
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  expect(errors).toEqual([]);
+});
+
+// R-ui1-17: прежнее поле теряет выделение, когда приходит ответ сеанса. Исправлено в PR №2 (`Field.svelte`)
+test.fixme('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
+  await openExample('uc-04.json');
+  await expect(tab()).toHaveAttribute('data-status', 'ready');
+  await typeInRow(ROW, false);
+  await expect(letterA()).toHaveValue(/^0[,.]5$/);
+  for (const text of [/^1$/, /^4[,.]074$/, /^2$/, /^\u22121$/]) {
+    await page.keyboard.press('Control+KeyZ');
+    await expect(letterA()).toHaveValue(text);
+  }
+});
+
+test('раскладка — в настройках программы: переживает запуск, а испорченный файл запуску не мешает', async () => {
+  const restart = async () => {
+    await close();
+    await again();
+  };
+  const own = { leftColumn: 'icons', rightColumn: 'closed', rightWidth: 400 };
+  expect(await settingsNow()).toMatchObject({ leftColumn: 'full', rightColumn: 'open', rightWidth: 0 });
+  // Негодное до сеанса не доходит
+  for (const patch of [{ rightWidth: 10 }, { leftColumn: 'overlay' }, { presentation: true }]) {
+    expect(await send({ t: 'settings.set', patch })).toMatchObject({ ok: false });
+  }
+  // Сразу за сменой — выход: запись он дожидается
+  expect(await send({ t: 'settings.set', patch: own })).toMatchObject({ ok: true });
+  await restart();
+  expect(await settingsNow()).toMatchObject(own);
+  const file = join(profile, 'settings.json');
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 1, ...own });
+  writeFileSync(file, '{"leftColumn": "ico');
+  await restart();
+  expect(await settingsNow()).toMatchObject({ leftColumn: 'full', rightColumn: 'open' });
+  expect(existsSync(`${file}.bad`)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+/** Настройки, какими их видит окно. */
+const settingsNow = () =>
+  page.evaluate(async () => {
+    type Tay4 = { tay4: { hello(): Promise<{ snapshot: { settings: Record<string, unknown> } }> } };
+    return (await (window as unknown as Tay4).tay4.hello()).snapshot.settings;
+  });
+/** Перезапустить с кодом, который выполнится раньше программы. */
+const relaunch = async (code: string) => {
+  await close();
+  const preload = join(profile, 'preload.cjs');
+  // Число потоков читается при первом обращении к диску, а этот код раньше `main.ts`, где
+  // оно задано: на Linux четыре «молчащих» вызова занимали все потоки, и окна не было
+  writeFileSync(preload, `process.env.UV_THREADPOOL_SIZE ??= '16';\n${code}`);
+  const from = Date.now();
+  program = await launch({}, preload);
+  page = await program.firstWindow();
+  await expect(part(page, 'window')).toBeAttached();
+  return Date.now() - from;
+};
+
+test('диск настроек молчит с запуска: окно открывается, программа закрывается, файл цел', async () => {
+  const file = join(profile, 'settings.json');
+  writeFileSync(file, '{"theme":"dark"}');
+  const took = await relaunch(`(${mute.toString()})(null, ${JSON.stringify({ mark: 'settings.json', folder: profile })})`);
+  // Молчащий диск признают таким через 10 с: окно его не ждало
+  expect(took).toBeLessThan(9000);
+  expect(await settingsNow()).toMatchObject({ theme: 'system' });
+  await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
+  expect(await send({ t: 'settings.set', patch: { grid: false } })).toMatchObject({ ok: true });
+  await expect(part(page, 'notices')).toContainText(/Настройки не сохранены|Settings/, { timeout: 30_000 });
+  await quits();
+  expect(readFileSync(file, 'utf8')).toBe('{"theme":"dark"}');
+  expect(journal()).toContain('"e":"quit"');
+  // Диск ожил: настройки на месте
+  await again();
+  expect(await settingsNow()).toMatchObject({ theme: 'dark', grid: true });
+});
+
+test('диск настроек замолчал при записи: выход его не ждёт', async () => {
+  await expect.poll(journal).toContain('"e":"window"');
+  await silence('settings.json');
+  expect(await send({ t: 'settings.set', patch: { grid: false } })).toMatchObject({ ok: true });
+  await quits();
+  expect(existsSync(join(profile, 'settings.json'))).toBe(false);
+  await again();
+});
+
+test('диск настроек ответил через три секунды: прочитанное применяется, сменённое остаётся', async () => {
+  writeFileSync(join(profile, 'settings.json'), '{"theme":"dark","grid":true,"thickLines":true}');
+  await relaunch(`
+    const files = require('node:fs/promises');
+    const { open } = files;
+    const ready = new Promise((done) => setTimeout(done, 3000));
+    files.open = (path, ...rest) => (String(path).includes('settings.json') ? ready : Promise.resolve()).then(() => open(path, ...rest));
+    require('node:module').syncBuiltinESMExports();`);
+  expect(await settingsNow()).toMatchObject({ theme: 'system' });
+  await send({ t: 'settings.set', patch: { grid: false } });
+  await expect.poll(settingsNow).toMatchObject({ theme: 'dark', thickLines: true, grid: false });
+  await expect
+    .poll(() => JSON.parse(readFileSync(join(profile, 'settings.json'), 'utf8')) as object)
+    .toEqual({ version: 1, theme: 'dark', grid: false, thickLines: true });
+  expect(errors).toEqual([]);
+});
+
+test('системное меню macOS: из реестра окна, пункт исполняет окно', async () => {
+  // На Windows и Linux меню рисует окно, системе его не отдают
+  if (process.platform !== 'darwin') {
+    expect(await send({ t: 'shell.menu', sections: [] })).toMatchObject({ ok: false });
+    await close();
+    program = await launch({ TAY4_MAC: '1' });
+    page = await program.firstWindow();
+    await expect(part(page, 'window')).toBeAttached();
+  }
+  await expect(area(page, 'menu')).toHaveCount(0);
+  const titles = () => program.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((i) => i.label) ?? []);
+  await expect.poll(async () => (await titles()).length).toBe(9);
+  /** Нажать пункт раздела по началу подписи. */
+  const click = (section: number, label: string) =>
+    program.evaluate(
+      ({ Menu }, [n, text]) => {
+        const item = Menu.getApplicationMenu()?.items[n]?.submenu?.items.find((i) => i.label.startsWith(text));
+        item?.click();
+        return item ? { enabled: item.enabled, accelerator: item.accelerator, checked: item.checked } : null;
+      },
+      [section, label] as const,
+    );
+  const roots = /^ru/.test((await page.locator('html').getAttribute('lang')) ?? '') ? 'Вкладка «Корни»' : '“Roots” tab';
+  expect(await click(4, roots)).toMatchObject({ enabled: true, accelerator: 'Cmd+2' });
+  await expect(page.locator('[data-tab="roots"]')).toHaveAttribute('aria-selected', 'true');
+  // В недописанном поле «Отменить» и «Вернуть» — о тексте, а не о варианте (R-6.0c-4)
+  const [undo, redo] = roots.startsWith('В') ? ['Отменить', 'Вернуть'] : ['Undo', 'Redo'];
+  await send({ t: 'edit.param', position: 'R', type: 1, index: 0, text: '7' });
+  await send({ t: 'edit.param', position: 'R', type: 1, index: 0, text: '8' });
+  await send({ t: 'history.undo' });
+  const k = input(page, FIRST);
+  await k.focus();
+  await page.keyboard.type('5');
+  await expect(k).toHaveAttribute('data-draft', 'true');
+  const valueOfR = () =>
+    page.evaluate(async () => {
+      type Tay4 = { tay4: { hello(): Promise<{ snapshot: { variant: { elements: { position: string; params: string[] }[] } } }> } };
+      return (await (window as unknown as Tay4).tay4.hello()).snapshot.variant.elements.find((e) => e.position === 'R')?.params[0];
+    });
+  expect(await click(2, redo)).toMatchObject({ enabled: true });
+  await expect(k).toHaveValue('5');
+  expect(await click(2, undo)).toMatchObject({ enabled: true });
+  await expect(k).toHaveValue('');
+  expect(await click(2, redo)).toMatchObject({ enabled: true });
+  await expect(k).toHaveValue('5');
+  expect(await valueOfR()).toBe('7');
+  expect(errors).toEqual([]);
+});
+
 test('UC-05: σ, tр, ε, M, η и μ при семи K; полоса ±2 % и обратно', async () => {
   await openExample('uc-05.json');
   // K = 0,1…0,4 Kкр без округления: последняя цифра таблицы сценария зависит от него
@@ -1186,38 +1367,35 @@ test('только для чтения: строка состояния, а по
  * Диск замолчал по-настоящему: вызов `open` к файлу с `mark` в пути занимает поток
  * Node и не кончается. Ещё четыре потока заняты заранее: столько их всего обычно.
  */
-const silence = (mark: string) =>
-  program.evaluate(
-    async (_, { mark: name, folder }) => {
-      const fs = process.getBuiltinModule('node:fs');
-      const files = process.getBuiltinModule('node:fs/promises');
-      const net = process.getBuiltinModule('node:net');
-      const { execFileSync } = process.getBuiltinModule('node:child_process');
-      let count = 0;
-      const block = async () => {
-        count += 1;
-        if (process.platform !== 'win32') {
-          // Канал, в который никто не пишет: open ждёт
-          const fifo = `${folder}/${count}.fifo`;
-          execFileSync('mkfifo', [fifo]);
-          fs.open(fifo, 'r', () => undefined);
-          return;
-        }
-        const pipe = `\\\\.\\pipe\\tay4-${process.pid}-${count}`;
-        await new Promise<void>((done) => void net.createServer(() => undefined).listen(pipe, done));
-        fs.read(fs.openSync(pipe, 'r'), Buffer.alloc(1), 0, 1, null, () => undefined);
-      };
-      for (let i = 0; i < 4; i += 1) await block();
-      const { open, appendFile } = files;
-      const hang = () => new Promise<never>(() => void block());
-      files.open = ((path: string, ...rest: [string]) =>
-        path.includes(name) ? hang() : open(path, ...rest)) as typeof open;
-      files.appendFile = ((path: string, ...rest: [string]) =>
-        path.includes(name) ? hang() : appendFile(path, ...rest)) as typeof appendFile;
-      process.getBuiltinModule('node:module').syncBuiltinESMExports();
-    },
-    { mark, folder: profile },
-  );
+const mute = async (_: unknown, { mark, folder }: { mark: string; folder: string }) => {
+  const fs = process.getBuiltinModule('node:fs');
+  const files = process.getBuiltinModule('node:fs/promises');
+  const net = process.getBuiltinModule('node:net');
+  const { execFileSync } = process.getBuiltinModule('node:child_process');
+  let count = 0;
+  const block = async () => {
+    count += 1;
+    if (process.platform !== 'win32') {
+      // Канал, в который никто не пишет: open ждёт
+      const fifo = `${folder}/${process.pid}-${count}.fifo`;
+      execFileSync('mkfifo', [fifo]);
+      fs.open(fifo, 'r', () => undefined);
+      return;
+    }
+    const pipe = `\\\\.\\pipe\\tay4-${process.pid}-${count}`;
+    await new Promise<void>((done) => void net.createServer(() => undefined).listen(pipe, done));
+    fs.read(fs.openSync(pipe, 'r'), Buffer.alloc(1), 0, 1, null, () => undefined);
+  };
+  const { open, appendFile } = files;
+  const hang = () => new Promise<never>(() => void block());
+  files.open = ((path: string, ...rest: [string]) =>
+    path.includes(mark) ? hang() : open(path, ...rest)) as typeof open;
+  files.appendFile = ((path: string, ...rest: [string]) =>
+    path.includes(mark) ? hang() : appendFile(path, ...rest)) as typeof appendFile;
+  process.getBuiltinModule('node:module').syncBuiltinESMExports();
+  for (let i = 0; i < 4; i += 1) await block();
+};
+const silence = (mark: string) => program.evaluate(mute, { mark, folder: profile });
 
 /**
  * Программа выходит сама, хотя часть вызовов повисла. Снимая себя, Node сперва ждёт,

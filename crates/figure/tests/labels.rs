@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Field, GAPS, check, label, point};
+use common::{Field, check, label, point};
 use tay4_figure::{Marker, Placement, Reason, Rect, Side, Strip};
 
 fn done(field: &Field) -> Placement {
@@ -92,7 +92,8 @@ fn five_curves_with_six_marks_each() {
     let done = done(&field);
     let shown = ids(&done);
     assert_eq!(shown[0], "critical", "критическая — первой");
-    for m in 1..=6 {
+    // Внутри свёртка чистого места нет: последние частоты остались без подписи, но названы
+    for m in 1..=4 {
         assert!(shown.contains(&format!("w0-{m}").as_str()), "{m}: {:?}", done.missed);
     }
     assert!(done.missed.iter().all(|m| !m.required));
@@ -106,6 +107,55 @@ fn close_critical_points() {
     field.mark(label("cross", 2, point(209.0, 190.0), "ω = 1,6714"));
     field.mark(label("cut", 2, point(206.0, 196.0), "ω = 1,5902"));
     assert_eq!(done(&field).placed.len(), 3);
+}
+
+/// Единственное чистое место — за линией. Выноска пересекает её, а не подпись
+/// закрывает; есть путь без пересечений — длиннее, но он лучше.
+#[test]
+fn a_leader_crosses_data_only_without_a_clean_path() {
+    let mut field = Field::new(400.0, 300.0);
+    field.mark(label("a", 2, point(200.0, 150.0), "ω = 1,6714"));
+    let (l, t, r, b) = (170.0, 120.0, 230.0, 180.0);
+    field.lines = vec![vec![l, t, r, t, r, b, l, b, l, t]];
+    let shut = done(&field).placed[0].clone();
+    // И она самая короткая: длиннее — столько же пересечений
+    assert!(!shut.leader.is_empty() && shut.rect.x > r && shut.rect.x < r + 10.0, "{shut:?}");
+    // В рамке — ворота сверху
+    field.lines = vec![vec![190.0, t, l, t, l, b, r, b, r, t, 210.0, t]];
+    let open = done(&field).placed[0].clone();
+    assert!(open.leader.len() == 3 && open.rect.y + open.rect.height < t, "{open:?}");
+}
+
+/// Точка в гуще отметок: по правилам выноски нет. Обязательной она разрешена вкось и
+/// рядом с отметками, второстепенная не входит.
+#[test]
+fn a_required_label_gets_out_of_a_crowd() {
+    let mut field = Field::new(400.0, 300.0);
+    for i in 0..12 {
+        let turn = f64::from(i) * std::f64::consts::TAU / 12.0;
+        let (c, s) = (tay4_core::math::cos(turn), tay4_core::math::sin(turn));
+        field.markers.push(Marker { at: point(200.0 + 30.0 * c, 150.0 + 30.0 * s), radius: 5.0 });
+        let line = |r: f64| [200.0 + r * c, 150.0 + r * s];
+        field.lines.push([line(20.0), line(50.0)].concat());
+    }
+    field.mark(label("critical", 1, point(200.0, 150.0), "\u{2212}1"));
+    assert_eq!(done(&field).placed[0].leader.len(), 3);
+    field.labels[0].priority = 3;
+    assert_eq!(missed(&done(&field)), [("critical", Reason::NoRoom)]);
+}
+
+/// Чистого места нет нигде: обязательная стоит поверх линии, а если есть полоса —
+/// уходит туда; второстепенная не входит.
+#[test]
+fn the_last_resort_is_for_the_required() {
+    let mut field = Field::new(400.0, 300.0);
+    field.lines = (0..40).map(|i| 10.0 * f64::from(i)).map(|x| vec![x, 0.0, x, 300.0]).collect();
+    field.mark(label("a", 2, point(200.0, 150.0), "ω = 1,6714"));
+    assert!(done(&field).placed[0].leader.is_empty());
+    field.strip = Strip::Auto;
+    assert_eq!(done(&field).placed[0].number, Some(1));
+    (field.strip, field.labels[0].priority) = (Strip::Off, 3);
+    assert_eq!(missed(&done(&field)), [("a", Reason::NoRoom)]);
 }
 
 /// Два курсора на одном узле: общий якорь, раздельные строки; первым место
@@ -308,6 +358,9 @@ fn directions_follow_the_list() {
     field.lines.clear();
     field.guides = vec![above];
     assert_eq!(side(&field), (true, true, false), "опорная линия весит");
+    // Ось тяжелее любого числа линий сетки
+    field.grid_y = vec![120.0, 125.0, 136.0];
+    assert_eq!(side(&field), (true, true, false), "ось важнее сетки");
     field.guides.clear();
     field.grid_y = vec![112.0];
     assert_eq!(side(&field), (true, true, false), "горизонталь сетки весит");
@@ -315,19 +368,60 @@ fn directions_follow_the_list() {
     assert_eq!(side(&field), (true, false, false), "линия данных весит больше сетки");
 }
 
-/// Свободно только за длинным коридором: обязательной выноска длиннее 96, а
-/// второстепенная не входит.
+/// Свободно только за длинным коридором: выноска не длиннее 96 в малом поле и 160 в
+/// широком, и обязательная подпись тоже.
 #[test]
-fn a_required_label_may_reach_further() {
+fn a_leader_is_never_longer_than_allowed() {
     let mut field = Field::new(500.0, 300.0);
     let wall = |y| Rect { x: 0.0, y, width: 190.0, height: 140.0 };
     field.busy = vec![wall(0.0), wall(160.0)];
     field.mark(label("far", 2, point(60.0, 150.0), "полюс"));
-    let long = done(&field);
-    let leader = &long.placed[0].leader;
-    assert!(leader[leader.len() - 1].x - leader[0].x > GAPS.reach, "{long:?}");
-    field.labels[0].priority = 3;
     assert_eq!(missed(&done(&field)), [("far", Reason::NoRoom)]);
+    field.reach = 160.0;
+    let leader = done(&field).placed[0].leader.clone();
+    assert!(leader[leader.len() - 1].x - leader[0].x > 96.0, "{leader:?}");
+}
+
+/// Окно, куда подпись входит только при длине через 8. Его ищут для своей подписи, а
+/// для частоты сетки — нет: её подпишет другая серия.
+#[test]
+fn a_narrow_window_is_found() {
+    let mut field = Field::new(500.0, 300.0);
+    let wall = |y| Rect { x: 0.0, y, width: 190.0, height: 140.0 };
+    field.busy = vec![wall(0.0), wall(160.0)];
+    field.reach = 160.0;
+    field.mark(label("a", 3, point(60.0, 150.0), "полюс"));
+    // Концы выносок: 60 + 4 + 2 + 12 + 16k, до стен — 6
+    let free = done(&field).placed[0].rect;
+    assert_eq!(free.x, 206.0);
+    field.labels[0].at.x += 4.0;
+    field.markers[0].at.x += 4.0;
+    let x = 210.0 + free.width;
+    field.busy.push(Rect { x, y: 0.0, width: 500.0 - x, height: 300.0 });
+    assert_eq!(done(&field).placed[0].rect.x, 202.0);
+    field.labels[0].event = Some("f1".into());
+    assert_eq!(missed(&done(&field)), [("a", Reason::NoRoom)]);
+}
+
+/// Вершина у самого верха: выноска идёт вбок, подпись сдвинута в поле.
+#[test]
+fn a_label_at_the_edge_is_shifted_inwards() {
+    let mut field = Field::new(400.0, 300.0);
+    field.lines = vec![vec![100.0, 60.0, 200.0, 10.0, 300.0, 60.0]];
+    field.mark(label("max", 2, point(200.0, 10.0), "ω = 1,6714"));
+    let one = done(&field).placed[0].clone();
+    assert!(one.rect.y == 6.0 && one.leader.len() == 2, "{one:?}");
+}
+
+/// Точка на оси: выноска вдоль оси слилась бы с ней.
+#[test]
+fn a_leader_never_runs_along_its_own_axis() {
+    let mut field = Field::new(400.0, 300.0);
+    field.guides = vec![vec![0.0, 150.0, 400.0, 150.0]];
+    field.lines = vec![vec![180.0, 120.0, 180.0, 180.0], vec![215.0, 120.0, 215.0, 180.0]];
+    field.mark(label("a", 2, point(200.0, 150.0), "ω = 1,6714"));
+    let one = done(&field).placed[0].clone();
+    assert_eq!(one.leader.len(), 3, "{one:?}");
 }
 
 /// Запись длиннее строки полосы не обрезается: полосы нет, причина названа.

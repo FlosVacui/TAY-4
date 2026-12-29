@@ -73,7 +73,23 @@ export type ShellCommand =
    * Рисунок или кривые в файл. Папку, имя и один из форматов выбирает пользователь в
    * системном диалоге, `name` — подсказка: короткое имя вида.
    */
-  | { t: 'shell.export'; kind: 'figure' | 'curves'; name: string; files: ExportFile[] };
+  | { t: 'shell.export'; kind: 'figure' | 'curves'; name: string; files: ExportFile[] }
+  /** macOS: меню рисует система. Нажатый пункт возвращается окну именем команды. */
+  | { t: 'shell.menu'; sections: SystemMenu };
+
+/** Команда системного меню. */
+export interface SystemItem {
+  id: string;
+  label: string;
+  /** Сочетание Electron; пусто — у команды его нет или оно действует не во всём окне. */
+  key: string;
+  enabled: boolean;
+  /** `null` — отметки у команды не бывает. */
+  checked: boolean | null;
+}
+
+/** Меню окна для системы: `null` — черта. */
+export type SystemMenu = { title: string; items: (SystemItem | { title: string; items: SystemItem[] } | null)[] }[];
 
 export type AnyCommand = SessionCommand | FileCommand | ShellCommand;
 
