@@ -1025,6 +1025,12 @@ history:
     who: "Opus / high, ревью Opus / high"
     rounds: 2
     link: "docs/reviews/RV-5.6-bug007-2.md"
+  - date: 2026-12-29
+    item: "3.4"
+    what: "PR №3 и №4 Astra слиты: разделы 3.2–3.4 по А2, прототип, правила подписей"
+    who: "Astra 6.3; ревью Opus / high и оркестратор"
+    rounds: 3
+    link: "docs/reviews/RV-ui-b-3.md"
 
 reviews:
   - id: "R-0.2-1"
