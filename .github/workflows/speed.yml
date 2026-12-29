@@ -64,17 +64,13 @@ jobs:
       # По имени этого шага следующий запуск узнаёт, что замер был
       - name: Замер
         run: cargo run --locked --release -p tay4-control --features parallel --example speed -- speed.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: speed
-          path: speed.json
-          if-no-files-found: error
-          retention-days: 90
       - name: Норма
         id: norm
         run: python tools/ci/speed.py speed.json
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Чей это запрос: ветка с тем же именем бывает и в другой копии репозитория
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
       # Память для следующего запуска: выполненный шаг — норма превышена. Имена — из fixtures/speed.json
       - name: 'Норма превышена: ЭС-1, процесс: готовая кривая'
         if: ${{ !cancelled() && steps.norm.outputs.es1 == 'true' }}
@@ -82,9 +78,20 @@ jobs:
       - name: 'Норма превышена: ЭС-1, проверка вторым расчётом'
         if: ${{ !cancelled() && steps.norm.outputs.es1_check == 'true' }}
         run: echo "отметка для следующего запуска"
+      - name: 'Норма превышена: ЭС-1, кривая с показателями, как в окне'
+        if: ${{ !cancelled() && steps.norm.outputs.es1_window == 'true' }}
+        run: echo "отметка для следующего запуска"
       - name: 'Норма превышена: ЭС-2, ЛАЧХ и ЛФЧХ'
         if: ${{ !cancelled() && steps.norm.outputs.es2 == 'true' }}
         run: echo "отметка для следующего запуска"
       - name: 'Норма превышена: ЭС-3, годограф в потоках'
         if: ${{ !cancelled() && steps.norm.outputs.es3 == 'true' }}
         run: echo "отметка для следующего запуска"
+      # После отметок: сбой выгрузки не должен их потерять
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: speed
+          path: speed.json
+          if-no-files-found: error
+          retention-days: 90

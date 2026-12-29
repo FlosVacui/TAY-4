@@ -3,7 +3,8 @@
     python tools/ci/speed.py speed.json
 
 Вход — вывод crates/control/examples/speed.rs. Норма сравнивается с медианой времени. Превышена один раз —
-предупреждение, код 0. Превышена у того же случая и в прошлом запуске — ошибка, код 1.
+предупреждение, код 0. Превышена у того же случая и в прошлом запуске — ошибка, код 1. Превышена, а прошлый запуск
+узнать не удалось, — тоже код 1.
 
 Прошлый запуск — последний до этого на той же ветке, где замер выполнен. Что в нём превышено, говорят выполненные шаги
 «Норма превышена: …»: их видно через API, как в verdict.py, токену хватает actions: read. Не в GitHub Actions
@@ -55,11 +56,13 @@ def previous() -> set[str]:
     """Что превысил прошлый запуск. Повтор (Re-run) сравнивается с прежней попыткой того же запуска."""
     env = os.environ
     own, attempt = env["GITHUB_RUN_ID"], int(env["GITHUB_RUN_ATTEMPT"])
+    home = env.get("HEAD_REPOSITORY") or env["GITHUB_REPOSITORY"]
     branch = quote(env.get("GITHUB_HEAD_REF") or env["GITHUB_REF_NAME"], safe="")
     paths = [f"actions/runs/{own}/attempts/{n}/jobs" for n in range(attempt - 1, 0, -1)]
     for run in verdict.get(f"actions/workflows/speed.yml/runs?branch={branch}&per_page=30")["workflow_runs"]:
-        # Ветка main бывает и у чужой копии репозитория: её запросы — не запуски нашей main
+        # Ветка с тем же именем бывает и в чужой копии репозитория: её запуски — не наши
         same = (run["event"] == "pull_request") == (env["GITHUB_EVENT_NAME"] == "pull_request")
+        same = same and (run["head_repository"] or {}).get("full_name") == home
         if same and run["run_number"] < int(env["GITHUB_RUN_NUMBER"]):
             paths.append(f"actions/runs/{run['id']}/jobs")
     for path in paths:
@@ -81,14 +84,19 @@ def main() -> int:
     # Раньше вопроса к API: шаги с превышением нужны следующему запуску, даже если API не ответит
     verdict.write("GITHUB_OUTPUT", "\n".join(f"{row['id']}={str(over(row)).lower()}" for row in normed))
     slow = [row for row in normed if over(row)]
-    before = previous() if slow and os.environ.get("GITHUB_ACTIONS") else set()
+    before, lost = set(), ""
+    if slow and os.environ.get("GITHUB_ACTIONS"):
+        try:
+            before = previous()
+        except (OSError, RuntimeError, ValueError) as error:  # сеть и отказ API, неполный ответ, не JSON
+            lost = f"прошлый запуск узнать не удалось ({error})"
     for row in slow:
         twice = row["name"] in before
         line = f"{row['name']}: {number(row['median_ms'])} мс при норме {row['norm_ms']}, к эталонной работе {number(row['ratio'])}"
-        line = f"Норма превышена {'два запуска подряд' if twice else 'один раз'}. {line}"
-        print(f"::{'error' if twice else 'warning'}::{line}")
+        line = f"Норма превышена{', ' + lost if lost else ' два запуска подряд' if twice else ' один раз'}. {line}"
+        print(f"::{'error' if twice or lost else 'warning'}::{line}")
         verdict.write("GITHUB_STEP_SUMMARY", f"\n{line}")
-    return 1 if any(row["name"] in before for row in slow) else 0
+    return 1 if lost or any(row["name"] in before for row in slow) else 0
 
 
 if __name__ == "__main__":
