@@ -709,7 +709,7 @@
   "why.idle": "No calculation is running.",
   "why.coreAlive": "Calculations are already working.",
   "why.noCrossover": "This plot has no gain crossover.",
-  "why.folded": "A narrow window and the presentation keep only the icons.",
+  "why.folded": "A narrow window keeps only the icons, the presentation has no column.",
   "why.small": "The window is too small for two studies: make it wider or taller.",
   "why.same": "This study is already on screen.",
   "why.noNotices": "There are no notifications.",

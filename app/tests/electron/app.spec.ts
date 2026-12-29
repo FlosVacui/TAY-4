@@ -1198,11 +1198,20 @@ test('поиск минимума: окно отвечает, Esc сразу, и
   await page.keyboard.press('F9');
   await expect(tab()).toHaveAttribute('data-status', 'computing');
   await page.waitForTimeout(300);
-  // Из поля ввода Esc счёта не останавливает: оно лишь возвращает прежнее число
-  await area(page, 'settings').getByRole('textbox').first().focus();
+  // Из ряда исследований и из поля A Esc счёта не останавливает (3.2, раздел 6)
+  await area(page, 'tabs').getByRole('tab').first().focus();
+  await page.keyboard.press('Escape');
+  await letterA().focus();
   await page.keyboard.press('Escape');
   await expect(tab()).toHaveAttribute('data-status', 'computing');
-  await area(page, 'tabs').getByRole('tab').first().focus();
+  // В полосе настроек первый Esc возвращает прежнее число, второй прерывает счёт
+  const from = area(page, 'settings').getByRole('textbox').first();
+  const before = await from.inputValue();
+  await from.focus();
+  await page.keyboard.type('77');
+  await page.keyboard.press('Escape');
+  await expect(from).toHaveValue(before);
+  await expect(tab()).toHaveAttribute('data-status', 'computing');
   const stopped = Date.now();
   await page.keyboard.press('Escape');
   await expect(tab()).toHaveAttribute('data-status', 'partial');
