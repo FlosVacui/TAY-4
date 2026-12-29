@@ -36,6 +36,20 @@
     display: flex;
     gap: var(--space-4);
   }
+  /* Пояснение под всей строкой сохраняет место для подписи и ползунка. */
+  .row:has(:global([role='alert'])) {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .row:has(:global([role='alert'])) .muted {
+    margin-inline: var(--space-2);
+  }
+  .row :global([data-field]:has([role='alert'])) {
+    display: contents;
+  }
+  .row :global([role='alert']) {
+    order: 1;
+  }
   .accepted {
     background: var(--color-positive-subtle);
   }
