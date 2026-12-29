@@ -3,12 +3,12 @@ import { mount } from 'svelte';
 import type { PortLike, ToCore, ToWindow } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
-import type { CommandReply, SessionClient, Snapshot } from '../../session';
+import type { CommandReply, ExportFile, SessionClient, Snapshot } from '../../session';
 import App from '../../ui/App.svelte';
 import type { CommandId } from '../../view';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
-import type { CoreNews, Notice, Question } from '../bridge';
+import type { CoreNews, Hush, Notice, Question } from '../bridge';
 import { CHANNELS } from '../bridge';
 import { follow } from './core-news';
 import { Latest } from './latest';
@@ -80,8 +80,11 @@ const snapshots = new Latest<Snapshot>((snapshot) => snapshot.version);
 const news = new Latest<CoreNews>(({ n }) => n);
 window.tay4.onSnapshot(snapshots.offer);
 window.tay4.onCore(news.offer);
-window.tay4.onNotice(({ problem: reason, kind, actions }: Notice) =>
-  later((ready) => ready.notify(reason, kind, actions)),
+window.tay4.onNotice((notice: Notice | Hush) =>
+  later((ready) => {
+    if ('hush' in notice) ready.hush(notice.hush);
+    else ready.notify(notice.problem, notice.kind, notice.actions, notice.topic);
+  }),
 );
 window.tay4.onAsk(({ id, problem: reason, buttons }: Question) =>
   later((ready) => {
@@ -116,10 +119,15 @@ async function start(): Promise<void> {
   news.offer(hello.core);
   news.listen(({ state }) => follow(state, client, opened));
   if (hello.reopened) opened.notify(problem('MSG-069'));
-  opened.outputs.deliver = ({ format, bytes }) => {
-    if (format === 'clipboard') opened.send({ t: 'shell.copy', text: new TextDecoder().decode(bytes) });
-    // Рисунки и таблицы в файл — 4.6: молчать нельзя
-    else opened.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info');
+  opened.outputs.deliver = (output) => {
+    if (output.to === 'clipboard') {
+      opened.send('png' in output ? { t: 'shell.copyPicture', png: output.png } : { t: 'shell.copy', text: output.text });
+      return;
+    }
+    const { kind, name, files } = output;
+    // Таблицы — 5.9 и 6.6: молчать нельзя
+    if (kind === 'table') opened.notify(problem('MSG-034', 'notReady', { severity: 'info' }), 'info');
+    else opened.send({ t: 'shell.export', kind, name, files: files as ExportFile[] });
   };
   provideView(opened);
   // На macOS меню рисует система: окно присылает ей своё, когда оно меняется

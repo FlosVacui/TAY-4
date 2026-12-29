@@ -69,7 +69,7 @@ describe('колонки', () => {
     expect(seen(p)).toEqual(['icons', 'overlay', null]);
     // Настройку узкое окно не меняет: в широком колонка на прежнем месте
     expect(p.session.snapshot.settings.rightColumn).toBe('open');
-    expect(command(p, 'layout.left')).toMatchObject({ enabled: false, reason: 'В узком окне и в презентации остаются одни значки.' });
+    expect(command(p, 'layout.left')).toMatchObject({ enabled: false, reason: 'В узком окне остаются одни значки, в презентации колонки нет.' });
     p.view.resize(1280, 640);
     expect(seen(p)).toEqual(['full', 'open', null]);
     p.view.resize(700, 400);
@@ -84,27 +84,39 @@ describe('колонки', () => {
     // К схеме из диаграммы: колонка закрыта, её надо показать
     expect(key(p, 'Digit1', 'plot', { alt: true })).toBe(true);
     expect([layout(p).right, wishes.at(-1)?.areas]).toEqual(['overlay', ['scheme']]);
+    // Запомнить прежнее место надо раньше, чем фокус уйдёт
+    expect(wishes.map((w) => w.opener)).toEqual(['keep', undefined]);
     p.view.recalc();
     expect(p.model('freq').status).toBe('computing');
     key(p, 'Escape', 'scheme');
     expect([layout(p).right, p.model('freq').status]).toEqual(['closed', 'computing']);
-    expect(wishes.at(-1)).toMatchObject({ areas: ['plot', 'plot', 'table', 'tabs'], lost: true });
+    // Фокус был в самой колонке: он возвращается туда, откуда пришёл
+    expect(wishes.at(-1)).toMatchObject({ areas: ['plot', 'table', 'tabs'], lost: false, opener: 'back' });
+    expect(wishes.at(-1)?.button).toBeUndefined();
     // A остаётся внизу окна: ради него колонку не открывают
     key(p, 'Digit3', 'plot', { alt: true });
     expect([layout(p).right, wishes.at(-1)?.areas]).toEqual(['closed', ['values']]);
   });
 
-  it('колонку открыли кнопкой — после Esc фокус в диаграмму, а не в строку состояния (R-6.0c-5)', () => {
+  it('колонку открыли кнопкой — после Esc фокус на этой кнопке (3.2, раздел 6, п. 5)', () => {
     const p = sized(800, 400);
     const wishes: FocusWish[] = [];
     p.view.onFocus((wish) => wishes.push(wish));
     // Прежнее место не помнится
     key(p, 'Digit1', 'tabs', { alt: true });
     key(p, 'Escape', 'scheme');
-    expect(wishes.at(-1)?.areas).toEqual(['tabs', 'plot', 'table', 'tabs']);
+    expect(wishes.at(-1)?.areas).toEqual(['tabs', 'plot', 'table']);
+    wishes.length = 0;
     p.view.run('layout.right');
-    key(p, 'Escape', 'other');
-    expect(wishes.at(-1)).toMatchObject({ areas: ['plot', 'table', 'tabs'], lost: true });
+    expect(wishes).toEqual([{ stops: [], areas: [], lost: false, opener: 'keep' }]);
+    key(p, 'Escape', 'values');
+    // Кнопку строят заново: её находят по имени команды, а нет её — в исследовании
+    const back = { areas: ['plot', 'table', 'tabs'], opener: 'back', button: 'layout.right' };
+    expect(wishes.at(-1)).toMatchObject({ ...back, lost: false });
+    // Человек сам перешёл на диаграмму: Esc убирает колонку, а фокус не трогает
+    p.view.run('layout.right');
+    key(p, 'Escape', 'plot');
+    expect(wishes.at(-1)).toMatchObject({ ...back, lost: true });
   });
 
   it('«Исходная раскладка» возвращает всё', () => {
@@ -484,14 +496,16 @@ describe('презентация', () => {
     await p.live(300);
     const presenting = () => [layout(p).presentation, ...seen(p).slice(0, 2)];
     p.view.run('layout.presentation');
-    expect(presenting()).toEqual([true, 'icons', 'closed']);
+    expect(presenting()).toEqual([true, 'hidden', 'closed']);
+    // Поле занимает всё окно
+    expect(layout(p).leftWidth).toBe(0);
     const { settings } = p.session.snapshot;
     read(p.view.values).letters[0]?.field.commit('0,5');
     expect(p.session.snapshot.variant.letters.A).toBe('0.5');
     // Колонка — поверх поля; первый Esc убирает её, второй — счёт, третий — показ
     p.view.run('layout.right');
-    expect(presenting()).toEqual([true, 'icons', 'overlay']);
-    for (const next of [[true, 'icons', 'closed'], [true, 'icons', 'closed'], [false, 'full', 'open']]) {
+    expect(presenting()).toEqual([true, 'hidden', 'overlay']);
+    for (const next of [[true, 'hidden', 'closed'], [true, 'hidden', 'closed'], [false, 'full', 'open']]) {
       key(p, 'Escape', 'plot');
       expect(presenting()).toEqual(next);
     }
@@ -499,6 +513,84 @@ describe('презентация', () => {
     // Между запусками не помнится: в настройках её нет
     expect(p.session.snapshot.settings).toBe(settings);
     expect(Object.keys(settings).filter((name) => /present/i.test(name))).toEqual([]);
+  });
+});
+
+describe('Esc по фокусу (3.2, раздел 6)', () => {
+  const AREAS: Area[] = ['plot', 'table', 'settings', 'tabs', 'indicators', 'values', 'properties', 'scheme', 'other'];
+  /** Идёт счёт, на диаграмме курсор, презентация и колонка поверх поля. */
+  const all = async () => {
+    const p = sized(1280, 640, timed(example('uc-04.json'), 400));
+    p.model('freq').input.resize(600, 500);
+    await p.live(1500);
+    const [x = 0, y = 0] = p.model('freq').plot?.curves[0]?.lines[0]?.slice(40) ?? [];
+    p.model('freq').input.click(x, y, false);
+    p.view.run('layout.presentation');
+    p.view.run('layout.right');
+    p.view.recalc();
+    const has = () => ({
+      column: layout(p).right === 'overlay',
+      count: p.model('freq').status === 'computing',
+      cursor: (p.model('freq').plot?.cursors.length ?? 0) > 0,
+      show: layout(p).presentation,
+    });
+    return { p, has };
+  };
+  const names = (now: object) => Object.entries(now).flatMap(([name, on]) => (on ? [name] : []));
+
+  it('на диаграмме, в таблице и настройках: колонка, счёт, курсор, презентация — по одному за нажатие', async () => {
+    for (const area of ['plot', 'table'] as const) {
+      const { p, has } = await all();
+      expect(names(has()), area).toEqual(['column', 'count', 'cursor', 'show']);
+      for (const left of [['count', 'cursor', 'show'], ['cursor', 'show'], ['show'], [], []]) {
+        key(p, 'Escape', area);
+        expect(names(has()), area).toEqual(left);
+        // Удержание — всё то же нажатие
+        key(p, 'Escape', area, { repeat: true });
+        expect(names(has()), area).toEqual(left);
+      }
+    }
+  });
+
+  it('счёт прерывают только диаграмма, таблица и настройки исследования', async () => {
+    const stops: Area[] = [];
+    for (const area of AREAS) {
+      const { p, has } = await all();
+      key(p, 'Escape', area);
+      expect(has(), area).toMatchObject({ column: false, count: true });
+      key(p, 'Escape', area);
+      if (!has().count) stops.push(area);
+    }
+    expect(stops).toEqual(['plot', 'table', 'settings']);
+  });
+
+  it('поля ввода: курсор и презентацию Esc из них не трогает', async () => {
+    for (const area of ['values', 'properties', 'settings'] as const) {
+      const { p, has } = await all();
+      for (let i = 0; i < 5; i += 1) key(p, 'Escape', area);
+      expect(names(has()), area).toEqual(area === 'settings' ? ['cursor', 'show'] : ['count', 'cursor', 'show']);
+    }
+  });
+
+  it('из ряда исследований и сравнения: счёт идёт, а курсор и презентация уходят по одному', async () => {
+    for (const area of ['tabs', 'indicators', 'other'] as const) {
+      const { p, has } = await all();
+      for (const left of [['count', 'cursor', 'show'], ['count', 'show'], ['count'], ['count']]) {
+        key(p, 'Escape', area);
+        expect(names(has()), area).toEqual(left);
+      }
+    }
+  });
+
+  it('F4 фокуса не двигает; пропала область вместе с колонкой — возвращает', () => {
+    const p = sized();
+    const wishes: FocusWish[] = [];
+    p.view.onFocus((wish) => wishes.push(wish));
+    key(p, 'F4', 'values');
+    // A остаётся внизу: просят сначала туда, и только если фокус потерян
+    expect(wishes).toMatchObject([{ areas: ['values', 'plot', 'table', 'tabs'], lost: true }]);
+    key(p, 'F4', 'plot');
+    expect(wishes.at(-1)).toMatchObject({ areas: ['plot', 'table', 'tabs'], lost: true });
   });
 });
 

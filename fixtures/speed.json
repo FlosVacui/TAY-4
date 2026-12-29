@@ -1,0 +1,41 @@
+{
+  "schema": "tau4-fixtures-speed/1",
+  "rows": [
+    {"id": "es1", "name": "ЭС-1, процесс: готовая кривая", "norm_ms": 20},
+    {"id": "es1_check", "name": "ЭС-1, проверка вторым расчётом", "norm_ms": 20},
+    {"id": "es1_window", "name": "ЭС-1, кривая с показателями, как в окне", "norm_ms": 20},
+    {"id": "es1_rk4", "name": "ЭС-1, режим 1.1 (РК4)"},
+    {"id": "es2", "name": "ЭС-2, ЛАЧХ и ЛФЧХ", "norm_ms": 10},
+    {"id": "es3", "name": "ЭС-3, годограф в потоках", "norm_ms": 200},
+    {"id": "es3_one", "name": "ЭС-3, годограф в один поток"}
+  ],
+  "es1": {
+    "elements": {
+      "W": {"type": 21, "params": [], "formula": "2/((p+1)(0.5p+1)(0.25p+1)(0.125p+1)(2p+1)(0.75p+1))*exp(-0.5p)"},
+      "N": {"type": 5, "params": ["1", "0.05", "0.1"]},
+      "f": {"type": 1, "params": ["1"]}
+    },
+    "to": "50",
+    "steps": 10000,
+    "sha256": "bb1b3b7df8fff730397963e9cdadc0427e05be4a5692d1604f4cb923da11b201",
+    "sha256_window": "10e6926df26ff45f9f287521f1938c7c6a1a5bb8aeb171dc087c65754f76ef31",
+    "sha256_rk4": "b498d9d7901e97a494da587c62132759ea31ea9773af24f34c069ecb43c9233f"
+  },
+  "es2": {
+    "elements": {
+      "W": {"type": 21, "params": [], "formula": "10(2p+1)(0.5p+1)(0.1p+1)/(p(5p+1)(p+1)(0.25p+1)(0.125p+1)(0.0625p+1)(p^2+0.4p+1)(0.01p^2+0.02p+1))"}
+    },
+    "decades": [-2, 3],
+    "points": 1000,
+    "sha256": "fc0ebef6be6545008821dee51ac328499b8242feec29d10dfe7280f8efd79d05"
+  },
+  "es3": {
+    "elements": {
+      "R": {"type": 1, "params": ["A"]},
+      "W": {"type": 21, "params": [], "formula": "(p+0.5)(p+3)(0.4p+1)/(p(0.5p+1)(0.2p+1)(p^2+0.6p+4)(0.1p+1)(p^2+2p+5)(0.05p+1)(0.3p+1))"}
+    },
+    "per_unit": 200,
+    "points": 10000,
+    "sha256": "7498fa280863151bcf0db3b18ce7160a1cecd1a66f672de1ba63d1197d1b983c"
+  }
+}

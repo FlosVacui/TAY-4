@@ -6,6 +6,7 @@
 *.docx binary
 *.pdf binary
 *.png binary
+*.bin binary
 *.svg text
 # Собирается из crates: не сливать, а пересобрать (docs/architecture/dev-setup.md)
 *.wasm binary -merge

@@ -10,7 +10,7 @@ import type {
   StabilityState,
 } from '../contract';
 import type { MessageText, Rich } from '../i18n';
-import type { CurveStyle, PlotInput, PlotModel } from '../plot';
+import type { CurveStyle, LegendItem, PlotInput, PlotModel } from '../plot';
 import type { CommandId } from './command-ids';
 import type { TabId, ViewId } from './studies';
 
@@ -139,7 +139,7 @@ export interface TabModel {
   activeView: ViewId;
   plot?: PlotModel;
   /** Подпись «A = 0,1755» и стиль — по кривой. */
-  legend: { style: CurveStyle; text: Rich; held: boolean }[];
+  legend: LegendItem[];
   /** Текущая — первой, остальные — в порядке закрепления. Список у всех видов один. */
   series: SeriesModel[];
   /** Закреплено вручную и сколько можно: «3/8». Семейство не в счёт. */
@@ -342,8 +342,8 @@ export interface IndicatorsModel {
  * этого окна, и между запусками не помнится.
  */
 export interface LayoutModel {
-  /** Исследования: с подписями или одни значки. */
-  left: 'full' | 'icons';
+  /** Исследования: с подписями, одни значки или, в презентации, ничего. */
+  left: 'full' | 'icons' | 'hidden';
   /** `overlay` — поверх поля; `closed` — внизу окна остаются A и кнопка колонки. */
   right: 'open' | 'overlay' | 'closed';
   /** Сколько точек CSS занимает колонка сейчас. */
@@ -369,6 +369,8 @@ export interface NoticeModel {
   text: MessageText;
   /** Подпись, клавиша и доступность — в хранилище `commands`. */
   actions: CommandId[];
+  /** О чём: новое о том же заменяет прежнее. */
+  topic?: string;
   /** Убрать с экрана: в списке `noticeLog` остаётся. Так уходит по времени. */
   hide(): void;
   /** Закрыть совсем. */

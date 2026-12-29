@@ -232,16 +232,16 @@ describe('UC-04', () => {
     expect(p.model('freq').plot?.curves).toHaveLength(1);
   });
 
-  it('ползунок тянут — подписаны только срез и ω180, отпустили — вся сетка частот', async () => {
+  it('ползунок тянут — подписаны только срез, ω180 и «−1», отпустили — вся сетка частот', async () => {
     const p = open(example('uc-04.json'), 'freq');
     await letter(p, '0.1755');
     await show(p, 'nyquist', { marks: { from: '0.27857', to: '1.6714', step: '0.27857' } });
     const full = labels(p.model('freq'));
     // Узел 1,671 совпал со срезом 1,6714
-    expect(full).toHaveLength(7);
+    expect(full).toHaveLength(8);
     p.slider().toggle();
     p.slider().start();
-    expect(labels(p.model('freq'))).toHaveLength(2);
+    expect(labels(p.model('freq'))).toHaveLength(3);
     expect(p.model('freq').notes.join()).not.toContain('Не поместилось');
     p.slider().end();
     await p.live();
@@ -458,7 +458,8 @@ describe('подпись закреплённой кривой называет 
     p.view.run('curves.hold');
     p.session.run({ t: 'params.set', patch: { locusA: { from: '0', to: '4', step: '0.5' } } });
     await p.live();
-    expect(legend(p, 'roots')[3]).toBe('ветвь 1 — A = 0…10, шаг 1');
+    // При снимках ветви одной серии — одного цвета, и запись у них одна (R-4.6-1)
+    expect(legend(p, 'roots')).toEqual(['ветви', 'ветви — A = 0…10, шаг 1']);
     const rows = read(p.view.indicators).sections[0]?.rows.map((r) => richText(r.caption));
     expect(rows).toEqual(['A = 1', 'A = 0…10, шаг 1 — A = 1']);
   });

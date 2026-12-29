@@ -87,6 +87,9 @@ const chordOf = ({ code, mod, ctrl, shift, alt }: KeyPress): string =>
 
 type Entry = CommandId | { title: Key; items: CommandId[] };
 
+/** Есть только у прежнего вида: в А2 «Держать на виду» нет (3.2, решение 24.12.2026). */
+const FORMER: Entry = 'show.keep';
+
 /** Меню 3.2, раздел 5: имена команд по разделам. */
 const MENU: [Key, Entry[][]][] = [
   [
@@ -102,7 +105,7 @@ const MENU: [Key, Entry[][]][] = [
     'menu.edit',
     [
       ['edit.undo', 'edit.redo'],
-      ['edit.copy', { title: 'menu.copyFormulas', items: ['edit.copyText', 'edit.copyLatex', 'edit.copyMathcad'] }],
+      ['edit.copy', 'edit.copyPicture', { title: 'menu.copyFormulas', items: ['edit.copyText', 'edit.copyLatex', 'edit.copyMathcad'] }],
       ['curves.hold', 'curves.clear'],
     ],
   ],
@@ -229,7 +232,7 @@ export class Registry {
     return {
       sections: MENU.map(([title, groups]) => ({
         title: words.t(title),
-        items: groups.map((group) => group.map(entry)),
+        items: groups.map((group) => group.filter((item) => item !== FORMER).map(entry)),
         groups: groups
           .map((group) => group.flatMap((item) => (typeof item === 'string' ? item : item.items)))
           .map((group) => group.filter(shown).map((id) => all[id]))

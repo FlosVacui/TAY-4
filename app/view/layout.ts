@@ -73,8 +73,10 @@ export class Layout {
     const { width, height } = this.#size ?? { width: 1280, height: 640 };
     const { folded } = this;
     const wide = width >= WIDE;
-    const left = folded || settings.leftColumn === 'icons' ? 'icons' : 'full';
-    const leftWidth = left === 'icons' ? ICONS : settings.leftWidth || (wide ? 110 : COLUMN.left.min);
+    const small = folded || settings.leftColumn === 'icons';
+    const left = this.presentation ? 'hidden' : small ? 'icons' : 'full';
+    const full = settings.leftWidth || (wide ? 110 : COLUMN.left.min);
+    const leftWidth = { hidden: 0, icons: ICONS, full }[left];
     const right = !folded && settings.rightColumn === 'open' ? 'open' : this.#over ? 'overlay' : 'closed';
     const { min } = COLUMN.right;
     const max = clamp(width - leftWidth - PLOT_MIN, min, COLUMN.right.max);

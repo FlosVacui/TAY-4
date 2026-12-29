@@ -270,7 +270,7 @@ test('исключение в окне: запись в журнал без те
   await expect(part(page, 'notices')).toContainText(/Внутренняя ошибка|Internal error/);
   await expect.poll(journal).toContain('"name":"RangeError"');
   expect(journal()).toContain('{"');
-  expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
+  await expect.poll(journal).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
   expect(journal()).not.toMatch(/ivanov|секрет/);
   await expect(part(page, 'window')).toBeAttached();
 });
@@ -492,7 +492,7 @@ test('UC-03: открыть, найти Kкр по Раусу и Гурвицу,
   expect(readdirSync(profile).filter((name) => /\.(tmp|bak)/.test(name))).toEqual([]);
   expect(errors).toEqual([]);
   // В журнале — вид операции и код, а не имя файла
-  expect(journal()).toMatch(/"e":"file","action":"write","code":"ok"/);
+  await expect.poll(journal).toMatch(/"e":"file","action":"write","code":"ok"/);
   expect(journal()).not.toContain('Kкр');
 });
 
@@ -757,6 +757,73 @@ test('снимок — вариант: закреплён в «Найквист�
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   await page.keyboard.press('Control+Digit5');
   await expect(quality('overshoot', 1)).toContainText('%');
+});
+
+test('вывод: рисунок трёх форматов, кривые и картинка в буфер', async () => {
+  await openExample('uc-04.json');
+  await view(NYQUIST);
+  await setA('0.1755');
+  await page.keyboard.press('Control+Shift+KeyP');
+  await setA('0.702');
+  await view(BODE);
+  // Снимок считается после текущей: до того вывод отвечает «кривые ещё не посчитаны»
+  await expect(page.getByRole('button', { name: /^(Рисунок|Picture)$/ })).toBeEnabled();
+  const notices = part(page, 'notices');
+  // F7 и Shift+F7: формат выбирает расширение в диалоге
+  for (const [key, name, head] of [
+    ['F7', 'рис 1.png', '\u0089PNG'],
+    ['Shift+F7', 'рис 1.svg', '<svg'],
+    ['F7', 'рис 1.pdf', '%PDF'],
+  ] as const) {
+    const path = join(profile, name);
+    await pick('save', path);
+    await page.keyboard.press(key);
+    // «Записываю рис 1.png…» — ещё не итог
+    await expect(notices).toContainText(new RegExp(`(Файл|File) ${name}`));
+    expect(readFileSync(path).subarray(0, 4).toString('latin1')).toBe(head);
+  }
+  await expect(notices).toContainText(/Рисунок записан|Picture saved/);
+  await expect(notices).not.toContainText(/Записываю|Saving/);
+  const svg = readFileSync(join(profile, 'рис 1.svg'), 'utf8');
+  // Две серии по две кривые; числа — на языке окна
+  expect(svg.match(/class="curve"/g)).toHaveLength(4);
+  expect(svg).toMatch(shown('ω = 1.6714'));
+  // Замена: тот же файл ещё раз, рядом ничего не остаётся
+  writeFileSync(join(profile, 'рис 1.svg'), 'прежний');
+  await pick('save', join(profile, 'рис 1.svg'));
+  await page.keyboard.press('F7');
+  await expect.poll(() => readFileSync(join(profile, 'рис 1.svg'), 'utf8') === svg).toBe(true);
+  expect(readdirSync(profile).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+  const csv = join(profile, 'кривые.csv');
+  await pick('save', csv);
+  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
+  await page.getByRole('menuitem', { name: /CSV/ }).click();
+  await expect(notices).toContainText(/(Файл|File) кривые\.csv/);
+  const lines = readFileSync(csv, 'utf8').trimEnd().split('\n');
+  expect(lines[0]).toMatch(/^\uFEFF(серия;кривая;параметр|series;curve;parameter);x;y;/);
+  expect(lines.length).toBeGreaterThan(500);
+  // Обе серии: текущая и снимок
+  expect(new Set(lines.slice(1).map((line) => line.split(';')[0])).size).toBe(2);
+
+  // Буфер обмена подставной: настоящий проверка не трогает
+  await program.evaluate(({ clipboard }) => {
+    const seen: number[][] = [];
+    Object.assign(globalThis, { copied: seen });
+    Object.assign(clipboard, {
+      write: async ([item]: Electron.ClipboardItem[]) => {
+        const blob = (await item?.getType('image/png')) as Blob;
+        seen.push([...new Uint8Array(await blob.arrayBuffer())]);
+      },
+    });
+  });
+  await area(page, 'plot').focus();
+  await page.keyboard.press('Control+C');
+  await expect(notices).toContainText(/скопирована в буфер|copied to the clipboard/);
+  const [png = []] = await program.evaluate(() => (globalThis as unknown as { copied: number[][] }).copied);
+  // Та же картинка, что в файле
+  expect(Buffer.compare(Buffer.from(png), readFileSync(join(profile, 'рис 1.png')))).toBe(0);
+  expect(errors).toEqual([]);
 });
 
 /** Набрать числа подряд, не дожидаясь ни сеанса, ни счёта. `select` — выделять прежнее самому. */
@@ -1184,7 +1251,9 @@ test('поиск минимума: окно отвечает, Esc сразу, и
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   const worst = await probe(false);
   console.log(`441 вариант: поток окна занят не дольше ${worst.toFixed(0)} мс`);
-  expect(worst).toBeLessThan(150 * slack);
+  // На свободном ПК — 50…80 мс, на занятом бывает 200. Проверка ловит зависшее окно, а не
+  // меряет скорость: до правок R-4.3c-3 счёт шёл на секунды
+  expect(worst).toBeLessThan(300 * slack);
   await expect(tab()).toContainText(/441 из 441|441 of 441/);
   await expect(quality('integral1')).not.toHaveText('');
   // Лучшие видны и в таблице; «Принять» — одна правка
@@ -1198,11 +1267,20 @@ test('поиск минимума: окно отвечает, Esc сразу, и
   await page.keyboard.press('F9');
   await expect(tab()).toHaveAttribute('data-status', 'computing');
   await page.waitForTimeout(300);
-  // Из поля ввода Esc счёта не останавливает: оно лишь возвращает прежнее число
-  await area(page, 'settings').getByRole('textbox').first().focus();
+  // Из ряда исследований и из поля A Esc счёта не останавливает (3.2, раздел 6)
+  await area(page, 'tabs').getByRole('tab').first().focus();
+  await page.keyboard.press('Escape');
+  await letterA().focus();
   await page.keyboard.press('Escape');
   await expect(tab()).toHaveAttribute('data-status', 'computing');
-  await area(page, 'tabs').getByRole('tab').first().focus();
+  // В полосе настроек первый Esc возвращает прежнее число, второй прерывает счёт
+  const from = area(page, 'settings').getByRole('textbox').first();
+  const before = await from.inputValue();
+  await from.focus();
+  await page.keyboard.type('77');
+  await page.keyboard.press('Escape');
+  await expect(from).toHaveValue(before);
+  await expect(tab()).toHaveAttribute('data-status', 'computing');
   const stopped = Date.now();
   await page.keyboard.press('Escape');
   await expect(tab()).toHaveAttribute('data-status', 'partial');
@@ -1556,7 +1634,7 @@ test('вид сломался, а правка есть: программа не
   );
   await gone;
   expect(readFileSync(path, 'utf8')).toContain('"6"');
-  expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
+  await expect.poll(journal).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
   await again();
 });
 
