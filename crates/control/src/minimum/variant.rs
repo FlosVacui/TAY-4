@@ -7,6 +7,7 @@ use tay4_core::poly::RBig;
 use crate::error::LoopReason;
 use crate::process::curve::Curve;
 use crate::process::error::Halt;
+use crate::process::twin::Sensitivity;
 
 /// Почему вариант пропущен. В число просчитанных и в лучшие он не входит.
 /// М-G-009.
@@ -67,7 +68,7 @@ pub struct Scores {
 }
 
 /// Предупреждения о варианте, который посчитан.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Marks {
     /// Режим 1.1: корни не найдены, шаг РК4 не проверен. М-F-011.
     pub(crate) step_unchecked: bool,
@@ -75,6 +76,8 @@ pub(crate) struct Marks {
     pub(crate) short_pulse: bool,
     /// Большие воздействия вычитаются: точность y хуже допуска. М-F-010.
     pub(crate) rounding: bool,
+    /// Второй расчёт разошёлся с этим; у непроверенного варианта — `None`. М-F-016.
+    pub(crate) sensitivity: Option<Sensitivity>,
 }
 
 /// Вариант перебора.

@@ -1,10 +1,11 @@
 // Главный процесс: сеансы, окна, файлы вариантов, надзор за ядром (arc42, раздел
 // 5.3). Не считает и N-API не загружает. Папки и замок экземпляра — `standing.ts`.
-import { readFileSync, writeSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { writeSync } from 'node:fs';
+import { mkdir, readFile, rename } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, session } from 'electron';
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, session, shell } from 'electron';
 import type { Problem } from '../contract';
 import { WasmCore, problem } from '../contract';
 import { Supervisor } from '../core-host';
@@ -21,11 +22,13 @@ import { Documents } from './documents';
 import { Drafts } from './drafts';
 import { Journal, faultName } from './journal';
 import { Mark } from './mark';
+import { FILES_LIMIT } from './instance';
 import { menuTemplate } from './menu';
 import { FIRST_WAIT, Preferences } from './preferences';
 import { Recent } from './recent';
+import { decimalOf } from './region';
 import { harden, lockContents, registerScheme } from './security';
-import { hidden, onVisit, own, place, standing } from './standing';
+import { closeDoors, hidden, onVisit, own, place, standing } from './standing';
 import { senderOf } from './trust';
 import type { Reopen } from './windows';
 import { CrashCount } from './windows';
@@ -65,7 +68,7 @@ async function recall(): Promise<void> {
     await found;
     tellLists();
     // Стартового экрана нет: программу открыли файлом
-    if (own.file !== null && drafts.list.length > 0) {
+    if (own.files.length > 0 && drafts.list.length > 0) {
       tellAll({ problem: problem('MSG-070', undefined, { severity: 'warning' }), kind: 'warn', actions: ['file.start'] });
     }
   }
@@ -83,8 +86,6 @@ function tellLists(): void {
 /** Меню рисует система. Проверка включает это и на Windows. */
 const mac = process.platform === 'darwin' || (hidden && process.env.TAY4_MAC === '1');
 
-/** Столько брошенных файлов открывается разом: каждый — своё окно. */
-const DROPPED = 8;
 /** Сколько ждать последние ответы диска при выходе, мс. */
 const LAST_WAIT = 1000;
 /** Дождаться дела, но не дольше срока. */
@@ -109,6 +110,7 @@ let faults = 0;
 function fail(): void {
   if (failing) return;
   failing = true;
+  closeDoors();
   // app.exit служебный процесс не гасит: он остался бы без хозяина
   supervisor.stop();
   if (!hidden) showFault();
@@ -363,27 +365,26 @@ function createDocuments(core: WasmCore): Documents {
         return answer.canceled || answer.filePath === '' ? null : answer.filePath;
       },
       ask,
-      notify(id, notice) {
-        const opened = openedOf(id);
-        if (opened?.greeted) opened.window.webContents.send(CHANNELS.notice, notice);
-        else opened?.late.push(notice);
-      },
+      notify,
       open: (id) => openWindow(id),
-      activate(id) {
-        const window = openedOf(id)?.window;
-        // Невидимое окно проверки фокусом не показываем
-        if (!window || hidden) return;
-        if (window.isMinimized()) window.restore();
-        window.focus();
-      },
+      activate,
       words,
       caught,
       log: (action, code) => journal.write({ e: 'file', action, code }),
     },
     place.variants,
     undefined,
-    { drafts, recent, changed: tellLists },
+    { drafts, recent, changed: tellLists, trash },
   );
+}
+
+/** В корзину системы. Проверка пользовательской корзины не трогает: у неё своя папка. */
+async function trash(path: string): Promise<void> {
+  if (!hidden) return shell.trashItem(path);
+  if (process.env.TAY4_NO_TRASH === '1') throw new Error('корзины нет');
+  const bin = join(dirname(dirname(path)), 'корзина');
+  await mkdir(bin, { recursive: true });
+  await rename(path, join(bin, basename(path)));
 }
 
 /** Новое окно без файла. */
@@ -395,17 +396,39 @@ function openEmpty(): number | null {
   return opened.id;
 }
 
-/** Второй запуск или файл из проводника. `false` — программа заканчивается. */
-function visited(file: string | null): boolean {
-  if (quitting === 'agreed' || failing) return false;
-  if (file === null) return openEmpty() !== null;
+/** Файлы, которые открываются за раз. О лишних и о тех, у кого нет пути, говорится. */
+function accepted(id: number, files: readonly unknown[]): string[] {
+  const good = files.filter((path): path is string => typeof path === 'string' && isAbsolute(path)).slice(0, FILES_LIMIT);
+  const count = files.length - good.length;
+  if (count > 0) notify(id, { problem: { reason: 'files_skipped', args: { count }, severity: 'warning' }, kind: 'warn', actions: [] });
+  return good;
+}
+
+/** Уведомление окну сеанса; страница ещё грузится — подождёт её. */
+function notify(id: number, notice: Notice): void {
+  const opened = openedOf(id);
+  if (opened?.greeted) opened.window.webContents.send(CHANNELS.notice, notice);
+  else opened?.late.push(notice);
+}
+
+/** Просьба второго запуска или проводника: она уже принята. */
+function visited(files: readonly string[]): void {
+  if (files.length === 0) return void openEmpty();
   const ids = [...windows.values()].filter(({ closing }) => closing === 'no').map((opened) => opened.session);
   const active = BrowserWindow.getFocusedWindow();
   const near = [...windows.values()].find(({ window }) => window === active)?.session;
   const id = ids.find((one) => documents.blank(one)) ?? (near !== undefined && ids.includes(near) ? near : ids[0]) ?? openEmpty();
-  if (id === null) return false;
-  documents.openOutside(id, file).catch(caught);
-  return true;
+  if (id === null) return;
+  activate(id);
+  documents.openFiles(id, accepted(id, files)).catch(caught);
+}
+
+function activate(id: number): void {
+  const window = openedOf(id)?.window;
+  // Невидимое окно проверки фокусом не показываем
+  if (!window || hidden) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
 }
 
 /** Сеанс закрывается насовсем. */
@@ -469,6 +492,7 @@ async function quit(): Promise<void> {
       left.set(next.session, variant);
     }
     quitting = 'agreed';
+    closeDoors();
   } finally {
     if (stillQuitting()) quitting = 'no';
   }
@@ -486,6 +510,7 @@ function shutDown(last: boolean): void {
   if (!last || quitting === 'agreed') return;
   // Вопросов больше нет: отвечать на них некогда
   quitting = 'agreed';
+  closeDoors();
   journal.write({ e: 'shutdown' });
   if (first) mark.lowerNow();
 }
@@ -499,6 +524,9 @@ function openWindow(id: number, how: Reopen | 'first' = 'first', start = false):
     show: false,
     title: 'ТАУ-4: CONTROL',
     webPreferences: {
+      // Окно, которое не показывали, рисует кадр раз в секунду, и поток окна ждёт этого кадра:
+      // замеры отзывчивости врали. В память оно рисует с обычной частотой
+      offscreen: hidden,
       preload: join(here, 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,
@@ -695,8 +723,7 @@ ipcMain.handle(CHANNELS.hello, (event): Hello | null => {
 ipcMain.on(CHANNELS.drop, (event, raw: unknown) => {
   const from = sender(event);
   if (!from || !Array.isArray(raw) || quitting === 'agreed' || from.closing !== 'no') return;
-  const files = raw.filter((path): path is string => typeof path === 'string' && isAbsolute(path)).slice(0, DROPPED);
-  if (files.length > 0) documents.openFiles(from.session, files, 'same').catch(caught);
+  documents.openFiles(from.session, accepted(from.session, raw), true).catch(caught);
 });
 
 ipcMain.handle(CHANNELS.command, (event, raw: unknown): CommandReply | Promise<CommandReply> => {
@@ -737,9 +764,11 @@ const whenReady = async () => {
       : null;
   Menu.setApplicationMenu(menu);
   harden(session.fromPartition('tay4'), join(here, '../renderer'));
-  const wasm = new WasmCore(new WebAssembly.Module(readFileSync(join(here, 'tay4.wasm'))));
+  // Не разом: просьбы второго запуска принимаются и сейчас
+  const wasm = new WasmCore(await WebAssembly.compile(await readFile(join(here, 'tay4.wasm'))));
   // Диск молчит — окно открывается с умолчаниями, а прочитанное позже догоняет его
-  const defaults = { ...DEFAULT_SETTINGS, lang: language() };
+  const region = hidden ? language() : app.getSystemLocale();
+  const defaults = { ...DEFAULT_SETTINGS, lang: language(), csvSign: decimalOf(region) };
   const late = Symbol('поздно');
   const found = await Promise.race([saved, pause(FIRST_WAIT).then(() => late)]);
   host = new SessionHost(wasm, readSettings(found, defaults), (patch) => preferences.write(patch));
@@ -755,13 +784,13 @@ const whenReady = async () => {
   supervisor.start();
   // Windows о выключении говорит окнам, остальные — программе
   powerMonitor.on('shutdown', () => shutDown(true));
-  if (own.file === null) openEmpty();
+  if (own.files.length === 0) openEmpty();
   else {
     const session = host.open();
     if (session) {
       documents.attach(session.id);
       openWindow(session.id);
-      documents.openFiles(session.id, [own.file], 'same').catch(caught);
+      documents.openFiles(session.id, accepted(session.id, own.files)).catch(caught);
     }
   }
   recall().catch(caught);
@@ -777,7 +806,7 @@ app.on('before-quit', (event) => {
     return;
   }
   // Окон нет — нет и вопросов
-  if (quitting === 'agreed' || windows.size === 0) return;
+  if (quitting === 'agreed' || windows.size === 0) return closeDoors();
   event.preventDefault();
   quit().catch(caught);
 });

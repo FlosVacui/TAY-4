@@ -227,7 +227,7 @@ pub(crate) fn write(
     rule: SaveRule,
     existing: Option<&[u8]>,
 ) -> Result<Written, Problem> {
-    let mut variant = build(data)?;
+    let (mut variant, bad) = build(data)?;
     let mut target = Format::from(format);
     let mut new_json = false;
     if rule == SaveRule::Keep {
@@ -263,6 +263,9 @@ pub(crate) fn write(
             files::to_v3(&variant).map_err(|_| Problem::bad_request())?
         }
     };
+    if bad > 0 {
+        losses.push(warn(ReasonCode::LossSnapshotsBad).count("count", bad));
+    }
     // Все три формата — ASCII или UTF-8
     let text = String::from_utf8(bytes).map_err(|_| Problem::internal())?;
     // Новый файл рядом чужого содержимого не заменяет
@@ -376,7 +379,6 @@ fn describe_snapshot(s: &Snapshot) -> SnapshotData {
     }
 }
 
-/// Негодный снимок — ошибка программы: сеанс таких не хранит.
 fn build_snapshot(s: &SnapshotData) -> Result<Snapshot, Problem> {
     let bad = |_| Problem::bad_request();
     let p = &s.params;
@@ -406,15 +408,16 @@ fn build_snapshot(s: &SnapshotData) -> Result<Snapshot, Problem> {
     if made.bad_field().is_some() { Err(Problem::bad_request()) } else { Ok(made) }
 }
 
-fn build(data: &VariantData) -> Result<Variant, Problem> {
+/// Вариант и сколько его снимков негодны. Они — ошибка программы, но записать из-за них
+/// меньше, чем систему, нельзя: снимок — приложение к ней.
+fn build(data: &VariantData) -> Result<(Variant, usize), Problem> {
     let mut v = system_of(&data.elements, data.order, data.random_seed, &data.letters)?;
     v.set_title(&data.title).map_err(|_| Problem::bad_request())?;
-    if data.snapshots.len() > snapshot::MAX_SNAPSHOTS {
-        return Err(Problem::bad_request());
-    }
-    v.snapshots = data.snapshots.iter().map(build_snapshot).collect::<Result<_, _>>()?;
+    let sound = data.snapshots.iter().filter_map(|s| build_snapshot(s).ok());
+    v.snapshots = sound.take(snapshot::MAX_SNAPSHOTS).collect();
     v.unknown = unknown(&data.unknown);
-    Ok(v)
+    let bad = data.snapshots.len() - v.snapshots.len();
+    Ok((v, bad))
 }
 
 fn system_of(
@@ -449,8 +452,11 @@ fn system_of(
 // ------------------------------------------------------------------ сообщения
 
 pub(crate) fn from_file(error: &FileError) -> Problem {
-    let problem = reason(&error.reason);
-    let Some(place) = &error.place else { return problem };
+    placed(reason(&error.reason), error.place.as_ref())
+}
+
+fn placed(problem: Problem, place: Option<&files::Place>) -> Problem {
+    let Some(place) = place else { return problem };
     // Файл не больше 4 МиБ
     problem.at(Place {
         line: Some(place.line as u32),
@@ -491,8 +497,6 @@ fn reason(reason: &Reason) -> Problem {
         Reason::Record { number, reason } => record_reason(reason).count("record", *number),
         Reason::NotSelected(p) => of(R::NotSelected).text("position", p.to_string()),
         Reason::ManySelected(p) => of(R::ManySelected).text("position", p.to_string()),
-        Reason::BadSnapshots => of(R::BadSnapshots),
-        Reason::BadSnapshot { number } => of(R::BadSnapshot).count("snapshot", *number),
         Reason::UnknownTooLarge => of(R::UnknownTooLarge),
         // Новая причина обязана получить текст: см. тест полноты
         _ => of(R::FileError),
@@ -563,6 +567,10 @@ pub(crate) fn warning(w: &Warning) -> Problem {
         }
         Warning::Truncated { record } => warn(R::Truncated).count("record", *record),
         Warning::Utf8Bom => warn(R::Utf8Bom),
+        Warning::SnapshotSkipped { number, place } => {
+            placed(warn(R::BadSnapshot).count("snapshot", *number), place.as_ref())
+        }
+        Warning::SnapshotsSkipped { place } => placed(warn(R::BadSnapshots), place.as_ref()),
         Warning::FieldsIgnored(list) => fields(warn(R::FieldsIgnored), list),
         Warning::UnknownKept(list) => fields(warn(R::UnknownKept), list).severity(Severity::Info),
         _ => warn(R::FileError),
@@ -643,9 +651,16 @@ mod tests {
         let got = save(&v, FileFormat::V3, "x.json", SaveRule::Keep);
         assert_eq!(got.losses[0].reason, Some(ReasonCode::LossSnapshotsLarge));
         assert!(parse(got.text.as_bytes(), "x.json").unwrap().variant.snapshots.len() < 8);
-        v.snapshots.truncate(1);
-        v.snapshots[0].params.step = "0".into();
-        assert!(write(&v, FileFormat::V3, "x.json", SaveRule::Keep, None).is_err());
+        // Негодный записать систему не мешает: он назван, остальные на месте
+        v.snapshots.truncate(2);
+        v.snapshots[1].params.step = "0".into();
+        for (format, kept) in [(FileFormat::V3, 1), (FileFormat::Vrt, 0)] {
+            let got = save(&v, format, "x", SaveRule::Exact);
+            let bad = got.losses.iter().find(|p| p.reason == Some(ReasonCode::LossSnapshotsBad));
+            assert!(bad.is_some(), "{:?}", got.losses);
+            let back = parse(got.text.as_bytes(), "x").unwrap();
+            assert_eq!((back.variant.snapshots.len(), back.warnings.len()), (kept, 0));
+        }
     }
 
     #[test]

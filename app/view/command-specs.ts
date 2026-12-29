@@ -48,6 +48,12 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     checked: () => settings().theme === id,
     run: setting({ theme: id }),
   });
+  const csv = (id: Settings['csvSign'], label: Key): CommandSpec => ({
+    id: `csv.${id}`,
+    label,
+    checked: () => settings().csvSign === id,
+    run: setting({ csvSign: id }),
+  });
   const lang = (id: Settings['lang'], label: Key): CommandSpec => ({
     id: `lang.${id}`,
     label,
@@ -121,6 +127,8 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     soon('output.export', 'cmd.export', 'Shift+F7'),
     soon('output.print', 'cmd.print', 'Mod+KeyP'),
     soon('output.csv', 'cmd.csv'),
+    csv('comma', 'cmd.csvComma'),
+    csv('dot', 'cmd.csvDot'),
     soon('output.table', 'cmd.tableOut'),
     soon('output.screenshot', 'cmd.screenshot', 'F5'),
     soon('output.windowshot', 'cmd.windowshot', 'F6'),

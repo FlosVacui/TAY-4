@@ -49,7 +49,7 @@ MAX_FORMULA = 400
 MAX_TITLE = 200
 MAX_SEED = 2**32 - 1
 MAX_FILE = 4 * 1024 * 1024
-MAX_UNKNOWN = 256 * 1024                                                # неизвестные поля и снимки вместе
+MAX_UNKNOWN = 256 * 1024                                                # при записи — вместе со снимками
 MAX_SNAPSHOTS = 19
 MAX_SNAPSHOT_TEXT = 64
 MAX_DEPTH = 32
@@ -395,19 +395,12 @@ def check_v3(root):
             doc['title'] = title
     _check_system(root, doc, unknown := [('', k) for k in _split(root, TOP_KEYS)])
     warnings = _duplicate_warnings(doc['elements'])
+    if _unknown_size(doc := {**doc, **_split(root, TOP_KEYS)}, TOP_KEYS) > MAX_UNKNOWN:
+        raise VariantError('unknown_too_large', f'неизвестные поля больше {MAX_UNKNOWN // 1024} КиБ')
     if 'snapshots' in root:
-        snapshots = _check_snapshots(root['snapshots'], unknown)
+        snapshots = _read_snapshots(root['snapshots'], unknown, warnings)
         if snapshots:
-            doc['snapshots'] = snapshots
-    extra = _split(root, TOP_KEYS)
-    if unknown or 'snapshots' in doc:
-        known_only = {**doc, 'elements': [{k: e[k] for k in ELEMENT_KEYS if k in e} for e in doc['elements']]}
-        known_only.pop('snapshots', None)
-        whole = {**doc, 'snapshots': [_kept_snapshot(s) for s in doc['snapshots']]} if 'snapshots' in doc else doc
-        size = len(dumps({**whole, **extra}).encode('utf-8')) - len(dumps(known_only).encode('utf-8'))
-        if size > MAX_UNKNOWN:
-            raise VariantError('unknown_too_large', f'неизвестные поля и снимки больше {MAX_UNKNOWN // 1024} КиБ')
-    doc.update(extra)
+            doc = {**{k: doc[k] for k in TOP_KEYS if k in doc}, 'snapshots': snapshots, **_split(doc, TOP_KEYS)}
     if unknown:
         warnings.append('неизвестные поля сохранены без изменений: ' + names(unknown))
     return doc, warnings
@@ -467,20 +460,35 @@ def _check_system(root, doc, unknown):
     _check_elements(elements, many_is_error=True)
 
 
-def _check_snapshots(value, unknown):
-    """Снимки (раздел 3.1). Что именно неверно, говорит место отказа; здесь его нет, есть только номер снимка."""
-    if not isinstance(value, list) or len(value) > MAX_SNAPSHOTS:
-        raise VariantError('bad_snapshots', f'snapshots не список до {MAX_SNAPSHOTS} снимков')
+def _unknown_size(doc, known):
+    """Сколько байт неизвестные поля объекта и его записей добавляют к файлу."""
+    bare = {k: v for k, v in doc.items() if k in known}
+    bare['elements'] = [{k: e[k] for k in ELEMENT_KEYS if k in e} for e in doc['elements']]
+    return len(dumps(doc).encode('utf-8')) - len(dumps(bare).encode('utf-8'))
+
+
+def _read_snapshots(value, unknown, warnings):
+    """Годные снимки (раздел 3.1). Негодный файлу не помеха: он назван в предупреждении и пропущен. Место неверного поля
+    называет программа, здесь его нет."""
+    skipped = f'снимки прочитаны не все: snapshots не список до {MAX_SNAPSHOTS} снимков'
+    if not isinstance(value, list):
+        warnings.append(skipped)
+        return []
     out = []
     for n, own in enumerate(value, 1):
+        if n > MAX_SNAPSHOTS:
+            warnings.append(skipped)
+            break
         extra = []
-        good = None
         try:
             good = _snapshot(own, extra)
         except VariantError:
-            pass
+            good = None
+        if good is not None and _unknown_size(good, SNAPSHOT_KEYS) > MAX_UNKNOWN:
+            good = None
         if good is None:
-            raise VariantError('bad_snapshot', f'снимок {n}: данные неверны')
+            warnings.append(f'снимок {n} не прочитан: данные неверны')
+            continue
         out.append(good)
         unknown += [('', k) for _, k in extra]
     return out
@@ -552,7 +560,19 @@ def dumps_v3(doc):
     doc['elements'] = [e for e in doc['elements'] if is_kept(e)]
     if 'snapshots' in doc:
         doc['snapshots'] = [_kept_snapshot(s) for s in doc['snapshots']]
+        _drop_extra(doc)
     return dumps(doc).encode('utf-8')
+
+
+def _drop_extra(doc):
+    """Снимки сверх общего с неизвестными полями предела не пишутся: с конца, семейство — целиком."""
+    known = tuple(k for k in TOP_KEYS if k != 'snapshots')
+    while doc.get('snapshots') and _unknown_size(doc, known) > MAX_UNKNOWN:
+        family = doc['snapshots'].pop().get('family')
+        if family:
+            doc['snapshots'] = [s for s in doc['snapshots'] if s.get('family') != family]
+    if not doc['snapshots']:
+        del doc['snapshots']
 
 
 # --- Чтение старых форматов ------------------------------------------------------------------------------------------
@@ -660,7 +680,7 @@ def read_bytes(data, name='x.json'):
         return read_c2(root)
     _keep_raw(text, root)
     doc, warnings = check_v3(root)
-    return Loaded(doc, warnings, 'v3')
+    return Loaded(doc, warnings, 'v3', partial=any(w.startswith(('снимок ', 'снимки ')) for w in warnings))
 
 
 def read_file(path):

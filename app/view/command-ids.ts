@@ -41,6 +41,8 @@ export type CommandId =
   | 'output.export'
   | 'output.print'
   | 'output.csv'
+  | 'csv.comma'
+  | 'csv.dot'
   | 'output.table'
   | 'output.screenshot'
   | 'output.windowshot'

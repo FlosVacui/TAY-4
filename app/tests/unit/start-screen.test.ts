@@ -103,6 +103,18 @@ it('меню: файлы по порядку, с причиной; пусто и
   expect(p.start()?.noRecent).toBe('В переносном режиме список последних не ведётся.');
 });
 
+it('знак CSV: в `options`, командами и в меню; файл записан не весь — в строке состояния', () => {
+  const p = windowFor(EMPTY);
+  const items = () => read(p.view.menu).sections[0]?.items.flat().find((item): item is SubmenuModel => 'items' in item && item.title === 'Числа в CSV')?.items;
+  expect(items()?.map(({ id, checked }) => [id, checked])).toEqual([['csv.comma', true], ['csv.dot', false]]);
+  p.view.run('csv.dot');
+  expect([read(p.view.options).csvSign, p.session.snapshot.settings.csvSign]).toEqual(['dot', 'dot']);
+  expect(items()?.map(({ checked }) => checked)).toEqual([false, true]);
+  expect(read(p.view.status).file.partial).toBeUndefined();
+  p.session.setFile({ partial: { reason: 'snapshots_not_kept', args: { count: 2 }, severity: 'warning' } });
+  expect(read(p.view.status).file.partial).toMatch(/^Снимков в файле нет: 2/);
+});
+
 it('файл над окном: текст, пока его держат', () => {
   const p = windowFor(EMPTY);
   expect(read(p.view.dropping)).toBeNull();

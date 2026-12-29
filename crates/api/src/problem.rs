@@ -71,7 +71,7 @@ codes! {
     M056 = "MSG-056", M057 = "MSG-057", M058 = "MSG-058", M059 = "MSG-059", M060 = "MSG-060",
     M061 = "MSG-061", M062 = "MSG-062", M063 = "MSG-063", M064 = "MSG-064", M065 = "MSG-065",
     M066 = "MSG-066", M067 = "MSG-067", M068 = "MSG-068", M069 = "MSG-069", M070 = "MSG-070",
-    M071 = "MSG-071", M072 = "MSG-072", M073 = "MSG-073",
+    M071 = "MSG-071", M072 = "MSG-072", M073 = "MSG-073", M074 = "MSG-074",
 }
 
 macro_rules! reasons {
@@ -161,8 +161,10 @@ reasons! {
     MemoryLimit = "memoryLimit",
     /// Не достигнута точность шага.
     StepAccuracy = "stepAccuracy",
-    /// Слишком частые переключения.
+    /// Слишком частые переключения: момент не найти или их не различить.
     TooManySwitches = "tooManySwitches",
+    /// Переключений больше предела на окно.
+    SwitchLimit = "switchLimit",
     /// Скользящий режим: у закона N нет гистерезиса, переключения идут на одном
     /// пороге, а время стоит. Процесс можно посчитать в режиме 1.1.
     SlidingMode = "slidingMode",
@@ -382,6 +384,8 @@ reasons! {
     SkipStepAccuracy = "skipStepAccuracy",
     /// Пропуск: предел переключений.
     SkipSwitches = "skipSwitches",
+    /// Пропуск: переключения не различить.
+    SkipEvent = "skipEvent",
     /// Пропуск: скользящий режим.
     SkipSliding = "skipSliding",
     /// Пропуск: шаг РК4 неустойчив.
@@ -404,6 +408,10 @@ reasons! {
     BestAtEdge = "bestAtEdge",
     /// Второй вариант не хуже в пределах ошибки счёта.
     BestIsClose = "bestIsClose",
+    /// Кривая лучшего варианта разошлась со вторым расчётом.
+    BestSensitive = "bestSensitive",
+    /// Кривую лучшего варианта проверить удалось не до конца.
+    BestUnchecked = "bestUnchecked",
     /// У скольких вариантов шаг РК4 не проверен.
     VariantsStepUnchecked = "variantsStepUnchecked",
     /// У скольких вариантов импульс короче шага РК4.
@@ -442,10 +450,12 @@ reasons! {
     StepUnchecked = "stepUnchecked",
     /// Импульс короче шага РК4: его площадь не сохраняется.
     ShortPulse = "shortPulse",
-    /// После частых переключений кривая чувствительна к данным.
+    /// Второй, более точный расчёт с кривой разошёлся: с какого момента и на сколько.
     CurveSensitive = "curveSensitive",
-    /// Переключений слишком много: дальше кривая не проверена.
+    /// Проверить кривую вторым расчётом удалось не до конца.
     CurveUnchecked = "curveUnchecked",
+    /// Показателя нет: он зависит от части кривой, которая не гарантирована.
+    CurveUnreliable = "curveUnreliable",
     /// Точность y ограничена вычитанием больших воздействий.
     CurveRounding = "curveRounding",
     /// Процесс не установился: значение — по посчитанному окну.
@@ -600,6 +610,10 @@ reasons! {
     PortraitWindow = "portraitWindow",
     /// Траектория портрета не посчиталась.
     TrackFailed = "trackFailed",
+    /// Траектория портрета разошлась со вторым расчётом.
+    TrackSensitive = "trackSensitive",
+    /// Траекторию портрета проверить удалось не до конца.
+    TrackUnchecked = "trackUnchecked",
     /// Что такое K на годографе по K.
     GainMeaning = "gainMeaning",
     /// Файл больше 4 МиБ.
@@ -672,9 +686,9 @@ reasons! {
     ManySelected = "many_selected",
     /// Неизвестные поля больше 256 КиБ.
     UnknownTooLarge = "unknown_too_large",
-    /// `snapshots` не список до 19 снимков.
+    /// `snapshots` не список, или снимков больше 19: лишние не прочитаны.
     BadSnapshots = "bad_snapshots",
-    /// Отказ в снимке: поле называет место.
+    /// Снимок негоден и не прочитан: поле называет место.
     BadSnapshot = "bad_snapshot",
     /// В старом файле выбрано несколько записей позиции.
     SeveralSelected = "several_selected",
@@ -708,6 +722,8 @@ reasons! {
     LossSnapshots = "loss_snapshots",
     /// Снимки, которым не хватило места в файле v3.
     LossSnapshotsLarge = "loss_snapshots_large",
+    /// Негодные снимки: вариант пишется без них.
+    LossSnapshotsBad = "loss_snapshots_bad",
     /// Типа нет в CONTROL 1.1.
     NoteNewType = "note_new_type",
     /// Записей больше, чем читает CONTROL 1.1.
@@ -738,6 +754,12 @@ reasons! {
     OwnEditKept = "own_edit_kept",
     /// Черновик не записывается: работа пока только в окне.
     DraftNotKept = "draft_not_kept",
+    /// Записано всё, кроме снимков: формат их не хранит.
+    SnapshotsNotKept = "snapshots_not_kept",
+    /// Записано всё, кроме снимков, которым не хватило места.
+    SnapshotsNotFit = "snapshots_not_fit",
+    /// Файлов принято не столько, сколько просили.
+    FilesSkipped = "files_skipped",
     /// Настройки держит другая запущенная программа.
     SettingsElsewhere = "settings_elsewhere",
 }
@@ -941,6 +963,7 @@ fn process_reason(error: tay4_core::Error) -> Option<ReasonCode> {
         E::StepBudget => ReasonCode::StepLimit,
         E::HistoryMemory => ReasonCode::MemoryLimit,
         E::EventFailure => ReasonCode::TooManySwitches,
+        E::SwitchBudget => ReasonCode::SwitchLimit,
         E::Sliding => ReasonCode::SlidingMode,
         E::Rk4Unstable => ReasonCode::UnstableStep,
         _ => return None,
@@ -972,7 +995,7 @@ mod tests {
 
     #[test]
     fn codes_are_consecutive() {
-        assert_eq!(MsgCode::ALL.len(), 73);
+        assert_eq!(MsgCode::ALL.len(), 74);
         for (i, code) in MsgCode::ALL.iter().enumerate() {
             assert_eq!(code.text(), format!("MSG-{:03}", i + 1));
             assert_eq!(serde_json::to_value(code).unwrap(), code.text());
@@ -1013,6 +1036,7 @@ mod tests {
             E::StepBudget,
             E::HistoryMemory,
             E::EventFailure,
+            E::SwitchBudget,
             E::Rk4Unstable,
             E::DelayTooLong,
             E::TimeGrid,
@@ -1041,6 +1065,7 @@ mod tests {
             (E::StepBudget, ReasonCode::StepLimit),
             (E::HistoryMemory, ReasonCode::MemoryLimit),
             (E::EventFailure, ReasonCode::TooManySwitches),
+            (E::SwitchBudget, ReasonCode::SwitchLimit),
             (E::Sliding, ReasonCode::SlidingMode),
             (E::Rk4Unstable, ReasonCode::UnstableStep),
         ] {

@@ -6,7 +6,7 @@
 Проверяется и место отказа: путь JSON обязан вести туда, куда указывают строка
 и позиция.
 
-Наборы: 55 примеров, 151 порченый файл, 354 варианта `fixtures`, случайные варианты в трёх форматах,
+Наборы: 55 примеров, 118 порченых файлов, 34 с негодными снимками, 354 варианта `fixtures`, случайные варианты в трёх форматах,
 случайные порчи байт, знаков и узлов JSON, враждебный ввод; `--local ПАПКА…` —
 настоящие `.vrt` и JSON с этой машины (в репозитории их нет).
 
@@ -46,6 +46,11 @@ RAW = ["-0", "1E+5", "1.50E+400", "9" * 40, "[1,2 , 3.0]", '{ "a":{},\r\n\t"b" :
 
 
 # --- Наборы ----------------------------------------------------------------------------------------------------------
+
+def skipped_cases():
+    for case in json.loads((ROOT / "schemas/skipped-snapshots.json").read_text(encoding="utf-8")):
+        yield "x.json", case["text"].encode()
+
 
 def bad_cases():
     for c in bad.cases():
@@ -364,7 +369,7 @@ def main():
     a = ap.parse_args()
     binary = Path(a.binary).resolve()
     binary = binary if binary.exists() else binary.with_suffix(".exe")
-    sets = [("примеры", EXAMPLES), ("порченые", list(bad_cases())), ("враждебные", list(hostile())), ("fixtures", list(fixtures())),
+    sets = [("примеры", EXAMPLES), ("порченые", list(bad_cases())), ("негодные снимки", list(skipped_cases())), ("враждебные", list(hostile())), ("fixtures", list(fixtures())),
             (f"случайные, зерно {a.seed}", list(random_files(random.Random(a.seed), a.random)))]
     local = [p for d in a.local for p in Path(d).rglob("*") if p.suffix.lower() in (".vrt", ".json") and p.is_file()]
     if a.local:

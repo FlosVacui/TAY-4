@@ -100,6 +100,16 @@ pub struct StepQuality {
 }
 
 impl StepQuality {
+    /// Кривая гарантирована не до конца окна: убрать всё, что взято с неё. Остаётся
+    /// только точный предел — он считается по схеме. Наибольшее значение и время
+    /// регулирования зависят от всей кривой, даже если стоят до сомнительного места.
+    /// М-F-016.
+    pub fn distrust(&mut self) {
+        let exact = self.basis == Some(Basis::Exact);
+        let y_inf = if exact { self.y_inf } else { Err(Missing::Unreliable) };
+        *self = Self { y_inf, ..Self::absent(self.basis, Missing::Unreliable) };
+    }
+
     /// Ни одного показателя, у всех одна причина.
     fn absent(basis: Option<Basis>, reason: Missing) -> Self {
         Self {

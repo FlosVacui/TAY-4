@@ -20,7 +20,7 @@ let profile: string;
 let program: ElectronApplication;
 let page: Page;
 /** Процесс программы: закрытая программа его уже не отдаёт. */
-let child: ReturnType<ElectronApplication['process']>;
+let child: ReturnType<ElectronApplication['process']> | undefined;
 /** Номер самой программы. */
 let pid: number;
 const env = (more: Record<string, string> = {}) => ({
@@ -38,7 +38,7 @@ async function launch(files: string[] = [], more?: Record<string, string>): Prom
   page = await program.firstWindow();
   await expect(part(page, 'window')).toBeAttached();
 }
-const alive = () => child.exitCode === null && child.signalCode === null;
+const alive = () => child?.exitCode === null && child.signalCode === null;
 /**
  * Авария: программу сняли, никого не спросив. На Windows Playwright запускает её через
  * cmd.exe, и `process()` — это он: снимать надо саму программу.
@@ -70,6 +70,7 @@ async function quit(): Promise<void> {
 test.beforeEach(() => {
   test.setTimeout(120_000);
   profile = mkdtempSync(join(tmpdir(), 'tay4-e2e-'));
+  child = undefined;
 });
 test.afterEach(async () => {
   await quit();
@@ -141,11 +142,16 @@ test('первая программа не отвечает: вторая раб
   await setA('7');
   await expect.poll(drafts, { timeout: 10_000 }).toHaveLength(1);
   const [first, firstChild, firstPid] = [program, child, pid];
-  // Главный процесс занят дольше, чем ждёт второй запуск
-  void first.evaluate(() => {
-    const end = Date.now() + 9000;
-    while (Date.now() < end);
-  }).catch(() => undefined);
+  // Просьба дошла, а отклик опаздывает: пять секунд вместо трёх
+  await first.evaluate(() => {
+    const files = process.getBuiltinModule('node:fs/promises');
+    const { open } = files;
+    files.open = async (path, ...rest) => {
+      if (String(path).includes('answer-')) await new Promise((done) => setTimeout(done, 5000));
+      return open(path, ...rest);
+    };
+    process.getBuiltinModule('node:module').syncBuiltinESMExports();
+  });
   await launch();
   const [second, secondChild, secondPid] = [program, child, pid];
   try {
@@ -159,7 +165,8 @@ test('первая программа не отвечает: вторая раб
     await quit();
     // Своё убрано, чужое цело
     expect(drafts()).toHaveLength(1);
-    // Первая очнулась: лишнего окна по просроченной просьбе у неё нет
+    // Первая опоздала: лишнего окна у неё нет, и отклика за собой не оставила
+    await expect.poll(() => readdirSync(profile).filter((name) => name.startsWith('answer-')), { timeout: 10_000 }).toEqual([]);
     expect(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
     expect(existsSync(join(profile, 'running'))).toBe(true);
   } finally {
@@ -167,6 +174,66 @@ test('первая программа не отвечает: вторая раб
     await quit();
     [program, child, pid] = [first, firstChild, firstPid];
   }
+});
+
+test('первая ещё грузится: второй запуск ждёт её, а не работает без замка', async () => {
+  const slow = join(profile, 'slow.cjs');
+  // Ядро читается пять секунд: к отклику это отношения не имеет
+  writeFileSync(slow, `
+    const files = require('node:fs/promises');
+    const { readFile } = files;
+    files.readFile = async (path, ...rest) => {
+      if (String(path).endsWith('tay4.wasm')) await new Promise((done) => setTimeout(done, 5000));
+      return readFile(path, ...rest);
+    };
+    require('node:module').syncBuiltinESMExports();`);
+  const path = example('uc-05.json', 'a.json');
+  const first = spawn(exe, ['-r', slow, ...argsFor()], { env: env(), stdio: 'ignore' });
+  try {
+    await expect.poll(() => existsSync(join(profile, 'lockfile')), { timeout: 10_000 }).toBe(true);
+    await new Promise((done) => void setTimeout(done, 300));
+    const from = Date.now();
+    expect(await again(path)).toBe(0);
+    expect(Date.now() - from).toBeLessThan(4500);
+    await expect.poll(() => (existsSync(join(profile, 'control.log')) ? journal() : ''), { timeout: 10_000 }).toContain('"action":"read","code":"ok"');
+    expect(journal()).not.toContain('"e":"alone"');
+  } finally {
+    first.kill('SIGKILL');
+    await expect.poll(() => first.exitCode ?? first.signalCode, { timeout: 10_000 }).not.toBeNull();
+  }
+});
+
+test('несколько файлов в аргументах — каждый в своём окне, о лишних сказано', async () => {
+  const files = Array.from({ length: 10 }, (_, i) => example('uc-05.json', `${i}.json`));
+  await launch(files.slice(0, 2));
+  await expect.poll(() => program.windows().length).toBe(2);
+  await expect(status()).toContainText('0.json');
+  expect(await again(...files.slice(2))).toBe(0);
+  await expect.poll(() => program.windows().length, { timeout: 20_000 }).toBe(10);
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['{}'], 'собран.json'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
+  await expect(part(page, 'notices')).toContainText(/Не открыто файлов: 1|Files not opened: 1/);
+});
+
+test('корзины нет: «Удалить» спрашивает, «Отмена» черновик оставляет', async () => {
+  await launch();
+  await setA('3');
+  await expect.poll(drafts, { timeout: 10_000 }).toHaveLength(1);
+  await kill();
+  await launch([], { TAY4_NO_TRASH: '1' });
+  const remove = start().getByRole('button', { name: /^(Удалить|Delete)$/ });
+  await remove.dispatchEvent('click');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(/насовсем|for good/);
+  await dialog.getByRole('button', { name: /^(Отмена|Cancel)$/ }).dispatchEvent('click');
+  await expect(dialog).toHaveCount(0);
+  expect(drafts()).toHaveLength(1);
+  await remove.dispatchEvent('click');
+  await dialog.getByRole('button', { name: /^(Удалить|Delete)$/ }).dispatchEvent('click');
+  await expect.poll(drafts).toEqual([]);
 });
 
 test('снята посреди работы: следующий запуск предлагает черновик, он открывается и живёт до сохранения', async () => {
@@ -189,6 +256,8 @@ test('снята посреди работы: следующий запуск п
   expect((await hello()).lists.drafts).toHaveLength(1);
   await start().getByRole('button', { name: /^(Удалить|Delete)$/ }).dispatchEvent('click');
   await expect.poll(drafts).toEqual([]);
+  // В корзине он цел
+  expect(readdirSync(join(profile, 'корзина'))).toHaveLength(1);
   await quit();
   // Обычный выход отметку снимает
   expect(existsSync(join(profile, 'running'))).toBe(false);

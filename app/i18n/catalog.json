@@ -550,5 +550,16 @@
     "args": [
       "name"
     ]
+  },
+  "MSG-074": {
+    "kind": "window",
+    "buttons": [
+      "dlg.cancel",
+      "start.removeDraft"
+    ],
+    "help": "msg-074",
+    "args": [
+      "name"
+    ]
   }
 }

@@ -29,8 +29,13 @@ let profile: string;
 // Свой Electron вместо скачанного — TAY4_ELECTRON
 const executablePath = process.env.TAY4_ELECTRON;
 // На раннере Linux у песочницы Chromium нет прав: там проверяется только настройка
-const argsFor = (folder: string) =>
-  process.platform === 'linux' && process.env.CI ? ['--no-sandbox', folder] : [folder];
+const argsFor = (folder: string) => [
+  ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
+  // Окно невидимо, и Chromium будил бы его таймеры раз в секунду: замеры отзывчивости врали бы
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  folder,
+];
 const envFor = (more: Record<string, string> = {}) => ({
   ...(process.env as Record<string, string>),
   TAY4_HIDDEN: '1',
@@ -561,6 +566,25 @@ test('UC-01: ЛАЧХ, таблица частот, АЧХ звена и отм�
   expect(errors).toEqual([]);
 });
 
+/** Пункт меню: на macOS его рисует система, а не окно. */
+const menu = async (section: RegExp, item: RegExp) => {
+  if (process.platform !== 'darwin' && process.env.TAY4_MAC !== '1') {
+    await page.getByRole('menuitem', { name: section }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+    return;
+  }
+  const pressed = await program.evaluate(
+    ({ Menu }, [title, label]) => {
+      const own = Menu.getApplicationMenu()?.items.find((i) => new RegExp(title).test(i.label));
+      const found = own?.submenu?.items.find((i) => new RegExp(label).test(i.label));
+      found?.click();
+      return found?.enabled;
+    },
+    [section.source, item.source] as const,
+  );
+  expect(pressed).toBe(true);
+};
+
 test('UC-02: семейства по ξ — закреплением и одной командой', async () => {
   await openExample('uc-02.json');
   await view(MAGNITUDE);
@@ -595,8 +619,7 @@ test('UC-02: семейства по ξ — закреплением и одно
     await expect(quality('phaseMargin')).toContainText(shown(margin));
   }
   // То же одной командой: от 0,2 до 0,8 через 0,2
-  await page.getByRole('menuitem', { name: /Исследование|Study/ }).click();
-  await page.getByRole('menuitem', { name: /Семейство по A|Sweep A/ }).click();
+  await menu(/Исследование|Study/, /Семейство по A|Sweep A/);
   for (const [id, text] of [['from', '0.2'], ['to', '0.8'], ['step', '0.2']] as const) {
     await dialog().locator(`[data-field="${id}"]`).getByRole('textbox').fill(text);
     await dialog().locator(`[data-field="${id}"]`).getByRole('textbox').press('Tab');
@@ -767,8 +790,8 @@ test('числа подряд без пауз: приняты все, отмен
   expect(errors).toEqual([]);
 });
 
-// R-ui1-17: прежнее поле теряет выделение, когда приходит ответ сеанса. Исправлено в PR №2 (`Field.svelte`)
-test.fixme('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
+// R-ui1-17: поле теряло выделение, когда приходил ответ сеанса
+test('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
   await openExample('uc-04.json');
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   await typeInRow(ROW, false);
@@ -813,7 +836,9 @@ const settingsNow = () =>
 const relaunch = async (code: string) => {
   await close();
   const preload = join(profile, 'preload.cjs');
-  writeFileSync(preload, code);
+  // Число потоков читается при первом обращении к диску, а этот код раньше `main.ts`, где
+  // оно задано: на Linux четыре «молчащих» вызова занимали все потоки, и окна не было
+  writeFileSync(preload, `process.env.UV_THREADPOOL_SIZE ??= '16';\n${code}`);
   const from = Date.now();
   program = await launch({}, preload);
   page = await program.firstWindow();

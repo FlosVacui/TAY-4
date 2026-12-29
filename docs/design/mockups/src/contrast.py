@@ -24,6 +24,8 @@ def cr(a, b):
 # ---------- токены 3.4 ----------
 # (что, цвет, фон, порог): имена — ключи темы: color.X → 'X', plot.X → 'plot.X', curve.N → 'curve.N'
 TOKEN_PAIRS = [
+    ('Линия выбранной вкладки', 'tab-indicator', 'surface', 3),
+    ('Линия выбранной вкладки на полосе', 'tab-indicator', 'surface-2', 3),
     ('Текст на области', 'text', 'surface', 4.5), ('Текст на фоне окна', 'text', 'bg', 4.5), ('Текст на заголовке области', 'text', 'surface-2', 4.5),
     ('Текст на строке текущей кривой', 'text', 'row-current', 4.5), ('Текст на выбранном (блок, пункт палитры)', 'text', 'accent-subtle', 4.5),
     ('Текст при наведении', 'text', 'surface-hover', 4.5), ('Текст при нажатии', 'text', 'surface-pressed', 4.5),
@@ -54,6 +56,8 @@ TOKEN_PAIRS = [
     ('Полоса текущей строки к её фону', 'accent-text', 'row-current', 3),
     ('Диаграмма: подписи', 'plot.text', 'plot.bg', 4.5), ('Диаграмма: оси', 'plot.axis', 'plot.bg', 3), ('Диаграмма: опорные линии', 'plot.unit', 'plot.bg', 3),
     ('Диаграмма: (−1; j0)', 'plot.crit', 'plot.bg', 3), ('Диаграмма: курсор и его подпись', 'plot.cursor', 'plot.bg', 4.5),
+    ('Диаграмма: семейство по A и подписи', 'plot.family-line', 'plot.bg', 4.5),
+    ('Образец семейства в таблице', 'plot.family-line', 'surface', 3),
     ('Диаграмма: отметки γ, Gm (с подписью)', 'plot.accent', 'plot.bg', 4.5),
 ] + [(f'Кривая {i}', f'curve.{i}', 'plot.bg', 3) for i in range(9)] + [(f'Образец кривой {i} в таблице (строка текущей)', f'curve.{i}', 'row-current', 3) for i in range(1)]
 # Не проверяются (декоративные, 1.4.11 их не нормирует): рамка поля диаграммы (plot.frame), сетка (plot.grid*), разделители (border, border-subtle).

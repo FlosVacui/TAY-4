@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 use tay4_control::files::{
     Export, FieldName, FileError, Format, Loaded, Loss, MAX_FILE_SIZE, MAX_UNKNOWN_SIZE, Place,
     Reason, RecordReason, SaveTarget, Warning, autosave_target, is_variant, left_out, needs_backup,
@@ -96,7 +96,7 @@ fn bad_files_have_the_code_and_reason_of_the_table() {
     let cases: Json =
         serde_json::from_str(&fs::read_to_string(schemas("invalid-cases.json")).unwrap()).unwrap();
     let cases = cases.as_array().unwrap();
-    assert_eq!(cases.len(), 151);
+    assert_eq!(cases.len(), 118);
     for case in cases {
         let field = |k: &str| case[k].as_str().unwrap();
         let data = match case["latin1"].as_str() {
@@ -145,19 +145,46 @@ fn snapshots_are_read_with_their_own_system_and_params() {
     assert!(text(&got.variant).contains("\n      \"note\": 1.50E+400\n    }"));
 }
 
+/// Негодный снимок открыть файл не мешает: назван номер и место, перед записью нужна
+/// копия. RV-6.1-1, R-6.1-2.
 #[test]
-fn bad_snapshot_is_refused_with_its_place() {
-    let (data, _) = with_snapshots();
-    let at = |old: &str, new: &str| {
-        let (code, .., path) = refused(&data.replacen(old, new, 1));
-        assert_eq!(code, "bad_snapshot");
-        path
-    };
-    assert_eq!(at("\"pade\": 2", "\"pade\": 6"), "/snapshots/0/params/pade");
-    assert_eq!(at("\"step\": \"0.01\"", "\"step\": \"0\""), "/snapshots/0/params/step");
-    assert_eq!(at("\"nodes\": 1001", "\"nodes\": -1"), "/snapshots/0/resume/nodes");
-    assert_eq!(at("\"last\": \"3\"", "\"last\": \"A\""), "/snapshots/1/family/last");
-    assert_eq!(at("\"mode\":", "\"digits\": 5, \"mode\":"), "/snapshots/0/params/digits");
+fn bad_snapshot_is_skipped_and_named() {
+    let file = fs::read_to_string(schemas("skipped-snapshots.json")).unwrap();
+    let cases: Json = serde_json::from_str(&file).unwrap();
+    let cases = cases.as_array().unwrap();
+    assert_eq!(cases.len(), 34);
+    for case in cases {
+        let (name, data) = (&case["name"], case["text"].as_str().unwrap());
+        let got = json(data).unwrap();
+        assert_eq!(json!(warnings(&got)), case["warnings"], "{name}");
+        assert_eq!(json!(got.variant.snapshots.len()), case["kept"], "{name}");
+        let (Warning::SnapshotSkipped { place, .. } | Warning::SnapshotsSkipped { place }) =
+            &got.warnings[0]
+        else {
+            panic!("{name}")
+        };
+        assert_eq!(json!(place.as_ref().unwrap().path), case["path"], "{name}");
+        assert!(needs_backup(data.as_bytes(), "x.json", Format::V3), "{name}");
+        // Система — как без снимков, а записанное читается уже без замечаний
+        let mut bare = got.variant.clone();
+        bare.snapshots.clear();
+        assert_eq!(bare, base(), "{name}");
+        let again = text(&got.variant);
+        assert_eq!(json(&again).unwrap(), Loaded { warnings: vec![], ..got }, "{name}");
+        assert!(!needs_backup(again.as_bytes(), "x.json", Format::V3), "{name}");
+    }
+}
+
+/// Чтение снимки по объёму не отбирает: файл с лишними прежняя программа всё равно не
+/// откроет, а терять их здесь незачем.
+#[test]
+fn snapshots_over_the_limit_are_read() {
+    let (_, mut v) = with_snapshots();
+    v.snapshots.truncate(1);
+    let raw = format!("\"{}\"", "y".repeat(MAX_UNKNOWN_SIZE - 100));
+    let got = json(&with_root_field(&text(&v), &format!("\"x\": {raw}"))).unwrap();
+    assert_eq!((got.variant.snapshots.len(), got.is_partial()), (1, false));
+    assert_eq!(left_out(&got.variant), 1);
 }
 
 /// Файл со снимками должен открываться и прежней программой: у неё они — незнакомое
@@ -205,6 +232,15 @@ fn snapshots_that_do_not_fit_are_left_out() {
     v.snapshots = mixed.to_vec();
     check(&mut v, size(&mixed) - 1, &mixed[..2]);
     check(&mut v, size(&mixed[..2]) - 1, &[]);
+}
+
+/// Система от снимка не зависит: негодное незнакомое поле снимка роняет только его.
+#[test]
+fn snapshot_with_a_bad_unknown_field_does_not_block_the_file() {
+    let (_, mut v) = with_snapshots();
+    v.snapshots[0].variant.unknown = vec![UnknownField { name: "x".into(), raw: "{".into() }];
+    assert_eq!(left_out(&v), 1);
+    assert_eq!(json(&text(&v)).unwrap().variant.snapshots, v.snapshots[1..]);
 }
 
 #[test]

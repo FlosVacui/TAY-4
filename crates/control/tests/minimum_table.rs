@@ -268,6 +268,7 @@ fn every_reason_has_a_code() {
         Halt::Memory,
         Halt::StepAccuracy,
         Halt::Event,
+        Halt::Switches,
         Halt::Sliding,
         Halt::Rk4Unstable,
         Halt::NotFinite,
@@ -284,7 +285,7 @@ fn every_reason_has_a_code() {
     ];
     let all = halts.map(Skip::Process).into_iter().chain(own).map(skip_code);
     let codes: std::collections::HashSet<_> = all.chain([NOT_COUNTED, ""]).collect();
-    assert_eq!(codes.len(), 8 + 7 + 2);
+    assert_eq!(codes.len(), 9 + 7 + 2);
     for reason in [LoopReason::ZeroCharacteristic, LoopReason::DegenerateLoopLinks] {
         assert_eq!(skip_code(Skip::DegenerateLoop(reason)), "degenerateLoop");
     }

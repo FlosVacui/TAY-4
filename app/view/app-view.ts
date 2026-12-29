@@ -1,6 +1,7 @@
 import type {
   Clock,
   CoreClient,
+  DecimalSign,
   Lang,
   Position,
   Priority,
@@ -84,6 +85,8 @@ export interface OptionsModel {
   theme: Theme;
   grid: boolean;
   thickLines: boolean;
+  /** Десятичный знак CSV; при запятой столбцы разделяет «;», при точке — «,». */
+  csvSign: DecimalSign;
 }
 
 /** Область и, если она из тела исследования, — чьего: их на экране бывает два. */
@@ -1099,8 +1102,8 @@ export class AppView {
   }
 
   #optionsModel(): OptionsModel {
-    const { lang, theme, grid, thickLines } = this.#snapshot.settings;
-    return { lang, theme, grid, thickLines };
+    const { lang, theme, grid, thickLines, csvSign } = this.#snapshot.settings;
+    return { lang, theme, grid, thickLines, csvSign };
   }
 
   #statusModel(): StatusModel {
@@ -1130,6 +1133,7 @@ export class AppView {
         ...(file.path !== undefined && { path: file.path }),
         dirty: file.dirty,
         ...(why && { problem: why }),
+        ...(file.partial && { partial: this.why(file.partial) }),
       },
       stability: summary && {
         state,

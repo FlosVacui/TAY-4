@@ -7,7 +7,7 @@ import { app } from 'electron';
 import { nodeClock } from './clock';
 import { folders, programFolder } from './folders';
 import type { Standing, Visit } from './instance';
-import { ANSWER_WAIT, answer, answered, fileFrom, parseVisit, privateFolder, settle } from './instance';
+import { accept, begin, begun, filesFrom, handed, parseVisit, privateFolder, settle } from './instance';
 
 /** Проверки без экрана: окна не показываются. В собранной программе не действует. */
 export const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
@@ -45,42 +45,52 @@ app.setPath('sessionData', chromium);
 /** С чем запустили. */
 export const own: Visit = {
   id: randomBytes(8).toString('hex'),
-  file: fileFrom(process.argv, process.cwd()),
-  until: Date.now() + ANSWER_WAIT,
+  files: filesFrom(process.argv, process.cwd(), app.isPackaged ? null : app.getAppPath()),
 };
 
-type Open = (file: string | null) => boolean;
+type Open = (files: readonly string[]) => void;
 let open: Open | null = null;
-const early: (() => void)[] = [];
-/** Сейчас или когда программа сможет открывать окна. */
-const later = (work: () => void): void => {
-  if (open) work();
-  else early.push(work);
+const early: (readonly string[])[] = [];
+let closed = false;
+/** Просьбы, о которых уже решено: не дождавшись, вторая пробует замок ещё раз и просит снова. */
+const seen = new Set<string>();
+const receive = (files: readonly string[]): void => {
+  if (open) open(files);
+  else early.push(files);
 };
 
+// Отклик — сразу, до ядра и окна: на холодном ПК они грузятся дольше, чем ждёт второй
 app.on('second-instance', (_event, _argv, _folder, data) => {
   const visit = parseVisit(data);
-  if (!visit) return;
-  later(() => {
-    // Срок вышел — просивший открылся сам
-    if (Date.now() <= visit.until && open?.(visit.file)) void answer(chromium, visit.id, nodeClock);
-  });
+  if (!visit || closed || seen.has(visit.id)) return;
+  seen.add(visit.id);
+  void accept(chromium, visit.id, nodeClock).then((mine) => mine && receive(visit.files));
 });
 // macOS: файл из Finder приходит событием, а не аргументом, и раньше ready — тоже
 app.on('open-file', (event, file) => {
   event.preventDefault();
-  later(() => void open?.(file));
+  if (!closed) receive([file]);
 });
 
-/** Кто открывает окна. `false` — программа заканчивается, и просившему не отвечают. */
+/** Кто открывает окна. */
 export function onVisit(run: Open): void {
   open = run;
-  for (const work of early.splice(0)) work();
+  for (const files of early.splice(0)) run(files);
+}
+
+/** Программа заканчивается: просьб больше не принимает, и второй запуск откроется сам. */
+export function closeDoors(): void {
+  closed = true;
 }
 
 export const standing: Standing = trusted
   ? await settle(
       () => app.requestSingleInstanceLock({ ...own }),
-      () => answered(chromium, own),
+      () => handed(chromium, own.id, nodeClock),
     )
   : 'alone';
+
+if (standing === 'first') {
+  await begin(chromium);
+  void app.whenReady().then(() => begun(chromium));
+}

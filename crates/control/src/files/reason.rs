@@ -108,14 +108,7 @@ pub enum Reason {
     NotSelected(Position),
     /// У позиции выбрано несколько записей (v3).
     ManySelected(Position),
-    /// `snapshots` не список до 19 снимков.
-    BadSnapshots,
-    /// Отказ в снимке: какое поле, говорит место.
-    BadSnapshot {
-        /// Номер снимка, с единицы.
-        number: usize,
-    },
-    /// Неизвестные поля и снимки вместе больше 256 КиБ.
+    /// Неизвестные поля больше 256 КиБ.
     UnknownTooLarge,
 }
 
@@ -206,8 +199,6 @@ impl Reason {
             Self::Record { reason, .. } => reason.code(),
             Self::NotSelected(_) => "not_selected",
             Self::ManySelected(_) => "many_selected",
-            Self::BadSnapshots => "bad_snapshots",
-            Self::BadSnapshot { .. } => "bad_snapshot",
             Self::UnknownTooLarge => "unknown_too_large",
         }
     }
@@ -320,6 +311,18 @@ pub enum Warning {
     Utf8Bom,
     /// Поля JSON CONTROL 2 не читаются: CONTROL 2 таких не писал.
     FieldsIgnored(FieldList),
+    /// Снимок v3 негоден и не прочитан: вариант открывается без него.
+    SnapshotSkipped {
+        /// Номер снимка, с единицы.
+        number: usize,
+        /// Какое поле неверно.
+        place: Option<Place>,
+    },
+    /// `snapshots` не список или снимков больше 19: лишние не прочитаны.
+    SnapshotsSkipped {
+        /// Поле или первый лишний снимок.
+        place: Option<Place>,
+    },
     /// Неизвестные поля v3 сохранены и вернутся в файл без изменений.
     UnknownKept(FieldList),
 }
@@ -333,6 +336,8 @@ impl Warning {
             Self::TailIgnored { .. }
             | Self::LinesIgnored { .. }
             | Self::Truncated { .. }
+            | Self::SnapshotSkipped { .. }
+            | Self::SnapshotsSkipped { .. }
             | Self::FieldsIgnored(_) => true,
             Self::SeveralSelected { .. }
             | Self::RepeatedType { .. }

@@ -364,6 +364,11 @@
       "title": "The disk is not responding",
       "text": "{name}: the change is only in this window for now. It will be saved when the disk responds.",
       "todo": "Wait, or save the variant to another disk."
+    },
+    "MSG-074": {
+      "title": "Delete the draft for good?",
+      "text": "{name}. There is no recycle bin here: it cannot be restored.",
+      "todo": ""
     }
   },
   "reasons": {
@@ -399,6 +404,7 @@
     "memoryLimit": "The memory limit was reached.",
     "stepAccuracy": "The step accuracy was not reached.",
     "tooManySwitches": "Switching is too frequent.",
+    "switchLimit": "Too many switchings: more than 500 000 per window.",
     "slidingMode": "Sliding mode: this nonlinearity has no hysteresis: it keeps switching at one threshold and time does not advance. The process can be calculated in 1.1 compatibility mode.",
     "unstableStep": "The step is too large: the calculation is unstable.",
     "padeUsed": "The delay is replaced by a Padé fraction of order {order}.",
@@ -514,6 +520,7 @@
     "skipMemory": "Not computed {count}: not enough memory for the history.",
     "skipStepAccuracy": "Not computed {count}: the step accuracy was not reached.",
     "skipSwitches": "Not computed {count}: too many switchings of N.",
+    "skipEvent": "Not computed {count}: switching of N is too frequent.",
     "skipSliding": "Not computed {count}: sliding mode.",
     "skipUnstableStep": "Not computed {count}: the step of method 1.1 is too large for the fast roots.",
     "skipOverflow": "Not computed {count}: the response diverges.",
@@ -525,6 +532,8 @@
     "ownHorizons": "I₁ and I₂ of each variant are taken over its own interval, so they cannot be strictly compared. For a single interval, enter the settling time or use the main mode.",
     "bestAtEdge": "{criterion, select, all {The best by all criteria} first {The best by I₁} second {The best by I₂} other {The best by settling time}}: at the edge of the {name} range, the true minimum may be beyond it.",
     "bestIsClose": "By {criterion, select, first {I₁} second {I₂} other {settling time}} variant No. {number} equals the best within the computing error.",
+    "bestSensitive": "{criterion, select, all {The best variant by all criteria} first {The best variant by I₁} second {The best variant by I₂} other {The best variant by settling time}} is not reliable: its curve is guaranteed up to t = {from} s, after that a second computation differs from it by {error}. I₁ and I₂ are inaccurate, and another variant may be the best.",
+    "bestUnchecked": "{criterion, select, all {The best variant by all criteria} first {The best variant by I₁} second {The best variant by I₂} other {The best variant by settling time}} is checked up to t = {from} s: beyond that the check failed. I₁ and I₂ may be inaccurate.",
     "variantsStepUnchecked": "The step of method 1.1 is not checked for {count}: the roots were not found.",
     "variantsShortPulse": "An input pulse is shorter than the step for {count}: method 1.1 does not keep its area.",
     "variantsRounding": "Large inputs cancel out for {count}: the accuracy of y is lower than usual.",
@@ -539,8 +548,9 @@
     "windowGuessed": "The roots are not separated: the default window of 10 s is used.",
     "stepUnchecked": "The step of method 1.1 is not checked: the roots were not found. If the curve diverges, the step itself may be the reason.",
     "shortPulse": "The pulse at input {inputs} is shorter than the step: method 1.1 does not keep its area. Reduce the step or switch to the main mode.",
-    "curveSensitive": "From t = {from} s the curve is sensitive to the data: switching is frequent, and y is known to within {error}.",
-    "curveUnchecked": "From t = {from} s the accuracy of the curve is not checked: there are too many switchings.",
+    "curveSensitive": "The curve is guaranteed up to t = {from} s. After that a second, more accurate computation differs from it by {error}: the system amplifies small computing errors. Beyond this moment rely on the shape of the response, not on the numbers.",
+    "curveUnchecked": "The curve is checked up to t = {from} s. Beyond that the second computation could not check it. Shorten the time window or do not rely on the numbers after this moment.",
+    "curveUnreliable": "The curve is not guaranteed to the end of the window: see the note for the moment.",
     "curveRounding": "Large inputs cancel out: y is known to within {error}.",
     "cycleRepeats": "The oscillations repeat after {count, plural, =2 {two swings} =3 {three swings} other {four swings}}: they have no single amplitude.",
     "cycleJitters": "There is a limit cycle, but in mode 1.1 its swing or period wanders by {change} %: the switchings are tied to the step. Reduce the step or switch to the main mode.",
@@ -618,6 +628,8 @@
     "pointsNoError": "A stored curve has only y: the error e is unknown.",
     "portraitWindow": "Trajectories are drawn up to t = {to} s.",
     "trackFailed": "The trajectory from x₁(0) = {value}·u was not computed.",
+    "trackSensitive": "The trajectory from x₁(0) = {value}·u is guaranteed up to t = {from} s. After that a second, more accurate computation differs from it by {error}.",
+    "trackUnchecked": "The trajectory from x₁(0) = {value}·u is checked up to t = {from} s: beyond that the check failed.",
     "gainMeaning": "K is a factor of the overall gain. K = 1 is the current system.",
     "too_large": "The file is larger than 4 MiB.",
     "not_json": "Not JSON.",
@@ -653,9 +665,9 @@
     "record_formula_extra": "Record {record}: a formula with type {type}.",
     "not_selected": "Block {position} is not selected.",
     "many_selected": "Several blocks {position} are selected.",
-    "unknown_too_large": "Unknown fields and snapshots together are larger than 256 KiB.",
-    "bad_snapshots": "snapshots is not a list of up to 19 snapshots.",
-    "bad_snapshot": "Snapshot {snapshot}: invalid data.",
+    "unknown_too_large": "Unknown fields are larger than 256 KiB.",
+    "bad_snapshots": "Not all snapshots were read: there are more than 19, or it is not a list.",
+    "bad_snapshot": "Snapshot {snapshot} was not read: invalid data.",
     "several_selected": "{position}: {count} records are selected; the last one is kept.",
     "repeated_type": "{position}: type {type} is written {count} times; the selected record is used, or the first one.",
     "tail_ignored": "Record {record}: characters after position 164 are not read.",
@@ -672,6 +684,7 @@
     "loss_unknown": "unknown fields: {names}{more, plural, =0 {} other { and # more}}",
     "loss_snapshots": "snapshots: {count}",
     "loss_snapshots_large": "snapshots that did not fit: {count}",
+    "loss_snapshots_bad": "invalid snapshots: {count}",
     "note_new_type": "CONTROL 1.1 cannot read the file: it has no type {type} for {position}.",
     "note_many_records": "CONTROL 1.1 cannot read the file: it has {count} records, and the limit is 75.",
     "io_error": "System error {code}.",
@@ -687,6 +700,9 @@
     "backup_failed": "The .bak copy of the previous file failed, so the file was not written: {code}.",
     "own_edit_kept": "Your edit is saved next to the file: {name}.",
     "draft_not_kept": "The draft cannot be written: {why} The work is only in the window for now.",
+    "snapshots_not_kept": "Snapshots missing from the file: {count}. The old format does not store them; save the variant as .json.",
+    "snapshots_not_fit": "Not all snapshots fit into the file, left out: {count}. Remove some of them.",
+    "files_skipped": "Files not opened: {count}. At most eight open at once, and only files from a disk.",
     "settings_elsewhere": "Another running copy of the program holds them and does not respond. The settings stay in effect until exit."
   }
 }

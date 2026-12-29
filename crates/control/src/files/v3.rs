@@ -108,11 +108,7 @@ pub(super) fn read(fields: &Fields<'_>) -> Result<Loaded> {
     let root_unknown = unknown.take(fields, None);
     let mut variant = system(fields, &mut unknown, &mut warnings)?;
     if let Some(node) = get("snapshots") {
-        variant.snapshots = snapshots::read(node, &mut unknown)?;
-        unknown.size += snapshots::size(&variant.snapshots);
-        if unknown.excess.is_none() && unknown.size > MAX_UNKNOWN_SIZE {
-            unknown.excess = Some(node.fail(Reason::UnknownTooLarge));
-        }
+        variant.snapshots = snapshots::read(node, &mut unknown.names, &mut warnings);
     }
     if let Some(excess) = unknown.excess {
         return Err(excess);

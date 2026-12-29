@@ -384,7 +384,8 @@ export interface NoticeModel {
 }
 
 export interface StatusModel {
-  file: { name: string; path?: string; dirty: boolean; problem?: string };
+  /** `partial` — записано не всё: снимков в файле нет. При закрытии программа спросит. */
+  file: { name: string; path?: string; dirty: boolean; problem?: string; partial?: string };
   /** `null` — сводка ещё не пришла. */
   stability: {
     state: StabilityState;

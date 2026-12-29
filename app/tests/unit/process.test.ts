@@ -25,6 +25,30 @@ const UC07: Variant = {
   }),
 };
 
+/** Схема, где u ходит через запаздывание вокруг N, порядок N → R; `own` — тип и параметры. */
+type Links = Record<string, [number, string[], string?]>;
+const looped = (own: Links): Variant => ({
+  ...DEFAULT_VARIANT,
+  order: 'N',
+  elements: DEFAULT_VARIANT.elements.map((e) => {
+    const all: Links = { W: [3, ['1', '1']], R: [1, ['1']], H: [1, ['0']], ...own };
+    const found = all[e.position];
+    if (!found) return e;
+    const [type, params, formula] = found;
+    return { ...e, type, params, ...(formula !== undefined && { formula }) };
+  }),
+});
+
+/** RV-5.6-bug007-1: кусочно-постоянный u (`map.py`) и ломаная с 74 пересечениями (X_1#42). */
+const SQUARE = looped({ G: [20, ['1', '0.1']], N: [7, ['0', '1.9']], f: [1, ['1']] });
+const TABLE = ['-1952', '-2013', '-781', '486.4', '-0.7536', '0', '0.7536', '0', '781', '-520.1', '1952', '2541'];
+const BROKEN = looped({
+  G: [21, [], '12.81/(p^2+0.861*p)'],
+  N: [12, TABLE],
+  f: [1, ['0']],
+  v: [3, ['447.1', '3.563']],
+});
+
 type Opened = ReturnType<typeof start>;
 
 function open(variant: Variant): Opened {
@@ -62,6 +86,29 @@ describe('процесс на настоящем ядре', () => {
     p.session.run({ t: 'letters.set', letter: 'A', text: '0.01' });
     await p.live();
     expect(cell(p, 'peakTime')).toMatchObject({ text: null, reason: expect.stringMatching(/\S/) as string });
+  });
+
+  it('кривая гарантирована не до конца: замечание есть, чисел с неё нет', async () => {
+    for (const [variant, to, from] of [
+      [SQUARE, '10', /гарантирована до t = 4,/],
+      [BROKEN, '30', /гарантирована до t = [89],/],
+    ] as const) {
+      const p = open(variant);
+      p.session.run({ t: 'params.set', patch: { timeTo: to } });
+      await p.live();
+      const notes = p.model().notes.join('\n');
+      expect(notes).toMatch(from);
+      expect(notes).toContain('судите о характере процесса, а не о числах');
+      for (const id of ['steadyState', 'settlingTime', 'integral1', 'integral2', 'cycleAmplitude'] as const) {
+        expect(cell(p, id), id).toMatchObject({ text: null, reason: expect.stringContaining('гарантирована не до конца') as string });
+      }
+    }
+    // Портрет: у каждой траектории свой момент
+    const portrait = start(SQUARE, 'analysis');
+    portrait.view.selectView('analysis', 'phasePortrait');
+    portrait.model().input.resize(560, 440);
+    await portrait.live(400);
+    expect(portrait.model().notes.filter((n) => n.includes('гарантирована до t = '))).toHaveLength(5);
   });
 
   it('«Продолжить» сдвигает окно, «Повторить» начинает заново (UC-07)', async () => {
@@ -257,6 +304,6 @@ describe('процесс в витрине', () => {
     const sliding = await show('special-sliding');
     expect(read(sliding.view.model('process'))).toMatchObject({ status: 'error', problem: { problem: { reason: 'slidingMode' } } });
     const doubtful = await show('special-sensitive');
-    expect(read(doubtful.view.model('process')).notes.join(' ')).toContain('чувствительна');
+    expect(read(doubtful.view.model('process')).notes.join(' ')).toContain('Кривая гарантирована до t = ');
   });
 });

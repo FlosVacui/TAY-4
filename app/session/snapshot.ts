@@ -193,6 +193,8 @@ export interface FileState {
   readonly dirty: boolean;
   /** Почему запись не идёт. */
   readonly problem?: Problem;
+  /** Записано не всё: снимков в файле нет или часть их не поместилась. */
+  readonly partial?: Problem;
 }
 
 /** Списки файлов программы: одни на все окна. */

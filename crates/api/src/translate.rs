@@ -3,13 +3,14 @@
 
 use tay4_control::files::{FileError, Loss, Warning};
 use tay4_control::minimum::{Refusal, Report, SearchError};
-use tay4_control::process::{Halt, ProcessError};
+use tay4_control::process::{Halt, ProcessError, Sensitivity};
 use tay4_control::tables::TableError;
 use tay4_control::tables::minimum::{FieldError, Fields, MAX_VARIANTS, Minimum};
 use tay4_control::tables::number::shortest;
 use tay4_control::{BuildError, FormulaError, Letter};
 
 use crate::problem::{MsgCode, Problem, ReasonCode, Severity, from_core};
+use crate::study::plot::number_text;
 use crate::{system, variant};
 
 /// Отказ сборки системы. `b_scheme.md`, раздел 3.
@@ -176,6 +177,46 @@ pub fn nothing_counted(report: &Report) -> Option<Problem> {
     Some(Problem::new(msg))
 }
 
+/// До какого момента кривая процесса гарантирована: второй, более точный расчёт с ней
+/// разошёлся или не удался. М-F-016.
+#[must_use]
+pub fn doubt(s: &Sensitivity) -> Problem {
+    doubted(s, ReasonCode::CurveSensitive, ReasonCode::CurveUnchecked)
+}
+
+/// То же о траектории портрета из x₁(0) = `start`·u.
+#[must_use]
+pub fn doubtful_track(start: f64, s: &Sensitivity) -> Problem {
+    let note = doubted(s, ReasonCode::TrackSensitive, ReasonCode::TrackUnchecked);
+    note.text("value", number_text(start, 2))
+}
+
+/// То же о лучших вариантах поиска минимума. Один вариант, лучший по всем критериям,
+/// назван один раз.
+#[must_use]
+pub fn doubtful_best(report: &Report) -> Vec<Problem> {
+    let best = report.best.iter().take(report.criteria).flatten();
+    let same = report.best[0].is_some_and(|b| best.clone().all(|x| x.number == b.number));
+    let count = if same { 1 } else { report.criteria };
+    let names = if same { ["all"; 3] } else { ["first", "second", "settling"] };
+    let all = names.into_iter().zip(&report.best).take(count);
+    all.filter_map(|(criterion, best)| {
+        let s = best.as_ref()?.sensitivity?;
+        let note = doubted(&s, ReasonCode::BestSensitive, ReasonCode::BestUnchecked);
+        Some(note.text("criterion", criterion))
+    })
+    .collect()
+}
+
+fn doubted(s: &Sensitivity, known: ReasonCode, unknown: ReasonCode) -> Problem {
+    let note = Problem::note(if s.error.is_some() { known } else { unknown });
+    let note = note.severity(Severity::Warning).text("from", number_text(s.from, 3));
+    match s.error {
+        Some(e) => note.text("error", number_text(e, 2)),
+        None => note,
+    }
+}
+
 /// Причина остановки процесса без номера сообщения: «Достигнут предел числа шагов».
 #[must_use]
 pub fn halt(halt: Halt) -> Problem {
@@ -188,6 +229,7 @@ fn halt_reason(halt: Halt) -> ReasonCode {
         Halt::Memory => ReasonCode::MemoryLimit,
         Halt::StepAccuracy => ReasonCode::StepAccuracy,
         Halt::Event => ReasonCode::TooManySwitches,
+        Halt::Switches => ReasonCode::SwitchLimit,
         Halt::Sliding => ReasonCode::SlidingMode,
         Halt::Rk4Unstable => ReasonCode::UnstableStep,
         Halt::NotFinite => ReasonCode::NotANumber,
@@ -209,6 +251,7 @@ mod tests {
             Halt::Memory,
             Halt::StepAccuracy,
             Halt::Event,
+            Halt::Switches,
             Halt::Sliding,
             Halt::Rk4Unstable,
             Halt::NotFinite,
@@ -227,6 +270,7 @@ mod tests {
             Halt::Memory,
             Halt::StepAccuracy,
             Halt::Event,
+            Halt::Switches,
             Halt::Sliding,
             Halt::Rk4Unstable,
             Halt::NotFinite,

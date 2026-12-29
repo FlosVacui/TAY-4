@@ -46,6 +46,8 @@ export interface Desk {
   readonly recent?: Recent;
   /** Список оставшихся черновиков сменился. */
   changed?(): void;
+  /** Убрать файл в корзину системы. Корзины нет — отказ. */
+  trash?(path: string): Promise<void>;
 }
 
 interface Held {
@@ -61,6 +63,8 @@ interface Held {
   told: boolean;
   /** С чем пользователь согласился расстаться. */
   left: Content | null;
+  /** Проверка, что черновик на месте. */
+  watch: unknown;
   off: () => void;
   /** Идёт открытие или «Сохранить как»: второй диалог не нужен. */
   busy: boolean;
@@ -76,6 +80,11 @@ interface Claim {
 
 /** Владелец файла, в который ещё не закончилась брошенная запись. Номера сеансов — с единицы. */
 const LATE = 0;
+
+const NONE: Pick<Problem, 'args' | 'reason'> = { args: {} };
+const SILENT: typeof NONE = { reason: 'disk_silent', args: {} };
+/** Как часто смотреть, на месте ли черновик, мс. */
+const WATCH = 30_000;
 
 const refusedNow: CommandReply = { ok: false, problem: problem('MSG-034', 'notReady', { severity: 'info' }) };
 /** Столько сбоев подряд терпит спасение, потом вариант пишется без вопросов. */
@@ -161,7 +170,7 @@ export class Documents {
       keeping.touch(snapshot.sliding !== null);
     });
     const kept = this.#host.get(id)?.content ?? null;
-    this.#held.set(id, { document, autosave, draft, keeping, kept, told: false, left: null, off, busy: false, asking: null });
+    this.#held.set(id, { document, autosave, draft, keeping, kept, told: false, left: null, watch: null, off, busy: false, asking: null });
   }
 
   /** Сеанс закрыт. */
@@ -173,6 +182,7 @@ export class Documents {
     if (this.settled(id, held.left)) this.#dropDraft(held);
     held.autosave.stop();
     held.keeping.stop();
+    this.#clock.clearTimeout(held.watch);
     held.document.close();
     this.#held.delete(id);
   }
@@ -185,7 +195,7 @@ export class Documents {
   saveNow(): void {
     for (const [id, held] of this.#held) {
       const session = this.#host.get(id);
-      if (!session?.snapshot.file.dirty) continue;
+      if (!session || (!session.snapshot.file.dirty && !this.#homeless(id))) continue;
       const { content, snapshot } = session;
       try {
         if (held.kept !== content) held.draft?.now(snapshot.file.name, held.document.bytes(content));
@@ -204,18 +214,16 @@ export class Documents {
     return snapshot?.opened === 1 && snapshot.file.name === null && !snapshot.file.dirty && !this.#held.get(id)?.busy;
   }
 
-  /** Файлы пришли сами: мышью, из проводника, от второго запуска. Первый — по `where`. */
-  async openFiles(id: number, paths: readonly string[], where: 'same' | 'new'): Promise<void> {
-    await this.#alone(id, async () => {
-      for (const [i, path] of paths.entries()) await this.openPath(id, path, i === 0 ? where : 'new');
-    });
-  }
-
-  /** Файл от второго запуска: в нетронутое окно, иначе — в своё. `id` — где об этом говорить. */
-  async openOutside(id: number, path: string): Promise<void> {
-    this.#screen.activate(id);
-    if (!this.blank(id)) return this.openPath(id, path, 'new');
-    await this.openFiles(id, [path], 'same');
+  /**
+   * Файлы пришли сами: мышью, из проводника, от второго запуска. Каждый — в своём окне;
+   * нетронутое окно `id` берёт первый. Один брошенный (`here`) открывается в этом же окне,
+   * если оно не занято диалогом. Отказы говорятся в окне `id`.
+   */
+  async openFiles(id: number, paths: readonly string[], here = false): Promise<void> {
+    const [first] = paths;
+    const same = this.blank(id) || (here && paths.length === 1 && this.#held.get(id)?.busy === false);
+    if (same && first !== undefined) await this.#alone(id, () => this.openPath(id, first, 'same'));
+    for (const path of same ? paths.slice(1) : paths) await this.openPath(id, path, 'new');
   }
 
   /** Одно действие с файлами за раз: второй диалог не нужен. */
@@ -278,7 +286,9 @@ export class Documents {
   /** Терять нечего: всё записано или пользователь отказался именно от этого варианта. */
   settled(id: number, left?: Content | null): boolean {
     const session = this.#host.get(id);
-    return !session?.snapshot.file.dirty || session.content === left;
+    if (!session) return true;
+    const { dirty, partial } = session.snapshot.file;
+    return (!dirty && !partial) || session.content === left;
   }
 
   /**
@@ -335,14 +345,16 @@ export class Documents {
         if (await held.document.replaced()) {
           this.#settle(id, { t: 'external' }, content);
           await this.#external(id);
-        } else if (session.content === content) return content;
-        continue;
+          continue;
+        }
+        if (session.content !== content) continue;
+        if (!file.partial) return content;
       }
       // Правку сделали, пока шла запись: файл есть, помех нет — дописать
       const writes = held.autosave.pending && !held.autosave.stopped && !held.document.silent;
-      if (file.path !== undefined && !file.problem && writes) continue;
-      const why = held.document.silent ? 'disk_silent' : undefined;
-      const reason = problem('MSG-062', why, { args: { name: this.#nameOf(id) } });
+      if (file.dirty && file.path !== undefined && !file.problem && writes) continue;
+      const { reason: why, args } = file.dirty ? (held.document.silent ? SILENT : NONE) : (file.partial ?? NONE);
+      const reason = problem('MSG-062', why, { args: { ...args, name: this.#nameOf(id) } });
       const answer = await this.#screen.ask(id, reason, buttons);
       // Именно тот, о котором спросили: пока окно думало, его могли поправить
       if (answer === 'dlg.dontSave') return content;
@@ -452,18 +464,21 @@ export class Documents {
           // Файл уже у другого окна: писать в него дальше нельзя, вариант — «без имени»
           held.document.assign(null);
           this.#host.release(id);
-          session.setFile({ name: null, path: undefined, dirty: true, problem: claimed.problem });
+          session.setFile({ name: null, path: undefined, dirty: true, problem: claimed.problem, partial: undefined });
           this.#keepNow(id);
           return claimed.problem;
         }
       }
       // Пока шла запись, вариант могли поправить ещё раз
       const dirty = session.content !== content;
-      session.setFile({ dirty, problem: undefined });
+      session.setFile({ dirty, problem: undefined, partial: saved.partial ?? undefined });
       if (!dirty) held.autosave.settled();
       // Пока шла запись, правили дальше — черновик новее файла и ждёт следующей записи
-      if (!dirty) this.#dropDraft(held);
-      this.#desk.recent?.add(saved.path, saved.moved);
+      if (this.#homeless(id)) this.#keepNow(id);
+      else if (!dirty) this.#dropDraft(held);
+      if (saved.moved || saved.fresh) this.#desk.recent?.add(saved.path);
+      // Убранный из списка файл автозапись не возвращает
+      else this.#desk.recent?.refresh(saved.path);
       // О прежней чужой версии могла узнать и вторая запись, пока на вопрос уже отвечали
       if (held.autosave.stopped) held.autosave.resume();
       if (saved.moved) this.#say(id, problem('MSG-029', undefined, { args: { name }, severity: 'info' }), 'info');
@@ -487,10 +502,12 @@ export class Documents {
 
   // -------------------------------------------------------------- черновик
 
-  /** Варианту сейчас некуда записаться: он «без имени» или его файл не принимает. */
+  /** Варианту сейчас некуда записаться: он «без имени», его файл не принимает или не хранит снимков. */
   #homeless(id: number): boolean {
     const [file, held] = [this.#host.get(id)?.snapshot.file, this.#held.get(id)];
-    if (!file?.dirty || !held) return false;
+    if (!file || !held) return false;
+    if (file.partial?.reason === 'snapshots_not_kept') return true;
+    if (!file.dirty) return false;
     if (file.path === undefined || file.problem !== undefined || held.autosave.stopped) return true;
     // Молчащим диск признают через 10 с, а работа столько ждать не может
     return held.document.silent || held.document.writing >= AUTOSAVE.edit;
@@ -508,6 +525,7 @@ export class Documents {
     const { content, snapshot } = session;
     try {
       if (await held.draft.write(snapshot.file.name, held.document.bytes(content))) held.kept = content;
+      this.#watch(id);
       held.told = false;
       this.#screen.log('draft', 'ok');
       return null;
@@ -529,7 +547,26 @@ export class Documents {
     void held?.keeping.flush();
   }
 
+  /** Живой черновик могла убрать другая программа: пока он нужен, за ним смотрят (R-6.1-6). */
+  #watch(id: number): void {
+    const held = this.#held.get(id);
+    if (!held) return;
+    this.#clock.clearTimeout(held.watch);
+    held.watch = this.#clock.setTimeout(() => void this.#check(id, held), WATCH);
+  }
+
+  async #check(id: number, held: Held): Promise<void> {
+    if (!held.draft || !this.#homeless(id)) return;
+    const missing = held.kept !== null && !(await held.draft.present());
+    if (this.#held.get(id) !== held) return;
+    if (missing) {
+      held.kept = null;
+      this.#keepNow(id);
+    } else this.#watch(id);
+  }
+
   #dropDraft(held: Held): void {
+    this.#clock.clearTimeout(held.watch);
     held.keeping.settled();
     held.kept = null;
     void held.draft?.remove();
@@ -763,19 +800,29 @@ export class Documents {
       here.load(load);
       this.#resume(held);
       Object.assign(held, { draft, kept: here.content });
+      this.#watch(id);
       this.#warn(id, file.warnings);
       return;
     }
     const session = this.#host.open(load);
     if (!session) return;
     this.attach(session.id, draft);
+    this.#watch(session.id);
     this.#screen.open(session.id);
     this.#warn(session.id, file.warnings);
   }
 
+  /** В корзину: это единственная копия работы. Корзины нет — спросить. */
   async #removeDraft(id: number, name: string): Promise<void> {
+    const { drafts, trash } = this.#desk;
+    if (!drafts?.has(name)) return;
     try {
-      await this.#desk.drafts?.drop(name);
+      if (!(await drafts.discard(name, trash))) {
+        const shown = drafts.nameOf(name) ?? this.#screen.words().t('status.unnamed');
+        const answer = await this.#screen.ask(id, problem('MSG-074', undefined, { args: { name: shown } }));
+        if (answer !== 'start.removeDraft') return;
+        await drafts.drop(name);
+      }
     } catch (error) {
       if (!isDisk(error)) throw error;
       this.#say(id, { ...diskProblem(error), severity: 'warning' }, 'warn');
@@ -1025,6 +1072,9 @@ export class Documents {
     }
     // Системный диалог в папке, которая не отвечает, сам бы ждал её
     if (this.#held.get(id)?.document.silent) return join(await this.#start(id), basename(path));
+    if (!export2 && snapshot?.file.partial?.reason === 'snapshots_not_kept') {
+      return join(dirname(path), `${basename(path, extname(path))}.json`);
+    }
     if (!export2) return path;
     return join(dirname(path), `${basename(path, extname(path))} — CONTROL 2.json`);
   }

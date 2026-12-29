@@ -98,7 +98,7 @@ const MENU: [Key, Entry[][]][] = [
     [
       ['file.new', 'file.open', 'file.openWindow', 'window.new', RECENT, 'file.examples', 'file.start'],
       ['file.save', 'file.saveAs'],
-      ['file.saveControl2', 'output.csv', 'output.table'],
+      ['file.saveControl2', 'output.csv', { title: 'menu.csvSign', items: ['csv.comma', 'csv.dot'] }, 'output.table'],
       ['output.picture', 'output.export', 'output.screenshot', 'output.windowshot', 'output.print'],
       ['file.quit'],
     ],

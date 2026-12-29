@@ -2,12 +2,15 @@
 //!
 //! Поле необязательное, номер версии с ним прежний: программа, которая снимков не
 //! знает, хранит его как незнакомое и показывает те же числа. Поэтому и предел
-//! объёма у снимков с незнакомыми полями общий.
+//! объёма у снимков с незнакомыми полями общий — при записи.
+//!
+//! Снимок — приложение к варианту. Негодный открыть файл не мешает: вариант читается
+//! без него, а предупреждение называет номер и место (RV-6.1-1, R-6.1-2).
 
 use tay4_core::pade::PadeOrder;
 
 use super::json::{Fields, Node};
-use super::reason::{FieldList, FieldName, FileError, Reason};
+use super::reason::{FieldList, FieldName, FileError, Place, Reason, Warning};
 use super::v3::{Unknown, system};
 use super::write::{
     ObjectWriter, UnknownFieldError, check_unknown, pad, put_elements, put_head, put_list,
@@ -19,7 +22,12 @@ use crate::linear::Opening;
 use crate::snapshot::{Family, MAX_SNAPSHOTS, Range, Resume, Snapshot, SnapshotParams};
 use crate::variant::Variant;
 
-type Result<T> = core::result::Result<T, FileError>;
+/// Отказ в снимке — только место: причина у всех одна.
+type Result<T> = core::result::Result<T, Option<Place>>;
+
+fn at(error: FileError) -> Option<Place> {
+    error.place
+}
 
 const KEYS: [&str; 8] =
     ["slot", "family", "order", "randomSeed", "letters", "params", "resume", "elements"];
@@ -33,21 +41,19 @@ const LEVEL: usize = 3;
 /// бы кривую, и промолчать о нём нельзя.
 struct Part<'a> {
     fields: Fields<'a>,
-    number: usize,
 }
 
 impl<'a> Part<'a> {
-    fn open(node: Node<'a>, number: usize, known: &[&str]) -> Result<Self> {
-        let refused = || Reason::BadSnapshot { number };
-        let fields = node.object().ok_or_else(|| node.fail(refused()))?;
+    fn open(node: Node<'a>, known: &[&str]) -> Result<Self> {
+        let fields = node.object().ok_or_else(|| at(node.fail(Reason::NotJson)))?;
         if let Some(extra) = fields.unknown(known).next() {
-            return Err(extra.value.fail(refused()));
+            return Err(at(extra.value.fail(Reason::NotJson)));
         }
-        Ok(Self { fields, number })
+        Ok(Self { fields })
     }
 
-    fn fail(&self, key: &str) -> FileError {
-        self.fields.fail(key, Reason::BadSnapshot { number: self.number })
+    fn fail(&self, key: &str) -> Option<Place> {
+        at(self.fields.fail(key, Reason::NotJson))
     }
 
     fn get<T>(&self, key: &str, read: impl FnOnce(Node<'a>) -> Option<T>) -> Result<T> {
@@ -76,7 +82,7 @@ impl<'a> Part<'a> {
 
     fn part(&self, key: &str, known: &[&str]) -> Result<Self> {
         let node = self.fields.get(key).ok_or_else(|| self.fail(key))?;
-        Self::open(node, self.number, known)
+        Self::open(node, known)
     }
 }
 
@@ -97,16 +103,14 @@ fn params(own: &Part<'_>, locus: &Part<'_>) -> Result<SnapshotParams> {
     })
 }
 
-fn snapshot(number: usize, node: Node<'_>, all: &mut Unknown) -> Result<Snapshot> {
-    let refused = || Reason::BadSnapshot { number };
-    let fields = node.object().ok_or_else(|| node.fail(refused()))?;
+fn snapshot(node: Node<'_>, names: &mut FieldList) -> Result<Snapshot> {
+    let fields = node.object().ok_or_else(|| at(node.fail(Reason::NotJson)))?;
     let mut unknown = Unknown::default();
     let extra = unknown.keep(&fields, &KEYS, None);
     let mut repeated = Vec::new();
-    let mut variant = system(&fields, &mut unknown, &mut repeated)
-        .map_err(|e| FileError { reason: refused(), place: e.place })?;
+    let mut variant = system(&fields, &mut unknown, &mut repeated).map_err(at)?;
     variant.unknown = extra;
-    let own = Part { fields, number };
+    let own = Part { fields };
     let slot = own.whole("slot")?;
     let part = own.part("params", &PARAMS)?;
     let locus = part.part("locusA", &RANGE)?;
@@ -135,18 +139,19 @@ fn snapshot(number: usize, node: Node<'_>, all: &mut Unknown) -> Result<Snapshot
         },
     };
     if let Some((object, field)) = made.bad_field() {
-        let at = match object {
+        let part = match object {
             "params" => Some(&part),
             "locusA" => Some(&locus),
             "family" => family.as_ref(),
             "resume" => resume.as_ref(),
             _ => None,
         };
-        return Err(at.unwrap_or(&own).fail(field));
+        return Err(part.unwrap_or(&own).fail(field));
     }
-    // Объём остального считается по записи всех снимков разом: см. `v3::read`
-    all.excess = all.excess.take().or(unknown.excess);
-    let names = &mut all.names;
+    // Незнакомого больше предела: такой снимок обратно не записать
+    if let Some(excess) = unknown.excess {
+        return Err(excess.place);
+    }
     names.total += unknown.names.total;
     let room = FieldList::MAX_NAMES.saturating_sub(names.names.len());
     let inner = unknown.names.names.into_iter().take(room);
@@ -154,12 +159,30 @@ fn snapshot(number: usize, node: Node<'_>, all: &mut Unknown) -> Result<Snapshot
     Ok(made)
 }
 
-/// Поле `snapshots`. Незнакомые поля снимков дописываются к полям файла.
-pub(super) fn read(node: Node<'_>, all: &mut Unknown) -> Result<Vec<Snapshot>> {
-    let items: Option<Vec<_>> = node.array().map(Iterator::collect);
-    let items = items.filter(|i| i.len() <= MAX_SNAPSHOTS);
-    let items = items.ok_or_else(|| node.fail(Reason::BadSnapshots))?;
-    items.into_iter().enumerate().map(|(i, item)| snapshot(i + 1, item, all)).collect()
+/// Поле `snapshots`: все годные снимки. Незнакомые поля дописываются к полям файла,
+/// негодные снимки — в предупреждения.
+pub(super) fn read(
+    node: Node<'_>,
+    names: &mut FieldList,
+    warnings: &mut Vec<Warning>,
+) -> Vec<Snapshot> {
+    let place = |node: &Node<'_>| at(node.fail(Reason::NotJson));
+    let Some(items) = node.array() else {
+        warnings.push(Warning::SnapshotsSkipped { place: place(&node) });
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (i, item) in items.enumerate() {
+        if i == MAX_SNAPSHOTS {
+            warnings.push(Warning::SnapshotsSkipped { place: place(&item) });
+            break;
+        }
+        match snapshot(item, names) {
+            Ok(good) => out.push(good),
+            Err(place) => warnings.push(Warning::SnapshotSkipped { number: i + 1, place }),
+        }
+    }
+    out
 }
 
 fn put_range(object: &mut ObjectWriter<'_>, range: &Range) {
@@ -216,6 +239,7 @@ pub(super) fn put(root: &mut ObjectWriter<'_>, snapshots: &[&Snapshot]) {
     put_list(root.key("snapshots"), 1, snapshots.iter(), |out, s| put_snapshot(out, s));
 }
 
+/// Сколько байт снимки добавляют к файлу.
 fn size_of(snapshots: &[&Snapshot]) -> usize {
     if snapshots.is_empty() {
         return 0;
@@ -226,21 +250,15 @@ fn size_of(snapshots: &[&Snapshot]) -> usize {
     out.len()
 }
 
-/// Сколько байт снимки добавляют к файлу.
-pub(super) fn size(snapshots: &[Snapshot]) -> usize {
-    size_of(&snapshots.iter().collect::<Vec<_>>())
-}
-
-/// Снимки, которым хватает места: по порядку, семейство — целиком или никак.
-/// Заодно проверяются незнакомые поля варианта и снимков.
+/// Снимки, которым хватает места: по порядку, семейство — целиком или никак. Снимок с
+/// негодным незнакомым полем не пишется: вариант от него не зависит. Заодно проверяются
+/// незнакомые поля самого варианта.
 pub(super) fn fitting(
     variant: &Variant,
 ) -> core::result::Result<Vec<&Snapshot>, UnknownFieldError> {
     let used = check_unknown(variant, &ROOT_KEYS, 1)?;
-    for s in &variant.snapshots {
-        check_unknown(&s.variant, &KEYS, LEVEL)?;
-    }
-    let mut kept: Vec<&Snapshot> = variant.snapshots.iter().collect();
+    let sound = |s: &&Snapshot| check_unknown(&s.variant, &KEYS, LEVEL).is_ok();
+    let mut kept: Vec<&Snapshot> = variant.snapshots.iter().filter(sound).collect();
     // Пределы — у ручных и у семейства свои: сначала уходит последнее из записанного
     while used + size_of(&kept) > MAX_UNKNOWN_SIZE {
         let Some(last) = kept.pop() else { break };

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import variant_v3 as v3                                                                     # noqa: E402
 
 OUT = ROOT / 'schemas/invalid-cases.json'
+SKIPPED = ROOT / 'schemas/skipped-snapshots.json'
 
 
 def base():
@@ -175,39 +176,6 @@ def cases():
     c2('formula 401 знак', 'record_formula_long', 'запись 1: формула длиннее 400 знаков', _rec(type=21, formula='p' * 401))
     c2('не выбрано W', 'not_selected', 'не выбрано звено W', _rec(sel=' '))
 
-    # снимки: раздел 3.1
-    many = 'snapshots не список до 19 снимков'
-    v('snapshots — объект', 'bad_snapshots', many, _set(snapshots={}))
-    v('snapshots: 20 снимков', 'bad_snapshots', many, _set(snapshots=[_snapshot()] * 20))
-
-    def shot(name, change, schema=True):
-        def second(d):
-            own = _snapshot()
-            change(own)
-            d['snapshots'] = [_snapshot(), own]
-        v('снимок: ' + name, 'bad_snapshot', 'снимок 2: данные неверны', second, schema)
-    v('снимок — строка', 'bad_snapshot', 'снимок 1: данные неверны', _set(snapshots=['x']))
-    shot('нет params', lambda s: s.pop('params'))
-    shot('нет elements', lambda s: s.pop('elements'))
-    shot('параметр 1,5 в звене', lambda s: s['elements'][0].update(params=['1,5']))
-    shot('не выбрано W', lambda s: s['elements'][0].update(selected=False))
-    shot('order — r', _set(order='r'))
-    for name, value in (('0', 0), ('20', 20), ('строка', '1')):
-        shot('slot — ' + name, _set(slot=value))
-    for key, value in (('mode', '1.1'), ('pade', 3), ('step', '0'), ('step', '0.00e5'), ('step', '-1'), ('step', ''),
-                       ('openNyquist', 'H'), ('openBode', None), ('openSystem', ''), ('timeTo', '0'), ('timeTo', 'A'),
-                       ('locusA', {'from': '', 'to': '1', 'step': '1'}), ('locusA', {'from': '0', 'to': '1'}),
-                       ('locusA', {'from': '0', 'to': '1', 'step': '0'}), ('digits', 5)):
-        shot(f'{key} — {json.dumps(value)}', lambda s, k=key, x=value: s['params'].update({k: x}))
-    shot('режим 1.1 и Паде 6', lambda s: s['params'].update(mode='compat11', pade=6))
-    shot('step — 1e-400', lambda s: s['params'].update(step='1e-400'), schema=False)
-    family = {'from': '0', 'to': '1', 'step': '1', 'last': '1'}
-    shot('family без last', _set(family={'from': '0', 'to': '1', 'step': '1'}))
-    shot('family.last — буква', _set(family={**family, 'last': 'B'}))
-    shot('family.from длиннее 64', _set(family={**family, 'from': '1' * 65}))
-    shot('resume.shifts — дробь', _set(resume={'from': '0', 'to': '1', 'shifts': 1.5, 'nodes': 1}))
-    shot('resume — null', _set(resume=None))
-
     # .vrt: таблица М-V-012
     def line(i, text, at=1):
         def change(lines):
@@ -235,11 +203,65 @@ def cases():
     return out
 
 
+def skipped():
+    """Негодные снимки: файл открывается без них (variant-v3, раздел 3.1). warnings — что сказано, path — какое поле
+    неверно, kept — сколько снимков прочитано, schema — отвергает ли файл схема."""
+    out = []
+    many = 'снимки прочитаны не все: snapshots не список до 19 снимков'
+
+    def add(name, change, path, kept, *warnings, schema=True):
+        out.append({'name': name, 'text': _changed(base(), change), 'path': path, 'kept': kept, 'warnings': list(warnings),
+                    'schema': schema})
+
+    def shot(name, change, path, schema=True):
+        def second(d):
+            own = _snapshot()
+            change(own)
+            d['snapshots'] = [_snapshot(), own, _snapshot()]
+        add(name, second, f'/snapshots/1{path}', 2, 'снимок 2 не прочитан: данные неверны', schema=schema)
+
+    add('snapshots — объект', _set(snapshots={}), '/snapshots', 0, many)
+    add('20 снимков', _set(snapshots=[_snapshot()] * 20), '/snapshots/19', 19, many)
+    add('снимок — строка', _set(snapshots=['x']), '/snapshots/0', 0, 'снимок 1 не прочитан: данные неверны')
+    shot('нет params', lambda s: s.pop('params'), '/params')
+    shot('нет elements', lambda s: s.pop('elements'), '/elements')
+    shot('параметр 1,5 в звене', lambda s: s['elements'][0].update(params=['1,5']), '/elements/0/params/0')
+    shot('не выбрано W', lambda s: s['elements'][0].update(selected=False), '/elements')
+    shot('order — r', _set(order='r'), '/order')
+    for name, value in (('0', 0), ('20', 20), ('строка', '1')):
+        shot('slot — ' + name, _set(slot=value), '/slot')
+    for key, value, path in (('mode', '1.1', ''), ('pade', 3, ''), ('pade', 12, ''), ('step', '0', ''),
+                             ('step', '0.00e5', ''), ('step', '-1', ''), ('step', '', ''), ('openNyquist', 'H', ''),
+                             ('openBode', None, ''), ('openSystem', '', ''), ('timeTo', '0', ''), ('timeTo', 'A', ''),
+                             ('locusA', {'from': '', 'to': '1', 'step': '1'}, '/from'),
+                             ('locusA', {'from': '0', 'to': '1'}, '/step'),
+                             ('locusA', {'from': '0', 'to': '1', 'step': '0'}, '/step'), ('digits', 5, '')):
+        shot(f'{key} — {json.dumps(value)}', lambda s, k=key, x=value: s['params'].update({k: x}), f'/params/{key}{path}')
+    shot('режим 1.1 и Паде 6', lambda s: s['params'].update(mode='compat11', pade=6), '/params/pade')
+    shot('step — 1e-400', lambda s: s['params'].update(step='1e-400'), '/params/step', schema=False)
+    family = {'from': '0', 'to': '1', 'step': '1', 'last': '1'}
+    shot('family без last', _set(family={'from': '0', 'to': '1', 'step': '1'}), '/family/last')
+    shot('family.last — буква', _set(family={**family, 'last': 'B'}), '/family/last')
+    shot('family.from длиннее 64', _set(family={**family, 'from': '1' * 65}), '/family/from')
+    shot('resume.shifts — дробь', _set(resume={'from': '0', 'to': '1', 'shifts': 1.5, 'nodes': 1}), '/resume/shifts')
+    shot('resume — null', _set(resume=None), '/resume')
+    return out
+
+
+def _dumps(value):
+    return (json.dumps(value, ensure_ascii=True, indent=1) + '\n').encode('ascii')
+
+
 def dumps():
-    return (json.dumps(cases(), ensure_ascii=True, indent=1) + '\n').encode('ascii')
+    return _dumps(cases())
+
+
+def dumps_skipped():
+    return _dumps(skipped())
 
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     OUT.write_bytes(dumps())
-    print('записано случаев:', len(cases()))
+    SKIPPED.write_bytes(dumps_skipped())
+    print('записано случаев:', len(cases()), 'и', len(skipped()))

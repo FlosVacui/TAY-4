@@ -85,6 +85,9 @@ export function blocksOf(variant: Variant, target: SliderTarget): Position[] {
     : blocks.filter((position) => selected(variant, position).params.includes(target.letter));
 }
 
+/** Граница окна процесса — точная запись числа: ничего, кроме печатных знаков. */
+const PLAIN = /^[\x21-\x7e]{1,64}$/;
+
 /** Система снимка: название и незнакомые поля файла — у самого варианта. */
 const systemPart = ({ order, randomSeed, letters, elements }: Variant): Variant => ({
   title: '',
@@ -191,9 +194,9 @@ export class Session {
   }
 
   /** Записано, не записано, переименовано: сообщает владелец. */
-  setFile(patch: Partial<Omit<FileState, 'problem'>> & { problem?: Problem | undefined }): void {
-    const { problem: reason, ...rest } = { ...this.#snapshot.file, ...patch };
-    this.#publish({ file: { ...rest, ...(reason && { problem: reason }) } });
+  setFile(patch: Partial<Omit<FileState, 'problem' | 'partial'>> & { problem?: Problem | undefined; partial?: Problem | undefined }): void {
+    const { problem: reason, partial, ...rest } = { ...this.#snapshot.file, ...patch };
+    this.#publish({ file: { ...rest, ...(reason && { problem: reason }), ...(partial && { partial }) } });
   }
 
   /** Окна больше нет: ползунок отпускать некому. Сообщает владелец окна. */
@@ -349,6 +352,7 @@ export class Session {
   #hold({ variant, params, resume }: Pick<Pin, 'variant' | 'params' | 'resume'>): void {
     const { pins } = this.#snapshot;
     const own = { variant: systemPart(variant), params, resume };
+    if (resume && ![resume.from, resume.to].every((text) => PLAIN.test(text))) throw badRequest();
     if (repeated(pins, own)) throw new Refusal(because('pinRepeated'));
     if (handHeld(pins) >= PIN_LIMIT) throw new Refusal(because('pinLimit', { limit: PIN_LIMIT }));
     let slot = 1;
@@ -365,8 +369,14 @@ export class Session {
    * Семейство по A (М-H-019): все значения, кроме последнего, — снимки, последнее —
    * буква A. Новое сменяет прежнее, ручные снимки остаются. Отмена — одна на всё.
    */
-  #family(texts: readonly string[], range: StepGrid): void {
+  #family(texts: readonly string[], asked: StepGrid): void {
     if (texts.length === 0 || texts.length > FAMILY_LIMIT) throw badRequest();
+    // Диапазон лежит в файле вместе со снимками: негодному там не место. Шага нет — значения
+    // перечислены, а не построены
+    const listed = asked.step === '';
+    const range = this.#range(asked, { ...GRID_RULES.locusA, ...(listed && { step: LETTER_RULE }) });
+    const built = listed ? null : this.#core.ask({ kind: 'familyValues', a: range });
+    if (built && !built.ok) throw new Refusal(built.problem);
     const { variant, params, pins: before } = this.#snapshot;
     const values = texts.map((text) => this.#field(text, LETTER_RULE, { field: 'A' }));
     const last = values.at(-1) ?? '';
@@ -470,6 +480,14 @@ export class Session {
     return params.mode === 'compat11' && params.pade > 4 ? { ...params, pade: 4 } : params;
   }
 
+  #range({ from, to, step }: StepGrid, rules: Record<keyof StepGrid, FieldRule>): StepGrid {
+    return {
+      from: this.#field(from, rules.from, undefined),
+      to: this.#field(to, rules.to, undefined),
+      step: this.#field(step, rules.step, undefined),
+    };
+  }
+
   #storedParams(patch: Partial<SessionParams>): Partial<SessionParams> {
     const stored: Record<string, unknown> = {};
     for (const name of Object.keys(patch) as (keyof SessionParams)[]) {
@@ -478,13 +496,7 @@ export class Session {
         const text = this.#field(String(value), NUMBER_RULES[name as keyof typeof NUMBER_RULES], undefined);
         stored[name] = typeof value === 'number' ? Number(text) : text;
       } else if (name in GRID_RULES) {
-        const rules = GRID_RULES[name as keyof typeof GRID_RULES];
-        const { from, to, step } = value as StepGrid;
-        stored[name] = {
-          from: this.#field(from, rules.from, undefined),
-          to: this.#field(to, rules.to, undefined),
-          step: this.#field(step, rules.step, undefined),
-        };
+        stored[name] = this.#range(value as StepGrid, GRID_RULES[name as keyof typeof GRID_RULES]);
       }
     }
     return stored;

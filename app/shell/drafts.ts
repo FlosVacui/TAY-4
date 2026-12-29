@@ -4,11 +4,11 @@
 // варианта «без имени» — одни знаки.
 import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, rename, stat, unlink } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import type { Clock } from '../contract';
 import type { DraftFile } from '../session';
 import type { Hooks, Task } from './disk';
-import { MAX_FILE, ask, readBytes, removeStale, writeAtomic, writeNow } from './disk';
+import { DiskError, MAX_FILE, ask, readBytes, removeStale, writeAtomic, writeNow } from './disk';
 import { patient } from './pulse';
 
 const NAME = /^(?:(.+)\.)?([0-9a-f]{16})\.json$/s;
@@ -25,6 +25,8 @@ function shorten(name: string): string {
   }
   return `${short}…`;
 }
+
+const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 const fresh = (name: string | null): string =>
   `${name === null ? '' : `${shorten(name)}.`}${randomBytes(8).toString('hex')}.json`;
@@ -93,6 +95,16 @@ export class Draft {
     if (file !== null) await this.#next(() => this.#unlink(file));
   }
 
+  /** На месте ли файл. Диск молчит — считается, что да. */
+  async present(): Promise<boolean> {
+    if (this.#file === null) return false;
+    const path = join(this.#folder, this.#file);
+    return patient(this.#clock, (task) => ask(task, path, () => stat(path))).then(
+      () => true,
+      (error: unknown) => !missing(error),
+    );
+  }
+
   async idle(): Promise<void> {
     await this.#queue;
   }
@@ -132,7 +144,7 @@ export class Drafts {
   async find(): Promise<void> {
     await patient(this.#clock, async (task) => {
       const files = await ask(task, this.#folder, () => readdir(this.#folder)).catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        if (missing(error)) return [];
         throw error;
       });
       for (const file of files) {
@@ -191,13 +203,31 @@ export class Drafts {
     return new Draft(this.#folder, this.#clock, this.#hooks, file);
   }
 
-  /** «Удалить»: только по прямой просьбе. */
+  /** «Удалить»: в корзину `trash`. `false` — её нет, файл на месте. */
+  async discard(id: string, trash?: (path: string) => Promise<void>): Promise<boolean> {
+    const own = this.#left.get(id);
+    if (!own) return true;
+    const path = join(this.#folder, own.file);
+    try {
+      if (!trash) return false;
+      await patient(this.#clock, (task) => ask(task, path, () => trash(path)));
+    } catch (error) {
+      if (error instanceof DiskError) throw error;
+      // Корзина не говорит, почему отказала: файла могло уже и не быть
+      const gone = await patient(this.#clock, (task) => ask(task, path, () => stat(path))).then(() => false, missing);
+      if (!gone) return false;
+    }
+    this.#left.delete(id);
+    return true;
+  }
+
+  /** Удалить насовсем: только по прямому согласию. */
   async drop(id: string): Promise<void> {
     const own = this.#left.get(id);
     if (!own) return;
-    const path = join(this.#folder, basename(own.file));
+    const path = join(this.#folder, own.file);
     await patient(this.#clock, (task) => ask(task, path, () => unlink(path))).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (!missing(error)) throw error;
     });
     this.#left.delete(id);
   }

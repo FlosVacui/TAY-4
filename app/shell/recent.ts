@@ -44,15 +44,20 @@ export class Recent {
     this.#changed(known.length > 0);
   }
 
-  /** Файл открыт или записан под новым именем. `first` — вынести наверх. */
-  add(path: string, first = true): void {
-    const at = this.#files.findIndex((file) => file.path === path);
-    const own = this.#files[at];
-    if (own && !own.problem && (at === 0 || !first)) return;
-    const entry = this.#entry(path, own?.id);
-    if (own && !first) this.#files = this.#files.map((file) => (file === own ? entry : file));
-    else this.#files = [entry, ...this.#files.filter((file) => file !== own)].slice(0, RECENT_LIMIT);
+  /** Файл открыт или записан под новым именем: он — первый. */
+  add(path: string): void {
+    const own = this.#files.find((file) => file.path === path);
+    if (own && !own.problem && own === this.#files[0]) return;
+    const others = this.#files.filter((file) => file !== own);
+    this.#files = [this.#entry(path, own?.id), ...others].slice(0, RECENT_LIMIT);
     this.#changed(this.#loaded);
+  }
+
+  /** Автозапись удалась: файл на месте. Порядок прежний, и убранное не возвращается. */
+  refresh(path: string): void {
+    if (!this.#files.some((file) => file.path === path && file.problem)) return;
+    this.#files = this.#files.map((file) => (file.path === path ? this.#entry(path, file.id) : file));
+    this.#changed(false);
   }
 
   remove(id: number): void {

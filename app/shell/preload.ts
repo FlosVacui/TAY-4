@@ -12,7 +12,7 @@ const bridge: Bridge = {
   onNotice: (run) => void ipcRenderer.on(CHANNELS.notice, (_, notice) => run(notice)),
   onLists: (run) => void ipcRenderer.on(CHANNELS.lists, (_, lists) => run(lists)),
   // Путь есть только у настоящего файла: собранный страницей даёт пустую строку
-  drop: (files) => ipcRenderer.send(CHANNELS.drop, files.map((file) => webUtils.getPathForFile(file)).filter(Boolean)),
+  drop: (files) => ipcRenderer.send(CHANNELS.drop, files.map((file) => webUtils.getPathForFile(file))),
   onAsk: (run) => void ipcRenderer.on(CHANNELS.ask, (_, question) => run(question)),
   onMenu: (run) => void ipcRenderer.on(CHANNELS.menu, (_, id) => run(id)),
   fault: (fault) => ipcRenderer.send(CHANNELS.fault, fault),

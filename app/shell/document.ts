@@ -36,8 +36,18 @@ export interface ReadFile {
 
 /** Чем кончилась запись. */
 export type Saved =
-  /** Записано (или то же самое там уже лежит). `losses` — чего формат не хранит. */
-  | { t: 'saved'; path: string; moved: boolean; losses: Problem[]; notes: Problem[] }
+  /** Записано (или то же самое там уже лежит). `losses` — о чём ещё не сказано. */
+  | {
+      t: 'saved';
+      path: string;
+      moved: boolean;
+      losses: Problem[];
+      notes: Problem[];
+      /** Снимков, которые есть в окне, в файле нет, и пользователь на это не соглашался. */
+      partial: Problem | null;
+      /** Такого файла до этого не было. */
+      fresh: boolean;
+    }
   /** Файла у варианта нет. */
   | { t: 'unnamed' }
   /** Файл изменила другая программа, или имя тем временем занято (MSG-068). */
@@ -94,8 +104,10 @@ interface State {
   written: boolean;
   /** Имя выбрала программа: занятое меняется на следующее. */
   readonly numbered: boolean;
-  /** О потерях этого файла уже сказано. */
-  lossesSaid: boolean;
+  /** О каких потерях этого файла сказано: их причины и имена снимков. */
+  readonly told: Set<string>;
+  /** Снимки, с потерей которых пользователь согласился, выбрав формат. */
+  readonly agreed: ReadonlySet<string>;
   /** SHA-256 того, что писала сюда брошенная запись: окажется в файле — это не чужое. */
   tried: string | null;
 }
@@ -141,7 +153,8 @@ const nameless: State = {
   known: null,
   written: false,
   numbered: false,
-  lossesSaid: false,
+  told: new Set(),
+  agreed: new Set(),
   tried: null,
 };
 
@@ -153,7 +166,7 @@ export class Document {
   readonly #core: SyncCore;
   readonly #hooks: Hooks | undefined;
   readonly #office: Office;
-  #state: State = { ...nameless };
+  #state: State = { ...nameless, told: new Set() };
   /** SHA-256 всего, что окно записало: прочитав такое снова, оно узнаёт свою работу. */
   readonly #mine = new Set<string>();
   /** Содержимое, у которого копия `.bak` уже есть. */
@@ -194,7 +207,7 @@ export class Document {
 
   /** Уйти к другому файлу. Дела прежнего бросаются: их итог уже никому не нужен. */
   #become(next: Partial<State>, own?: Job): void {
-    this.#state = { ...nameless, ...next };
+    this.#state = { ...nameless, told: new Set(), ...next };
     if (next.written && next.known) this.#mine.add(digestOf(next.known));
     for (const job of this.#jobs) if (job !== own) job.leave();
   }
@@ -326,7 +339,7 @@ export class Document {
         const plan = this.#plan(content, state.format, path, 'keep', current);
         if (plan.newJson) return await this.#aside(content, beside(path), job);
         const data = Buffer.from(plan.text, 'utf8');
-        const losses = state.lossesSaid ? [] : plan.losses;
+        const fresh = current === null && state.known === null;
         if (!same(current, data)) {
           const copy = replace || plan.backup;
           if (!(await this.#put(path, data, current, copy, pulse))) {
@@ -339,8 +352,7 @@ export class Document {
         }
         state.format = plan.format;
         this.#wrote(state, data);
-        state.lossesSaid ||= losses.length > 0;
-        return { t: 'saved', path, moved: false, losses, notes: [] };
+        return { t: 'saved', path, moved: false, ...lost(state, content, plan.losses), notes: [], fresh };
       } catch (error) {
         return { t: 'failed', problem: failure(path, error) };
       }
@@ -384,9 +396,11 @@ export class Document {
         }
         if (!pulse.needed) return { t: 'gone' };
         if (!keep) {
-          this.#become({ path: to, format: plan.format, known: data, written: true, lossesSaid: true }, job);
+          const ids = plan.losses.length > 0 ? content.pins.map(({ id }) => id) : [];
+          const told = new Set([...plan.losses.map(({ reason }) => reason ?? ''), ...ids]);
+          this.#become({ path: to, format: plan.format, known: data, written: true, told, agreed: new Set(ids) }, job);
         } else if (own) this.#wrote(state, data);
-        return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes };
+        return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes, partial: null, fresh: false };
       });
       return saved === GONE ? { t: 'gone' } : saved;
     } catch (error) {
@@ -524,8 +538,27 @@ export class Document {
     const path = await this.#fresh(names, data, job);
     if (!pulse.needed) return { t: 'gone' };
     this.#become({ path, known: data, written: true }, job);
-    return { t: 'saved', path, moved: !state.numbered, losses, notes };
+    return { t: 'saved', path, moved: !state.numbered, ...lost(this.#state, content, losses), notes, fresh: true };
   }
+}
+
+const SNAPSHOTS = ['loss_snapshots', 'loss_snapshots_large', 'loss_snapshots_bad'];
+
+/**
+ * Что сказать о потерях этой записи. О виде потери говорят один раз на файл, а о
+ * снимках — каждый раз, когда среди них появился новый (RV-6.1-1, R-6.1-1).
+ */
+function lost(state: State, { pins }: Content, losses: Problem[]): { losses: Problem[]; partial: Problem | null } {
+  const about = losses.filter(({ reason }) => SNAPSHOTS.includes(reason ?? ''));
+  const news = pins.some(({ id }) => !state.told.has(id));
+  const said = losses.filter((loss) => (about.includes(loss) ? news : !state.told.has(loss.reason ?? '')));
+  for (const { reason } of losses) state.told.add(reason ?? '');
+  if (about.length > 0) for (const { id } of pins) state.told.add(id);
+  const [first] = about;
+  if (!first || pins.every(({ id }) => state.agreed.has(id))) return { losses: said, partial: null };
+  const count = about.reduce((n, { args }) => n + Number(args.count), 0);
+  const reason = first.reason === 'loss_snapshots' ? 'snapshots_not_kept' : 'snapshots_not_fit';
+  return { losses: said, partial: { reason, args: { count }, severity: 'warning' } };
 }
 
 /** Файла нет вместе с папкой: у нового варианта это обычное дело. */
