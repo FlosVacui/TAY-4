@@ -790,8 +790,8 @@ test('числа подряд без пауз: приняты все, отмен
   expect(errors).toEqual([]);
 });
 
-// R-ui1-17: прежнее поле теряет выделение, когда приходит ответ сеанса. Исправлено в PR №2 (`Field.svelte`)
-test.fixme('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
+// R-ui1-17: поле теряло выделение, когда приходил ответ сеанса
+test('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
   await openExample('uc-04.json');
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   await typeInRow(ROW, false);
