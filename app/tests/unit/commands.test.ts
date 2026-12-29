@@ -1,4 +1,5 @@
 // Меню и клавиши 3.2 (разделы 5 и 6): один реестр команд, причины, меню macOS.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { CoreClient, problem } from '../../contract';
 import { NORMAL } from '../../dev/fake-core';
@@ -10,6 +11,7 @@ import { menuTemplate } from '../../shell/menu';
 import type { Area, CommandId, KeyPress } from '../../view';
 import { AppView, richText } from '../../view';
 import { NOTICES } from '../../view/app-view';
+import { NOTICE_TIME } from '../../view/notice-line';
 import { commandSpecs } from '../../view/command-specs';
 import { UC03, core, read, timed } from './real';
 import { FakeClock } from './tools';
@@ -21,7 +23,7 @@ function windowFor(mac: boolean) {
   const view = new AppView(deps);
   view.onFocus(() => undefined);
   view.resize(1280, 640);
-  return { view, session, specs: commandSpecs(view, deps) };
+  return { view, session, clock: deps.clock, specs: commandSpecs(view, deps) };
 }
 const pressOf = (chord: string): KeyPress => {
   const parts = chord.split('+');
@@ -395,5 +397,118 @@ describe('уведомления (R-ui1-18)', () => {
     expect(command().enabled).toBe(true);
     command().run();
     expect([read(view.notices), read(view.noticeLog), command().enabled]).toEqual([[], [], false]);
+  });
+
+  /** Строка А2: имя того, что видно, и сколько ещё незакрытых. */
+  const lined = () => {
+    const own = windowFor(false);
+    const line = () => {
+      const { notice, others } = read(own.view.noticeLine);
+      return [notice && names([notice])[0], others];
+    };
+    return { ...own, line, notice: () => read(own.view.noticeLine).notice, hold: read(own.view.noticeLine).hold };
+  };
+
+  it('R-3.6-13. Новое видно свои 8 секунд, потом — самое важное из незакрытых', () => {
+    const { view, clock, line, notice } = lined();
+    const tokens = JSON.parse(readFileSync(new URL('../../../docs/design/tokens/tokens.json', import.meta.url), 'utf8'));
+    expect(tokens.notice.timeout.$value).toEqual({ value: NOTICE_TIME, unit: 'ms' });
+    expect(line()).toEqual([null, 0]);
+    say(view, 'error', 'e1');
+    say(view, 'warn', 'w1');
+    expect(line()).toEqual(['w1', 1]);
+    clock.tick(NOTICE_TIME - 1);
+    expect(line()).toEqual(['w1', 1]);
+    clock.tick(1);
+    expect(line()).toEqual(['e1', 1]);
+    // Успех своё отбыл: он в списке, а в строку не вернётся
+    say(view, 'ok', 'o1');
+    clock.tick(NOTICE_TIME);
+    expect(line()).toEqual(['e1', 2]);
+    notice()?.close();
+    expect(line()).toEqual(['w1', 1]);
+    notice()?.close();
+    expect(line()).toEqual([null, 1]);
+    // Прежние поля живут по своим правилам: их время ведёт нынешний вид
+    expect(names(read(view.notices))).toEqual(['o1']);
+  });
+
+  it('R-3.6-13. Среди равных — последнее; с кнопками само не уходит', () => {
+    const { view, clock, line } = lined();
+    say(view, 'warn', 'w1');
+    say(view, 'warn', 'w2');
+    view.notify(problem('MSG-021', undefined, { args: { name: 'o1' } }), 'ok', ['help.log']);
+    clock.tick(NOTICE_TIME);
+    expect(line()).toEqual(['w2', 2]);
+    view.closeNotices();
+    expect(line()).toEqual([null, 0]);
+    view.notify(problem('MSG-021', undefined, { args: { name: 'o1' } }), 'ok', ['help.log']);
+    clock.tick(3 * NOTICE_TIME);
+    expect(line()).toEqual(['o1', 0]);
+  });
+
+  it('R-3.6-13. Ошибка не прячется за успехами дольше 8 секунд, сколько бы их ни было', () => {
+    const { view, clock, line } = lined();
+    say(view, 'error', 'e1');
+    say(view, 'ok', 'o1');
+    clock.tick(5000);
+    say(view, 'ok', 'o2');
+    expect(line()).toEqual(['o2', 2]);
+    clock.tick(3000);
+    expect(line()).toEqual(['e1', 2]);
+    // Ошибку увидели: у следующего успеха снова свои 8 секунд
+    say(view, 'ok', 'o3');
+    clock.tick(NOTICE_TIME - 1);
+    expect(line()).toEqual(['o3', 3]);
+    // А новая ошибка видна сразу и весь срок
+    say(view, 'error', 'e2');
+    clock.tick(NOTICE_TIME - 1);
+    expect(line()).toEqual(['e2', 4]);
+    // Без ошибки у каждого нового срок полный
+    view.closeNotices();
+    say(view, 'ok', 'o1');
+    clock.tick(5000);
+    say(view, 'ok', 'o2');
+    clock.tick(NOTICE_TIME - 1);
+    expect(line()).toEqual(['o2', 1]);
+  });
+
+  it('R-3.6-13. Наведение, фокус и диалог останавливают время, остаток не теряется', () => {
+    const { view, clock, line, hold } = lined();
+    say(view, 'ok', 'o1');
+    clock.tick(5000);
+    hold('pointer', true);
+    hold('focus', true);
+    clock.tick(60_000);
+    // Указатель ушёл, фокус остался
+    hold('pointer', false);
+    clock.tick(60_000);
+    expect(line()).toEqual(['o1', 0]);
+    hold('focus', false);
+    clock.tick(1000);
+    view.run('help.keys');
+    expect(read(view.dialog)).not.toBeNull();
+    clock.tick(60_000);
+    expect(line()).toEqual(['o1', 0]);
+    view.escape('other');
+    clock.tick(1999);
+    expect(line()).toEqual(['o1', 0]);
+    clock.tick(1);
+    expect(line()).toEqual([null, 1]);
+  });
+
+  it('R-3.6-13. Строку закрыли под указателем — у следующего время идёт', () => {
+    const { view, clock, line, notice, hold } = lined();
+    say(view, 'ok', 'o1');
+    hold('pointer', true);
+    notice()?.close();
+    expect(line()).toEqual([null, 0]);
+    say(view, 'ok', 'o2');
+    clock.tick(NOTICE_TIME);
+    expect(line()).toEqual([null, 1]);
+    // Закрытое окно таймеров не оставляет
+    say(view, 'ok', 'o3');
+    view.dispose();
+    expect(clock.pending).toBe(0);
   });
 });

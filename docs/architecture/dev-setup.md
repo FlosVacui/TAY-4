@@ -29,10 +29,14 @@ Rust и Electron для вида не нужны: собранное ядро б
 | `npm run lint` | Слои (arc42, 5.2) и границу вида: ui-boundary, раздел 3. Там же — чего линтер не ловит |
 | `npm run types` | TypeScript и Svelte |
 | `npm test` | Модули: диспетчер, сеанс, модели вкладок, словари, слои |
-| `npm run test:e2e` | Витрина и клавиатура в безоконном Chromium, с политикой CSP программы |
+| `npm run test:e2e` | Витрина, клавиатура и доступность в безоконном Chromium, с политикой CSP программы. Около двух минут |
 | `npm run test:visual` | Снимки. Первый прогон: `npm run test:visual -- --update-snapshots` |
 
 Перед первым прогоном Chromium: `npx playwright install chromium-headless-shell`. Уже установленный браузер другой версии годится для `test:e2e`, но не для снимков: путь к нему — в `TAY4_CHROMIUM`.
+
+**Порт.** Стенд для тестов — на 5175. Занят другим прогоном — задайте свой: `TAY4_PORT=5187 npm run test:e2e`, в PowerShell — `$env:TAY4_PORT = '5187'`. То же для `test:visual`.
+
+**Доступность.** Только она: `npm run test:e2e -- audit`. Проверяется вся витрина: темы, языки, 100 и 200 %. Нарушение исправляют на месте. Известные, которые ждут вида, — в `app/tests/e2e/audit-known.ts`: список только сокращается. Правила и просьбы — ui-boundary, раздел 7.12. Макеты проверяет `python docs/design/mockups/src/audit.py`, правила у них те же.
 
 Снимки кладутся в `app/tests/visual/shots/<ОС>`: у каждой ОС свои шрифты. Эталонов пока нет, их заводит Astra 6.3.
 

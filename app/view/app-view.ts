@@ -26,6 +26,7 @@ import type {
   CommandsModel,
   LayoutModel,
   MenuModel,
+  NoticeLine,
   NoticeModel,
   ProblemModel,
   PropertiesModel,
@@ -36,6 +37,7 @@ import type {
   StatusModel,
   ValuesModel,
 } from './models';
+import { Line, WEIGHT } from './notice-line';
 import type { PanelContext } from './panels';
 import { propertiesModel, schemeModel, valuesModel } from './panels';
 import { Outputs } from './outputs';
@@ -107,6 +109,7 @@ export interface FocusWish {
    * `button`, а нет и её — по `stops`.
    */
   opener?: 'keep' | 'back';
+  /** Сначала — кнопка этой команды, если она на экране. Бывает и без `opener`. */
   button?: CommandId;
 }
 
@@ -134,7 +137,6 @@ const backTo = (area: Area): Area[] => [
 
 /** Уведомлений на экране и в списке: сверх этого уходит наименее важное. */
 export const NOTICES = { shown: 5, listed: 100 } as const;
-const WEIGHT: Record<NoticeModel['kind'], number> = { ok: 0, info: 1, warn: 2, error: 3 };
 
 /**
  * Добавить уведомление, оставив не больше `limit`. Новое видно всегда. Из прежних сначала
@@ -171,6 +173,8 @@ export class AppView {
   readonly notices: Readable<NoticeModel[]>;
   /** Все, пока их не закрыли: и вытесненные, и ушедшие по времени. */
   readonly noticeLog: Readable<NoticeModel[]>;
+  /** Одно уведомление для строки А2: новое — 8 секунд, затем самое важное. */
+  readonly noticeLine: Readable<NoticeLine>;
   /** Колонки, соседнее исследование, презентация. */
   readonly layout: Readable<LayoutModel>;
   readonly start: Readable<StartModel | null>;
@@ -200,6 +204,7 @@ export class AppView {
   readonly #questions: (() => void)[] = [];
   readonly #notices = new Store<NoticeModel[]>([]);
   readonly #noticeLog = new Store<NoticeModel[]>([]);
+  readonly #line: Line;
   readonly #layout = new Layout();
   /** Фокус — в теле соседнего исследования. */
   #aside = false;
@@ -273,7 +278,12 @@ export class AppView {
       jobOf: (id) => {
         for (const tab of this.#tabs.values()) {
           const job = tab.jobOf(id);
-          if (job) return job;
+          if (!job) continue;
+          const stop = () => {
+            job.stop();
+            this.#stopped();
+          };
+          return { ...job, stop };
         }
         return null;
       },
@@ -326,6 +336,9 @@ export class AppView {
     this.dialog = this.#dialog;
     this.notices = this.#notices;
     this.noticeLog = this.#noticeLog;
+    this.#line = new Line(clock);
+    this.noticeLine = this.#line.model;
+    this.#dialog.subscribe((dialog) => this.#line.hold('dialog', dialog !== null));
     this.layout = stores.layout;
     this.start = this.#start;
     this.#off = session.subscribe((snapshot) => this.#receive(snapshot));
@@ -412,7 +425,7 @@ export class AppView {
       this.uncover(area);
       return;
     }
-    if (BODY.includes(area) && this.tab.busy) return this.tab.stop();
+    if (BODY.includes(area) && this.tab.busy) return this.stop();
     // Здесь поля ввода: Esc в них — о тексте, прежнее число уже вернул компонент
     if (area === 'values' || area === 'properties' || area === 'settings') return;
     if (this.tab.plot.hasCursor) this.tab.plot.clearCursor();
@@ -652,10 +665,14 @@ export class AppView {
   #tell(text: MessageText, kind: NoticeModel['kind'], actions: CommandId[] = []): void {
     const id = ++this.#noticeId;
     const drop = (from: Store<NoticeModel[]>) => from.update((all) => all.filter((n) => n.id !== id));
-    const hide = () => drop(this.#notices);
+    const hide = () => {
+      drop(this.#notices);
+      this.#line.leave(id);
+    };
     const close = () => {
       drop(this.#noticeLog);
-      hide();
+      drop(this.#notices);
+      this.#line.follow(this.#noticeLog.value);
       this.#publish();
     };
     const repeats = (n: NoticeModel) => n.text.title === text.title && n.text.text === text.text;
@@ -666,6 +683,7 @@ export class AppView {
     const others = (all: NoticeModel[]) => all.filter((n) => !repeats(n));
     this.#noticeLog.update((all) => add(others(all), notice, NOTICES.listed));
     this.#notices.update((all) => add(others(all), notice, NOTICES.shown));
+    this.#line.follow(this.#noticeLog.value, id);
     // Идёт обмен — команды обновит он
     if (!this.#busy) this.#publish();
   }
@@ -679,6 +697,7 @@ export class AppView {
   closeNotices(): void {
     this.#notices.set([]);
     this.#noticeLog.set([]);
+    this.#line.follow([]);
     this.#publish();
   }
 
@@ -753,6 +772,7 @@ export class AppView {
 
   dispose(): void {
     this.#off();
+    this.#line.dispose();
     this.#deps.client.stopAll();
   }
 
@@ -843,8 +863,20 @@ export class AppView {
     this.#sync(true);
   }
 
+  /** Прервать счёт исследования. */
+  stop(): void {
+    this.tab.stop();
+    this.#stopped();
+  }
+
   stopAll(): void {
     for (const tab of this.#tabs.values()) if (tab.busy) tab.stop();
+    this.#stopped();
+  }
+
+  /** Счёта нет — нет и кнопки «Стоп»: если фокус был на ней, он уходит в исследование (R-esc-2). */
+  #stopped(): void {
+    this.#wish(this.#stops(['plot', 'table', 'tabs']), true);
   }
 
   turnTab(step: 1 | -1): void {
@@ -861,6 +893,7 @@ export class AppView {
 
   #receive(snapshot: Snapshot): void {
     const before = this.#snapshot;
+    const { right } = this.arrangement;
     this.#snapshot = snapshot;
     this.#follow(before);
     if (snapshot.settings.lang !== this.#words.lang) {
@@ -882,6 +915,18 @@ export class AppView {
       }
     }
     this.#sync();
+    this.#sideMoved(right);
+  }
+
+  /**
+   * Правую колонку открыли или закрыли в широком окне. Кнопка, на которой был фокус, исчезла
+   * вместе с закрытой колонкой, поле — вместе с открытой (R-esc-1).
+   */
+  #sideMoved(before: LayoutModel['right']): void {
+    const { right } = this.arrangement;
+    if (right === before || this.#dialog.value) return;
+    if (right === 'open') this.#wish(this.#stops(SIDE), true);
+    else if (before === 'open') this.#wish(this.#stops(backTo('other')), true, undefined, { button: 'layout.right' });
   }
 
   /** Посчитать видимое и обновить модели. Повторный вход откладывается. */

@@ -282,7 +282,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       keys: ['Escape'],
       areas: ['plot', 'table', 'settings'],
       why: () => (view.tab.busy ? null : 'why.idle'),
-      run: () => view.tab.stop(),
+      run: () => view.stop(),
     },
     { id: 'calc.stopAll', label: 'cmd.stopAll', keys: ['Shift+Escape'], run: () => view.stopAll() },
     {

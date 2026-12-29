@@ -1,5 +1,5 @@
 """Аудит по отрисованному экрану (WCAG 2.2 AA): контраст текста (1.4.3), нетекстовых элементов и рамки фокуса (1.4.11),
-мишени не меньше 24 px (2.5.8), обрезка полос и размеры областей. Проверку делает auditScreen() из core.js (?audit=1),
+мишени не меньше 24 px (2.5.8), обрезка полос и размеры областей. Проверку делает auditScreen() из audit-screen.js (?audit=1); её же зовёт тест программы app/tests/e2e/audit.spec.ts,
 этот скрипт открывает страницы headless-браузером (cdp.py; окна не открываются) в трёх темах и в режиме
 forced-colors (контрастная тема Windows, светлая и тёмная палитра) и печатает сводку.
 
@@ -37,7 +37,7 @@ def run(b, concept, query, w, h, mode):
     if concept == 'system':      # витрина длиннее экрана: проверяем всю высоту
         ch = b.send('Page.getLayoutMetrics', session=s)['cssContentSize']['height']
         b.send('Emulation.setDeviceMetricsOverride', {'width': w, 'height': int(ch), 'deviceScaleFactor': 1, 'mobile': False}, s)
-        b.evaluate(s, "document.getElementById('audit') && document.getElementById('audit').remove(); new Promise(r => setTimeout(() => { auditScreen(); r(); }, 400))")
+        b.evaluate(s, "document.getElementById('audit') && document.getElementById('audit').remove(); new Promise(r => setTimeout(() => { showAudit(); r(); }, 400))")
     txt = b.evaluate(s, "new Promise(r => { const f = () => { const e = document.getElementById('audit'); e ? r(e.textContent) : setTimeout(f, 50); }; f(); })")
     b.close_tab()
     return json.loads(txt)
@@ -75,7 +75,7 @@ def selftest(b):
             ch = b.send('Page.getLayoutMetrics', session=s)['cssContentSize']['height']
             b.send('Emulation.setDeviceMetricsOverride', {'width': 1280, 'height': int(ch), 'deviceScaleFactor': 1, 'mobile': False}, s)
         expr = (f"(()=>{{const st=document.createElement('style');st.textContent={json.dumps(css)};document.head.appendChild(st);}})();"
-                f"{js};new Promise(r=>setTimeout(()=>{{auditScreen();r(document.getElementById('audit').textContent)}},300))")
+                f"{js};new Promise(r=>setTimeout(()=>{{showAudit();r(document.getElementById('audit').textContent)}},300))")
         r = json.loads(b.evaluate(s, expr))
         b.close_tab()
         ok = len(r[key]) > 0

@@ -355,7 +355,7 @@
   "prop.denominator": "Знаменатель",
   "prop.noParams": "У этого типа нет параметров",
   "prop.formula": "X(p) =",
-  "prop.formula.hint": "Формула от p, до 400 знаков",
+  "prop.formula.hint": "до 400 знаков",
   "value.processOnly": "действует в Процессе и Минимуме",
   "value.none": "Букв в параметрах нет",
   "value.hint": "Одно значение для всех исследований",

@@ -363,6 +363,15 @@ export interface LayoutModel {
   resize(column: 'left' | 'right', width: number): void;
 }
 
+/** Единственная строка уведомлений (А2): что в ней сейчас. */
+export interface NoticeLine {
+  notice: NoticeModel | null;
+  /** Сколько ещё незакрытых: они в `noticeLog`. */
+  others: number;
+  /** Строку читают: пока указатель или фокус на ней, время стоит. */
+  hold(by: 'pointer' | 'focus', on: boolean): void;
+}
+
 export interface NoticeModel {
   id: number;
   kind: 'info' | 'ok' | 'warn' | 'error';
