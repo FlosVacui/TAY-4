@@ -7,11 +7,13 @@ use serde::{Deserialize, Serialize};
 use tay4_control::files::{
     self, FieldList, FileError, Format, Loss, Note, Reason, RecordReason, SaveTarget, Warning,
 };
+use tay4_control::snapshot::{Family, Range, Resume, Snapshot};
 use tay4_control::variant::UnknownField;
-use tay4_control::{Letter, Record, Value, Variant};
+use tay4_control::{Letter, Mode, Opening, Record, Value, Variant, snapshot};
 
 use crate::problem::{Place, Position, Problem, ReasonCode, Severity};
-use crate::request::{BlockOrder, ElementInput, Letters};
+use crate::reply::ProcessPath;
+use crate::request::{BlockOrder, CalcMode, ElementInput, Letters, OpenAt, StepGrid};
 use crate::system;
 
 /// Формат файла варианта.
@@ -82,6 +84,71 @@ pub struct ElementData {
     pub unknown: Vec<ExtraField>,
 }
 
+/// Параметры счёта, от которых зависит кривая: у снимка они свои.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotParams {
+    /// Режим.
+    pub mode: CalcMode,
+    /// Порядок дроби Паде.
+    pub pade: u32,
+    /// Шаг счёта кривых.
+    pub step: String,
+    /// Точка размыкания Найквиста.
+    pub open_nyquist: OpenAt,
+    /// Точка размыкания ЛАЧХ.
+    pub open_bode: OpenAt,
+    /// Точка размыкания исследования «Система».
+    pub open_system: OpenAt,
+    /// Длительность процесса; пусто — подбирает ядро.
+    pub time_to: String,
+    /// Диапазон A годографа.
+    pub locus_a: StepGrid,
+}
+
+/// Семейство, к которому относится снимок.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotFamily {
+    /// Что ввели: «от, до, шаг».
+    pub range: StepGrid,
+    /// Значение A последней кривой.
+    pub last: String,
+}
+
+/// Снимок: система и её параметры счёта.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotData {
+    /// Номер стиля кривой, с единицы.
+    pub slot: u32,
+    /// Семейство; нет — закреплён вручную.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub family: Option<SnapshotFamily>,
+    /// Порядок R и N.
+    pub order: Option<BlockOrder>,
+    /// Зерно.
+    pub random_seed: Option<u32>,
+    /// Значения букв.
+    pub letters: Letters,
+    /// Параметры счёта.
+    pub params: SnapshotParams,
+    /// Окно процесса, сдвинутое «Продолжить».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub resume: Option<ProcessPath>,
+    /// Записи звеньев.
+    pub elements: Vec<ElementData>,
+    /// Незнакомые поля снимка.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ExtraField>>"))]
+    pub unknown: Vec<ExtraField>,
+}
+
 /// Вариант целиком: то, что лежит в файле.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -97,6 +164,10 @@ pub struct VariantData {
     pub letters: Letters,
     /// Записи в порядке файла.
     pub elements: Vec<ElementData>,
+    /// Снимки: закреплённые варианты в порядке закрепления.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<SnapshotData>>"))]
+    pub snapshots: Vec<SnapshotData>,
     /// Незнакомые поля корня.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ExtraField>>"))]
@@ -185,6 +256,10 @@ pub(crate) fn write(
             target = Format::V3;
             // Порядок блоков v3 пишет всегда (раздел 6, п. 3)
             variant.set_order(Some(variant.order().unwrap_or_default()));
+            let left = files::left_out(&variant);
+            if left > 0 {
+                losses = vec![warn(ReasonCode::LossSnapshotsLarge).count("count", left)];
+            }
             files::to_v3(&variant).map_err(|_| Problem::bad_request())?
         }
     };
@@ -206,11 +281,20 @@ fn unknown(fields: &[ExtraField]) -> Vec<UnknownField> {
     fields.iter().map(|f| UnknownField { name: f.name.clone(), raw: f.raw.clone() }).collect()
 }
 
-fn describe(v: &Variant) -> VariantData {
+fn letters(v: &Variant) -> Letters {
     let letter = |l| {
         let text = v.letters.get(l).text();
         (!text.is_empty()).then(|| text.to_owned())
     };
+    Letters {
+        a: letter(Letter::A),
+        b: letter(Letter::B),
+        c: letter(Letter::C),
+        d: letter(Letter::D),
+    }
+}
+
+fn elements(v: &Variant) -> Vec<ElementData> {
     let element = |r: &Record| ElementData {
         position: r.position().into(),
         kind: r.kind().into(),
@@ -219,22 +303,126 @@ fn describe(v: &Variant) -> VariantData {
         formula: (r.kind() == tay4_control::scheme::FORMULA_TYPE).then(|| r.formula().to_owned()),
         unknown: extra(&r.unknown),
     };
+    v.records().iter().map(element).collect()
+}
+
+fn describe(v: &Variant) -> VariantData {
     VariantData {
         title: v.title().to_owned(),
         order: v.order().map(Into::into),
         random_seed: v.random_seed,
-        letters: Letters {
-            a: letter(Letter::A),
-            b: letter(Letter::B),
-            c: letter(Letter::C),
-            d: letter(Letter::D),
-        },
-        elements: v.records().iter().map(element).collect(),
+        letters: letters(v),
+        elements: elements(v),
+        snapshots: v.snapshots.iter().map(describe_snapshot).collect(),
         unknown: extra(&v.unknown),
     }
 }
 
+impl From<Mode> for CalcMode {
+    fn from(m: Mode) -> Self {
+        match m {
+            Mode::Main => Self::Main,
+            Mode::Compat11 => Self::Compat11,
+        }
+    }
+}
+
+impl From<Opening> for OpenAt {
+    fn from(o: Opening) -> Self {
+        match o {
+            Opening::H => Self::H,
+            Opening::X => Self::X,
+        }
+    }
+}
+
+fn grid(r: &Range) -> StepGrid {
+    StepGrid { from: r.from.clone(), to: r.to.clone(), step: r.step.clone() }
+}
+
+fn range(g: &StepGrid) -> Range {
+    Range { from: g.from.clone(), to: g.to.clone(), step: g.step.clone() }
+}
+
+fn describe_snapshot(s: &Snapshot) -> SnapshotData {
+    let p = &s.params;
+    SnapshotData {
+        slot: s.slot.into(),
+        family: s
+            .family
+            .as_ref()
+            .map(|f| SnapshotFamily { range: grid(&f.range), last: f.last.clone() }),
+        order: s.variant.order().map(Into::into),
+        random_seed: s.variant.random_seed,
+        letters: letters(&s.variant),
+        params: SnapshotParams {
+            mode: p.mode.into(),
+            pade: p.pade.order(),
+            step: p.step.clone(),
+            open_nyquist: p.open_nyquist.into(),
+            open_bode: p.open_bode.into(),
+            open_system: p.open_system.into(),
+            time_to: p.time_to.clone(),
+            locus_a: grid(&p.locus_a),
+        },
+        resume: s.resume.as_ref().map(|r| ProcessPath {
+            from: r.from.clone(),
+            to: r.to.clone(),
+            shifts: r.shifts,
+            nodes: r.nodes,
+        }),
+        elements: elements(&s.variant),
+        unknown: extra(&s.variant.unknown),
+    }
+}
+
+/// Негодный снимок — ошибка программы: сеанс таких не хранит.
+fn build_snapshot(s: &SnapshotData) -> Result<Snapshot, Problem> {
+    let bad = |_| Problem::bad_request();
+    let p = &s.params;
+    let mut variant = system_of(&s.elements, s.order, s.random_seed, &s.letters)?;
+    variant.unknown = unknown(&s.unknown);
+    let made = Snapshot {
+        variant,
+        slot: u8::try_from(s.slot).map_err(|_| Problem::bad_request())?,
+        family: s.family.as_ref().map(|f| Family { range: range(&f.range), last: f.last.clone() }),
+        params: snapshot::SnapshotParams {
+            mode: p.mode.into(),
+            pade: p.pade.try_into().map_err(bad)?,
+            step: p.step.clone(),
+            open_nyquist: p.open_nyquist.into(),
+            open_bode: p.open_bode.into(),
+            open_system: p.open_system.into(),
+            time_to: p.time_to.clone(),
+            locus_a: range(&p.locus_a),
+        },
+        resume: s.resume.as_ref().map(|r| Resume {
+            from: r.from.clone(),
+            to: r.to.clone(),
+            shifts: r.shifts,
+            nodes: r.nodes,
+        }),
+    };
+    if made.bad_field().is_some() { Err(Problem::bad_request()) } else { Ok(made) }
+}
+
 fn build(data: &VariantData) -> Result<Variant, Problem> {
+    let mut v = system_of(&data.elements, data.order, data.random_seed, &data.letters)?;
+    v.set_title(&data.title).map_err(|_| Problem::bad_request())?;
+    if data.snapshots.len() > snapshot::MAX_SNAPSHOTS {
+        return Err(Problem::bad_request());
+    }
+    v.snapshots = data.snapshots.iter().map(build_snapshot).collect::<Result<_, _>>()?;
+    v.unknown = unknown(&data.unknown);
+    Ok(v)
+}
+
+fn system_of(
+    elements: &[ElementData],
+    order: Option<BlockOrder>,
+    random_seed: Option<u32>,
+    letters: &Letters,
+) -> Result<Variant, Problem> {
     let record = |e: &ElementData| -> Result<Record, Problem> {
         let input = ElementInput {
             position: e.position,
@@ -250,13 +438,11 @@ fn build(data: &VariantData) -> Result<Variant, Problem> {
         r.unknown = unknown(&e.unknown);
         Ok(r)
     };
-    let records = data.elements.iter().map(record).collect::<Result<_, _>>()?;
+    let records = elements.iter().map(record).collect::<Result<_, _>>()?;
     let mut v = Variant::new(records).map_err(|_| Problem::bad_request())?;
-    v.set_title(&data.title).map_err(|_| Problem::bad_request())?;
-    v.set_order(data.order.map(Into::into));
-    v.random_seed = data.random_seed;
-    v.letters = system::letters(&data.letters)?;
-    v.unknown = unknown(&data.unknown);
+    v.set_order(order.map(Into::into));
+    v.random_seed = random_seed;
+    v.letters = system::letters(letters)?;
     Ok(v)
 }
 
@@ -305,6 +491,8 @@ fn reason(reason: &Reason) -> Problem {
         Reason::Record { number, reason } => record_reason(reason).count("record", *number),
         Reason::NotSelected(p) => of(R::NotSelected).text("position", p.to_string()),
         Reason::ManySelected(p) => of(R::ManySelected).text("position", p.to_string()),
+        Reason::BadSnapshots => of(R::BadSnapshots),
+        Reason::BadSnapshot { number } => of(R::BadSnapshot).count("snapshot", *number),
         Reason::UnknownTooLarge => of(R::UnknownTooLarge),
         // Новая причина обязана получить текст: см. тест полноты
         _ => of(R::FileError),
@@ -391,6 +579,7 @@ pub(crate) fn loss(l: &Loss) -> Problem {
             warn(R::LossLetters).text("values", one.join(", "))
         }
         Loss::RandomSeed(seed) => warn(R::LossSeed).count("seed", *seed as usize),
+        Loss::Snapshots(count) => warn(R::LossSnapshots).count("count", *count),
         Loss::Unknown(list) => fields(warn(R::LossUnknown), list),
         _ => warn(R::FileError),
     }
@@ -424,7 +613,9 @@ mod tests {
     /// Описание для сеанса ничего не теряет: файл возвращается байт в байт.
     #[test]
     fn examples_survive_the_session() {
-        for name in ["default", "link-12", "link-21", "nonlinear-12", "signal-05", "uc-03a"] {
+        for name in
+            ["default", "link-12", "link-21", "nonlinear-12", "signal-05", "uc-03a", "snapshots"]
+        {
             let data = example(name);
             let got = parse(&data, "x.json").unwrap();
             assert_eq!((got.format, got.warnings.len()), (FileFormat::V3, 0), "{name}");
@@ -439,6 +630,22 @@ mod tests {
             let json = serde_json::to_string(&got.variant).unwrap();
             assert_eq!(serde_json::from_str::<VariantData>(&json).unwrap(), got.variant);
         }
+    }
+
+    /// Лишние снимки названы, а негодный не пишется: такой файл не прочитать.
+    #[test]
+    fn snapshots_left_out_are_named() {
+        let mut v = parse(&example("snapshots"), "x.json").unwrap().variant;
+        let spare = ElementData { selected: false, ..v.elements[0].clone() };
+        let mut big = v.snapshots[0].clone();
+        big.elements.extend(vec![spare; 400]);
+        v.snapshots = vec![big; 8];
+        let got = save(&v, FileFormat::V3, "x.json", SaveRule::Keep);
+        assert_eq!(got.losses[0].reason, Some(ReasonCode::LossSnapshotsLarge));
+        assert!(parse(got.text.as_bytes(), "x.json").unwrap().variant.snapshots.len() < 8);
+        v.snapshots.truncate(1);
+        v.snapshots[0].params.step = "0".into();
+        assert!(write(&v, FileFormat::V3, "x.json", SaveRule::Keep, None).is_err());
     }
 
     #[test]

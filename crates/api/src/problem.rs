@@ -672,6 +672,10 @@ reasons! {
     ManySelected = "many_selected",
     /// Неизвестные поля больше 256 КиБ.
     UnknownTooLarge = "unknown_too_large",
+    /// `snapshots` не список до 19 снимков.
+    BadSnapshots = "bad_snapshots",
+    /// Отказ в снимке: поле называет место.
+    BadSnapshot = "bad_snapshot",
     /// В старом файле выбрано несколько записей позиции.
     SeveralSelected = "several_selected",
     /// Пара «позиция, тип» записана несколько раз.
@@ -700,6 +704,10 @@ reasons! {
     LossSeed = "loss_seed",
     /// Не хранятся неизвестные поля.
     LossUnknown = "loss_unknown",
+    /// Снимки.
+    LossSnapshots = "loss_snapshots",
+    /// Снимки, которым не хватило места в файле v3.
+    LossSnapshotsLarge = "loss_snapshots_large",
     /// Типа нет в CONTROL 1.1.
     NoteNewType = "note_new_type",
     /// Записей больше, чем читает CONTROL 1.1.
@@ -728,6 +736,10 @@ reasons! {
     BackupFailed = "backup_failed",
     /// «Перечитать»: своя правка осталась в файле рядом.
     OwnEditKept = "own_edit_kept",
+    /// Черновик не записывается: работа пока только в окне.
+    DraftNotKept = "draft_not_kept",
+    /// Настройки держит другая запущенная программа.
+    SettingsElsewhere = "settings_elsewhere",
 }
 
 /// Подстановка в текст сообщения.

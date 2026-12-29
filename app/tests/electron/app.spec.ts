@@ -176,7 +176,7 @@ test('правка идёт через главный процесс и возв
   await expect(k).toHaveValue('');
 });
 
-test('песочница: в окне нет Node, моста хватает только на восемь вызовов', async () => {
+test('песочница: в окне нет Node, моста хватает только на десять вызовов', async () => {
   const inside = await page.evaluate(() => ({
     require: typeof (globalThis as Record<string, unknown>).require,
     process: typeof (globalThis as Record<string, unknown>).process,
@@ -185,7 +185,7 @@ test('песочница: в окне нет Node, моста хватает т�
   expect(inside).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['fault', 'hello', 'onAsk', 'onCore', 'onMenu', 'onNotice', 'onSnapshot', 'send'],
+    bridge: ['drop', 'fault', 'hello', 'onAsk', 'onCore', 'onLists', 'onMenu', 'onNotice', 'onSnapshot', 'send'],
   });
   const prefs = await program.evaluate(({ webContents }) => {
     const [contents] = webContents.getAllWebContents();

@@ -4,7 +4,7 @@ import type { Settings } from '../session';
 import { POSITIONS } from '../session';
 import type { AppView, ViewDeps } from './app-view';
 import type { CommandId } from './command-ids';
-import { ANALYSIS_VIEWS, FREQ_VIEWS } from './command-ids';
+import { ANALYSIS_VIEWS, FREQ_VIEWS, RECENT_SLOTS } from './command-ids';
 import type { Area, CommandSpec } from './registry';
 import { TABS } from './studies';
 
@@ -83,7 +83,28 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.openWindow',
       run: () => view.send({ t: 'file.open', window: 'new' }),
     },
-    soon('file.recent', 'cmd.recent'),
+    { id: 'window.new', label: 'cmd.windowNew', run: () => view.send({ t: 'shell.window' }) },
+    { id: 'file.start', label: 'cmd.start', run: () => view.openStart() },
+    {
+      id: 'file.recent',
+      label: 'start.noRecent',
+      gone: () => (view.lists.recent?.length ?? 0) > 0,
+      why: () => (view.lists.recent ? 'why.noRecent' : 'why.portable'),
+    },
+    ...RECENT_SLOTS.map((slot): CommandSpec => {
+      const file = () => view.lists.recent?.[slot - 1];
+      return {
+        id: `recent.${slot}`,
+        label: 'cmd.recentFile',
+        args: () => ({ name: file()?.name ?? '' }),
+        tail: () => view.why(file()?.problem),
+        gone: () => !file(),
+        run: () => {
+          const { id } = file() ?? {};
+          if (id !== undefined) view.send({ t: 'file.recent', id });
+        },
+      };
+    }),
     soon('file.examples', 'cmd.examples'),
     { id: 'file.save', label: 'cmd.save', keys: ['Mod+KeyS'], run: file('file.save') },
     { id: 'file.saveAs', label: 'cmd.saveAs', keys: ['Mod+Shift+KeyS'], run: file('file.saveAs') },

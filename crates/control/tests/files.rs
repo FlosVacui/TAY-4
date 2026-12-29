@@ -10,9 +10,10 @@ use std::path::PathBuf;
 use serde_json::Value as Json;
 use tay4_control::files::{
     Export, FieldName, FileError, Format, Loaded, Loss, MAX_FILE_SIZE, MAX_UNKNOWN_SIZE, Place,
-    Reason, RecordReason, SaveTarget, Warning, autosave_target, is_variant, needs_backup, read,
-    to_control2, to_v3, to_vrt,
+    Reason, RecordReason, SaveTarget, Warning, autosave_target, is_variant, left_out, needs_backup,
+    read, to_control2, to_v3, to_vrt,
 };
+use tay4_control::snapshot::Snapshot;
 use tay4_control::variant::UnknownField;
 use tay4_control::{BlockOrder, Letter, NumberText, Position, Record, Value, Variant};
 
@@ -87,7 +88,7 @@ fn examples_are_written_back_byte_for_byte() {
         assert_eq!(json(&windows), Ok(got));
         seen += 1;
     }
-    assert_eq!(seen, 54);
+    assert_eq!(seen, 55);
 }
 
 #[test]
@@ -95,7 +96,7 @@ fn bad_files_have_the_code_and_reason_of_the_table() {
     let cases: Json =
         serde_json::from_str(&fs::read_to_string(schemas("invalid-cases.json")).unwrap()).unwrap();
     let cases = cases.as_array().unwrap();
-    assert_eq!(cases.len(), 118);
+    assert_eq!(cases.len(), 151);
     for case in cases {
         let field = |k: &str| case[k].as_str().unwrap();
         let data = match case["latin1"].as_str() {
@@ -109,6 +110,108 @@ fn bad_files_have_the_code_and_reason_of_the_table() {
         let whole =
             field("file") == "x.vrt" && matches!(e.reason.code(), "no_records" | "not_selected");
         assert_eq!(e.place.is_none(), whole, "{}", field("name"));
+    }
+}
+
+// --- Снимки, раздел 3.1 ---------------------------------------------------------------
+
+fn with_snapshots() -> (String, Variant) {
+    let data = fs::read_to_string(schemas("examples/snapshots.json")).unwrap();
+    let data = data.replace("\r\n", "\n");
+    let variant = json(&data).unwrap().variant;
+    (data, variant)
+}
+
+#[test]
+fn snapshots_are_read_with_their_own_system_and_params() {
+    let (data, v) = with_snapshots();
+    let [hand, first, second] = &v.snapshots[..] else { panic!() };
+    assert_eq!((hand.slot, first.slot, second.slot), (1, 1, 2));
+    assert_eq!((hand.params.mode, hand.params.pade.order()), (tay4_control::Mode::Compat11, 2));
+    assert_eq!(hand.params.open_bode, tay4_control::Opening::X);
+    assert_eq!(hand.resume.as_ref().unwrap().nodes, 1001);
+    assert_eq!(hand.variant.letters.get(Letter::A).text(), "2.037");
+    assert!(hand.family.is_none() && first.family == second.family);
+    assert_eq!(first.family.as_ref().unwrap().last, "3");
+    // Сам вариант — тот же, что без снимков
+    let mut bare = v.clone();
+    bare.snapshots.clear();
+    let short = text(&bare);
+    assert!(!short.contains("snapshots") && data.starts_with(short.trim_end_matches("\n}\n")));
+    // Незнакомые поля снимка и его записи возвращаются дословно
+    let more = data.replacen("\"slot\": 1,", "\"slot\": 1,\n      \"note\": 1.50E+400,", 1);
+    let got = json(&more).unwrap();
+    assert_eq!(warnings(&got), ["неизвестные поля сохранены без изменений: note"]);
+    assert!(text(&got.variant).contains("\n      \"note\": 1.50E+400\n    }"));
+}
+
+#[test]
+fn bad_snapshot_is_refused_with_its_place() {
+    let (data, _) = with_snapshots();
+    let at = |old: &str, new: &str| {
+        let (code, .., path) = refused(&data.replacen(old, new, 1));
+        assert_eq!(code, "bad_snapshot");
+        path
+    };
+    assert_eq!(at("\"pade\": 2", "\"pade\": 6"), "/snapshots/0/params/pade");
+    assert_eq!(at("\"step\": \"0.01\"", "\"step\": \"0\""), "/snapshots/0/params/step");
+    assert_eq!(at("\"nodes\": 1001", "\"nodes\": -1"), "/snapshots/0/resume/nodes");
+    assert_eq!(at("\"last\": \"3\"", "\"last\": \"A\""), "/snapshots/1/family/last");
+    assert_eq!(at("\"mode\":", "\"digits\": 5, \"mode\":"), "/snapshots/0/params/digits");
+}
+
+/// Файл со снимками должен открываться и прежней программой: у неё они — незнакомое
+/// поле, а таких полей не больше 256 КиБ. Лишние снимки не пишутся.
+#[test]
+fn snapshots_that_do_not_fit_are_left_out() {
+    let (_, mut v) = with_snapshots();
+    let [hand, first, second] = <[_; 3]>::try_from(v.snapshots.clone()).unwrap();
+    let mut big = hand.clone();
+    let spare =
+        Record::new(Position::W, 12, false, vec![value("-1.2345678901234"); 20], String::new());
+    let mut records = big.variant.records().to_vec();
+    records.extend(vec![spare.unwrap(); 100]);
+    big.variant = Variant::new(records).unwrap();
+    v.snapshots = vec![hand, big.clone(), first.clone(), second.clone()];
+    // Сколько места займут незнакомые поля, чтобы снимкам хватило ровно `left` байт
+    let mut bare = v.clone();
+    bare.snapshots.clear();
+    let base = text(&bare).len();
+    let fill = |v: &mut Variant, left: usize| {
+        let head = ",\n  \"x\": \"\"".len();
+        let raw = format!("\"{}\"", "y".repeat(MAX_UNKNOWN_SIZE - left - head));
+        v.unknown = vec![UnknownField { name: "x".into(), raw }];
+    };
+    let size = |snapshots: &[Snapshot]| {
+        let mut own = bare.clone();
+        own.snapshots = snapshots.to_vec();
+        text(&own).len() - base
+    };
+    let check = |v: &mut Variant, left: usize, kept: &[Snapshot]| {
+        fill(v, left);
+        assert_eq!(left_out(v), v.snapshots.len() - kept.len());
+        let back = json(&text(v)).unwrap().variant.snapshots;
+        assert!(back == kept, "осталось {} из {}", back.len(), v.snapshots.len());
+    };
+    let all = v.snapshots.clone();
+    // Ровно предел проходит, на байт больше — нет: счёт тот же, что при чтении. Семейство
+    // уходит целиком, а если и этого мало — следующий с конца
+    check(&mut v, size(&all), &all);
+    check(&mut v, size(&all) - 1, &all[..2]);
+    check(&mut v, size(&all[..2]) - 1, &all[..1]);
+    check(&mut v, size(&all[..1]) - 1, &[]);
+    // Ручной закреплён позже семейства — первым уходит он
+    let mixed = [first, second, big];
+    v.snapshots = mixed.to_vec();
+    check(&mut v, size(&mixed) - 1, &mixed[..2]);
+    check(&mut v, size(&mixed[..2]) - 1, &[]);
+}
+
+#[test]
+fn old_formats_lose_snapshots_and_say_so() {
+    let (_, v) = with_snapshots();
+    for losses in [to_vrt(&v).unwrap().losses, to_control2(&v).losses] {
+        assert!(losses.contains(&Loss::Snapshots(3)), "{losses:?}");
     }
 }
 

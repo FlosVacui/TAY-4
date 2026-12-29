@@ -1,4 +1,4 @@
-"""Примеры файлов v3 в schemas/examples: UC-01…UC-09, вариант по умолчанию и по одному на каждый тип звена.
+"""Примеры файлов v3 в schemas/examples: UC-01…UC-09, вариант по умолчанию по одному на каждый тип звена и вариант со снимками.
 
   python tools/tests/gen_variant_examples.py          записать файлы заново
 
@@ -100,7 +100,23 @@ def examples():
         out[f'signal-{t:02d}'] = variant(f'Воздействие типа {t} на входе {c}', letters={'C': '0.3'} if t == 8 else None,
                                          seed=20261 if t == 5 else None, W=(5, '3', '0', '1.1', '0.7'), R=(1, '1.1'),
                                          **{c: (t, *params)})
+    out['snapshots'] = {**variant('Снимки: ручной и семейство по A', letters={'A': '3'}, **schema_a),
+                        'snapshots': snapshots(schema_a)}
     return {name: v3.dumps_v3(doc) for name, doc in out.items()}
+
+
+def snapshots(chosen):
+    """Снимки раздела 3.1: закреплённый вручную после «Продолжить» и две кривые семейства A = 1, 2, 3."""
+    def own(slot, a, pade=4, mode='main', **more):
+        doc = variant('', letters={'A': a}, **chosen)
+        system = {k: doc[k] for k in ('order', 'letters', 'elements')}
+        params = {'mode': mode, 'pade': pade, 'step': '0.01', 'openNyquist': 'h', 'openBode': 'x', 'openSystem': 'h',
+                  'timeTo': '', 'locusA': {'from': '0', 'to': '10', 'step': '1'}}
+        return {'slot': slot, **system, 'params': params, **more}
+
+    family = {'from': '1', 'to': '3', 'step': '1', 'last': '3'}
+    return [own(1, '2.037', 2, 'compat11', resume={'from': '0', 'to': '10', 'shifts': 1, 'nodes': 1001}),
+            own(1, '1', family=family), own(2, '2', family=family)]
 
 
 def main():

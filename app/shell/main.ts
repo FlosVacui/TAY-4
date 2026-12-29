@@ -44,10 +44,15 @@ process.on('unhandledRejection', stop);
 
 // Ожидание держит событие ready: схему app: program успевает объявить до него
 try {
-  const { takeOver } = await import('./program');
-  process.off('uncaughtException', stop);
-  process.off('unhandledRejection', stop);
-  takeOver();
+  const { standing } = await import('./standing');
+  // Окно открыла программа, которая уже работает
+  if (standing === 'handed') app.exit(0);
+  else {
+    const { takeOver } = await import('./program');
+    process.off('uncaughtException', stop);
+    process.off('unhandledRejection', stop);
+    takeOver();
+  }
 } catch (error) {
   stop(error);
 }

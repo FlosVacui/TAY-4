@@ -46,6 +46,13 @@ def _rec(**values):
     return lambda d: d['elements'][0].update(values)
 
 
+def _snapshot():
+    """Годный снимок варианта base()."""
+    return {'slot': 1, 'params': {'mode': 'main', 'pade': 4, 'step': '0.01', 'openNyquist': 'h', 'openBode': 'h',
+                                  'openSystem': 'h', 'timeTo': '', 'locusA': {'from': '0', 'to': '10', 'step': '1'}},
+            'elements': base()['elements']}
+
+
 def cases():
     out = []
 
@@ -167,6 +174,39 @@ def cases():
     c2('formula — null', 'record_formula_not_string', 'запись 1: формула не строка', _rec(type=21, formula=None))
     c2('formula 401 знак', 'record_formula_long', 'запись 1: формула длиннее 400 знаков', _rec(type=21, formula='p' * 401))
     c2('не выбрано W', 'not_selected', 'не выбрано звено W', _rec(sel=' '))
+
+    # снимки: раздел 3.1
+    many = 'snapshots не список до 19 снимков'
+    v('snapshots — объект', 'bad_snapshots', many, _set(snapshots={}))
+    v('snapshots: 20 снимков', 'bad_snapshots', many, _set(snapshots=[_snapshot()] * 20))
+
+    def shot(name, change, schema=True):
+        def second(d):
+            own = _snapshot()
+            change(own)
+            d['snapshots'] = [_snapshot(), own]
+        v('снимок: ' + name, 'bad_snapshot', 'снимок 2: данные неверны', second, schema)
+    v('снимок — строка', 'bad_snapshot', 'снимок 1: данные неверны', _set(snapshots=['x']))
+    shot('нет params', lambda s: s.pop('params'))
+    shot('нет elements', lambda s: s.pop('elements'))
+    shot('параметр 1,5 в звене', lambda s: s['elements'][0].update(params=['1,5']))
+    shot('не выбрано W', lambda s: s['elements'][0].update(selected=False))
+    shot('order — r', _set(order='r'))
+    for name, value in (('0', 0), ('20', 20), ('строка', '1')):
+        shot('slot — ' + name, _set(slot=value))
+    for key, value in (('mode', '1.1'), ('pade', 3), ('step', '0'), ('step', '0.00e5'), ('step', '-1'), ('step', ''),
+                       ('openNyquist', 'H'), ('openBode', None), ('openSystem', ''), ('timeTo', '0'), ('timeTo', 'A'),
+                       ('locusA', {'from': '', 'to': '1', 'step': '1'}), ('locusA', {'from': '0', 'to': '1'}),
+                       ('locusA', {'from': '0', 'to': '1', 'step': '0'}), ('digits', 5)):
+        shot(f'{key} — {json.dumps(value)}', lambda s, k=key, x=value: s['params'].update({k: x}))
+    shot('режим 1.1 и Паде 6', lambda s: s['params'].update(mode='compat11', pade=6))
+    shot('step — 1e-400', lambda s: s['params'].update(step='1e-400'), schema=False)
+    family = {'from': '0', 'to': '1', 'step': '1', 'last': '1'}
+    shot('family без last', _set(family={'from': '0', 'to': '1', 'step': '1'}))
+    shot('family.last — буква', _set(family={**family, 'last': 'B'}))
+    shot('family.from длиннее 64', _set(family={**family, 'from': '1' * 65}))
+    shot('resume.shifts — дробь', _set(resume={'from': '0', 'to': '1', 'shifts': 1.5, 'nodes': 1}))
+    shot('resume — null', _set(resume=None))
 
     # .vrt: таблица М-V-012
     def line(i, text, at=1):

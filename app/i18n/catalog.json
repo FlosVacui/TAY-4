@@ -213,10 +213,8 @@
     ]
   },
   "MSG-028": {
-    "kind": "window",
-    "buttons": [
-      "dlg.ok"
-    ],
+    "kind": "notice",
+    "buttons": [],
     "help": "msg-028",
     "args": [
       "name"

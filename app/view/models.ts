@@ -271,10 +271,18 @@ export interface SliderModel {
   problem?: ProblemModel;
 }
 
+/** Стартовый экран. Есть сам, пока в окне ничего не сделали, и по команде `file.start`. */
 export interface StartModel {
-  recent: { id: number; name: string; path: string }[];
+  /** `reason` — почему файл сейчас не открыть: запись остаётся, нажать её можно. */
+  recent: { id: number; name: string; path: string; reason?: string; forget(): void }[];
+  /** Почему списка последних нет: переносный режим. */
+  noRecent: string | null;
   examples: { id: string; title: string; note: string }[];
   drafts: { id: string; name: string | null; time: string }[];
+  /** MSG-070 над черновиками; `null` — их нет. */
+  unsaved: MessageText | null;
+  /** Прошлый запуск кончился аварией. */
+  crashed: boolean;
   open(what: { recent: number } | { example: string } | { draft: string }): void;
   removeDraft(id: string): void;
 }

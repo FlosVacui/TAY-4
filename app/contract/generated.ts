@@ -1455,7 +1455,7 @@ to: number, };
 /**
  * Уточнение к сообщению: почему отказ или почему значения нет.
  */
-export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "settlingRequired" | "searchStep" | "variantsCounted" | "searchStoppedAt" | "variantsSkipped" | "skipOnThreshold" | "skipNoRoots" | "skipOutOfRange" | "skipNonlinearLoop" | "skipDelayBelowStep" | "skipStepLimit" | "skipMemory" | "skipStepAccuracy" | "skipSwitches" | "skipSliding" | "skipUnstableStep" | "skipOverflow" | "skipOther" | "onlyAmongCounted" | "searchTryCompat" | "commonHorizon" | "longestHorizon" | "ownHorizons" | "bestAtEdge" | "bestIsClose" | "variantsStepUnchecked" | "variantsShortPulse" | "variantsRounding" | "curvesShown" | "noSuchVariant" | "variantShown" | "variantUnstable" | "variantUncounted" | "rootEscapes" | "stepTooCoarse" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "processOverflow" | "windowLimited" | "windowGuessed" | "stepUnchecked" | "shortPulse" | "curveSensitive" | "curveUnchecked" | "curveRounding" | "byWindow" | "tailUnsettled" | "tailDeviates" | "nearZeroSteady" | "levelNotReached" | "maximumAtEdge" | "zeroReference" | "noInputLimit" | "noCycle" | "cycleForced" | "cycleRepeats" | "cycleLasts" | "cycleJitters" | "cycleTooFew" | "cycleChanging" | "cycleLinear" | "cycleLossless" | "onBoundary" | "feedbackNotUnit" | "weightNonlinear" | "gainPeakAtEdge" | "harmonicNotIncluded" | "harmonicUndefined" | "harmonicShifted" | "harmonicOtherScheme" | "harmonicZeroInput" | "cyclesAbsent" | "cyclesUndetermined" | "cyclesPartly" | "cyclesChecked" | "cyclesTouch" | "cyclesAtThreshold" | "cyclesContinuum" | "cyclesBudget" | "cyclesMany" | "cycleUnstablePlant" | "cycleOtherMode" | "cycleNoChange" | "cycleNoCount" | "cycleCrowded" | "cycleApproximate" | "cycleMeasureUseless" | "pinLimit" | "pinRepeated" | "cycleProcessLong" | "cycleAroundZero" | "cycleMethodOnly" | "cycleCompared" | "cycleOnlyProcess" | "cycleUnresolved" | "cycleShiftedInput" | "cycleNotReached" | "regionLetterInLaw" | "regionNoLetter" | "regionGainPositive" | "regionLeast" | "regionLeastFound" | "regionLeastUnclear" | "regionUnstable" | "regionUnstableStart" | "regionAbsent" | "regionNotFound" | "regionUndetermined" | "regionLimits" | "regionZeroInput" | "stepNonlinear" | "stepDelay" | "stepImproper" | "stepClosePoles" | "stepApproximate" | "stepUnfit" | "stepUndetermined" | "pointsOnlyProcess" | "pointsNoError" | "portraitWindow" | "trackFailed" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "disk_silent" | "backup_failed" | "own_edit_kept";
+export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "settlingRequired" | "searchStep" | "variantsCounted" | "searchStoppedAt" | "variantsSkipped" | "skipOnThreshold" | "skipNoRoots" | "skipOutOfRange" | "skipNonlinearLoop" | "skipDelayBelowStep" | "skipStepLimit" | "skipMemory" | "skipStepAccuracy" | "skipSwitches" | "skipSliding" | "skipUnstableStep" | "skipOverflow" | "skipOther" | "onlyAmongCounted" | "searchTryCompat" | "commonHorizon" | "longestHorizon" | "ownHorizons" | "bestAtEdge" | "bestIsClose" | "variantsStepUnchecked" | "variantsShortPulse" | "variantsRounding" | "curvesShown" | "noSuchVariant" | "variantShown" | "variantUnstable" | "variantUncounted" | "rootEscapes" | "stepTooCoarse" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "processOverflow" | "windowLimited" | "windowGuessed" | "stepUnchecked" | "shortPulse" | "curveSensitive" | "curveUnchecked" | "curveRounding" | "byWindow" | "tailUnsettled" | "tailDeviates" | "nearZeroSteady" | "levelNotReached" | "maximumAtEdge" | "zeroReference" | "noInputLimit" | "noCycle" | "cycleForced" | "cycleRepeats" | "cycleLasts" | "cycleJitters" | "cycleTooFew" | "cycleChanging" | "cycleLinear" | "cycleLossless" | "onBoundary" | "feedbackNotUnit" | "weightNonlinear" | "gainPeakAtEdge" | "harmonicNotIncluded" | "harmonicUndefined" | "harmonicShifted" | "harmonicOtherScheme" | "harmonicZeroInput" | "cyclesAbsent" | "cyclesUndetermined" | "cyclesPartly" | "cyclesChecked" | "cyclesTouch" | "cyclesAtThreshold" | "cyclesContinuum" | "cyclesBudget" | "cyclesMany" | "cycleUnstablePlant" | "cycleOtherMode" | "cycleNoChange" | "cycleNoCount" | "cycleCrowded" | "cycleApproximate" | "cycleMeasureUseless" | "pinLimit" | "pinRepeated" | "cycleProcessLong" | "cycleAroundZero" | "cycleMethodOnly" | "cycleCompared" | "cycleOnlyProcess" | "cycleUnresolved" | "cycleShiftedInput" | "cycleNotReached" | "regionLetterInLaw" | "regionNoLetter" | "regionGainPositive" | "regionLeast" | "regionLeastFound" | "regionLeastUnclear" | "regionUnstable" | "regionUnstableStart" | "regionAbsent" | "regionNotFound" | "regionUndetermined" | "regionLimits" | "regionZeroInput" | "stepNonlinear" | "stepDelay" | "stepImproper" | "stepClosePoles" | "stepApproximate" | "stepUnfit" | "stepUndetermined" | "pointsOnlyProcess" | "pointsNoError" | "portraitWindow" | "trackFailed" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "bad_snapshots" | "bad_snapshot" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "loss_snapshots" | "loss_snapshots_large" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "disk_silent" | "backup_failed" | "own_edit_kept" | "draft_not_kept" | "settings_elsewhere";
 
 /**
  * По чему ищется область автоколебаний.
@@ -1517,6 +1517,97 @@ position: number, } | { "by": "value",
  * Текст поля.
  */
 text: string, };
+
+/**
+ * Снимок: система и её параметры счёта.
+ */
+export type SnapshotData = { 
+/**
+ * Номер стиля кривой, с единицы.
+ */
+slot: number, 
+/**
+ * Семейство; нет — закреплён вручную.
+ */
+family?: SnapshotFamily, 
+/**
+ * Порядок R и N.
+ */
+order: BlockOrder | null, 
+/**
+ * Зерно.
+ */
+randomSeed: number | null, 
+/**
+ * Значения букв.
+ */
+letters: Letters, 
+/**
+ * Параметры счёта.
+ */
+params: SnapshotParams, 
+/**
+ * Окно процесса, сдвинутое «Продолжить».
+ */
+resume?: ProcessPath, 
+/**
+ * Записи звеньев.
+ */
+elements: Array<ElementData>, 
+/**
+ * Незнакомые поля снимка.
+ */
+unknown?: Array<ExtraField>, };
+
+/**
+ * Семейство, к которому относится снимок.
+ */
+export type SnapshotFamily = { 
+/**
+ * Что ввели: «от, до, шаг».
+ */
+range: StepGrid, 
+/**
+ * Значение A последней кривой.
+ */
+last: string, };
+
+/**
+ * Параметры счёта, от которых зависит кривая: у снимка они свои.
+ */
+export type SnapshotParams = { 
+/**
+ * Режим.
+ */
+mode: CalcMode, 
+/**
+ * Порядок дроби Паде.
+ */
+pade: number, 
+/**
+ * Шаг счёта кривых.
+ */
+step: string, 
+/**
+ * Точка размыкания Найквиста.
+ */
+openNyquist: OpenAt, 
+/**
+ * Точка размыкания ЛАЧХ.
+ */
+openBode: OpenAt, 
+/**
+ * Точка размыкания исследования «Система».
+ */
+openSystem: OpenAt, 
+/**
+ * Длительность процесса; пусто — подбирает ядро.
+ */
+timeTo: string, 
+/**
+ * Диапазон A годографа.
+ */
+locusA: StepGrid, };
 
 /**
  * Устойчивость замкнутой системы.
@@ -2274,6 +2365,10 @@ letters: Letters,
  * Записи в порядке файла.
  */
 elements: Array<ElementData>, 
+/**
+ * Снимки: закреплённые варианты в порядке закрепления.
+ */
+snapshots?: Array<SnapshotData>, 
 /**
  * Незнакомые поля корня.
  */

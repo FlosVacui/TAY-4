@@ -4,6 +4,7 @@
 use super::json::{Fields, Member, Node};
 use super::reason::{FieldList, FileError, Reason, RecordReason, Warning, quote, russian};
 use super::record::{Draft, Item, build};
+use super::snapshots;
 use super::write::unknown_size;
 use super::{Format, Loaded, MAX_UNKNOWN_SIZE, RECORD_KEYS, ROOT_KEYS, VERSION_V3};
 use crate::scheme::{BlockOrder, FORMULA_TYPE};
@@ -14,18 +15,26 @@ type Result<T> = core::result::Result<T, FileError>;
 
 /// Счёт неизвестных полей: имена для предупреждения и общий объём.
 #[derive(Default)]
-struct Unknown {
-    names: FieldList,
+pub(super) struct Unknown {
+    pub(super) names: FieldList,
     size: usize,
     /// Поле, на котором объём превысил предел. Файл уже отвергнут, осталось
     /// найти причины важнее; поля дальше не копируются.
-    excess: Option<FileError>,
+    pub(super) excess: Option<FileError>,
 }
 
 impl Unknown {
     /// Неизвестные поля объекта; `record` — номер записи.
     fn take(&mut self, fields: &Fields<'_>, record: Option<usize>) -> Vec<UnknownField> {
-        let known: &[&str] = if record.is_some() { &RECORD_KEYS } else { &ROOT_KEYS };
+        self.keep(fields, if record.is_some() { &RECORD_KEYS } else { &ROOT_KEYS }, record)
+    }
+
+    pub(super) fn keep(
+        &mut self,
+        fields: &Fields<'_>,
+        known: &[&str],
+        record: Option<usize>,
+    ) -> Vec<UnknownField> {
         let mut keep = |m: &Member<'_>| {
             if self.excess.is_some() {
                 return None;
@@ -94,6 +103,36 @@ pub(super) fn read(fields: &Fields<'_>) -> Result<Loaded> {
         let title = node.string().ok_or_else(|| node.fail(Reason::BadTitle))?;
         head.set_title(&title).map_err(|_| node.fail(Reason::BadTitle))?;
     }
+    let mut unknown = Unknown::default();
+    let mut warnings = Vec::new();
+    let root_unknown = unknown.take(fields, None);
+    let mut variant = system(fields, &mut unknown, &mut warnings)?;
+    if let Some(node) = get("snapshots") {
+        variant.snapshots = snapshots::read(node, &mut unknown)?;
+        unknown.size += snapshots::size(&variant.snapshots);
+        if unknown.excess.is_none() && unknown.size > MAX_UNKNOWN_SIZE {
+            unknown.excess = Some(node.fail(Reason::UnknownTooLarge));
+        }
+    }
+    if let Some(excess) = unknown.excess {
+        return Err(excess);
+    }
+    if unknown.names.total > 0 {
+        warnings.push(Warning::UnknownKept(unknown.names));
+    }
+    variant.set_title(head.title()).map_err(|_| fail("title", Reason::BadTitle))?;
+    variant.unknown = root_unknown;
+    Ok(Loaded { variant, format: Format::V3, warnings })
+}
+
+/// Система: порядок, зерно, буквы и записи. Такие поля есть у корня и у снимка.
+pub(super) fn system(
+    fields: &Fields<'_>,
+    unknown: &mut Unknown,
+    warnings: &mut Vec<Warning>,
+) -> Result<Variant> {
+    let get = |key| fields.get(key);
+    let mut head = Variant::default();
     if let Some(node) = get("order") {
         head.set_order(Some(match node.string().as_deref() {
             Some("R") => BlockOrder::RN,
@@ -109,31 +148,20 @@ pub(super) fn read(fields: &Fields<'_>) -> Result<Loaded> {
         head.letters = letters(node)?;
     }
 
-    let no_records = || fail("elements", Reason::NoRecords);
+    let no_records = || fields.fail("elements", Reason::NoRecords);
     let elements = get("elements").ok_or_else(no_records)?;
-    let mut unknown = Unknown::default();
-    let root_unknown = unknown.take(fields, None);
     let mut drafts = Vec::new();
     for (i, node) in elements.array().ok_or_else(no_records)?.enumerate() {
-        drafts.push(record(&Item::open(i + 1, node)?, &mut unknown)?);
+        drafts.push(record(&Item::open(i + 1, node)?, unknown)?);
     }
     if drafts.is_empty() {
         return Err(no_records());
     }
-    let mut warnings = Vec::new();
-    let mut variant = build(drafts, &mut warnings).map_err(|r| elements.fail(r))?;
-    if let Some(excess) = unknown.excess {
-        return Err(excess);
-    }
-    if unknown.names.total > 0 {
-        warnings.push(Warning::UnknownKept(unknown.names));
-    }
-    variant.set_title(head.title()).map_err(|_| fail("title", Reason::BadTitle))?;
+    let mut variant = build(drafts, warnings).map_err(|r| elements.fail(r))?;
     variant.set_order(head.order());
     variant.random_seed = head.random_seed;
     variant.letters = head.letters;
-    variant.unknown = root_unknown;
-    Ok(Loaded { variant, format: Format::V3, warnings })
+    Ok(variant)
 }
 
 #[cfg(test)]

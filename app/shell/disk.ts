@@ -3,6 +3,7 @@
 // рисунки и таблицы. Диск трогает только главный процесс.
 import { createHash, randomBytes } from 'node:crypto';
 import type { FileHandle } from 'node:fs/promises';
+import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { access, chmod, constants, open, readdir, realpath, rename, rm, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -333,6 +334,37 @@ export async function writeAtomic(
   } catch (error) {
     await finish(task, temporary, () => rm(temporary, { force: true })).catch(() => undefined);
     throw error;
+  }
+}
+
+/**
+ * Заменить файл, не отпуская программу: компьютер выключают, и другого раза не будет.
+ * Больше незачем: диск, который не ответит, остановил бы всё. Известно, что он молчит, —
+ * его не спрашивают.
+ */
+export function writeNow(path: string, data: Uint8Array): void {
+  const call = gate.enter(ANY, path);
+  if (!call) throw new DiskError('disk_silent');
+  const temporary = temporaryFor(path);
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    const file = openSync(temporary, 'wx');
+    try {
+      writeFileSync(file, data);
+      fsyncSync(file);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(temporary, path);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Его и не было
+    }
+    throw error;
+  } finally {
+    gate.leave(call, true);
   }
 }
 

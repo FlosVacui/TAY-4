@@ -137,6 +137,7 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'file.saveAs': {},
   'file.saveControl2': {},
   'file.recent': { id: whole },
+  'file.forget': { id: whole },
   'file.example': { id },
   'file.draft': { id, action: oneOf('open', 'remove') },
   'shell.quit': {},

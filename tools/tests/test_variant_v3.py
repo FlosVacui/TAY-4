@@ -70,6 +70,9 @@ def test_schema_limits_match_code():
     p, element = SCHEMA['properties'], SCHEMA['$defs']['element']['properties']
     assert p['format'] == {'const': v3.FORMAT} and p['version'] == {'const': v3.VERSION}
     assert tuple(p) == v3.TOP_KEYS and tuple(element) == v3.ELEMENT_KEYS
+    own = SCHEMA['$defs']['snapshot']['properties']
+    assert tuple(own) == v3.SNAPSHOT_KEYS and own['slot']['maximum'] == p['snapshots']['maxItems'] == v3.MAX_SNAPSHOTS
+    assert SCHEMA['$defs']['shortText']['maxLength'] == v3.MAX_SNAPSHOT_TEXT
     assert (p['title']['maxLength'], p['randomSeed']['maximum']) == (v3.MAX_TITLE, v3.MAX_SEED)
     assert p['elements']['maxItems'] == v3.MAX_RECORDS and element['params']['maxItems'] == v3.MAX_PARAMS
     assert SCHEMA['$defs']['value']['maxLength'] == v3.MAX_VALUE and element['formula']['maxLength'] == v3.MAX_FORMULA
@@ -142,7 +145,7 @@ def test_mutations_reader_agrees_with_schema():
         try:
             got = load(doc)
         except v3.VariantError as err:
-            assert not valid or '1e400' in json.dumps(doc) and err.code in ('record_param_not_number',
+            assert not valid or '1e400' in json.dumps(doc) and err.code in ('record_param_not_number', 'bad_snapshot',
                                                                             'bad_letter_value'), (err.reason, doc)
             continue
         accepted += 1
@@ -456,9 +459,37 @@ def test_unknown_fields_limit_and_largest_file_can_be_written():
     data = v3.dumps_v3(got.doc)
     assert v3.read_bytes(data).doc == got.doc and len(data) < v3.MAX_FILE
     doc['x'] += 'я' * 20
-    assert failure(json.dumps(doc, ensure_ascii=False).encode()).reason == 'неизвестные поля больше 256 КиБ'
+    assert failure(json.dumps(doc, ensure_ascii=False).encode()).reason == 'неизвестные поля и снимки больше 256 КиБ'
     flat = json.dumps(bad.base())[:-1] + ', "x": [' + '1,' * 1_000_000 + '1]}'
     assert failure(flat.encode()).code == 'unknown_too_large'
+
+
+def test_snapshots_come_back_and_old_program_keeps_them():
+    data = (ROOT / 'schemas/examples/snapshots.json').read_bytes().replace(b'\r\n', b'\n')
+    doc = json.loads(data)
+    doc['snapshots'][1]['note'] = {'x': 1}
+    doc['snapshots'][1]['elements'][0]['mine'] = [1]
+    got = load(doc)
+    assert got.warnings == ['неизвестные поля сохранены без изменений: note, mine']
+    assert json.loads(v3.dumps_v3(got.doc)) == doc
+    # Программа до 6.1 снимков не знает: поле для неё незнакомое, как здесь — с чужим именем
+    strange = data.replace(b'"snapshots"', b'"snapshotz"')
+    old = v3.read_bytes(strange)
+    assert old.warnings == ['неизвестные поля сохранены без изменений: snapshotz']
+    assert v3.dumps_v3(old.doc) == strange
+    for write in (v3.to_vrt, v3.to_c2):
+        assert 'снимки: 3' in write(v3.read_bytes(data).doc).losses
+
+
+def test_snapshots_share_the_limit_with_unknown_fields():
+    doc = bad.base()
+    many = [{**doc['elements'][0], 'selected': False, 'type': 12, 'params': ['1.2345678901234'] * 20}] * 60
+    doc['snapshots'] = [{**bad._snapshot(), 'elements': doc['elements'] + many}] * 4
+    size = len(v3.dumps_v3(load(doc).doc)) - len(v3.dumps_v3(bad.base()))
+    doc['x'] = 'y' * (v3.MAX_UNKNOWN - size - len(',\n  "x": ""'))
+    load(doc)
+    doc['x'] += 'y'
+    assert failure(json.dumps(doc).encode()).code == 'unknown_too_large'
 
 
 def test_random_bytes_never_crash():

@@ -1,16 +1,16 @@
 // Главный процесс: сеансы, окна, файлы вариантов, надзор за ядром (arc42, раздел
-// 5.3). Не считает и N-API не загружает. Замок экземпляра и настройки — 4.5.
+// 5.3). Не считает и N-API не загружает. Папки и замок экземпляра — `standing.ts`.
 import { readFileSync, writeSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
-import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, session } from 'electron';
+import { BrowserWindow, Menu, app, clipboard, dialog, ipcMain, powerMonitor, session } from 'electron';
 import type { Problem } from '../contract';
 import { WasmCore, problem } from '../contract';
 import { Supervisor } from '../core-host';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { CommandReply, CoreState, FileCommand, ShellCommand, SystemMenu, Variant } from '../session';
+import type { CommandReply, Content, CoreState, FileCommand, FileLists, ShellCommand, SystemMenu } from '../session';
 import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand, readSettings } from '../session';
 import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
@@ -18,45 +18,73 @@ import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
 import { diskProblem, unanswered } from './disk';
 import { Documents } from './documents';
-import { folders, programFolder } from './folders';
+import { Drafts } from './drafts';
 import { Journal, faultName } from './journal';
+import { Mark } from './mark';
 import { menuTemplate } from './menu';
 import { FIRST_WAIT, Preferences } from './preferences';
+import { Recent } from './recent';
 import { harden, lockContents, registerScheme } from './security';
+import { hidden, onVisit, own, place, standing } from './standing';
 import { senderOf } from './trust';
 import type { Reopen } from './windows';
 import { CrashCount } from './windows';
 
 const here = dirname(fileURLToPath(import.meta.url));
-/** Проверки без экрана: окна не показываются. В собранной программе не действует. */
-const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
 const native = app.isPackaged
   ? join(process.resourcesPath, 'native', 'tay4_node.node')
   : (process.env.TAY4_NATIVE ?? join(here, '../../native/tay4_node.node'));
 
-const place = folders(
-  programFolder(app.getPath('exe'), process.env, process.platform),
-  app.getPath('appData'),
-  app.getPath('temp'),
-  app.getPath('documents'),
-);
-// Проверка даёт свою папку и сама её удаляет
-const chromium = hidden
-  ? (process.env.TAY4_PROFILE ?? `${place.chromium}-test-${process.pid}`)
-  : place.chromium;
-app.setPath('userData', chromium);
-app.setPath('sessionData', chromium);
-const journal = new Journal(hidden ? join(chromium, 'control.log') : place.journal, nodeClock);
-// «Документы» пользователя проверка не трогает
-const variants = hidden ? join(chromium, 'documents') : place.variants;
-const preferences = new Preferences(hidden ? join(chromium, 'settings.json') : place.settings, nodeClock, (reason) =>
-  tellAll({ problem: reason, kind: 'warn', actions: [] }),
+/** Папка настроек наша: чужие черновики, отметку и файл настроек без замка не трогают. */
+const first = standing === 'first';
+const journal = new Journal(place.journal, nodeClock);
+const preferences = new Preferences(
+  place.settings,
+  nodeClock,
+  (reason) => tellAll({ problem: reason, kind: 'warn', actions: [] }),
+  !first,
 );
 /** Читаются, пока готовится Electron. */
 const saved = preferences.read();
+const recent = new Recent(nodeClock, (store) => {
+  if (store && first) preferences.write({ recent: recent.paths });
+  tellLists();
+});
+const drafts = new Drafts(place.drafts, nodeClock);
+const mark = new Mark(place.mark, nodeClock);
+let crashed = false;
+
+/** Прочитать, что осталось от прошлых запусков. Окно этого не ждёт: списки придут потом. */
+async function recall(): Promise<void> {
+  if (first) {
+    const found = drafts.find().catch((error: unknown) => {
+      journal.write({ e: 'file', action: 'draft', code: diskProblem(error).reason });
+    });
+    crashed = await mark.raise();
+    if (crashed) journal.write({ e: 'crashed' });
+    await found;
+    tellLists();
+    // Стартового экрана нет: программу открыли файлом
+    if (own.file !== null && drafts.list.length > 0) {
+      tellAll({ problem: problem('MSG-070', undefined, { severity: 'warning' }), kind: 'warn', actions: ['file.start'] });
+    }
+  }
+  if (place.portable) return;
+  recent.load((await saved)?.recent);
+  await recent.checkAll();
+}
+
+const lists = (): FileLists => ({ recent: place.portable ? null : recent.list, drafts: drafts.list, crashed });
+function tellLists(): void {
+  for (const { window, greeted } of windows.values()) {
+    if (greeted && !window.isDestroyed()) window.webContents.send(CHANNELS.lists, lists());
+  }
+}
 /** Меню рисует система. Проверка включает это и на Windows. */
 const mac = process.platform === 'darwin' || (hidden && process.env.TAY4_MAC === '1');
 
+/** Столько брошенных файлов открывается разом: каждый — своё окно. */
+const DROPPED = 8;
 /** Сколько ждать последние ответы диска при выходе, мс. */
 const LAST_WAIT = 1000;
 /** Дождаться дела, но не дольше срока. */
@@ -65,7 +93,7 @@ const within = (work: () => Promise<void>): Promise<void> =>
 const pause = (ms: number): Promise<void> => new Promise((done) => void setTimeout(done, ms));
 /** Диск ответил на всё, журнал и настройки записаны. */
 async function lastCalls(): Promise<void> {
-  await Promise.all([journal.idle(), preferences.finish()]);
+  await Promise.all([journal.idle(), preferences.finish(), first && mark.lower()]);
   while (unanswered() > 0) await pause(10);
 }
 
@@ -105,10 +133,11 @@ function caught(error: unknown): void {
   tellAll({ problem: problem('MSG-067'), kind: 'error', actions: [] });
 }
 
-/** Уведомление во все открытые окна. */
+/** Уведомление во все открытые окна; страница ещё не готова — подождёт её. */
 function tellAll(notice: Notice): void {
-  for (const { window, greeted } of windows.values()) {
-    if (greeted && !window.isDestroyed()) window.webContents.send(CHANNELS.notice, notice);
+  for (const { window, greeted, late } of windows.values()) {
+    if (!greeted) late.push(notice);
+    else if (!window.isDestroyed()) window.webContents.send(CHANNELS.notice, notice);
   }
 }
 
@@ -127,6 +156,8 @@ interface Opened {
   /** Открыто после падения: закреплённые кривые потеряны (MSG-069). */
   reopened: boolean;
   careful: boolean;
+  /** Открыто без файла. */
+  start: boolean;
   /** Страница поздоровалась: раньше порт отдавать некому. */
   greeted: boolean;
   /** Уведомления, которые пришли раньше страницы. */
@@ -227,6 +258,8 @@ interface Pending {
   reason: Problem;
   buttons: readonly Key[];
   answer(button: Key | null): void;
+  /** Страница вопрос уже получила. */
+  sent: boolean;
 }
 const questions = new Map<number, Pending>();
 let lastQuestion = 0;
@@ -234,15 +267,19 @@ let lastQuestion = 0;
 const openedOf = (id: number): Opened | undefined =>
   [...windows.values()].find((opened) => opened.session === id && !opened.window.isDestroyed());
 
-/** Вопрос в окне; окна нет, оно зависло или ещё не открылось — системный. */
+/**
+ * Вопрос в окне; окна нет или оно зависло — системный. Страница ещё грузится — вопрос её
+ * ждёт, если только окно не закрывают: тогда ждать нечего.
+ */
 function ask(id: number, reason: Problem, own?: readonly Key[]): Promise<Key | null> {
   const buttons = own ?? entry(reason.msg ?? 'MSG-067').buttons;
   const opened = openedOf(id);
-  if (!opened?.greeted || opened.hung || opened.closing === 'dead') return askSystem(reason, buttons);
+  const waits = opened?.greeted || (opened?.closing === 'no' && quitting === 'no');
+  if (!opened || !waits || opened.hung || opened.closing === 'dead') return askSystem(reason, buttons);
   const question: Question = { id: ++lastQuestion, problem: reason, buttons };
   return new Promise((answer) => {
-    questions.set(question.id, { window: opened.window, reason, buttons, answer });
-    opened.window.webContents.send(CHANNELS.ask, question);
+    questions.set(question.id, { window: opened.window, reason, buttons, answer, sent: opened.greeted });
+    if (opened.greeted) opened.window.webContents.send(CHANNELS.ask, question);
   });
 }
 
@@ -343,8 +380,32 @@ function createDocuments(core: WasmCore): Documents {
       caught,
       log: (action, code) => journal.write({ e: 'file', action, code }),
     },
-    variants,
+    place.variants,
+    undefined,
+    { drafts, recent, changed: tellLists },
   );
+}
+
+/** Новое окно без файла. */
+function openEmpty(): number | null {
+  const opened = host.open();
+  if (!opened) return null;
+  documents.attach(opened.id);
+  openWindow(opened.id, 'first', true);
+  return opened.id;
+}
+
+/** Второй запуск или файл из проводника. `false` — программа заканчивается. */
+function visited(file: string | null): boolean {
+  if (quitting === 'agreed' || failing) return false;
+  if (file === null) return openEmpty() !== null;
+  const ids = [...windows.values()].filter(({ closing }) => closing === 'no').map((opened) => opened.session);
+  const active = BrowserWindow.getFocusedWindow();
+  const near = [...windows.values()].find(({ window }) => window === active)?.session;
+  const id = ids.find((one) => documents.blank(one)) ?? (near !== undefined && ids.includes(near) ? near : ids[0]) ?? openEmpty();
+  if (id === null) return false;
+  documents.openOutside(id, file).catch(caught);
+  return true;
 }
 
 /** Сеанс закрывается насовсем. */
@@ -389,7 +450,7 @@ async function quit(): Promise<void> {
   quitting = 'asked';
   const active = BrowserWindow.getFocusedWindow();
   /** С каким вариантом каждого сеанса пользователь согласился расстаться. */
-  const left = new Map<number, Variant | null>();
+  const left = new Map<number, Content | null>();
   try {
     for (;;) {
       // Пока спрашивали одно окно, другое, уже отпущенное, могли поправить:
@@ -416,7 +477,20 @@ async function quit(): Promise<void> {
 }
 const stillQuitting = (): boolean => quitting === 'asked';
 
-function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
+/**
+ * Компьютер выключают (ADR-0005, раздел 5, п. 5). `last` — это уже решено; иначе
+ * пользователь ещё может передумать, и программа работает дальше.
+ */
+function shutDown(last: boolean): void {
+  documents.saveNow();
+  if (!last || quitting === 'agreed') return;
+  // Вопросов больше нет: отвечать на них некогда
+  quitting = 'agreed';
+  journal.write({ e: 'shutdown' });
+  if (first) mark.lowerNow();
+}
+
+function openWindow(id: number, how: Reopen | 'first' = 'first', start = false): void {
   const window = new BrowserWindow({
     width: 1280,
     height: 720,
@@ -443,6 +517,7 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
     session: id,
     reopened: how !== 'first',
     careful: how === 'careful',
+    start,
     greeted: false,
     late: [],
     menu: [],
@@ -454,7 +529,14 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
   const off = host.subscribe(id, (snapshot) => {
     // Первый снимок страница берёт из hello
     if (opened.greeted) webContents.send(CHANNELS.snapshot, snapshot);
+    // Окон бывает несколько: на панели задач их различает имя файла
+    const { name, dirty } = snapshot.file;
+    const title = `${dirty ? '*' : ''}${name ?? words().t('status.unnamed')} — ${words().t('app.name')}`;
+    if (title !== window.getTitle()) window.setTitle(title);
   });
+  webContents.on('page-title-updated', (event) => event.preventDefault());
+  window.on('query-session-end', () => shutDown(false));
+  window.on('session-end', () => shutDown(true));
   // Масштаб страницы жестом — не дело оболочки. До загрузки кадра ещё нет
   webContents.once('did-finish-load', () => {
     webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
@@ -573,14 +655,9 @@ function outside(command: FileCommand | ShellCommand, from: Opened): CommandRepl
       announce({ t: 'starting' });
       supervisor.start();
       break;
-    case 'shell.window': {
-      const opened = host.open();
-      if (opened) {
-        documents.attach(opened.id);
-        openWindow(opened.id);
-      }
+    case 'shell.window':
+      openEmpty();
       break;
-    }
     case 'shell.menu':
       if (!mac) return refused;
       from.menu = command.sections;
@@ -604,9 +681,22 @@ ipcMain.handle(CHANNELS.hello, (event): Hello | null => {
   from.greeted = true;
   started = true;
   connect(from.window);
-  const { careful, reopened, late } = from;
+  const { careful, reopened, late, start } = from;
   for (const notice of late.splice(0)) from.window.webContents.send(CHANNELS.notice, notice);
-  return { snapshot, core: news, version: app.getVersion(), mac, careful, reopened };
+  for (const [id, pending] of questions) {
+    const { window, reason, buttons } = pending;
+    if (window !== from.window || pending.sent) continue;
+    pending.sent = true;
+    window.webContents.send(CHANNELS.ask, { id, problem: reason, buttons } satisfies Question);
+  }
+  return { snapshot, core: news, version: app.getVersion(), mac, careful, reopened, lists: lists(), start };
+});
+
+ipcMain.on(CHANNELS.drop, (event, raw: unknown) => {
+  const from = sender(event);
+  if (!from || !Array.isArray(raw) || quitting === 'agreed' || from.closing !== 'no') return;
+  const files = raw.filter((path): path is string => typeof path === 'string' && isAbsolute(path)).slice(0, DROPPED);
+  if (files.length > 0) documents.openFiles(from.session, files, 'same').catch(caught);
 });
 
 ipcMain.handle(CHANNELS.command, (event, raw: unknown): CommandReply | Promise<CommandReply> => {
@@ -661,12 +751,21 @@ const whenReady = async () => {
     os: `${process.platform} ${process.getSystemVersion()} ${process.arch}`,
     electron: process.versions.electron,
   });
+  if (!first) journal.write({ e: 'alone' });
   supervisor.start();
-  const first = host.open();
-  if (first) {
-    documents.attach(first.id);
-    openWindow(first.id);
+  // Windows о выключении говорит окнам, остальные — программе
+  powerMonitor.on('shutdown', () => shutDown(true));
+  if (own.file === null) openEmpty();
+  else {
+    const session = host.open();
+    if (session) {
+      documents.attach(session.id);
+      openWindow(session.id);
+      documents.openFiles(session.id, [own.file], 'same').catch(caught);
+    }
   }
+  recall().catch(caught);
+  onVisit(visited);
 };
 app.whenReady().then(whenReady).catch(caught);
 

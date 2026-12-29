@@ -108,7 +108,14 @@ pub enum Reason {
     NotSelected(Position),
     /// У позиции выбрано несколько записей (v3).
     ManySelected(Position),
-    /// Неизвестные поля больше 256 КиБ.
+    /// `snapshots` не список до 19 снимков.
+    BadSnapshots,
+    /// Отказ в снимке: какое поле, говорит место.
+    BadSnapshot {
+        /// Номер снимка, с единицы.
+        number: usize,
+    },
+    /// Неизвестные поля и снимки вместе больше 256 КиБ.
     UnknownTooLarge,
 }
 
@@ -199,6 +206,8 @@ impl Reason {
             Self::Record { reason, .. } => reason.code(),
             Self::NotSelected(_) => "not_selected",
             Self::ManySelected(_) => "many_selected",
+            Self::BadSnapshots => "bad_snapshots",
+            Self::BadSnapshot { .. } => "bad_snapshot",
             Self::UnknownTooLarge => "unknown_too_large",
         }
     }

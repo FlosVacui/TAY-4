@@ -1,6 +1,7 @@
-import type { FieldRule, Position, Problem, ReasonCode, StepGrid, SyncCore, SystemInput, VariantData } from '../contract';
+import type { FieldRule, Position, Problem, ReasonCode, StepGrid, SyncCore, SystemInput } from '../contract';
 import { problem } from '../contract';
 import type { CommandReply, Load, SessionCommand } from './commands';
+import type { Content } from './content';
 import type { Kept } from './history';
 import { History } from './history';
 import type {
@@ -84,8 +85,14 @@ export function blocksOf(variant: Variant, target: SliderTarget): Position[] {
     : blocks.filter((position) => selected(variant, position).params.includes(target.letter));
 }
 
-/** Вариант для записи в файл: те же поля, только без запрета на правку. */
-export const dataOf = (variant: Variant): VariantData => variant as unknown as VariantData;
+/** Система снимка: название и незнакомые поля файла — у самого варианта. */
+const systemPart = ({ order, randomSeed, letters, elements }: Variant): Variant => ({
+  title: '',
+  order,
+  randomSeed,
+  letters,
+  elements,
+});
 
 interface Gesture {
   /** Номер окна: по нему узнаются движения того же жеста. */
@@ -119,6 +126,7 @@ export class Session {
   /** Номер последнего снимка и семейства: не переиспользуется. */
   #pinned = 0;
   #snapshot: Snapshot;
+  #content: Content;
 
   constructor(id: number, core: SyncCore, start: Partial<Load> & { settings?: Settings } = {}) {
     this.id = id;
@@ -130,18 +138,26 @@ export class Session {
       variant: start.variant ?? DEFAULT_VARIANT,
       params: DEFAULT_PARAMS,
       settings: start.settings ?? DEFAULT_SETTINGS,
-      file: { name: null, dirty: false, ...start.file },
-      pins: [],
+      file: { name: null, ...start.file, dirty: start.dirty ?? false },
+      pins: this.#renamed(start.pins),
       undo: null,
       redo: null,
       sliding: null,
       accepted: null,
       adopted: null,
     };
+    this.#content = { variant: this.#snapshot.variant, pins: this.#snapshot.pins };
   }
 
   get snapshot(): Snapshot {
     return this.#snapshot;
+  }
+
+  /** Что писать в файл: тот же объект, пока ни вариант, ни снимки не сменились. */
+  get content(): Content {
+    const { variant, pins } = this.#snapshot;
+    if (this.#content.variant !== variant || this.#content.pins !== pins) this.#content = { variant, pins };
+    return this.#content;
   }
 
   subscribe(run: (snapshot: Snapshot) => void): () => void {
@@ -151,11 +167,22 @@ export class Session {
   }
 
   /** Другой вариант в том же окне: история очищается, параметры остаются. */
-  load({ variant, file }: Load): void {
+  load({ variant, pins, file, dirty = false }: Load): void {
     this.#history.clear();
     this.#gesture = null;
     const opened = this.#snapshot.opened + 1;
-    this.#publish({ variant, file: { ...file, dirty: false }, opened, sliding: null, accepted: null, adopted: null, pins: [] });
+    const own = this.#renamed(pins);
+    this.#publish({ variant, file: { ...file, dirty }, opened, sliding: null, accepted: null, adopted: null, pins: own });
+  }
+
+  /** Снимки файла под именами этого сеанса: прежние имена не повторяются. */
+  #renamed(pins: readonly Pin[] = []): Pin[] {
+    const families = new Map<string, string>();
+    return pins.map((pin) => {
+      const { group } = pin;
+      if (group && !families.has(group.id)) families.set(group.id, `family-${this.#pinned + 1}`);
+      return { ...pin, id: this.#name(), group: group && { ...group, id: families.get(group.id) ?? group.id } };
+    });
   }
 
   /** «Новый вариант»: вариант по умолчанию в том же окне (FR-SCH-008). */
@@ -312,16 +339,16 @@ export class Session {
     }
   }
 
-  /** Снимки меняются с отменой, но файл от этого не изменён. */
+  /** Снимки меняются с отменой и лежат в файле: сменились — он изменён. */
   #setPins(pins: readonly Pin[], label: 'hold' | 'unhold'): void {
     const { variant, pins: before } = this.#snapshot;
     this.#history.pushPins(variant, { t: label }, { before, after: pins });
-    this.#publish({ pins });
+    this.#publish({ pins, file: this.#dirty() });
   }
 
   #hold({ variant, params, resume }: Pick<Pin, 'variant' | 'params' | 'resume'>): void {
     const { pins } = this.#snapshot;
-    const own = { variant, params, resume };
+    const own = { variant: systemPart(variant), params, resume };
     if (repeated(pins, own)) throw new Refusal(because('pinRepeated'));
     if (handHeld(pins) >= PIN_LIMIT) throw new Refusal(because('pinLimit', { limit: PIN_LIMIT }));
     let slot = 1;
@@ -353,7 +380,7 @@ export class Session {
     const group = { id: `family-${this.#pinned + 1}`, range, last };
     const own = variants.map((held, i): Pin => ({
       id: this.#name(),
-      variant: held,
+      variant: systemPart(held),
       params: pinParams(params),
       resume: null,
       group,
@@ -362,7 +389,7 @@ export class Session {
     const pins = [...before.filter((pin) => !pin.group), ...own];
     // Снимки и последнее значение приходят в окно вместе
     this.#history.push(variant, next, { t: 'family' }, null, { pins: { before, after: pins } });
-    this.#publish({ pins, variant: next, ...(next !== variant && { file: this.#dirty() }) });
+    this.#publish({ pins, variant: next, file: this.#dirty() });
   }
 
   /**
@@ -494,7 +521,7 @@ export class Session {
       params: { ...params, ...back },
       ...(pins && { pins }),
       ...(resume !== undefined && whole && { adopted: { version: this.#snapshot.version + 1, resume } }),
-      ...(variant !== this.#snapshot.variant && { file: this.#dirty() }),
+      ...((variant !== this.#snapshot.variant || (pins && pins !== this.#snapshot.pins)) && { file: this.#dirty() }),
     });
   }
 

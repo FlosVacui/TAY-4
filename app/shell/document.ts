@@ -5,8 +5,8 @@ import { mkdir, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import type { Clock, FileFormat, Problem, SaveRule, SyncCore } from '../contract';
 import { problem } from '../contract';
-import type { Variant } from '../session';
-import { dataOf } from '../session';
+import type { Content } from '../session';
+import { contentOf, dataOf } from '../session';
 import type { Hooks, Task } from './disk';
 import {
   DiskError,
@@ -30,7 +30,7 @@ export interface ReadFile {
   format: FileFormat;
   /** Содержимое, как на диске. */
   data: Uint8Array;
-  variant: Variant;
+  content: Content;
   warnings: Problem[];
 }
 
@@ -79,7 +79,7 @@ export async function readVariant(
     return { problem: problem(msg, reason, { args: { ...args, name }, ...(at && { at }) }) };
   }
   const { variant, format, warnings } = answer.reply;
-  return { path, format, data, variant, warnings };
+  return { path, format, data, content: contentOf(variant), warnings };
 }
 
 type Hold = (path: string, work: () => Promise<boolean>) => Promise<boolean>;
@@ -104,6 +104,8 @@ interface State {
 interface Job {
   readonly state: State;
   readonly pulse: Pulse;
+  /** Когда начато, мс. */
+  readonly at: number;
   /** Файлы, которые дело пишет или вот-вот начнёт. */
   readonly paths: Set<string>;
   /** Больше не ждать: документ ушёл или, если есть причина, диск молчит. */
@@ -226,6 +228,12 @@ export class Document {
     return [...this.#jobs].some(({ pulse }) => pulse.silent);
   }
 
+  /** Сколько уже идёт запись, мс; ноль — не идёт. */
+  get writing(): number {
+    const now = this.#office.clock.now();
+    return Math.max(0, ...[...this.#jobs].filter(({ paths }) => paths.size > 0).map(({ at }) => now - at));
+  }
+
   /** Дождаться `work`, но не дольше, чем диск отвечает. `false` — диск замолчал. */
   async patiently(work: Promise<unknown>): Promise<boolean> {
     let stop: () => void = () => undefined;
@@ -276,6 +284,7 @@ export class Document {
       const job: Job = {
         state: this.#state,
         pulse,
+        at: this.#office.clock.now(),
         paths: new Set(path === null ? [] : [path]),
         leave: (why) => {
           if (!this.#jobs.delete(job)) return;
@@ -297,7 +306,7 @@ export class Document {
    * Автозапись и «Сохранить». `replace` — пользователь решил заменить то, что
    * записала другая программа: её содержимое сначала копируется.
    */
-  async save(variant: Variant, replace = false): Promise<Saved> {
+  async save(content: Content, replace = false): Promise<Saved> {
     const { path } = this.#state;
     if (path === null) return { t: 'unnamed' };
     const saved = await this.#run('wait', path, async (job): Promise<Saved> => {
@@ -312,10 +321,10 @@ export class Document {
         state.tried = null;
         if (current !== null && !replace && !same(current, state.known)) {
           if (state.known !== null || !state.numbered) return { t: 'external' };
-          return await this.#aside(variant, numbered(path), job);
+          return await this.#aside(content, numbered(path), job);
         }
-        const plan = this.#plan(variant, state.format, path, 'keep', current);
-        if (plan.newJson) return await this.#aside(variant, beside(path), job);
+        const plan = this.#plan(content, state.format, path, 'keep', current);
+        if (plan.newJson) return await this.#aside(content, beside(path), job);
         const data = Buffer.from(plan.text, 'utf8');
         const losses = state.lossesSaid ? [] : plan.losses;
         if (!same(current, data)) {
@@ -323,7 +332,7 @@ export class Document {
           if (!(await this.#put(path, data, current, copy, pulse))) {
             // Имя нового варианта заняли между чтением и созданием
             if (current === null && state.known === null && state.numbered) {
-              return await this.#aside(variant, numbered(path), job);
+              return await this.#aside(content, numbered(path), job);
             }
             return { t: 'external' };
           }
@@ -355,7 +364,7 @@ export class Document {
   async saveAs(
     path: string,
     format: FileFormat,
-    variant: Variant,
+    content: Content,
     confirm: (losses: Problem[]) => Promise<boolean>,
     { keep = false, own = false, chosenOwn = own }: { keep?: boolean; own?: boolean; chosenOwn?: boolean } = {},
   ): Promise<Saved> {
@@ -363,7 +372,7 @@ export class Document {
       const saved = await this.#run(own ? 'once' : 'beside', path, async (job): Promise<Saved> => {
         const { state, pulse } = job;
         const current = await readBytes(path, MAX_FILE, pulse);
-        const plan = this.#plan(variant, format, path, 'exact', current);
+        const plan = this.#plan(content, format, path, 'exact', current);
         if (plan.losses.length > 0 && !(await pulse.pause(() => confirm(plan.losses)))) return { t: 'cancelled' };
         const data = Buffer.from(plan.text, 'utf8');
         const to = plan.newJson ? await this.#fresh(beside(path), data, job) : path;
@@ -401,14 +410,18 @@ export class Document {
   }
 
   /** Один ли это вариант: сравнивается то, что хранит файл. */
-  alike(a: Variant, b: Variant): boolean {
-    const text = (variant: Variant) => this.#plan(variant, 'v3', 'x.json', 'exact', null).text;
-    return a === b || text(a) === text(b);
+  alike(a: Content, b: Content): boolean {
+    return a === b || Buffer.compare(this.bytes(a), this.bytes(b)) === 0;
   }
 
-  #plan(variant: Variant, format: FileFormat, path: string, rule: SaveRule, current: Uint8Array | null) {
+  /** Содержимое файла v3: для сравнения и для черновика. */
+  bytes(content: Content): Uint8Array {
+    return Buffer.from(this.#plan(content, 'v3', 'x.json', 'exact', null).text, 'utf8');
+  }
+
+  #plan(content: Content, format: FileFormat, path: string, rule: SaveRule, current: Uint8Array | null) {
     const answer = this.#core.ask(
-      { kind: 'writeVariant', variant: dataOf(variant), format, name: basename(path), rule },
+      { kind: 'writeVariant', variant: dataOf(content), format, name: basename(path), rule },
       [],
       current ? [current] : [],
     );
@@ -472,14 +485,13 @@ export class Document {
    * прежним: так «Перечитать» её не теряет. `like` — рядом с каким файлом.
    */
   async keepOwn(
-    variant: Variant,
+    content: Content,
     label: string,
     like = this.#state.path ?? '',
   ): Promise<{ path: string } | { problem: Problem }> {
     try {
-      const { text } = this.#plan(variant, 'v3', 'x.json', 'exact', null);
+      const data = this.bytes(content);
       const stem = join(dirname(like), `${basename(like, extname(like))} — ${label}.json`);
-      const data = Buffer.from(text, 'utf8');
       for (;;) {
         const path = await this.#run('beside', null, (job) => this.#fresh(beside(stem), data, job));
         if (path !== GONE) return { path };
@@ -505,9 +517,9 @@ export class Document {
   }
 
   /** Записать v3 в новый файл рядом: он становится текущим, прежний цел. */
-  async #aside(variant: Variant, names: Iterable<string>, job: Job): Promise<Saved> {
+  async #aside(content: Content, names: Iterable<string>, job: Job): Promise<Saved> {
     const { state, pulse } = job;
-    const { text, losses, notes } = this.#plan(variant, 'v3', `${state.path ?? ''}.json`, 'exact', null);
+    const { text, losses, notes } = this.#plan(content, 'v3', `${state.path ?? ''}.json`, 'exact', null);
     const data = Buffer.from(text, 'utf8');
     const path = await this.#fresh(names, data, job);
     if (!pulse.needed) return { t: 'gone' };

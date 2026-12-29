@@ -7,6 +7,10 @@ export interface Folders {
   portable: boolean;
   journal: string;
   settings: string;
+  /** Работа, которой нет в файлах вариантов. */
+  drafts: string;
+  /** Отметка запуска. */
+  mark: string;
   /** Варианты, рисунки, таблицы (FR-FIL-008). */
   variants: string;
   /** Служебные данные Chromium: во временной папке, имя — хеш папки настроек. */
@@ -20,7 +24,7 @@ export function programFolder(exe: string, env: NodeJS.ProcessEnv, platform: str
   return dirname(exe);
 }
 
-/** Папки ADR-0005, раздел 4. Замок экземпляра и права папок — 4.5. */
+/** Папки ADR-0005, раздел 4. */
 export function folders(
   program: string,
   profile: string,
@@ -35,6 +39,8 @@ export function folders(
     portable,
     variants: portable ? program : join(documents, 'TAY-4'),
     settings: join(own, portable ? 'CONTROL.settings.json' : 'settings.json'),
+    drafts: join(own, portable ? 'CONTROL.drafts' : 'drafts'),
+    mark: join(own, portable ? 'CONTROL.running' : 'running'),
     journal: portable ? join(own, 'CONTROL.log') : join(own, 'logs', 'control.log'),
     chromium: join(temp, `tay4-${name}`),
   };

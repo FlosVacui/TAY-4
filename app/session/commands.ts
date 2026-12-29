@@ -1,5 +1,5 @@
 import type { Letter, Position, Problem, ProcessPath, StepGrid } from '../contract';
-import type { SessionParams, Settings, SliderTarget, Variant } from './snapshot';
+import type { Pin, SessionParams, Settings, SliderTarget, Variant } from './snapshot';
 
 /**
  * Команды сеанса: другого способа изменить состояние у окна нет. Команда правки
@@ -47,7 +47,10 @@ export type FileCommand =
   | { t: 'file.saveAs' }
   /** Разовая выгрузка для CONTROL 2: текущий файл не меняется (FR-FIL-010). */
   | { t: 'file.saveControl2' }
+  /** Открыть последний вариант. `id` — из списка `FileLists`. */
   | { t: 'file.recent'; id: number }
+  /** Убрать запись из списка последних; сам файл цел. */
+  | { t: 'file.forget'; id: number }
   | { t: 'file.example'; id: string }
   | { t: 'file.draft'; id: string; action: 'open' | 'remove' };
 
@@ -56,6 +59,7 @@ export type ShellCommand =
   | { t: 'shell.quit' }
   | { t: 'shell.restartCore' }
   | { t: 'shell.saveLog' }
+  /** Новое окно варианта. */
   | { t: 'shell.window' }
   /** Ответ на вопрос главного процесса: имя нажатой кнопки или `null` — закрыли. */
   | { t: 'shell.answer'; id: number; button: string | null }
@@ -83,5 +87,8 @@ export type AnyCommand = SessionCommand | FileCommand | ShellCommand;
 /** Открыть вариант: только внутри главного процесса. */
 export interface Load {
   variant: Variant;
+  pins?: readonly Pin[];
   file: { name: string | null; path?: string };
+  /** Черновик: в файле этой работы нет. */
+  dirty?: boolean;
 }

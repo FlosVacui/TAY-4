@@ -46,7 +46,9 @@ pub(crate) fn reason(r: &Reason) -> String {
         Reason::Record { number, reason } => format!("запись {number}: {}", record(reason)),
         Reason::NotSelected(p) => format!("не выбрано звено {p}"),
         Reason::ManySelected(p) => format!("выбрано несколько звеньев {p}"),
-        Reason::UnknownTooLarge => "неизвестные поля больше 256 КиБ".into(),
+        Reason::BadSnapshots => "snapshots не список до 19 снимков".into(),
+        Reason::BadSnapshot { number } => format!("снимок {number}: данные неверны"),
+        Reason::UnknownTooLarge => "неизвестные поля и снимки больше 256 КиБ".into(),
         other => format!("НЕТ ТЕКСТА: {}", other.code()),
     }
 }
@@ -122,6 +124,7 @@ pub(crate) fn loss(l: &Loss, v: &Variant) -> String {
             format!("значения букв: {}", one.join(", "))
         }
         Loss::RandomSeed(s) => format!("зерно случайного воздействия {s}"),
+        Loss::Snapshots(count) => format!("снимки: {count}"),
         Loss::Unknown(fields) => {
             let named = |f: &FieldName| match f.record {
                 Some(n) => {
