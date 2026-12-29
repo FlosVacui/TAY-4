@@ -1,21 +1,22 @@
 //! Места подписей на поле диаграммы: одни для окна и файла.
 //!
-//! Правила — `docs/design/mockups/3.5-a/labels.md`, «Геометрия». Подписи ставятся по
-//! очереди: приоритет, активный курсор, выбранная серия, порядок серии, порядок
-//! точки, идентификатор. Поэтому второстепенная подпись никогда не занимает
-//! место обязательной, а порядок на входе ничего не меняет.
+//! Правила — `docs/design/mockups/3.5-a/labels.md`, «Геометрия» и ответы на семь
+//! вопросов. Подписи ставятся по очереди: приоритет, активный курсор, выбранная
+//! серия, порядок серии, порядок точки, идентификатор. Поэтому второстепенная
+//! подпись никогда не занимает место обязательной, а порядок на входе ничего не
+//! меняет.
 //!
-//! Для каждой подписи сначала восемь мест вплотную к отметке. Есть место, где
-//! она не закрывает линий данных, — выбор между такими. Нет — в сравнение
-//! вступают места с выноской. Места сравниваются до первого различия:
-//! 1. вышло за рамку, легло на текст, маркер или выноску — не место;
-//! 2. меньше пересечений с линиями данных, затем с осями и сеткой;
-//! 3. без выноски, затем ближе к якорю, затем меньше изломов;
-//! 4. раньше в порядке направлений.
+//! 1. Не место: за рамкой, на тексте, маркере или выноске.
+//! 2. Восемь мест вплотную к отметке. Среди тех, где подложка не закрывает линий
+//!    данных, — где меньше осей, затем сетки, затем первое по порядку.
+//! 3. Таких нет — место с выноской, тоже не на линиях данных. Лучше та выноска, что
+//!    их не пересекает; затем короче, без излома, меньше осей, затем сетки.
+//! 4. Нет и такого — обязательной подписи остаётся полоса пояснений. Где полосы нет,
+//!    запреты снимаются по одному: выноска вкось и рядом с отметками, место вплотную
+//!    поверх линии, то же с выноской. Потерять подпись хуже. Второстепенная не
+//!    входит.
 //!
-//! Поставленную подпись следующая не двигает. Поэтому обязательная может лечь на
-//! кривую: чистое место вплотную или на пути выноски уже занял сосед, а длина
-//! выноски удваивается, только когда места нет совсем.
+//! Поставленную подпись следующая не двигает.
 //!
 //! Одно событие у нескольких серий подписывается один раз: у первой по порядку,
 //! где нашлось место.
@@ -84,7 +85,7 @@ pub struct Gaps {
     pub leader: f64,
     /// Горизонтальное плечо выноски.
     pub shoulder: f64,
-    /// Предпочтительная длина выноски вместе с плечом.
+    /// Наибольшая длина выноски вместе с плечом.
     pub reach: f64,
 }
 
@@ -224,6 +225,11 @@ const NODE: f64 = 12.0;
 const DIAGONAL: f64 = std::f64::consts::FRAC_1_SQRT_2;
 const WIDE: f64 = 0.923_879_532_511_286_7;
 const NARROW: f64 = 0.382_683_432_365_089_8;
+/// Косинусы и синусы промежуточных направлений: 11,25° и 33,75°.
+const C1: f64 = 0.980_785_280_403_230_4;
+const S1: f64 = 0.195_090_322_016_128_25;
+const C3: f64 = 0.831_469_612_302_545_2;
+const S3: f64 = 0.555_570_233_019_602_2;
 
 /// Направления вплотную: доля отступа и доля своего размера от якоря.
 const CLOSE: [([f64; 2], [f64; 2]); 8] = [
@@ -262,21 +268,53 @@ const LEADERS: [([f64; 2], bool); 18] = [
 ];
 /// Сколько из них без излома.
 const STRAIGHT: usize = 2;
+/// Направления между ними: когда иначе места нет.
+const BETWEEN: [([f64; 2], bool); 16] = [
+    ([C1, -S1], true),
+    ([-C1, -S1], false),
+    ([C1, S1], true),
+    ([-C1, S1], false),
+    ([C3, -S3], true),
+    ([-C3, -S3], false),
+    ([C3, S3], true),
+    ([-C3, S3], false),
+    ([S3, -C3], true),
+    ([-S3, -C3], false),
+    ([S3, C3], true),
+    ([-S3, C3], false),
+    ([S1, -C1], true),
+    ([-S1, -C1], false),
+    ([S1, C1], true),
+    ([-S1, C1], false),
+];
 
 /// Порядок направлений: у экстремума сначала те, что на свободной стороне.
-fn order<const N: usize>(up: impl Fn(usize) -> f64, free: Option<Side>) -> [usize; N] {
-    let mut list = std::array::from_fn(|i| i);
+fn turned<T: Copy>(list: &[T], up: impl Fn(&T) -> f64, free: Option<Side>) -> Vec<T> {
+    let mut list = list.to_vec();
     // Сортировка устойчивая: внутри стороны порядок прежний
-    list.sort_by_key(|i| {
+    list.sort_by_key(|one| {
         let up = match free {
             None => 0.0,
-            Some(Side::Above) => up(*i),
-            Some(Side::Below) => -up(*i),
+            Some(Side::Above) => up(one),
+            Some(Side::Below) => -up(one),
         };
         // свободная сторона, бока, занятая
         u8::from(up >= 0.0) + u8::from(up > 0.0)
     });
     list
+}
+
+/// Как искать место с выноской.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Search {
+    /// 16 направлений, длина через 16.
+    Quick,
+    /// Вдвое чаще: и направления, и длины.
+    Fine,
+    /// То же, и выноска пересекает линии как придётся.
+    Loose,
+    /// То же, и подложка может закрыть линию данных.
+    Over,
 }
 
 /// Найденное место.
@@ -337,8 +375,7 @@ impl<'a> Board<'a> {
     fn close(&mut self, label: &Label, size: (f64, f64)) -> Option<(Crossed, Spot)> {
         let away = label.radius + self.request.gaps.own;
         let mut best: Option<(Crossed, Spot)> = None;
-        for i in order::<8>(|i| CLOSE[i].0[1], label.free) {
-            let ([dx, dy], [sx, sy]) = CLOSE[i];
+        for ([dx, dy], [sx, sy]) in turned(&CLOSE, |one| one.0[1], label.free) {
             let rect = Rect {
                 x: label.at.x + dx * away + sx * size.0,
                 y: label.at.y + dy * away + sy * size.1,
@@ -356,60 +393,74 @@ impl<'a> Board<'a> {
         best
     }
 
-    /// Лучшее место с выноской длиной в шаги `steps`, если оно чище `best`.
-    fn far(
-        &mut self,
-        label: &Label,
-        size: (f64, f64),
-        steps: std::ops::RangeInclusive<u32>,
-        mut best: Option<(Crossed, Spot)>,
-    ) -> Option<(Crossed, Spot)> {
+    /// Лучшее место с выноской.
+    fn far(&mut self, label: &Label, size: (f64, f64), search: Search) -> Option<Spot> {
         let gaps = self.request.gaps;
         let from = label.radius + gaps.leader;
-        let up = |i: usize| LEADERS[i].0[1];
-        let straight = order::<STRAIGHT>(up, label.free);
-        let bent = order::<{ LEADERS.len() - STRAIGHT }>(|i| up(i + STRAIGHT), label.free);
-        for step in steps {
+        let up = |one: &([f64; 2], bool)| one.0[1];
+        let (straight, bent) = LEADERS.split_at(STRAIGHT);
+        let straight = turned(straight, up, label.free);
+        let (between, unit) =
+            if search == Search::Quick { (&[][..], STEP) } else { (&BETWEEN[..], 0.5 * STEP) };
+        let bent = turned(&[bent, between].concat(), up, label.free);
+        let last = matches!(search, Search::Loose | Search::Over);
+        // поле не шире нескольких тысяч точек, приведение точно
+        let steps = ((gaps.reach - gaps.shoulder) / unit).clamp(0.0, 1e3) as u32;
+        let mut best: Option<(Crossed, Spot)> = None;
+        for step in 1..=steps {
             // Короче — раньше; при равной длине сначала без излома
-            for i in straight.into_iter().chain(bent.map(|i| i + STRAIGHT)) {
-                if best.as_ref().is_some_and(|(b, _)| *b == Crossed::default()) {
-                    return best;
+            for (bend, turns) in [(false, &straight[..]), (true, &bent[..])] {
+                // Равные по длине и изломам: дальше решают оси, сетка и порядок
+                let mut own: Option<(Crossed, Spot)> = None;
+                for &([dx, dy], right) in turns {
+                    let on = |k: f64| Point { x: label.at.x + dx * k, y: label.at.y + dy * k };
+                    let (start, elbow) = (on(from), on(from + unit * f64::from(step)));
+                    let side = if right { 1.0 } else { -1.0 };
+                    let end = Point { x: elbow.x + side * gaps.shoulder, y: elbow.y };
+                    // У края поля подпись сдвинута внутрь: выноска упирается в неё не посередине
+                    let lowest = (self.frame.bottom() - size.1).max(self.frame.y);
+                    let rect = Rect {
+                        x: if right { end.x } else { end.x - size.0 },
+                        y: (end.y - 0.5 * size.1).clamp(self.frame.y, lowest),
+                        width: size.0,
+                        height: size.1,
+                    };
+                    let met = rect.y + gaps.pad_y <= end.y && end.y <= rect.bottom() - gaps.pad_y;
+                    let path = [Segment { a: start, b: elbow }, Segment { a: elbow, b: end }];
+                    // Дешёвые проверки — раньше: до линий доходит малая часть мест.
+                    // Якорь и подложка на поле — значит, и выноска между ними тоже
+                    if !met
+                        || !rect.inside(&self.frame)
+                        || path.iter().any(|leg| self.blocked(leg))
+                        || (search != Search::Over && self.scene.covers(&rect))
+                        || !self.free(&rect, label.at)
+                    {
+                        continue;
+                    }
+                    let mut crossed = self.scene.under(&rect);
+                    let zone = from + gaps.shoulder;
+                    let Some(lines) = self.scene.across(&path, label.at, zone, last) else {
+                        continue;
+                    };
+                    crossed.data += lines.data;
+                    crossed.axes += lines.axes;
+                    crossed.grid += lines.grid;
+                    if own.as_ref().is_none_or(|(b, _)| crossed < *b) {
+                        let leader = if bend { vec![start, elbow, end] } else { vec![start, end] };
+                        own = Some((crossed, Spot { rect, leader }));
+                    }
                 }
-                let ([dx, dy], right) = LEADERS[i];
-                let on = |k: f64| Point { x: label.at.x + dx * k, y: label.at.y + dy * k };
-                let (start, elbow) = (on(from), on(from + STEP * f64::from(step)));
-                let side = if right { 1.0 } else { -1.0 };
-                let end = Point { x: elbow.x + side * gaps.shoulder, y: elbow.y };
-                let rect = Rect {
-                    x: if right { end.x } else { end.x - size.0 },
-                    y: end.y - 0.5 * size.1,
-                    width: size.0,
-                    height: size.1,
-                };
-                let path = [Segment { a: start, b: elbow }, Segment { a: elbow, b: end }];
-                // Дешёвые проверки — раньше: до линий доходит малая часть мест.
-                // Якорь и подложка на поле — значит, и выноска между ними тоже
-                if !rect.inside(&self.frame)
-                    || path.iter().any(|leg| self.blocked(leg))
-                    || !self.free(&rect, label.at)
-                {
-                    continue;
+                let Some((crossed, spot)) = own else { continue };
+                if crossed.data == 0 {
+                    return Some(spot);
                 }
-                let zone = from + gaps.shoulder;
-                let Some(lines) = self.scene.across(&path, label.at, zone) else { continue };
-                if best.as_ref().is_some_and(|(b, _)| lines > b.data) {
-                    continue;
-                }
-                let mut crossed = self.scene.under(&rect);
-                crossed.data += lines;
-                if best.as_ref().is_none_or(|(b, _)| crossed < *b) {
-                    let leader =
-                        if i < STRAIGHT { vec![start, end] } else { vec![start, elbow, end] };
-                    best = Some((crossed, Spot { rect, leader }));
+                // Длиннее — только если линий меньше
+                if best.as_ref().is_none_or(|(b, _)| crossed.data < b.data) {
+                    best = Some((crossed, spot));
                 }
             }
         }
-        best
+        best.map(|(_, spot)| spot)
     }
 
     /// Выноске мешает чужой текст или чужая выноска.
@@ -419,8 +470,9 @@ impl<'a> Board<'a> {
             || self.leaders.iter().any(|l| leg.meet(l).is_some())
     }
 
-    /// Поставить подпись размером `size` или сказать, почему нельзя.
-    fn put(&mut self, label: &Label, size: (f64, f64)) -> Result<Spot, Reason> {
+    /// Поставить подпись размером `size` или сказать, почему нельзя. `last` — другого
+    /// способа показать её нет.
+    fn put(&mut self, label: &Label, size: (f64, f64), last: bool) -> Result<Spot, Reason> {
         let request = self.request;
         let (Point { x, y }, required) = (label.at, required(label));
         if !((0.0..=request.width).contains(&x) && (0.0..=request.height).contains(&y)) {
@@ -432,21 +484,30 @@ impl<'a> Board<'a> {
         if size.0 > self.frame.width || size.1 > self.frame.height {
             return Err(Reason::TooLong);
         }
-        let mut best = self.close(label, size);
-        let clean = best.as_ref().is_some_and(|(crossed, _)| crossed.data == 0);
-        if !clean && !request.moving {
-            // поле не шире нескольких тысяч точек, приведение точно
-            let steps =
-                |reach: f64| ((reach - request.gaps.shoulder) / STEP).clamp(0.0, 1e3) as u32;
-            let most = steps(request.gaps.reach);
-            best = self.far(label, size, 1..=most, best);
-            if best.is_none() && required {
-                // Длина — предпочтение, а подпись обязательна
-                best = self.far(label, size, most + 1..=steps(2.0 * request.gaps.reach), None);
+        let close = self.close(label, size);
+        let clean = close.as_ref().is_some_and(|(crossed, _)| crossed.data == 0);
+        let close = close.map(|(_, spot)| spot);
+        let found = if clean {
+            close
+        } else {
+            // Частоту сетки подпишет и другая серия: долго её места не ищут
+            let kinds: &[Search] = match (request.moving, &label.event) {
+                (true, _) => &[],
+                (false, None) => &[Search::Quick, Search::Fine],
+                (false, Some(_)) => &[Search::Quick],
+            };
+            let far = kinds.iter().find_map(|kind| self.far(label, size, *kind));
+            if far.is_some() || !(required && last) {
+                far
+            } else if request.moving {
+                close
+            } else {
+                let loose = self.far(label, size, Search::Loose);
+                loose.or(close).or_else(|| self.far(label, size, Search::Over))
             }
-        }
+        };
         let missing = if request.moving { Reason::Moving } else { Reason::NoRoom };
-        let (_, spot) = best.ok_or(missing)?;
+        let spot = found.ok_or(missing)?;
         self.texts.push(spot.rect);
         let legs = spot.leader.windows(2).map(|p| Segment { a: p[0], b: p[1] });
         self.leaders.extend(legs);
@@ -461,7 +522,9 @@ impl<'a> Board<'a> {
         let gaps = self.request.gaps;
         let wide = size.width + 2.0 * gaps.pad_x;
         let high = size.above + size.below + 2.0 * gaps.pad_y;
-        let Spot { rect, leader } = self.put(label, (wide, high))?;
+        // Номер ставится, когда текст уже ушёл в полосу
+        let last = number.is_some() || self.request.moving || self.request.strip == Strip::Off;
+        let Spot { rect, leader } = self.put(label, (wide, high), last)?;
         let at = Point { x: rect.x + gaps.pad_x, y: rect.y + gaps.pad_y + size.above };
         self.events.extend(label.event.as_deref());
         Ok(Placed { id: label.id.clone(), at, rect, leader, number })

@@ -48,6 +48,27 @@ describe('прореживание', () => {
   });
 });
 
+describe('маркеры (R-4.6-4, 6)', () => {
+  it('дребезжащая линия не превращается в ленту маркеров', () => {
+    // Вверх-вниз на всю высоту через каждую точку поля
+    const line = Float32Array.from({ length: 1200 }, (_, i) => (i % 2 ? 100 * ((i >> 1) % 2) : (i >> 1) / 2));
+    const marks = markersAlong([line], 60, 0, 300, 100);
+    expect(marks.length).toBeGreaterThan(8);
+    for (let i = 0; i < marks.length; i += 2) {
+      for (let j = 0; j < i; j += 2) {
+        const far = Math.hypot((marks[i] ?? 0) - (marks[j] ?? 0), (marks[i + 1] ?? 0) - (marks[j + 1] ?? 0));
+        expect(far).toBeGreaterThanOrEqual(20);
+      }
+    }
+  });
+
+  it('одинокая точка на краю поля видна, хотя округление вынесло её за край', () => {
+    const dot = (x: number, y: number) => Float32Array.of(x, y, x, y);
+    const marks = markersAlong([dot(-3e-6, 50), dot(300.00003, 100.00001), dot(-1, 50)], 60, 0, 300, 100);
+    expect([...marks]).toEqual([0, 50, 300, 100]);
+  });
+});
+
 describe('оси', () => {
   it('туда и обратно, линейно и в декадах', () => {
     for (const scale of ['linear', 'log10'] as const) {

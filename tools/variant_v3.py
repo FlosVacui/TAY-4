@@ -838,7 +838,9 @@ def needs_backup(path, target):
         got = read_file(path)
     except VariantError:
         return True
-    return got.source != target or got.partial
+    kept = dict(got.doc, snapshots=[_kept_snapshot(s) for s in got.doc.get('snapshots', [])])
+    _drop_extra(kept)                                                   # снимки сверх предела запись выбросит
+    return got.source != target or got.partial or len(kept.get('snapshots', [])) < len(got.doc.get('snapshots', []))
 
 
 def save(path, data, target, copies):

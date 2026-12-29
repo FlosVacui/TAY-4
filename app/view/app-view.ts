@@ -660,12 +660,17 @@ export class AppView {
     this.#sync(again);
   }
 
-  /** Уведомление в углу; дубль не копится. */
-  notify(reason: Problem, kind: NoticeModel['kind'] = 'warn', actions: CommandId[] = []): void {
-    this.#tell(this.#words.problem(reason), kind, actions);
+  /** Уведомление в углу; дубль не копится, а новое о том же (`topic`) заменяет прежнее. */
+  notify(reason: Problem, kind: NoticeModel['kind'] = 'warn', actions: CommandId[] = [], topic?: string): void {
+    this.#tell(this.#words.problem(reason), kind, actions, topic);
   }
 
-  #tell(text: MessageText, kind: NoticeModel['kind'], actions: CommandId[] = []): void {
+  /** Сказанное об этом больше не верно. */
+  hush(topic: string): void {
+    this.#noticeLog.value.find((n) => n.topic === topic)?.close();
+  }
+
+  #tell(text: MessageText, kind: NoticeModel['kind'], actions: CommandId[] = [], topic?: string): void {
     const id = ++this.#noticeId;
     const drop = (from: Store<NoticeModel[]>) => from.update((all) => all.filter((n) => n.id !== id));
     const hide = () => drop(this.#notices);
@@ -678,8 +683,8 @@ export class AppView {
     const known = this.#noticeLog.value.find(repeats);
     // Ошибка, о которой напомнили сведением, остаётся ошибкой
     const own = known && WEIGHT[known.kind] > WEIGHT[kind] ? known : { kind, actions };
-    const notice: NoticeModel = { id, kind: own.kind, text, actions: own.actions, hide, close };
-    const others = (all: NoticeModel[]) => all.filter((n) => !repeats(n));
+    const notice: NoticeModel = { id, kind: own.kind, text, actions: own.actions, ...(topic !== undefined && { topic }), hide, close };
+    const others = (all: NoticeModel[]) => all.filter((n) => !repeats(n) && (topic === undefined || n.topic !== topic));
     this.#noticeLog.update((all) => add(others(all), notice, NOTICES.listed));
     this.#notices.update((all) => add(others(all), notice, NOTICES.shown));
     // Идёт обмен — команды обновит он

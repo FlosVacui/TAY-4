@@ -91,6 +91,6 @@ export const standing: Standing = trusted
   : 'alone';
 
 if (standing === 'first') {
-  await begin(chromium);
-  void app.whenReady().then(() => begun(chromium));
+  const told = begin(chromium, nodeClock);
+  void app.whenReady().then(() => told).then(() => begun(chromium, nodeClock));
 }

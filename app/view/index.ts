@@ -4,7 +4,7 @@ export type { OptionsModel, TabsModel, Theme, ViewDeps } from './app-view';
 export type { CommandId } from './command-ids';
 export { provideView, t, useTab, useView } from './current';
 export type * from './models';
-export type { OutputFile } from './outputs';
+export type { Output, OutputFile } from './outputs';
 export type { FocusStop, FocusWish } from './app-view';
 export type { Area, KeyPress } from './registry';
 export type { Readable } from './store';

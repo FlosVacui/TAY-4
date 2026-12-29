@@ -1,7 +1,7 @@
 // Вход главного процесса. Здесь только перехват сбоев: он обязан встать раньше
 // всех остальных модулей, иначе Electron покажет своё окно с английским текстом.
 import { writeSync } from 'node:fs';
-import { app, dialog } from 'electron';
+import { app, clipboard, dialog } from 'electron';
 
 // Вызов к диску, который не отвечает, занимает поток Node, пока не ответит система.
 // Потоков всего четыре: несколько таких вызовов остановили бы и живой диск. Число
@@ -21,6 +21,8 @@ if (hidden) {
     showMessageBox: ({ buttons = [] }: Electron.MessageBoxOptions) =>
       Promise.resolve({ response: Math.max(buttons.length - 1, 0), checkboxChecked: false }),
   });
+  // Буфер обмена пользователя проверка не трогает
+  Object.assign(clipboard, { write: () => Promise.resolve() });
 }
 
 /** Сразу в поток: обычная запись не успела бы до выхода. */

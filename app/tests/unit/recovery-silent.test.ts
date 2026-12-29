@@ -11,6 +11,7 @@ import type { Session } from '../../session';
 import { AUTOSAVE, SessionHost } from '../../session';
 import { Documents } from '../../shell/documents';
 import { Drafts } from '../../shell/drafts';
+import { ANSWER_WAIT, accept, begin, handed } from '../../shell/instance';
 import { SILENCE } from '../../shell/pulse';
 import { Recent } from '../../shell/recent';
 import { EXAMPLES } from './schemas';
@@ -154,4 +155,53 @@ it('последние варианты на молчащем диске: зан
   expect(p.recent.list.map(({ name, problem }) => [name, problem?.reason])).toEqual([
     ['b.json', undefined], ['1.json', 'disk_silent'], ['2.json', undefined], ['3.json', undefined],
   ]);
+});
+
+it('присмотр за черновиком: диск молчит — это не «черновика нет», второй записи не будет', async () => {
+  const p = program();
+  p.edit('3.5');
+  await p.live(AUTOSAVE.edit);
+  expect(drafts()).toHaveLength(1);
+  disk.hang(OWN);
+  await p.live(30_000);
+  await p.live(SILENCE);
+  await p.live(AUTOSAVE.edit);
+  expect(disk.stuck(OWN)).toEqual(['stat']);
+});
+
+const ID = '0123456789abcdef';
+
+it('служебная папка молчит: второй запуск ждёт обычный срок и открывается сам, первый её не ждёт (R-6.1-11)', async () => {
+  const clock = new FakeClock();
+  disk.hang(NET);
+  const waiting = handed(at(NET), ID, clock);
+  const told = begin(at(NET), clock);
+  await breathe();
+  clock.tick(SILENCE);
+  expect(await waiting).toBe(false);
+  await told;
+});
+
+it('закрытие отклика повисло: вторая его видит и заканчивается, а первая открывает файл (R-6.1-12)', async () => {
+  const clock = new FakeClock();
+  disk.hold(NET, 'close');
+  const first = accept(at(NET), ID, clock);
+  await breathe();
+  expect(disk.stuck(NET)).toEqual(['close']);
+  const second = handed(at(NET), ID, new FakeClock());
+  expect(await second).toBe(true);
+  clock.tick(SILENCE);
+  await breathe();
+  expect(await first).toBe(true);
+});
+
+it('создать отклик не дал диск, а вторая уже отказалась ждать: файл открывает одна она', async () => {
+  const clock = new FakeClock();
+  disk.hold(NET, 'open');
+  const first = accept(at(NET), ID, clock);
+  await breathe();
+  let now = 0;
+  expect(await handed(at(NET), ID, new FakeClock(), () => (now += ANSWER_WAIT))).toBe(false);
+  clock.tick(SILENCE);
+  expect(await first).toBe(false);
 });

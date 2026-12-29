@@ -498,7 +498,7 @@ def test_snapshots_come_back_and_old_program_keeps_them():
         assert 'снимки: 3' in write(v3.read_bytes(data).doc).losses
 
 
-def test_snapshots_over_the_limit_are_read_but_not_written():
+def test_snapshots_over_the_limit_are_read_but_not_written(tmp_path):
     """Прежняя программа не открыла бы файл, где незнакомого больше 256 КиБ: столько эта и пишет. Читает — всё."""
     doc = bad.base()
     many = [{**doc['elements'][0], 'selected': False, 'type': 12, 'params': ['1.2345678901234'] * 20}] * 60
@@ -510,6 +510,9 @@ def test_snapshots_over_the_limit_are_read_but_not_written():
     got = load(doc)
     assert len(got.doc['snapshots']) == 4 and not got.partial
     assert len(load(v3.dumps_v3(got.doc)).doc['snapshots']) == 3
+    for name, data, copy_ in (('a', json.dumps(doc).encode(), True), ('b', v3.dumps_v3(got.doc), False)):
+        (tmp_path / name).write_bytes(data)
+        assert v3.needs_backup(tmp_path / name, 'v3') is copy_
 
 
 def test_random_bytes_never_crash():

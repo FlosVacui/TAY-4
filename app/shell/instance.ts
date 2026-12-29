@@ -7,7 +7,8 @@ import { lstat, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Clock } from '../contract';
-import { ask, createNew } from './disk';
+import type { Task } from './disk';
+import { ask, createNew, readBytes } from './disk';
 import { patient } from './pulse';
 
 /** Сколько второй запуск ждёт отклика, мс. */
@@ -19,6 +20,8 @@ export const FILES_LIMIT = 8;
 const POLL = 50;
 /** Брошенный отклик старше этого убирается, мс. */
 const STALE = 3600 * 1000;
+/** Часы диска и системы расходятся на доли миллисекунды, мс. */
+const SKEW = 1000;
 
 /** О чём просит второй запуск. */
 export interface Visit {
@@ -56,53 +59,94 @@ export async function settle(lock: () => boolean, handed: () => Promise<boolean>
 
 const answerIn = (folder: string, id: string): string => join(folder, `answer-${id}`);
 const startIn = (folder: string): string => join(folder, 'starting');
-const gone = (path: string): Promise<boolean> => unlink(path).then(() => true, () => false);
+const FIRST = 'first';
+const SECOND = 'second';
 
-/** Решить за себя. `true` — успели первыми. */
-const decide = (folder: string, id: string, clock: Clock): Promise<boolean> =>
-  patient(clock, (task) => createNew(answerIn(folder, id), new Uint8Array(), undefined, task)).catch(() => false);
+const remove = (task: Task, path: string): Promise<boolean> =>
+  ask(task, path, () => unlink(path)).then(
+    () => true,
+    () => false,
+  );
+/** То же вне ожидания: не вышло или диск молчит — уберёт следующий запуск. */
+const forget = (path: string, clock: Clock): Promise<boolean> => patient(clock, (task) => remove(task, path)).catch(() => false);
+
+/** Решить за себя: `true` — успели первыми, `null` — диск не дал понять. */
+function decide(folder: string, id: string, who: string, clock: Clock): Promise<boolean | null> {
+  const data = new TextEncoder().encode(who);
+  return patient(clock, (task) => createNew(answerIn(folder, id), data, undefined, task)).catch(() => null);
+}
 
 /** Первая программа принимает просьбу. `false` — опоздала: просивший открылся сам. */
 export async function accept(folder: string, id: string, clock: Clock): Promise<boolean> {
-  if (await decide(folder, id, clock)) return true;
-  await gone(answerIn(folder, id));
-  return false;
+  const answer = answerIn(folder, id);
+  let mine = await decide(folder, id, FIRST, clock);
+  if (mine === null) {
+    // Файл мог появиться, а ответа диска нет: вторая уже закончилась и надеется на нас. Не
+    // её отказ — открыть: лишнее окно лучше пропавшей просьбы (R-6.1-12)
+    const found = await patient(clock, (task) => readBytes(answer, 100, task)).catch(() => null);
+    mine = found === null || new TextDecoder().decode(found) !== SECOND;
+  }
+  if (!mine) await forget(answer, clock);
+  return mine;
 }
 
-/** Вторая ждёт. `true` — просьба принята. Срок вышел — она это записывает, и её уже не примут. */
-export async function handed(folder: string, id: string, clock: Clock, now = Date.now): Promise<boolean> {
+/**
+ * Вторая ждёт. `true` — просьба принята. Срок вышел — она это записывает, и её уже не
+ * примут. Дольше `START_WAIT` не ждёт ни при каких обстоятельствах, а папку, которая
+ * молчит, — дольше обычного срока диска: дальше запуск без замка (R-6.1-11).
+ */
+export async function handed(
+  folder: string,
+  id: string,
+  clock: Clock,
+  now: () => number = () => performance.now(),
+): Promise<boolean> {
   const from = now();
   const answer = answerIn(folder, id);
-  for (;;) {
-    if (await gone(answer)) return true;
-    if (now() - from >= ANSWER_WAIT && !(await starting(folder, now))) break;
-    await pause(POLL);
+  try {
+    const taken = await patient(clock, async (task) => {
+      for (;;) {
+        if (await remove(task, answer)) return true;
+        const waited = now() - from;
+        if (waited >= START_WAIT || (waited >= ANSWER_WAIT && !(await starting(folder, task)))) return false;
+        await pause(POLL);
+      }
+    });
+    if (taken) return true;
+  } catch {
+    return false;
   }
-  if (await decide(folder, id, clock)) return false;
+  if ((await decide(folder, id, SECOND, clock)) !== false) return false;
   // Приняли в последний миг
-  return gone(answer);
+  return forget(answer, clock);
 }
 
-/** Первая программа ещё запускается: просьбу она увидит, но позже. */
-async function starting(folder: string, now: () => number): Promise<boolean> {
-  return stat(startIn(folder)).then(({ mtimeMs }) => now() - mtimeMs < START_WAIT, () => false);
+/** Первая программа ещё запускается: просьбу она увидит, но позже. Отметка из будущего — от переведённых часов. */
+async function starting(folder: string, task: Task): Promise<boolean> {
+  const path = startIn(folder);
+  const at = await ask(task, path, () => stat(path)).then(({ mtimeMs }) => mtimeMs, () => -Infinity);
+  const age = Date.now() - at;
+  return age > -SKEW && age < START_WAIT;
 }
 
-/** Сказать, что программа запускается, и убрать брошенные отклики. */
-export async function begin(folder: string, now = Date.now): Promise<void> {
-  await mkdir(folder, { recursive: true }).catch(() => undefined);
-  await writeFile(startIn(folder), '').catch(() => undefined);
-  void sweep(folder, now).catch(() => undefined);
+/** Сказать, что программа запускается, и убрать брошенные отклики. Запуск этого не ждёт. */
+export async function begin(folder: string, clock: Clock): Promise<void> {
+  const path = startIn(folder);
+  await patient(clock, async (task) => {
+    await ask(task, folder, () => mkdir(folder, { recursive: true }));
+    await ask(task, path, () => writeFile(path, ''));
+  }).catch(() => undefined);
+  void patient(clock, (task) => sweep(folder, task)).catch(() => undefined);
 }
 
 /** Просьбы уже доходят: ждать дольше обычного незачем. */
-export const begun = async (folder: string): Promise<void> => void (await gone(startIn(folder)));
+export const begun = async (folder: string, clock: Clock): Promise<void> => void (await forget(startIn(folder), clock));
 
-async function sweep(folder: string, now: () => number): Promise<void> {
-  for (const name of await readdir(folder)) {
+async function sweep(folder: string, task: Task): Promise<void> {
+  for (const name of await ask(task, folder, () => readdir(folder))) {
     if (!/^answer-[0-9a-f]{16}$/.test(name)) continue;
     const path = join(folder, name);
-    if (now() - (await stat(path)).mtimeMs > STALE) await gone(path);
+    if (Date.now() - (await ask(task, path, () => stat(path))).mtimeMs > STALE) await remove(task, path);
   }
 }
 

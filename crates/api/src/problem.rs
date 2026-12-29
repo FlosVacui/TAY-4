@@ -762,6 +762,16 @@ reasons! {
     FilesSkipped = "files_skipped",
     /// Настройки держит другая запущенная программа.
     SettingsElsewhere = "settings_elsewhere",
+    /// Рисунок — в буфере обмена.
+    PictureCopied = "pictureCopied",
+    /// Буфер обмена не принял рисунок.
+    ClipboardFailed = "clipboardFailed",
+    /// Легенда рисунка не помещается даже на самый высокий лист.
+    LegendTooLong = "legendTooLong",
+    /// Готовый файл пишется на диск.
+    Saving = "saving",
+    /// Точки кривых записаны в файл.
+    CurvesSaved = "curvesSaved",
 }
 
 /// Подстановка в текст сообщения.

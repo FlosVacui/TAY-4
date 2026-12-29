@@ -49,6 +49,7 @@ export type CommandId =
   | 'edit.undo'
   | 'edit.redo'
   | 'edit.copy'
+  | 'edit.copyPicture'
   | 'edit.copyText'
   | 'edit.copyLatex'
   | 'edit.copyMathcad'

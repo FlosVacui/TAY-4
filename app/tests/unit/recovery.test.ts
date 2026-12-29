@@ -296,6 +296,22 @@ describe('снимки в файле (IMP-008)', () => {
     expect(readdirSync(at('')).filter((name) => name.includes('.bak'))).toEqual(['a.json.bak']);
   });
 
+  it('в файле было больше предела: перед записью — `.bak`, и только раз (R-6.1-10)', async () => {
+    const whole = JSON.parse(example('snapshots.json').toString('utf8')) as Record<string, unknown>;
+    const before = JSON.stringify({ ...whole, note: 'y'.repeat(256 * 1024 - 100) });
+    writeFileSync(at('a.json'), before);
+    const p = await start();
+    await p.open('a.json');
+    expect(p.session.snapshot.pins).toHaveLength(3);
+    p.edit('5');
+    await p.live();
+    p.edit('6');
+    await p.live();
+    expect(text('a.json')).not.toContain('"slot"');
+    expect(readdirSync(at('')).filter((name) => name.includes('.bak'))).toEqual(['a.json.bak']);
+    expect(text('a.json.bak')).toBe(before);
+  });
+
   it('диапазон семейства и окно процесса проверяет сеанс: негодное не хранится и записи не мешает (R-6.1-4)', async () => {
     const p = await start();
     writeFileSync(at('a.json'), example('uc-05.json'));
@@ -503,6 +519,9 @@ describe('черновики', () => {
     const p = await start();
     p.edit('7');
     await p.live();
+    // Проверка — не одна: полминуты он был на месте
+    await p.live(30_000);
+    await p.live(0);
     unlinkSync(join(folder(), files()[0] ?? ''));
     await p.live(30_000);
     await p.live(0);
@@ -518,6 +537,22 @@ describe('черновики', () => {
     await q.run({ t: 'file.saveAs' });
     await q.live(60_000);
     expect(files()).toEqual([]);
+  });
+
+  it('черновик, открытый в своём окне, тоже под присмотром', async () => {
+    const p = await start();
+    p.edit('7');
+    await p.live();
+    const q = await start();
+    q.edit('1');
+    await restore(q);
+    expect(q.opened).toHaveLength(1);
+    await q.live();
+    const lost = files().find((name) => readFileSync(join(folder(), name), 'utf8').includes('"A": "7"'));
+    unlinkSync(join(folder(), lost ?? ''));
+    await q.live(30_000);
+    await q.live(0);
+    expect(files().map((name) => /"A": "(\d)"/.exec(readFileSync(join(folder(), name), 'utf8'))?.[1]).sort()).toEqual(['1', '7']);
   });
 
   it('имя исходного файла длинное — черновик всё равно пишется', async () => {
@@ -555,6 +590,29 @@ describe('компьютер выключают', () => {
     const before = files();
     p.documents.saveNow();
     expect(files()).toEqual(before);
+  });
+
+  it('`.vrt` со снимками записан, а черновик ещё нет: снимки — тоже сразу', async () => {
+    const hooks: Hooks = {
+      write: (file, data) => file.writeFile(data),
+      rename: async (from, to) => {
+        if (to.includes('drafts')) await new Promise(() => undefined);
+        await rename(from, to);
+      },
+    };
+    writeFileSync(at('a.json'), example('uc-05.json'));
+    const p = await start({ ...hooks, killed: Promise.resolve() });
+    await p.open('a.json');
+    p.answers.push('dlg.save');
+    p.picks.push(at('a.vrt'));
+    await p.run({ t: 'file.saveAs' });
+    p.session.run({ t: 'pins.hold', resume: null });
+    await p.live();
+    await expect.poll(() => p.session.snapshot.file.partial?.reason).toBe('snapshots_not_kept');
+    expect([p.session.snapshot.file.dirty, files().filter((name) => name.endsWith('.json'))]).toEqual([false, []]);
+    p.documents.saveNow();
+    const [saved] = files().filter((name) => name.endsWith('.json'));
+    expect(readFileSync(join(folder(), saved ?? ''), 'utf8')).toContain('"slot"');
   });
 
   it('чужую версию не затирает', async () => {
@@ -812,17 +870,21 @@ describe('второй запуск', () => {
       await accept(root, ID, clock());
       return [answer, now - from] as const;
     };
-    await begin(root);
+    await begin(root, clock());
     const [answer, waited] = await wait();
     expect([answer, waited >= START_WAIT - 1000]).toEqual([false, true]);
-    await begun(root);
+    // Отметка из будущего — от часов, которые потом перевели назад: ждать по ней нельзя
+    utimesSync(join(root, 'starting'), Date.now() / 1000 + 3600, Date.now() / 1000 + 3600);
+    expect((await wait())[1]).toBeLessThan(ANSWER_WAIT + 2000);
+    await begun(root, clock());
+    expect(existsSync(join(root, 'starting'))).toBe(false);
     expect((await wait())[1]).toBeLessThan(ANSWER_WAIT + 2000);
     // Брошенный отклик прошлых запусков уходит, свежий — нет
     for (const [name, age] of [['answer-00000000000000aa', 2 * 3600], ['answer-00000000000000bb', 0]] as const) {
       writeFileSync(join(root, name), '');
       utimesSync(join(root, name), Date.now() / 1000 - age, Date.now() / 1000 - age);
     }
-    await begin(root);
+    await begin(root, clock());
     await expect.poll(() => readdirSync(root).filter((name) => name.startsWith('answer-'))).toEqual(['answer-00000000000000bb']);
   });
 

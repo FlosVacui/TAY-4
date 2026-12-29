@@ -109,7 +109,7 @@ const MENU: [Key, Entry[][]][] = [
     'menu.edit',
     [
       ['edit.undo', 'edit.redo'],
-      ['edit.copy', { title: 'menu.copyFormulas', items: ['edit.copyText', 'edit.copyLatex', 'edit.copyMathcad'] }],
+      ['edit.copy', 'edit.copyPicture', { title: 'menu.copyFormulas', items: ['edit.copyText', 'edit.copyLatex', 'edit.copyMathcad'] }],
       ['curves.hold', 'curves.clear'],
     ],
   ],

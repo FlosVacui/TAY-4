@@ -135,14 +135,16 @@ pub fn is_variant(data: &[u8]) -> bool {
 
 /// Нужна ли копия `.bak`, прежде чем записать формат `target` поверх файла с
 /// содержимым `existing`: да, если там другой формат, файл не читается или
-/// прочитано не всё ([`Loaded::is_partial`]). `variant-v3.md`, раздел 6.
+/// прочитано не всё ([`Loaded::is_partial`]), или всего прочитанного обратно не записать
+/// ([`left_out`]). `variant-v3.md`, раздел 6.
 ///
 /// Файл более новой программы не читается, поэтому и он будет скопирован. В
 /// пустом файле терять нечего: копия не нужна.
 #[must_use]
 pub fn needs_backup(existing: &[u8], name: &str, target: Format) -> bool {
-    !existing.is_empty()
-        && read(existing, name).map_or(true, |l| l.format != target || l.is_partial())
+    // Снимки сверх предела читаются, а запись их выбросит
+    let whole = |l: &Loaded| !l.is_partial() && left_out(&l.variant) == 0;
+    !existing.is_empty() && read(existing, name).map_or(true, |l| l.format != target || !whole(&l))
 }
 
 /// Куда пишут автозапись и «Сохранить». `variant-v3.md`, раздел 6; FR-FIL-005.

@@ -1,0 +1,16 @@
+Контуры знаков для рисунков в файл: crates/figure/src/font/outlines.bin
+Ширины и высоты тех же знаков: crates/figure/src/font/table.rs
+
+Это изменённая версия шрифтов под той же лицензией SIL OFL 1.1:
+- Noto Sans 2.015, начертания Regular и Italic
+  https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015
+  лицензия — app/ui/fonts/notosans/OFL.txt
+- Noto Sans Math 3.000 — знаки, которых в Noto Sans нет
+  https://github.com/google/fonts/tree/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/notosansmath
+  лицензия — app/ui/fonts/notosansmath/OFL.txt
+Зарезервированных имён у обоих шрифтов нет.
+
+Что изменено. Взяты 1730 рисунков: латиница, греческие и русские буквы, индексы,
+стрелки, знаки формул. Составные знаки собраны из частей. Форма контуров прежняя.
+Хинтинг, кернинг и прочие таблицы OpenType не перенесены. Формат свой, не TrueType:
+его пишет scripts/font_table.py и читает src/font/outline.rs.

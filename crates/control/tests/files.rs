@@ -185,6 +185,10 @@ fn snapshots_over_the_limit_are_read() {
     let got = json(&with_root_field(&text(&v), &format!("\"x\": {raw}"))).unwrap();
     assert_eq!((got.variant.snapshots.len(), got.is_partial()), (1, false));
     assert_eq!(left_out(&got.variant), 1);
+    // Запись их выбросит: сначала копия (R-6.1-10). Свой файл таким не бывает
+    let huge = with_root_field(&text(&v), &format!("\"x\": {raw}"));
+    assert!(needs_backup(huge.as_bytes(), "x.json", Format::V3));
+    assert!(!needs_backup(text(&got.variant).as_bytes(), "x.json", Format::V3));
 }
 
 /// Файл со снимками должен открываться и прежней программой: у неё они — незнакомое

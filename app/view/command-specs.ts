@@ -38,6 +38,8 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
   const setting = (patch: Partial<Settings>) => () => view.send({ t: 'settings.set', patch });
   const noPlot = () => (view.tab.plot.source === null ? 'why.noPlot' : null);
   const locked = () => (params().locked ? 'why.locked' : null);
+  /** Рисунок и кривые: пока диаграмма считается — недоступны с причиной. */
+  const noOutput = () => (view.tab.view.show === 'plot' ? view.outputs.refusal(view.tab) : 'why.noPlot');
   const formulas = () => view.tab.model.value.formulas;
   const noFormulas = () => (formulas() ? null : 'why.noFormulas');
   const file = (t: 'file.new' | 'file.save' | 'file.saveAs' | 'file.saveControl2') => () => view.send({ t });
@@ -71,8 +73,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     run: () => setting({ [name]: !settings()[name] })(),
   });
   /** Текст формул отдаёт владелец буфера обмена. */
-  const copy = (text: string) =>
-    view.outputs.deliver({ kind: 'table', format: 'clipboard', bytes: new TextEncoder().encode(text) });
+  const copy = (text: string) => view.outputs.deliver({ to: 'clipboard', text });
   const copyFormulas = (style: 'text' | 'latex') => () =>
     copy((formulas() ?? []).map((f) => `${nameOf(f.name, style)} = ${f[style]}`).join('\n'));
 
@@ -121,14 +122,25 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       keys: mac ? ['Mod+KeyQ', 'F10'] : ['F10'],
       run: () => view.send({ t: 'shell.quit' }),
     },
-    // Байты рисунка и таблицы ядро ещё не отдаёт. `Outputs` готов: останется назвать здесь
-    // его методы вместо `soon`
-    soon('output.picture', 'cmd.picture', 'F7'),
-    soon('output.export', 'cmd.export', 'Shift+F7'),
+    {
+      id: 'output.picture',
+      label: 'cmd.picture',
+      keys: ['F7'],
+      why: noOutput,
+      run: () => view.outputs.figure(view.tab, ['png', 'svg', 'pdf']),
+    },
+    {
+      id: 'output.export',
+      label: 'cmd.export',
+      keys: ['Shift+F7'],
+      why: noOutput,
+      run: () => view.outputs.figure(view.tab, ['svg', 'pdf', 'png']),
+    },
     soon('output.print', 'cmd.print', 'Mod+KeyP'),
-    soon('output.csv', 'cmd.csv'),
+    { id: 'output.csv', label: 'cmd.csv', why: noOutput, run: () => view.outputs.csv(view.tab) },
     csv('comma', 'cmd.csvComma'),
     csv('dot', 'cmd.csvDot'),
+    // Байты таблицы ядро ещё не отдаёт. `Outputs` готов: останется назвать здесь его метод
     soon('output.table', 'cmd.tableOut'),
     soon('output.screenshot', 'cmd.screenshot', 'F5'),
     soon('output.windowshot', 'cmd.windowshot', 'F6'),
@@ -157,6 +169,14 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       why: () => (view.copyText ? null : 'why.noIndicators'),
       run: () => copy(view.copyText),
     }),
+    {
+      id: 'edit.copyPicture',
+      label: 'cmd.copyPicture',
+      keys: ['Mod+KeyC'],
+      areas: ['plot'],
+      why: noOutput,
+      run: () => view.outputs.copy(view.tab),
+    },
     { id: 'edit.copyText', label: 'cmd.copyText', why: noFormulas, run: copyFormulas('text') },
     { id: 'edit.copyLatex', label: 'cmd.copyLatex', why: noFormulas, run: copyFormulas('latex') },
     soon('edit.copyMathcad', 'cmd.copyMathcad'),
