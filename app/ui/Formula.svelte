@@ -26,4 +26,10 @@
     overflow-x: auto;
     overflow-y: hidden;
   }
+  .formula :global(.katex-display) {
+    margin: 0;
+  }
+  .formula :global(.katex-display > .katex) {
+    font-size: var(--font-size-lg);
+  }
 </style>
