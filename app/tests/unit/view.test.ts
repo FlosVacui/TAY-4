@@ -430,8 +430,8 @@ describe('команды', () => {
   it('у каждой есть подпись на двух языках, сочетания не повторяются', async () => {
     const { view, read } = await open();
     const all = read(view.menu).sections.flatMap((s) => s.items.flat()).flatMap((m) => ('items' in m ? m.items : [m]));
-    // Команды вне меню: переход по вкладкам, видам и областям
-    const areas = ['focus.scheme', 'focus.properties', 'focus.next', 'notice.closeAll'];
+    // Команды вне меню: переход по вкладкам, видам и областям; «Держать на виду» — только у прежнего вида
+    const areas = ['focus.scheme', 'focus.properties', 'focus.next', 'notice.closeAll', 'show.keep'];
     // Списка последних ещё нет: вместо файлов — одна строка
     const recent = [1, 2, 3, 4, 5, 6, 7, 8].map((slot) => `recent.${slot}`);
     const hidden = ['tab.next', 'tab.prev', 'view.next', 'view.prev', ...areas, ...recent];

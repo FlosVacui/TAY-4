@@ -107,6 +107,13 @@ export interface FocusWish {
    * его тоже можно увести.
    */
   from?: Area;
+  /**
+   * Колонка поверх поля. `keep` — она открывается: запомнить элемент в фокусе, сам фокус не
+   * трогать. `back` — закрылась: вернуть фокус этому элементу, а нет его — кнопке команды
+   * `button`, а нет и её — по `stops`.
+   */
+  opener?: 'keep' | 'back';
+  button?: CommandId;
 }
 
 /** Нынешний или только что законченный жест ползунка: что откатывать. */
@@ -124,6 +131,12 @@ interface Slide {
 const BODY: readonly Area[] = ['settings', 'plot', 'table'];
 /** Правая колонка сверху вниз. */
 const SIDE: readonly Area[] = ['scheme', 'properties', 'values', 'indicators'];
+
+/** Куда вернуть фокус из `area`: в неё саму, а нет её — в исследование. Прочее места не называет. */
+const backTo = (area: Area): Area[] => [
+  ...(area === 'other' ? [] : [area]),
+  ...(['plot', 'table', 'tabs'] as const).filter((next) => next !== area),
+];
 
 /** Уведомлений на экране и в списке: сверх этого уходит наименее важное. */
 export const NOTICES = { shown: 5, listed: 100 } as const;
@@ -199,7 +212,7 @@ export class AppView {
   /** Фокус — в теле соседнего исследования. */
   #aside = false;
   /** Откуда раскрыли колонку поверх поля: туда вернётся фокус. */
-  #coveredFrom: Area | null = null;
+  #coveredFrom: Area = 'other';
   readonly #start: Store<StartModel | null>;
   /** `auto` — показать, если есть что; `asked` — попросили, показать всегда. */
   #starting: 'no' | 'auto' | 'asked';
@@ -391,6 +404,8 @@ export class AppView {
     // Сама Ctrl — ещё не другая клавиша
     if (!/^(Control|Shift|Alt|Meta|OS)/.test(press.code)) this.#presses += 1;
     if (press.code === 'Escape' && !press.mod && !press.alt) {
+      // Одно нажатие — одно действие: удержание второго не делает
+      if (press.repeat) return true;
       if (press.shift) this.#registry.run('calc.stopAll');
       else this.escape(area);
       return true;
@@ -399,8 +414,8 @@ export class AppView {
   }
 
   /**
-   * Esc после того, как компонент закрыл своё: счёт этой вкладки, затем маркер
-   * курсора (3.2, раздел 6, п. 5–6).
+   * Esc после того, как компонент закрыл своё (3.2, раздел 6, п. 1–4): колонка поверх поля,
+   * счёт исследования, курсор, презентация (п. 5–8) — первое, что есть.
    */
   escape(area: Area): void {
     if (this.#dialog.value) {
@@ -410,15 +425,14 @@ export class AppView {
       return;
     }
     if (this.arrangement.right === 'overlay') {
-      this.cover(false);
+      this.uncover(area);
       return;
     }
-    // Поле ввода само вернуло прежнее число: счёт и курсор — не его дело
+    if (BODY.includes(area) && this.tab.busy) return this.tab.stop();
+    // Здесь поля ввода: Esc в них — о тексте, прежнее число уже вернул компонент
     if (area === 'values' || area === 'properties' || area === 'settings') return;
-    const inTab = area === 'plot' || area === 'table' || area === 'tabs';
-    if (inTab && this.tab.busy) this.tab.stop();
-    else if (this.tab.plot.hasCursor || !this.#layout.presentation) this.tab.plot.clearCursor();
-    else this.present(false);
+    if (this.tab.plot.hasCursor) this.tab.plot.clearCursor();
+    else if (this.#layout.presentation) this.present(false, area);
   }
 
   run(id: CommandId): void {
@@ -463,8 +477,8 @@ export class AppView {
     return areas.map((area) => ({ area, ...(BODY.includes(area) && { tab }) }));
   }
 
-  #wish(stops: readonly FocusStop[], lost: boolean, from?: Area): void {
-    this.#focus?.({ stops, areas: stops.map(({ area }) => area), lost, ...(from && { from }) });
+  #wish(stops: readonly FocusStop[], lost: boolean, from?: Area, more: Pick<FocusWish, 'opener' | 'button'> = {}): void {
+    this.#focus?.({ stops, areas: stops.map(({ area }) => area), lost, ...(from && { from }), ...more });
   }
 
   // ----------------------------------------------------------- раскладка
@@ -496,25 +510,41 @@ export class AppView {
     this.#rearrange(before);
   }
 
-  present(on: boolean): void {
+  /** `area` — где фокус: область могла исчезнуть вместе с колонкой, и тогда его надо вернуть. */
+  present(on: boolean, area: Area): void {
     const before = this.#pair;
     this.#layout.present(on);
     this.#rearrange(before);
+    this.#wish(this.#stops(backTo(area)), true);
   }
 
   /** Показать закрытую правую колонку поверх поля. `from` — куда потом вернуть фокус. */
   reveal(from: Area): void {
     if (this.#dialog.value || this.arrangement.right !== 'closed') return;
-    // Кнопка вне областей места не называет: тогда фокус вернётся в диаграмму
-    this.#coveredFrom = from === 'other' ? null : from;
-    this.cover(true);
+    this.#coveredFrom = from;
+    // Раньше, чем сменится разметка: кнопка или поле ещё в фокусе
+    this.#focus?.({ stops: [], areas: [], lost: false, opener: 'keep' });
+    this.#cover(true);
   }
 
-  /** Раскрыть колонку поверх поля или убрать: тогда фокус возвращается туда, откуда её открыли. */
-  cover(on: boolean): void {
+  /**
+   * Убрать колонку поверх поля. `area` — где фокус: из самой колонки он возвращается туда,
+   * откуда её открыли, а с диаграммы, куда человек перешёл сам, не уходит.
+   */
+  uncover(area: Area): void {
+    this.#cover(false);
+    const from = this.#coveredFrom;
+    const stops = this.#stops(backTo(from));
+    this.#wish(stops, !SIDE.includes(area), undefined, {
+      opener: 'back',
+      // Кнопку могли построить заново: её находят по имени команды
+      ...(from === 'other' && { button: 'layout.right' as const }),
+    });
+  }
+
+  #cover(on: boolean): void {
     this.#layout.cover(on);
     this.#publish();
-    if (!on) this.#wish(this.#stops([...(this.#coveredFrom ? [this.#coveredFrom] : []), 'plot', 'table', 'tabs']), true);
   }
 
   /** Исходная раскладка: колонки и ширины, без соседнего исследования и презентации. */

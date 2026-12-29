@@ -350,8 +350,8 @@ export interface IndicatorsModel {
  * этого окна, и между запусками не помнится.
  */
 export interface LayoutModel {
-  /** Исследования: с подписями или одни значки. */
-  left: 'full' | 'icons';
+  /** Исследования: с подписями, одни значки или, в презентации, ничего. */
+  left: 'full' | 'icons' | 'hidden';
   /** `overlay` — поверх поля; `closed` — внизу окна остаются A и кнопка колонки. */
   right: 'open' | 'overlay' | 'closed';
   /** Сколько точек CSS занимает колонка сейчас. */

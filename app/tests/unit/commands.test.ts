@@ -57,6 +57,7 @@ describe('клавиши (3.2, раздел 6)', () => {
       ['calc.recalc', 'F9', 'F9'],
       ['calc.recalc', 'Mod+KeyR', 'Mod+KeyR'],
       ['file.quit', 'F10', 'F10'],
+      ['calc.stop', 'Escape', 'Escape'],
       ['calc.stopAll', 'Shift+Escape', 'Shift+Escape'],
       ['file.new', 'Mod+KeyN', 'Mod+KeyN'],
       ['file.open', 'Mod+KeyO', 'Mod+KeyO'],
@@ -97,6 +98,13 @@ describe('клавиши (3.2, раздел 6)', () => {
         expect(specs.find((spec) => spec.id === id)?.keys, `${id} ${chord}`).toContain(chord);
       }
     }
+  });
+
+  it('macOS: пересчёт — F9 и Cmd+R, а Ctrl+R свободна; на других — F9 и Ctrl+R', () => {
+    const taken = (mac: boolean, more: object) => windowFor(mac).view.press({ ...pressOf('KeyR'), ...more }, 'plot');
+    expect([taken(true, { mod: true }), taken(true, { mod: false, ctrl: true })]).toEqual([true, false]);
+    expect(taken(false, { mod: true })).toBe(true);
+    for (const mac of [true, false]) expect(windowFor(mac).view.press(pressOf('F9'), 'plot')).toBe(true);
   });
 
   it('буква выбирает звено только в схеме, C ставит курсор только на диаграмме', () => {
@@ -182,6 +190,14 @@ describe('меню (3.2, раздел 5)', () => {
     view.closeNotices();
     expect(view.press({ ...pressOf('F7'), repeat: true }, 'plot')).toBe(true);
     expect(read(view.notices)).toEqual([]);
+  });
+
+  it('«Держать на виду» — только в меню прежнего вида; у «Стоп» показан Esc', () => {
+    const { view } = windowFor(false);
+    const { sections } = read(view.menu);
+    const ids = (part: 'items' | 'groups') => sections.flatMap((s) => (s[part] as object[][]).flat()).flatMap((e) => ('id' in e ? [e.id] : []));
+    expect([ids('items').includes('show.keep'), ids('groups').includes('show.keep')]).toEqual([false, true]);
+    expect(read(view.commands)['calc.stop'].key).toBe('Esc');
   });
 
   it('подменю «Рядом с…», «Выбрать позицию», «Тема» — из того же реестра', () => {
