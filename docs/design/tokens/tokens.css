@@ -199,6 +199,7 @@
   --plot-unit: #6A7380;
   --plot-crit: #C81E1E;
   --plot-cursor: #0F7A55;
+  --plot-family-line: #9C4400;
   --plot-accent: #B0186A;
   --curve-0: #1F5FD1;
   --curve-1: #7E8904;
@@ -251,6 +252,7 @@
   --plot-unit: #8A93A0;
   --plot-crit: #FF6B6B;
   --plot-cursor: #4FD1A1;
+  --plot-family-line: #FFB259;
   --plot-accent: #F472B6;
   --curve-0: #6D96EC;
   --curve-1: #BBCA09;
@@ -303,6 +305,7 @@
   --plot-unit: #BDBDBD;
   --plot-crit: #FF6B6B;
   --plot-cursor: #00FFFF;
+  --plot-family-line: #FFD18A;
   --plot-accent: #FF80FF;
   --curve-0: #FFE500;
   --curve-1: #FFFFFF;
@@ -356,6 +359,7 @@
   --plot-unit: #8A93A0;
   --plot-crit: #FF6B6B;
   --plot-cursor: #4FD1A1;
+  --plot-family-line: #FFB259;
   --plot-accent: #F472B6;
   --curve-0: #6D96EC;
   --curve-1: #BBCA09;
@@ -410,6 +414,7 @@
   --plot-unit: #BDBDBD;
   --plot-crit: #FF6B6B;
   --plot-cursor: #00FFFF;
+  --plot-family-line: #FFD18A;
   --plot-accent: #FF80FF;
   --curve-0: #FFE500;
   --curve-1: #FFFFFF;
@@ -463,6 +468,7 @@
   --plot-unit: CanvasText;
   --plot-crit: CanvasText;
   --plot-cursor: LinkText;
+  --plot-family-line: CanvasText;
   --plot-accent: LinkText;
   --curve-0: Highlight;
   --curve-1: CanvasText;
