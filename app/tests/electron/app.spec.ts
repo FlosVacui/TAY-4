@@ -813,7 +813,9 @@ const settingsNow = () =>
 const relaunch = async (code: string) => {
   await close();
   const preload = join(profile, 'preload.cjs');
-  writeFileSync(preload, code);
+  // Число потоков читается при первом обращении к диску, а этот код раньше `main.ts`, где
+  // оно задано: на Linux четыре «молчащих» вызова занимали все потоки, и окна не было
+  writeFileSync(preload, `process.env.UV_THREADPOOL_SIZE ??= '16';\n${code}`);
   const from = Date.now();
   program = await launch({}, preload);
   page = await program.firstWindow();
