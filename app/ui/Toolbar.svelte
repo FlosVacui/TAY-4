@@ -13,7 +13,7 @@
           class={{ main: command.id === 'calc.recalc', plain: command.id !== 'calc.recalc' }}
           disabled={!command.enabled}
           aria-pressed={command.checked}
-          title={[richText(command.label), command.key].filter(Boolean).join(' — ')}
+          title={[richText(command.label), command.key, command.reason].filter(Boolean).join(' · ')}
           onclick={command.run}
         >
           <RichText value={command.label.slice(0, 1)} />
@@ -32,7 +32,9 @@
     display: flex;
     gap: var(--space-6);
     height: var(--layout-toolbar);
-    overflow: hidden;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    flex: none;
     padding: 0 var(--space-4);
   }
   .group {

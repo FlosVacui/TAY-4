@@ -1,10 +1,16 @@
 <script lang="ts">
   import type { TabModel } from '../../view';
   import { t, useView } from '../../view';
-  import { MARGINS, draw, styleOf } from './draw';
+  import { labelSize, margins, draw, styleOf } from './draw';
 
   let { tab }: { tab: TabModel } = $props();
-  const { options } = useView();
+  const view = useView();
+  const { options } = view;
+  const plot = $derived(tab.plot);
+  const input = $derived(tab.input);
+  const selected = $derived(tab.noCompare ? tab.series[0]?.id ?? tab.selected : tab.selected);
+  const stale = $derived(tab.series.find((item) => item.id === selected)?.stale ?? false);
+  let margin = $state({ left: 0, right: 0, top: 0, bottom: 0 });
 
   let host: HTMLDivElement;
   let canvas = $state<HTMLCanvasElement>();
@@ -12,6 +18,7 @@
   // передаёт размеры и принимает клавиши. При ошибке загрузки остаётся запасной шрифт.
   let fontsReady = $state(false);
   $effect(() => {
+
     const css = getComputedStyle(host);
     const font = css.getPropertyValue('--font-size-sm') + ' ' + css.getPropertyValue('--font-family-figure');
     void Promise.allSettled([document.fonts.load(font), document.fonts.load('italic ' + font)])
@@ -27,34 +34,36 @@
   let box = $state<{ x: number; y: number; w: number; h: number } | null>(null);
   let gesture: { mode: 'pan' | 'box'; x: number; y: number } | null = null;
 
-  const twoAxes = $derived((tab.plot?.yTicks.length ?? 1) > 1);
-  const right = $derived(twoAxes ? MARGINS.rightAxis : MARGINS.right);
+  const twoAxes = $derived((plot?.yTicks.length ?? 1) > 1);
+  const right = $derived(twoAxes ? margin.left : margin.right);
   const field = $derived({
-    width: Math.max(0, size.width - MARGINS.left - right),
-    height: Math.max(0, size.height - MARGINS.top - MARGINS.bottom),
+    width: Math.max(0, size.width - margin.left - right),
+    height: Math.max(0, size.height - margin.top - margin.bottom),
   });
 
   $effect(() => {
-    const watch = new ResizeObserver(() => {
+    const measure = () => {
+      margin = margins(styleOf(host));
       density = window.devicePixelRatio;
       size = { width: host.clientWidth, height: host.clientHeight };
-    });
-    watch.observe(host);
+    };
+    const watch = new ResizeObserver(measure);
+    watch.observe(host, { box: 'device-pixel-content-box' });
     return () => watch.disconnect();
   });
 
   $effect(() => {
+    if (!field.width || !field.height) return;
     const style = styleOf(host);
-    tab.input.metrics({
+    input.metrics({
       markerStep: style.number('--plot-marker-step'),
-      fontSize: style.number('--plot-font'),
+      fontSize: labelSize(style, field.width),
     });
-    tab.input.resize(field.width, field.height);
+    input.resize(field.width, field.height);
   });
 
   $effect(() => {
     const { theme, grid, thickLines } = $options;
-    const { plot, status } = tab;
     if (!canvas) return;
     const context = canvas.getContext('2d');
     if (!context) return;
@@ -63,28 +72,28 @@
     context.setTransform(density, 0, 0, density, 0, 0);
     void theme;
     if (!plot) return;
-    const faded = status === 'stale' || status === 'error';
     // Тема меняет токены: цвета читаются при каждом рисовании
-    draw(context, plot, styleOf(host), { grid, thick: thickLines, faded });
+    draw(context, plot, styleOf(host), { grid, thick: thickLines, selected, faded: stale });
   });
 
   const at = (event: MouseEvent): [number, number] => {
     const frame = (event.currentTarget as HTMLCanvasElement).getBoundingClientRect();
-    return [event.clientX - frame.left - MARGINS.left, event.clientY - frame.top - MARGINS.top];
+    return [event.clientX - frame.left - margin.left, event.clientY - frame.top - margin.top];
   };
 
   function down(event: PointerEvent) {
     const [x, y] = at(event);
     host.focus();
     if (event.button === 0 && !event.shiftKey) {
-      tab.input.click(x, y, event.ctrlKey || event.metaKey);
+      const series = input.click(x, y, event.ctrlKey || event.metaKey);
+      if (series !== null) view.selectSeries(tab.id, series);
       return;
     }
     if (event.button !== 1 && !(event.button === 0 && event.shiftKey)) return;
     event.preventDefault();
     gesture = { mode: event.button === 1 ? 'pan' : 'box', x, y };
     (event.currentTarget as HTMLCanvasElement).setPointerCapture(event.pointerId);
-    tab.input.drag('start', x, y, gesture.mode);
+    input.drag('start', x, y, gesture.mode);
   }
   function move(event: PointerEvent) {
     if (!gesture) return;
@@ -93,18 +102,18 @@
     if (mode === 'box') {
       box = { x: Math.min(x, x0), y: Math.min(y, y0), w: Math.abs(x - x0), h: Math.abs(y - y0) };
     }
-    tab.input.drag('move', x, y, mode);
+    input.drag('move', x, y, mode);
   }
   function up(event: PointerEvent) {
     if (!gesture) return;
-    tab.input.drag(event.type === 'pointerup' ? 'end' : 'cancel', ...at(event), gesture.mode);
+    input.drag(event.type === 'pointerup' ? 'end' : 'cancel', ...at(event), gesture.mode);
     gesture = null;
     box = null;
   }
   function wheel(event: WheelEvent) {
     if (event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    tab.input.wheel(...at(event), Math.sign(event.deltaY));
+    input.wheel(...at(event), Math.sign(event.deltaY));
   }
   function keydown(event: KeyboardEvent) {
     const key = (
@@ -112,7 +121,8 @@
     )[event.key];
     if (!key) return;
     event.preventDefault();
-    tab.input.key(key, event.shiftKey);
+    const series = input.key(key, event.shiftKey);
+    if (series !== null) view.selectSeries(tab.id, series);
   }
 </script>
 
@@ -120,7 +130,7 @@
 <div
   class="plot"
   data-area="plot"
-  data-points={tab.plot?.drawnPoints ?? 0}
+  data-points={plot?.drawnPoints ?? 0}
   bind:this={host}
   tabindex="0"
   role="application"
@@ -140,8 +150,8 @@
   {#if box}
     <div
       class="box"
-      style:left="{box.x + MARGINS.left}px"
-      style:top="{box.y + MARGINS.top}px"
+      style:left="{box.x + margin.left}px"
+      style:top="{box.y + margin.top}px"
       style:width="{box.w}px"
       style:height="{box.h}px"
     ></div>
@@ -162,6 +172,12 @@
     position: absolute;
     touch-action: none;
     width: 100%;
+  }
+  @media (height < 30.9375em) {
+    .plot {
+      --plot-margin-top: var(--plot-short-top);
+      --plot-margin-bottom: var(--plot-short-bottom);
+    }
   }
   .plot:focus-visible {
     outline-offset: calc(-1 * var(--border-focus));
