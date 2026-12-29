@@ -19,7 +19,8 @@ use tay4_core::{Bounded, Error};
 use crate::error::BuildError;
 use crate::process::window::DurationSource;
 use crate::process::{
-    self, Grid, Process, ProcessError, ProcessModel, Quantity, Settings, Settled, StepCheck, settle,
+    self, Grid, Process, ProcessError, ProcessModel, Quantity, Sensitivity, Settings, Settled,
+    StepCheck, settle,
 };
 use crate::scheme::Position;
 use crate::signal::Side;
@@ -314,6 +315,8 @@ pub struct StepIndicators {
     pub quality: StepQuality,
     /// Установившаяся ошибка, %.
     pub error: Indicator,
+    /// До какого момента кривая гарантирована; `None` — до конца. М-F-016.
+    pub sensitivity: Option<Sensitivity>,
 }
 
 /// Содержание файла `/quality`. FR-CLI-012.
@@ -594,11 +597,11 @@ impl Session {
             band,
             model.as_ref().map(|m| m as &dyn quality::Model),
         );
-        let top = step.y.iter().fold(0.0, |a: f64, y| a.max(y.abs()));
-        if step.process.sensitivity().is_some_and(|s| s.is_visible(top)) {
+        let sensitivity = step.process.sensitivity();
+        if sensitivity.is_some() {
             quality.distrust();
         }
-        Ok(StepIndicators { error: state.error_for(&quality), quality })
+        Ok(StepIndicators { error: state.error_for(&quality), quality, sensitivity })
     }
 
     /// Показатели корней характеристического многочлена. М-K-110…112.

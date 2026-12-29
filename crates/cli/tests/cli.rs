@@ -1031,7 +1031,9 @@ fn doubtful_numbers_are_not_printed() {
         let note = format!("Кривая гарантирована до t = {from}");
         assert_eq!(r.err.matches(&note).count(), 1, "{}", r.err);
         let q = text(&dir.join("q.txt"));
-        assert!(q.contains("кривая к этому времени не гарантирована"), "{q}");
+        // Те же слова, что в окне, и момент рядом
+        let why = format!("σ: кривая гарантирована не до конца окна, а до t = {from}");
+        assert!(q.contains(&why), "{q}");
     }
     let args = ["-arange", "0.5:1.5:0.5", "-treg", "10", "-min", "m.csv", "-minreport", "r.txt"];
     let r = calc(&dir, &square, &args);

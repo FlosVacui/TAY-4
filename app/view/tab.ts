@@ -97,6 +97,13 @@ interface Resume {
   path: ProcessPath;
 }
 
+/** Исследования, где кривая процесса проверяется вторым расчётом (М-F-016). */
+const CHECKED: ReadonlySet<JobRequest['study']['kind']> = new Set(['process', 'weight', 'phasePortrait', 'harmonic']);
+
+/** Есть что проверять: в основном режиме и при включённой N. */
+const isChecked = ({ system, calc, study }: JobRequest): boolean =>
+  CHECKED.has(study.kind) && calc.mode === 'main' && system.elements.some((e) => e.position === 'N' && e.type !== 1);
+
 /** Процесс, каким его задают схема и параметры: полоса на кривую не влияет. */
 function processOf({ system, calc, study }: JobRequest): string | null {
   if (study.kind !== 'process') return null;
@@ -308,6 +315,11 @@ export class Tab {
     if (from && study.kind === 'process' && from.base === processOf(request.meta)) {
       request.meta.study = { ...study, resume: from.path };
     }
+    const key = JSON.stringify(request.meta);
+    // Пока ползунок движется, второй расчёт не нужен. Признак входит в ключ: после
+    // отпускания черновик за ответ не сойдёт. Готовый полный ответ остаётся
+    if (this.#snapshot.sliding === null || !isChecked(request.meta) || this.runner.settled(key)) return { key, request };
+    request.meta.draft = true;
     return { key: JSON.stringify(request.meta), request };
   }
 

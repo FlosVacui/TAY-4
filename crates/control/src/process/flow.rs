@@ -78,24 +78,24 @@ impl Phase {
 /// Производные линейной функции по состояниям, запаздываниям, воздействиям и их
 /// скоростям.
 #[derive(Clone, Debug)]
-struct Gain {
-    states: Vec<f64>,
+pub(crate) struct Gain {
+    pub(crate) states: Vec<f64>,
     delayed: Vec<f64>,
     inputs: [f64; 4],
     slopes: [f64; 4],
 }
 
 /// Входы линейной функции: по ним снимаются производные.
-struct Unit {
-    states: Vec<f64>,
-    delayed: Vec<f64>,
-    inputs: [f64; 4],
+pub(crate) struct Unit {
+    pub(crate) states: Vec<f64>,
+    pub(crate) delayed: Vec<f64>,
+    pub(crate) inputs: [f64; 4],
     slopes: [f64; 4],
 }
 
 impl Gain {
     /// Производные `f` — разности на единичных входах: в нуле `f` равна нулю.
-    fn of(states: usize, delayed: usize, f: impl Fn(&Unit) -> f64) -> Self {
+    pub(crate) fn of(states: usize, delayed: usize, f: impl Fn(&Unit) -> f64) -> Self {
         let zero = || Unit {
             states: vec![0.0; states],
             delayed: vec![0.0; delayed],
@@ -113,6 +113,17 @@ impl Gain {
             inputs: from_fn(|i| at(&|u| u.inputs[i] = 1.0)),
             slopes: from_fn(|i| at(&|u| u.slopes[i] = 1.0)),
         }
+    }
+
+    /// Погрешность функции от записи чисел в f64: до 16 округлений на сумму модулей
+    /// слагаемых. Столько дают запись десятичных чисел схемы и порога, произведения и
+    /// сложения. `inputs` — модули воздействий. М-F-009.
+    pub(crate) fn rounding(&self, states: &[f64], delayed: &[f64], inputs: [f64; 4]) -> f64 {
+        let own = |gain: &[f64], x: &[f64]| -> f64 {
+            gain.iter().zip(x).map(|(c, x)| (c * x).abs()).sum()
+        };
+        let terms = own(&self.states, states) + own(&self.delayed, delayed);
+        8.0 * f64::EPSILON * (terms + own(&self.inputs, &inputs))
     }
 }
 
@@ -451,16 +462,25 @@ impl Flow {
             self.jump_lash(left, xi, at, next);
             return false;
         }
-        if left.is_some_and(|(x, _)| x == xi) {
+        // Квантователь смотрит и на вход, который пришёл к порогу сам и на нём встал:
+        // реле в этом случае держит выход
+        if left.is_some_and(|(x, _)| x == xi) && self.law.kind() != 10 {
             return false;
         }
         let memory = left.map_or(next.memory, |(x, y)| self.law.remember(x, y, &next.memory));
         let old = self.through(next, xi);
         // Скачок меньше η — тот же вход с округлением: память остаётся
         let landed = left.is_none_or(|(x, _)| (x - xi).abs() >= ETA);
+        // Вход, неотличимый от порога, стоит на пороге: решает закон, а не запись f64
+        let size = |i: usize| self.drives[i].size(at.t, next.levels[i]);
+        let noise = self.xi.rounding(at.y, at.delayed, from_fn(size));
+        let x = self.law.at_threshold(xi, noise, &memory);
         let y =
-            if landed { self.law.output_landed(xi, &memory) } else { self.law.output(xi, &memory) };
-        self.settle_memory(xi, y, &memory, next);
+            if landed { self.law.output_landed(x, &memory) } else { self.law.output(x, &memory) };
+        self.settle_memory(x, y, &memory, next);
+        // Край ветви — не дальше самого входа: иначе его уход обратно не заметить
+        next.branch.low = next.branch.low.min(xi);
+        next.branch.high = next.branch.high.max(xi);
         self.is_stepped() && y != old
     }
 

@@ -412,6 +412,10 @@ reasons! {
     BestSensitive = "bestSensitive",
     /// Кривую лучшего варианта проверить удалось не до конца.
     BestUnchecked = "bestUnchecked",
+    /// Кривая варианта, выбранного по номеру, разошлась со вторым расчётом.
+    VariantSensitive = "variantSensitive",
+    /// Кривую варианта, выбранного по номеру, проверить удалось не до конца.
+    VariantUnchecked = "variantUnchecked",
     /// У скольких вариантов шаг РК4 не проверен.
     VariantsStepUnchecked = "variantsStepUnchecked",
     /// У скольких вариантов импульс короче шага РК4.
@@ -456,6 +460,8 @@ reasons! {
     CurveUnchecked = "curveUnchecked",
     /// Показателя нет: он зависит от части кривой, которая не гарантирована.
     CurveUnreliable = "curveUnreliable",
+    /// Черновик: пока ползунок движется, кривая не проверена.
+    CurveDraft = "curveDraft",
     /// Точность y ограничена вычитанием больших воздействий.
     CurveRounding = "curveRounding",
     /// Процесс не установился: значение — по посчитанному окну.

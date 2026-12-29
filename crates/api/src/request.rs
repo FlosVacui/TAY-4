@@ -488,6 +488,11 @@ pub struct JobRequest {
     pub calc: CalcParams,
     /// Что считать.
     pub study: Study,
+    /// Черновик: ползунок ещё движется. Кривая N с порогами или полиномом не
+    /// проверяется вторым расчётом, и её показатели не публикуются (М-F-016).
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub draft: bool,
 }
 
 /// Очередь задачи (ADR-0003, раздел 3, п. 8).

@@ -111,6 +111,8 @@ pub(super) struct Setup {
     from: String,
     to: String,
     pub(super) notes: Vec<Problem>,
+    /// Кривую надо бы проверить вторым расчётом, но ползунок ещё движется.
+    pub(super) draft: bool,
 }
 
 /// Окно, заданное человеком.
@@ -168,8 +170,13 @@ impl Setup {
         };
         let grid = grid.map_err(|e| refusal(&e, false))?;
         let text = |x: &RBig| shortest_text(x.to_f64().value());
-        let settings = Settings { mode, poles: roots, ..Settings::default() };
-        Ok(Self { from: text(&from), to: text(&to), model, grid, settings, notes })
+        // У линейной схемы второго расчёта нет: её черновик — уже ответ
+        let draft = task.draft && !linear && mode == Mode::Main;
+        if draft {
+            notes.push(Problem::note(ReasonCode::CurveDraft));
+        }
+        let settings = Settings { mode, poles: roots, verify: !draft, ..Settings::default() };
+        Ok(Self { from: text(&from), to: text(&to), model, grid, settings, notes, draft })
     }
 }
 
@@ -183,9 +190,17 @@ struct Run {
     shifts: u32,
     /// Столбец выхода N и модуль, с которого он уже не пропорционален входу.
     law: Option<(usize, f64)>,
+    /// Кривая не проверена: ползунок ещё движется.
+    draft: bool,
 }
 
 impl Run {
+    /// Почему числам, взятым с кривой, верить нельзя; `None` — можно.
+    fn doubt(&self) -> Option<ReasonCode> {
+        let found = self.process.sensitivity().map(|_| ReasonCode::CurveUnreliable);
+        found.or(self.draft.then_some(ReasonCode::CurveDraft))
+    }
+
     /// Начало нынешнего окна.
     fn start(&self) -> f64 {
         self.process.grid().nodes()[0]
@@ -243,13 +258,15 @@ struct Key {
     calc: (CalcMode, u32, String, u32),
     second: Option<Signal>,
     path: ProcessPath,
+    /// Черновик с проверенным расчётом не путать.
+    draft: bool,
 }
 
 impl Key {
     fn new(request: &JobRequest, second: Option<Signal>, path: ProcessPath) -> Self {
         let c = &request.calc;
         let calc = (c.mode, c.pade, c.step.clone(), c.history_mb);
-        Self { system: request.system.clone(), calc, second, path }
+        Self { system: request.system.clone(), calc, second, path, draft: request.draft }
     }
 }
 
@@ -278,8 +295,9 @@ fn recall(key: &Key) -> Option<Run> {
     if all[at].1.bytes() > SMALL {
         return Some(all.remove(at).1);
     }
-    let Run { process, out, shifts, law } = &all[at].1;
-    Some(Run { process: process.clone(), out: out.clone(), shifts: *shifts, law: *law })
+    let Run { process, out, shifts, law, draft } = &all[at].1;
+    let (shifts, law, draft) = (*shifts, *law, *draft);
+    Some(Run { process: process.clone(), out: out.clone(), shifts, law, draft })
 }
 
 /// Забыть всё: как после перезапуска служебного процесса.
@@ -539,7 +557,7 @@ fn begin(
         ..setup.settings.clone()
     };
     let process = Process::new(&setup.model, &setup.grid, &settings)?;
-    Ok(Run { process, out: Trajectory::new(), shifts: 0, law })
+    Ok(Run { process, out: Trajectory::new(), shifts: 0, law, draft: setup.draft })
 }
 
 /// С какого модуля выход N не пропорционален входу: насыщение — с уровня, реле, зона,
@@ -877,9 +895,9 @@ impl Panel {
             let exact = model.and_then(|m| m.at(t)).map(|p| p.0);
             exact.or_else(|| between_nodes(&track.t, y, t))
         };
-        // Кривая гарантирована не до конца окна: числа, взятые с неё, не публикуются
-        let top = y.iter().fold(0.0, |a: f64, y| a.max(y.abs()));
-        let trusted = process.sensitivity().is_none_or(|s| !s.is_visible(top));
+        // Кривая не гарантирована до конца окна: числа, взятые с неё, не публикуются
+        let doubt = run.doubt();
+        let trusted = doubt.is_none();
         if !trusted {
             q.distrust();
         }
@@ -893,11 +911,16 @@ impl Panel {
         let words = Words { border, unit: has_unit_feedback(own), cycle };
         out.fill(&q, &steady, width, &at, window, words);
         out.integrals(process, trusted);
-        if !trusted {
+        if let Some(doubt) = doubt {
             if seen.swing.is_some() {
-                let none = |id| absent(id, Problem::note(ReasonCode::CurveUnreliable));
+                let none = |id| absent(id, Problem::note(doubt));
                 let cycle = [IndicatorId::CycleAmplitude, IndicatorId::CycleFrequency];
                 out.items.extend(cycle.map(none));
+            }
+            for reason in out.items.iter_mut().filter_map(|i| i.reason.as_mut()) {
+                if reason.reason == Some(ReasonCode::CurveUnreliable) {
+                    *reason = Problem::note(doubt);
+                }
             }
             return out;
         }
@@ -1131,7 +1154,8 @@ pub(super) fn cycle(task: &Task<'_>, to: &str) -> Result<Own, Problem> {
         let all = Shown::new(&run.out, 2, run.start()).track;
         last_period(&all.t, all.column(1), 2.0 * PI / w.n)
     });
-    let notes = run.process.sensitivity().map(|s| doubt(&s)).into_iter().collect();
+    let mut notes: Vec<_> = run.process.sensitivity().map(|s| doubt(&s)).into_iter().collect();
+    notes.extend(setup.draft.then(|| Problem::note(ReasonCode::CurveDraft)));
     Ok(Own { items, drive, notes })
 }
 

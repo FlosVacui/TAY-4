@@ -842,6 +842,86 @@ fn numbers_of_a_doubtful_curve_are_not_published() {
     assert!(first.value.is_some() && reason == Some(ReasonCode::CurveUnreliable));
 }
 
+/// Вариант минимума, выбранный по номеру, проверяется, как и лучшие. R-bug007-9.
+#[test]
+fn a_variant_shown_by_its_number_is_marked() {
+    let grid = StepGrid { from: "0.5".into(), to: "1.5".into(), step: "0.5".into() };
+    let show = |own, number| {
+        let settling = "10".into();
+        let a = grid.clone();
+        ask(own, Study::Minimum { a, b: None, settling, show: Some(number) }).unwrap()
+    };
+    let best = |r: &Reply| {
+        let number = |row: &tay4_api::reply::Row| match &row.cells[1] {
+            Cell::Value { value, .. } => value.n,
+            other => panic!("{other:?}"),
+        };
+        r.meta.tables[0].rows.iter().map(number).collect::<Vec<_>>()
+    };
+    let (mut shown, mut own) = (0, 0);
+    for number in 0..3 {
+        let r = show(square_map("1"), number);
+        assert!(reasons(&r.meta.notes).contains(&ReasonCode::VariantShown));
+        // О лучшем сказано один раз: своим замечанием
+        if best(&r).contains(&f64::from(number)) {
+            assert_eq!(warned(&r, ReasonCode::VariantSensitive), 0);
+            own += 1;
+        } else {
+            assert_eq!(warned(&r, ReasonCode::VariantSensitive), 1);
+            let note = r.meta.notes.iter().find(|n| n.reason == Some(ReasonCode::VariantSensitive));
+            assert_eq!(note.unwrap().args["number"], ArgValue::Number(f64::from(number)));
+            shown += 1;
+        }
+    }
+    assert!(shown > 0 && own > 0, "{shown} {own}");
+}
+
+/// Черновик ползунка: второго расчёта нет, чисел с кривой — тоже, и сказано почему. Тот
+/// же запрос без признака считает всё заново. R-bug007-10.
+#[test]
+fn a_draft_is_not_checked_and_says_so() {
+    let ids = [
+        (window("10"), &[I::SteadyState, I::Maximum, I::Integral1, I::CycleAmplitude][..]),
+        (Study::Weight {}, &[I::StepEnd, I::WeightPeak]),
+        (Study::PhasePortrait {}, &[I::PortraitScale]),
+    ];
+    let sensitive = [ReasonCode::CurveSensitive, ReasonCode::TrackSensitive];
+    let doubts =
+        |r: &Reply| r.meta.notes.iter().filter(|n| sensitive.contains(&n.reason.unwrap())).count();
+    for (study, ids) in ids {
+        let own = square_map("1");
+        let draft = ask_draft(own.clone(), study.clone()).unwrap();
+        assert_eq!(doubts(&draft), 0);
+        assert!(reasons(&draft.meta.notes).contains(&ReasonCode::CurveDraft));
+        for &id in ids {
+            assert_eq!(absent(&draft, id), ReasonCode::CurveDraft, "{id:?}");
+        }
+        // Отпустили: черновик за ответ не сходит, кривая — та же до бита
+        let full = ask(own, study).unwrap();
+        assert!(!reasons(&full.meta.notes).contains(&ReasonCode::CurveDraft));
+        assert!(doubts(&full) > 0);
+        assert!(ids.iter().all(|&id| absent(&full, id) == ReasonCode::CurveUnreliable));
+        assert_eq!(draft.columns, full.columns);
+    }
+    // Верная кривая: числа появляются после проверки
+    let draft = ask_draft(uc07("2.15"), window("50")).unwrap();
+    assert_eq!(absent(&draft, I::CycleAmplitude), ReasonCode::CurveDraft);
+    assert!(value(&ask(uc07("2.15"), window("50")).unwrap(), I::CycleAmplitude) > 0.0);
+    // Строка процесса у гармонической линеаризации — о том же
+    let harmonic = Study::Harmonic { to: Some("50".into()) };
+    let draft = ask_draft(uc07("2.15"), harmonic).unwrap();
+    assert!(reasons(&draft.meta.notes).contains(&ReasonCode::CurveDraft));
+    let last = draft.meta.indicators.last().unwrap();
+    let amplitude = last.items.iter().find(|i| i.id == I::CycleAmplitude).unwrap();
+    let reason = amplitude.reason.as_ref().and_then(|p| p.reason);
+    assert_eq!((amplitude.value, reason), (None, Some(ReasonCode::CurveDraft)));
+    // Линейной схеме проверять нечего: её черновик — уже ответ
+    for study in [window("5"), Study::Weight {}] {
+        let draft = ask_draft(lag(&[]), study.clone()).unwrap();
+        assert_eq!(draft, ask(lag(&[]), study).unwrap());
+    }
+}
+
 /// Строка процесса у гармонической линеаризации: то же замечание и та же причина.
 #[test]
 fn harmonic_says_that_its_process_is_doubtful() {

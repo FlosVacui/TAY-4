@@ -49,6 +49,8 @@ struct Task<'a> {
     mode: CalcMode,
     /// Шаг счёта кривых текстом.
     step: String,
+    /// Ползунок ещё движется: кривую вторым расчётом не проверять.
+    draft: bool,
     cancel: &'a dyn Cancel,
     /// Хоть в одной собранной системе запаздывание заменено дробью Паде.
     delayed: AtomicBool,
@@ -179,6 +181,7 @@ impl<'a> Task<'a> {
             digits,
             mode: calc.mode,
             step: calc.step.clone(),
+            draft: request.draft,
             cancel,
             delayed: AtomicBool::new(false),
         })
