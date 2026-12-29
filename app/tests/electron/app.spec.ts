@@ -776,10 +776,12 @@ test('вывод: рисунок трёх форматов, кривые и ка
     const path = join(profile, name);
     await pick('save', path);
     await page.keyboard.press(key);
-    await expect(notices).toContainText(name);
+    // «Записываю рис 1.png…» — ещё не итог
+    await expect(notices).toContainText(new RegExp(`(Файл|File) ${name}`));
     expect(readFileSync(path).subarray(0, 4).toString('latin1')).toBe(head);
   }
   await expect(notices).toContainText(/Рисунок записан|Picture saved/);
+  await expect(notices).not.toContainText(/Записываю|Saving/);
   const svg = readFileSync(join(profile, 'рис 1.svg'), 'utf8');
   // Две серии по две кривые; числа — на языке окна
   expect(svg.match(/class="curve"/g)).toHaveLength(4);
@@ -795,10 +797,12 @@ test('вывод: рисунок трёх форматов, кривые и ка
   await pick('save', csv);
   await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
   await page.getByRole('menuitem', { name: /CSV/ }).click();
-  await expect(notices).toContainText('кривые.csv');
+  await expect(notices).toContainText(/(Файл|File) кривые\.csv/);
   const lines = readFileSync(csv, 'utf8').trimEnd().split('\n');
-  expect(lines[0]).toMatch(/^\uFEFF(кривая;параметр|curve;parameter);x;y;/);
+  expect(lines[0]).toMatch(/^\uFEFF(серия;кривая;параметр|series;curve;parameter);x;y;/);
   expect(lines.length).toBeGreaterThan(500);
+  // Обе серии: текущая и снимок
+  expect(new Set(lines.slice(1).map((line) => line.split(';')[0])).size).toBe(2);
 
   // Буфер обмена подставной: настоящий проверка не трогает
   await program.evaluate(({ clipboard }) => {
@@ -851,8 +855,8 @@ test('числа подряд без пауз: приняты все, отмен
   expect(errors).toEqual([]);
 });
 
-// R-ui1-17: прежнее поле теряет выделение, когда приходит ответ сеанса. Исправлено в PR №2 (`Field.svelte`)
-test.fixme('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
+// R-ui1-17: поле теряло выделение, когда приходил ответ сеанса
+test('числа подряд, не выделяя прежнее: после Enter поле выделено само', async () => {
   await openExample('uc-04.json');
   await expect(tab()).toHaveAttribute('data-status', 'ready');
   await typeInRow(ROW, false);

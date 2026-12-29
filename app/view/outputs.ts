@@ -1,4 +1,4 @@
-import type { DiagramKind, FigureFormat, Problem, Study } from '../contract';
+import type { Curve, Diagram, DiagramKind, FigureFormat, Problem, Study } from '../contract';
 import { problem } from '../contract';
 import { richText } from '../i18n';
 import { defaultSize, figureRequest } from '../plot';
@@ -61,7 +61,9 @@ export class Outputs {
   /** Почему выводить нечего: кривые ещё считаются, устарели или их нет. */
   refusal(tab: Tab): Problem | null {
     const old = tab.status === 'stale' || tab.status === 'error' || tab.status === 'computing';
-    return old || tab.busy || !tab.plot.chosen ? problem('MSG-033', undefined, { severity: 'info' }) : null;
+    // Прежняя кривая снимка — ещё о другом вопросе, а на бумаге пометки об этом нет
+    const waits = tab.plot.sources.some(({ stale }) => stale);
+    return old || waits || tab.busy || !tab.plot.chosen ? problem('MSG-033', undefined, { severity: 'info' }) : null;
   }
 
   #run(tab: Tab, kind: string, study: Study, columns: Float64Array[], done: (blobs: Uint8Array[]) => void): void {
@@ -85,13 +87,14 @@ export class Outputs {
     const { plot } = tab;
     const diagram = plot.source?.diagram;
     if (!diagram || this.refusal(tab)) return;
-    const { legend } = tab.model.value;
+    const legend = tab.paperLegend;
     const size = defaultSize(core, diagram.frame === 'equal', legend);
     const { grid } = session.snapshot.settings;
     const made = figureRequest(core, plot, size, { formats, grid, legend });
     if (!made) return;
     if ('severity' in made) {
-      this.#refused(made);
+      // Размер здесь не заданный, а свой: виновата может быть только легенда
+      this.#refused(made.msg === 'MSG-023' ? { reason: 'legendTooLong', args: {}, severity: 'warning' } : made);
       return;
     }
     const [figure, columns] = made;
@@ -115,23 +118,37 @@ export class Outputs {
     this.#figure(tab, ['png'], ([png]) => png && this.deliver({ to: 'clipboard', png }));
   }
 
-  /** Точки кривых выбранной серии (FR-OUT-020). */
+  /** Точки кривых всех серий на поле (FR-OUT-020): серия — в первой колонке. */
   csv(tab: Tab): void {
-    const { chosen: source } = tab.plot;
-    if (!source || this.refusal(tab)) return;
+    const { sources } = tab.plot;
+    const [first] = sources;
+    if (!first || this.refusal(tab)) return;
     const words = this.#words();
-    const { diagram, columns } = source;
+    const columns = sources.flatMap((source) => source.columns);
+    let from = 0;
+    const diagrams = sources.map(({ diagram, columns: own }): Diagram => {
+      const at = from;
+      from += own.length;
+      const shifted = ({ param, x, y, ...curve }: Curve): Curve => ({
+        ...curve,
+        x: x + at,
+        y: y + at,
+        ...(param && { param: { ...param, col: param.col + at } }),
+      });
+      return { ...diagram, curves: diagram.curves.map(shifted) };
+    });
     const study: Study = {
       kind: 'curvesCsv',
-      diagrams: [diagram],
-      names: [diagram.curves.map((curve) => richText(words.curve(diagram, curve)))],
-      header: [words.t('csv.curve'), words.t('csv.param'), 'x', 'y', words.t('csv.code')],
+      diagrams,
+      series: sources.map(({ series }) => tab.nameOf(series)),
+      names: sources.map(({ diagram }) => diagram.curves.map((curve) => richText(words.curve(diagram, curve)))),
+      header: [words.t('csv.series'), words.t('csv.curve'), words.t('csv.param'), 'x', 'y', words.t('csv.code')],
       decimal: this.#deps.session.snapshot.settings.csvSign,
     };
     this.#run(tab, 'csv', study, columns, ([bytes]) => {
       if (!bytes) return;
       const files = [{ format: 'csv', bytes }];
-      this.deliver({ to: 'file', kind: 'curves', name: NAMES[diagram.kind], files });
+      this.deliver({ to: 'file', kind: 'curves', name: NAMES[first.diagram.kind], files });
     });
   }
 

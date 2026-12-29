@@ -33,9 +33,10 @@ const fn code(code: PointCode) -> &'static str {
 }
 
 /// Файл CSV. В точке скачка строк две: левый и правый предел (в столбце они
-/// стоят рядом). У пустой точки чисел нет, есть код.
+/// стоят рядом). У пустой точки чисел нет, есть код. Первая колонка — серия.
 pub(super) fn curves(
     diagrams: &[Diagram],
+    series: &[String],
     names: &[Vec<String>],
     header: &[String],
     decimal: DecimalSign,
@@ -48,14 +49,17 @@ pub(super) fn curves(
     };
     let refused = || Outcome::Failed(Problem::bad_request(), None);
     let same = diagrams.len() == names.len()
+        && diagrams.len() == series.len()
         && diagrams.iter().zip(names).all(|(d, names)| d.curves.len() == names.len());
-    if !same || header.len() != 5 {
+    if !same || header.len() != 6 {
         return refused();
     }
     let header: Vec<_> = header.iter().map(String::as_str).collect();
     let mut csv = Csv::new(format, &header);
-    let named = diagrams.iter().zip(names).flat_map(|(d, names)| d.curves.iter().zip(names));
-    for (curve, name) in named {
+    let named = diagrams.iter().zip(series).zip(names).flat_map(|((d, series), names)| {
+        d.curves.iter().zip(names).map(move |(curve, name)| (series, curve, name))
+    });
+    for (series, curve, name) in named {
         let column = |i: u32| columns.get(i as usize);
         let (Some(x), Some(y)) = (column(curve.x), column(curve.y)) else { return refused() };
         let param = match curve.param.map(|p| column(p.col)) {
@@ -70,6 +74,7 @@ pub(super) fn curves(
             }
             while runs.next_if(|run| (run.to as usize) < i).is_some() {}
             let run = runs.peek().filter(|run| run.from as usize <= i);
+            csv.text(series);
             csv.text(name);
             csv.numbers([param.get(i).copied(), Some(*x), Some(*y)]);
             csv.text(run.map_or("", |run| code(run.code)));

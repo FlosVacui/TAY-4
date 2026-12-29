@@ -341,6 +341,23 @@ describe('уведомления (R-ui1-18)', () => {
     expect(names(read(view.noticeLog))).toEqual(['e1', 'o1', 'w1', 'i1', 'o2', 'e2', 'e3', 'e4', 'e5', 'i2', 'e6']);
   });
 
+  it('новое о том же заменяет прежнее на экране и в списке, а отменённое пропадает (R-4.6-9)', () => {
+    const { view } = windowFor(false);
+    const about = (name: string, topic?: string) => view.notify(problem('MSG-021', undefined, { args: { name } }), 'info', [], topic);
+    const seen = () => [names(read(view.notices)), names(read(view.noticeLog))];
+    about('a1');
+    about('b1', 'saving');
+    expect(seen()).toEqual([['a1', 'b1'], ['a1', 'b1']]);
+    about('b2', 'saving');
+    expect(seen()).toEqual([['a1', 'b2'], ['a1', 'b2']]);
+    // Обычное уведомление чужой темы не трогает
+    about('c1');
+    view.hush('saving');
+    expect(seen()).toEqual([['a1', 'c1'], ['a1', 'c1']]);
+    view.hush('saving');
+    expect(seen()).toEqual([['a1', 'c1'], ['a1', 'c1']]);
+  });
+
   it('ошибка, о которой напомнили сведением, остаётся ошибкой — с действиями (R-6.0c-7)', () => {
     const { view } = windowFor(false);
     const same = problem('MSG-021', undefined, { args: { name: 'e1' } });

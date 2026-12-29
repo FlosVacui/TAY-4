@@ -8,7 +8,7 @@ import App from '../../ui/App.svelte';
 import type { CommandId } from '../../view';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
-import type { CoreNews, Notice, Question } from '../bridge';
+import type { CoreNews, Hush, Notice, Question } from '../bridge';
 import { CHANNELS } from '../bridge';
 import { follow } from './core-news';
 import { Latest } from './latest';
@@ -80,8 +80,11 @@ const snapshots = new Latest<Snapshot>((snapshot) => snapshot.version);
 const news = new Latest<CoreNews>(({ n }) => n);
 window.tay4.onSnapshot(snapshots.offer);
 window.tay4.onCore(news.offer);
-window.tay4.onNotice(({ problem: reason, kind, actions }: Notice) =>
-  later((ready) => ready.notify(reason, kind, actions)),
+window.tay4.onNotice((notice: Notice | Hush) =>
+  later((ready) => {
+    if ('hush' in notice) ready.hush(notice.hush);
+    else ready.notify(notice.problem, notice.kind, notice.actions, notice.topic);
+  }),
 );
 window.tay4.onAsk(({ id, problem: reason, buttons }: Question) =>
   later((ready) => {

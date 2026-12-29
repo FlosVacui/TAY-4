@@ -38,6 +38,7 @@ use crate::reply::{
 use crate::request::{CalcMode, JobRequest, StepGrid, SystemInput};
 use crate::run::{Outcome, Sink};
 use crate::system::{NodeError, loop_reason};
+use crate::translate::doubtful_best;
 
 /// Что просили.
 pub(super) struct Wish<'a> {
@@ -560,7 +561,13 @@ fn indicators(task: &Task<'_>, best: &Best) -> IndicatorGroup {
         CalcMode::Main => IndicatorSource::States,
         CalcMode::Compat11 => IndicatorSource::Archive,
     });
-    let one = |id, x| crate::reply::Indicator { source, ..item(id, five(x, Unit::None)) };
+    // Число остаётся: по нему выбран вариант. Но оно с пометкой
+    let reason = best.sensitivity.map(|_| Problem::note(ReasonCode::CurveUnreliable));
+    let one = |id, x| crate::reply::Indicator {
+        source,
+        reason: reason.clone(),
+        ..item(id, five(x, Unit::None))
+    };
     IndicatorGroup {
         subject: letters_of(task, best.letters),
         cycle: None,
@@ -635,6 +642,7 @@ fn report_notes(task: &Task<'_>, report: &Report) -> Vec<Problem> {
             Problem::note(ReasonCode::BestAtEdge).text("criterion", criterion).text("name", name)
         }));
     }
+    notes.extend(doubtful_best(report));
     for (criterion, best) in best {
         if let Some(rival) = best.rival.filter(|r| r.close) {
             let note = Problem::note(ReasonCode::BestIsClose).text("criterion", criterion);
@@ -676,7 +684,8 @@ fn skipped(reason: Skip) -> ReasonCode {
             Halt::StepBudget => ReasonCode::SkipStepLimit,
             Halt::Memory => ReasonCode::SkipMemory,
             Halt::StepAccuracy => ReasonCode::SkipStepAccuracy,
-            Halt::Event => ReasonCode::SkipSwitches,
+            Halt::Event => ReasonCode::SkipEvent,
+            Halt::Switches => ReasonCode::SkipSwitches,
             Halt::Sliding => ReasonCode::SkipSliding,
             Halt::Rk4Unstable => ReasonCode::SkipUnstableStep,
             Halt::NotFinite | Halt::Overflow => ReasonCode::SkipOverflow,

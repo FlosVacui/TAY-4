@@ -12,7 +12,7 @@ import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
 import type { CommandReply, CoreState, FileCommand, ShellCommand, SystemMenu, Variant } from '../session';
 import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand, readSettings } from '../session';
-import type { CoreNews, Fault, Hello, Notice, Question } from './bridge';
+import type { CoreNews, Fault, Hello, Hush, Notice, Question } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
 import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
@@ -131,7 +131,7 @@ interface Opened {
   /** Страница поздоровалась: раньше порт отдавать некому. */
   greeted: boolean;
   /** Уведомления, которые пришли раньше страницы. */
-  late: Notice[];
+  late: (Notice | Hush)[];
   /** macOS: меню этого окна. */
   menu: SystemMenu;
   /** Страница не отвечает: ответа на вопрос от неё не дождаться. */
@@ -346,7 +346,7 @@ function createDocuments(core: WasmCore): Documents {
 }
 
 /** Уведомление окну; страница ещё не поздоровалась — подождёт. */
-function tell(id: number, notice: Notice): void {
+function tell(id: number, notice: Notice | Hush): void {
   const opened = openedOf(id);
   if (opened?.greeted) opened.window.webContents.send(CHANNELS.notice, notice);
   else opened?.late.push(notice);
@@ -453,6 +453,9 @@ function openWindow(id: number, how: Reopen | 'first' = 'first'): void {
     show: false,
     title: 'ТАУ-4: CONTROL',
     webPreferences: {
+      // Окно, которое не показывали, рисует кадр раз в секунду, и поток окна ждёт этого кадра:
+      // замеры отзывчивости врали. В память оно рисует с обычной частотой
+      offscreen: hidden,
       preload: join(here, 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,

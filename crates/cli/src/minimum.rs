@@ -165,7 +165,13 @@ pub(crate) fn words(m: &Minimum, fields: &Fields, is_stopped: bool) -> Vec<Word>
         _ => Word::Warn(remark(m, r)),
     }));
     out.extend(notes(&report).into_iter().map(Word::Warn));
+    out.extend(doubts(&report).into_iter().map(Word::Warn));
     out
+}
+
+/// Лучшие варианты, чьи кривые разошлись с проверочным расчётом.
+fn doubts(report: &Report) -> Vec<String> {
+    translate::doubtful_best(report).iter().map(text::line).collect()
 }
 
 /// Замечания о посчитанных вариантах.
@@ -242,6 +248,7 @@ pub(crate) fn report(m: &Minimum, fields: &Fields) -> String {
         }
     }
     notes(&r).iter().for_each(|s| line(s));
+    doubts(&r).iter().for_each(|s| line(s));
     for (k, best) in r.best.iter().enumerate() {
         let Some(best) = best else { continue };
         line("");

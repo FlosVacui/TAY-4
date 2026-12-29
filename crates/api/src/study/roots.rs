@@ -86,6 +86,7 @@ pub(super) fn why(missing: Missing) -> ReasonCode {
         M::MaximumAtEdge => ReasonCode::MaximumAtEdge,
         M::NoInputLimit => ReasonCode::NoInputLimit,
         M::ZeroReference => ReasonCode::ZeroReference,
+        M::Unreliable => ReasonCode::CurveUnreliable,
         M::TooFewPoints | M::TimeNotIncreasing | M::Nonlinear | M::NotOnCurve => {
             ReasonCode::NotDefined
         }

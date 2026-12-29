@@ -28,15 +28,17 @@ fn color(gray: Gray) -> String {
     format!("#{gray:02x}{gray:02x}{gray:02x}")
 }
 
+/// Знаков, которых XML не допускает, в файле нет: с ними его не откроет никто.
 fn escaped(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         match c {
+            '\t' | '\n' | '\r' => out.push(' '),
+            '\u{fffe}' | '\u{ffff}' => {}
+            c if c.is_control() => {}
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '"' => out.push_str("&quot;"),
-            // Управляющих знаков XML не допускает
-            c if c.is_control() => out.push(' '),
             c => out.push(c),
         }
     }
@@ -83,4 +85,15 @@ pub(crate) fn write(sheet: &Sheet) -> Vec<u8> {
     }
     out.push_str("</svg>\n");
     out.into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escaped;
+
+    #[test]
+    fn only_xml_characters_are_left() {
+        assert_eq!(escaped("a\u{0}\u{1b}\u{fffe}\u{ffff}б\u{85}\nв<&\""), "aб в&lt;&amp;&quot;");
+        assert_eq!(escaped("−1 °\u{fffd}"), "−1 °\u{fffd}");
+    }
 }

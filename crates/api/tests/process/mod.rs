@@ -747,6 +747,139 @@ fn doubts_of_the_core_are_said() {
     find(&ask(own, window("5")).unwrap(), ReasonCode::CurveRounding);
 }
 
+/// u(t) = N(1 − u(t − 0,1)), N(x) = 1,9x²: u кусочно-постоянно, и ошибка округления за
+/// период удваивается. RV-5.6-bug007-1, `map.py`.
+fn square_map(gain: &str) -> SystemInput {
+    let own = system(
+        &[
+            (Position::W, 3, &["A", "1"]),
+            (Position::R, 1, &["1"]),
+            (Position::H, 1, &["0"]),
+            (Position::G, 20, &["1", "0.1"]),
+            (Position::N, 7, &["0", "1.9"]),
+        ],
+        gain,
+        "",
+    );
+    SystemInput { order: BlockOrder::N, ..own }
+}
+
+/// Осциллятор с ломаной N: 74 пересечения порогов за 30 с. RV-5.6-bug007-1, X_1#42.
+fn broken_line() -> SystemInput {
+    let table = [
+        "-1952", "-2013", "-781", "486.4", "-0.7536", "0", "0.7536", "0", "781", "-520.1", "1952",
+        "2541",
+    ];
+    let own = system(
+        &[
+            (Position::W, 3, &["1", "1"]),
+            (Position::R, 1, &["1"]),
+            (Position::H, 1, &["0"]),
+            (Position::G, 21, &["12.81/(p^2+0.861*p)"]),
+            (Position::N, 12, &table),
+            (Position::F, 1, &["0"]),
+            (Position::V, 3, &["447.1", "3.563"]),
+        ],
+        "",
+        "",
+    );
+    SystemInput { order: BlockOrder::N, ..own }
+}
+
+fn warned(r: &Reply, code: ReasonCode) -> usize {
+    let own = r.meta.notes.iter().filter(|n| n.reason == Some(code));
+    own.inspect(|n| assert_eq!(n.severity, Severity::Warning)).count()
+}
+
+/// Кривая гарантирована не до конца: замечание есть у каждого исследования, которое
+/// считает процесс, а числа с этой кривой не публикуются. М-F-016.
+#[test]
+fn numbers_of_a_doubtful_curve_are_not_published() {
+    let curve = [
+        I::SteadyState,
+        I::Maximum,
+        I::Overshoot,
+        I::PeakTime,
+        I::RiseTime,
+        I::SettlingTime,
+        I::Oscillations,
+        I::Integral1,
+        I::Integral2,
+        I::CycleAmplitude,
+        I::CycleFrequency,
+    ];
+    for (own, to) in [(square_map("1"), "10"), (broken_line(), "30")] {
+        let r = ask(own, window(to)).unwrap();
+        assert_eq!(warned(&r, ReasonCode::CurveSensitive), 1);
+        for id in curve {
+            assert_eq!(absent(&r, id), ReasonCode::CurveUnreliable, "{id:?}");
+        }
+        let d = &r.meta.diagrams[0];
+        assert!(d.marks.is_empty() && d.guides.is_empty());
+    }
+    // До момента из замечания всё как обычно
+    let r = ask(square_map("1"), window("3")).unwrap();
+    assert_eq!(warned(&r, ReasonCode::CurveSensitive), 0);
+    assert!(value(&r, I::Integral1) > 0.0);
+    // Весовая: реакция на ступеньку — та же кривая
+    let r = ask(square_map("1"), Study::Weight {}).unwrap();
+    assert_eq!(warned(&r, ReasonCode::CurveSensitive), 1);
+    for id in [I::StepEnd, I::WeightArea, I::WeightPeak, I::WeightPeakTime] {
+        assert_eq!(absent(&r, id), ReasonCode::CurveUnreliable, "{id:?}");
+    }
+    // Портрет: у каждой траектории свой момент
+    let r = ask(square_map("1"), Study::PhasePortrait {}).unwrap();
+    assert_eq!(warned(&r, ReasonCode::TrackSensitive), 5);
+    assert_eq!(absent(&r, I::PortraitScale), ReasonCode::CurveUnreliable);
+    // Поиск минимума: числа остаются, но с пометкой
+    let grid = StepGrid { from: "0.5".into(), to: "1.5".into(), step: "0.5".into() };
+    let study = Study::Minimum { a: grid, b: None, settling: "10".into(), show: None };
+    let r = ask(square_map("1"), study).unwrap();
+    let count = warned(&r, ReasonCode::BestSensitive);
+    assert!((1..=2).contains(&count), "{count}");
+    let first = indicator(&r, I::Integral1);
+    let reason = first.reason.as_ref().and_then(|p| p.reason);
+    assert!(first.value.is_some() && reason == Some(ReasonCode::CurveUnreliable));
+}
+
+/// Строка процесса у гармонической линеаризации: то же замечание и та же причина.
+#[test]
+fn harmonic_says_that_its_process_is_doubtful() {
+    let own = system(
+        &[
+            (Position::W, 21, &["0.83264/((0.08517*p+1)*(0.02304*p+1))"]),
+            (Position::R, 1, &["0.60015"]),
+            (Position::G, 20, &["0.28342", "0.1"]),
+            (Position::N, 6, &["0.78266", "0.16742", "0.16742"]),
+            (Position::F, 2, &["0.802", "0.2348"]),
+            (Position::Disturbance, 2, &["1.3765", "0.5763"]),
+        ],
+        "",
+        "",
+    );
+    let r = ask(own, Study::Harmonic { to: Some("5".into()) }).unwrap();
+    assert_eq!(warned(&r, ReasonCode::CurveSensitive), 1);
+    let process = r.meta.indicators.last().unwrap();
+    assert_eq!(process.cycle, Some(tay4_api::reply::CycleKind::Process));
+    for id in [I::CycleAmplitude, I::CycleFrequency] {
+        let i = process.items.iter().find(|i| i.id == id).unwrap();
+        let reason = i.reason.as_ref().and_then(|p| p.reason);
+        assert_eq!((i.value, reason), (None, Some(ReasonCode::CurveUnreliable)));
+    }
+    // UC-07: процесс гарантирован, числа на месте
+    let r = ask(uc07("2.15"), Study::Harmonic { to: Some("50".into()) }).unwrap();
+    assert_eq!(warned(&r, ReasonCode::CurveSensitive), 0);
+    assert!(r.meta.indicators.last().unwrap().items.iter().any(|i| i.value.is_some()));
+}
+
+/// Расхождение мельче последней показанной цифры числа не портит.
+#[test]
+fn a_slight_doubt_keeps_the_numbers() {
+    let r = ask(uc07("2.15"), window("50")).unwrap();
+    assert_eq!(warned(&r, ReasonCode::CurveSensitive), 0);
+    assert!(value(&r, I::CycleAmplitude) > 0.0);
+}
+
 #[test]
 fn assembly_refusals_are_the_same_as_everywhere() {
     let own = system(&[(Position::W, 12, &["1"])], "", "");

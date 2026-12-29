@@ -54,8 +54,8 @@ Copyright 2026 авторы проекта TAY-4
 
 В crates/figure/src/font лежат контуры и размеры знаков шрифтов Noto Sans и Noto
 Sans Math (Copyright 2022 The Noto Project Authors). Лицензия — SIL OFL 1.1, под
-Apache они не подпадают. Тексты лицензии и список изменений — crates/figure/fonts;
-вместе с программой они поставляются тоже.
+Apache они не подпадают. Тексты лицензии — app/ui/fonts, список изменений —
+crates/figure/fonts; вместе с программой они поставляются тоже.
 
 Командная строка (crates/cli) и модуль Python (crates/py) — ещё и с такими, все
 под MIT, Apache-2.0 или обеими сразу:

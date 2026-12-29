@@ -999,7 +999,7 @@ describe('доработка по RV-6.0a-1', () => {
     expect(get(p, 'pin-1', 'analysis')).toMatchObject({ same: true, differences: [] });
   });
 
-  it('R-6.0a-8: таблица, кривые и рисунок в файл — выбранной серии', async () => {
+  it('R-6.0a-8: таблица и рисунок в файл — выбранной серии, кривые — всех (R-4.6-8)', async () => {
     const p = timed(example('uc-04.json'), 0);
     p.session.run({ t: 'letters.set', letter: 'A', text: '0.1755' });
     p.view.selectView('freq', 'nyquist');
@@ -1013,12 +1013,12 @@ describe('доработка по RV-6.0a-1', () => {
     };
     const own = p.view.tab.runner.answer?.data.meta.diagrams[0];
     p.view.outputs.csv(p.view.tab);
-    expect(await last()).toMatchObject({ system: { letters: { A: '0.5' } }, study: { kind: 'curvesCsv', diagrams: [own] } });
+    const csv = await last();
+    expect(csv?.system.letters.A).toBe('0.5');
+    expect(csv?.study).toMatchObject({ kind: 'curvesCsv', diagrams: [own, { kind: 'nyquist' }] });
     p.view.selectSeries('freq', 'pin-1');
     p.view.outputs.csv(p.view.tab);
-    const csv = await last();
-    expect(csv?.system.letters.A).toBe('0.1755');
-    expect(csv?.study).not.toMatchObject({ diagrams: [own] });
+    expect((await last())?.study).toEqual(csv?.study);
     p.view.outputs.figure(p.view.tab, ['svg']);
     expect(await last()).toMatchObject({ system: { letters: { A: '0.1755' } }, study: { kind: 'figure' } });
     p.view.selectView('freq', 'freqTable');

@@ -44,6 +44,13 @@ export interface Notice {
   kind: 'info' | 'ok' | 'warn' | 'error';
   /** Команды окна, которые помогут. */
   actions: 'file.saveAs'[];
+  /** О чём: новое уведомление о том же заменяет прежнее. */
+  topic?: 'saving';
+}
+
+/** Уведомление об этом больше не верно. */
+export interface Hush {
+  hush: 'saving';
 }
 
 /** Вопрос главного процесса. */
@@ -71,7 +78,7 @@ export interface Bridge {
   send(command: AnyCommand): Promise<CommandReply>;
   onSnapshot(run: (snapshot: Snapshot) => void): void;
   onCore(run: (news: CoreNews) => void): void;
-  onNotice(run: (notice: Notice) => void): void;
+  onNotice(run: (notice: Notice | Hush) => void): void;
   onAsk(run: (question: Question) => void): void;
   onMenu(run: (id: string) => void): void;
   fault(fault: Fault): void;

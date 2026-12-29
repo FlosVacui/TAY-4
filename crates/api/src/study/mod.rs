@@ -8,7 +8,7 @@ mod functions;
 mod harmonic;
 mod minimum;
 mod partition;
-mod plot;
+pub(crate) mod plot;
 mod process;
 mod response;
 mod roots;
@@ -68,8 +68,8 @@ pub(crate) fn run(
     }
     match &request.study {
         Study::Figure(figure) => return crate::figure::run(figure, columns, cancel),
-        Study::CurvesCsv { diagrams, names, header, decimal } => {
-            return csv::curves(diagrams, names, header, *decimal, columns, cancel);
+        Study::CurvesCsv { diagrams, series, names, header, decimal } => {
+            return csv::curves(diagrams, series, names, header, *decimal, columns, cancel);
         }
         _ => {}
     }

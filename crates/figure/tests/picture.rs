@@ -56,6 +56,21 @@ fn tokens() -> Json {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
+/// У серии две кривые — L и φ: штрих у них разный, и он виден на образце в 10 мм.
+#[test]
+fn the_second_curve_has_its_own_dash() {
+    for index in 0..9 {
+        let look = |second| Look { index, held: index > 0, second };
+        let svg = svg(&[look(false), look(true)], false);
+        let dashes = values(&svg, "sample", "stroke-dasharray");
+        // У каждой строки легенды — линия и маркер
+        let (first, second) = (dashes[0], dashes[2]);
+        assert_ne!(first, second, "{index}");
+        let dash = second.split(' ').take(2).map(|v| v.parse::<f64>().unwrap());
+        assert!(dash.sum::<f64>() < 8.0, "{index}: {second}");
+    }
+}
+
 /// Толщины и штрихи — из `print` и `curve-style`: сменится токен — упадёт здесь.
 #[test]
 fn the_style_is_from_the_tokens() {
@@ -114,7 +129,7 @@ fn the_style_is_from_the_tokens() {
 fn second_curves_and_background() {
     let own = |held, second| Look { index: usize::from(held), held, second };
     let dash = |look| values(&svg(&[look], false), "curve", "stroke-dasharray")[0].to_owned();
-    assert_eq!((dash(own(false, true)), dash(own(true, true))), ("2 1".into(), "3 1.5".into()));
+    assert_eq!((dash(own(false, true)), dash(own(true, true))), ("2 1".into(), "1.5 0.75".into()));
     assert_eq!(values(&svg(&[own(true, false)], false), "marker", "d").len(), 1);
     // Фон — тонкой серой, без маркеров
     let quiet = svg(&[own(true, false)], true);
@@ -129,7 +144,7 @@ fn a_gap_breaks_the_line_and_foreign_text_is_safe() {
     let svg = svg(&[Look::default()], false);
     let d = values(&svg, "curve", "d")[0];
     assert_eq!((d.matches('M').count(), d.matches('L').count()), (2, 2));
-    assert_eq!(values(&svg, "label", "aria-label"), ["a&lt;&quot;b&quot;&amp; "]);
+    assert_eq!(values(&svg, "label", "aria-label"), ["a&lt;&quot;b&quot;&amp;"]);
 }
 
 fn lines(rows: &[tay4_figure::Row]) -> Vec<(usize, bool, String)> {

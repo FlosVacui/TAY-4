@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Problem } from '../../contract';
 import type { ExportFile } from '../../session';
-import type { Notice } from '../../shell/bridge';
+import type { Hush, Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
 import { Exports } from '../../shell/exports';
 import { SILENCE } from '../../shell/pulse';
@@ -34,6 +34,8 @@ function program(picks: (string | null | Promise<string | null>)[], hooks?: Hook
   const suggested: string[] = [];
   const asked: Problem[] = [];
   const notices: Notice[] = [];
+  /** Всё, что видело окно, по порядку. */
+  const said: string[] = [];
   const log: string[] = [];
   const formats: string[] = [];
   const outputs = new Exports(
@@ -45,13 +47,18 @@ function program(picks: (string | null | Promise<string | null>)[], hooks?: Hook
         return Promise.resolve(picks.shift() ?? null);
       },
       ask: (_, reason) => Promise.resolve(void asked.push(reason)),
-      notify: (_, notice) => void notices.push(notice),
+      notify: (_, notice: Notice | Hush) => {
+        if ('hush' in notice) return void said.push('-');
+        const { reason, msg, args } = notice.problem;
+        said.push(`${msg ?? reason} ${args.name} ${notice.topic}`);
+        if (reason !== 'saving') notices.push(notice);
+      },
       log: (_, code) => void log.push(code),
     },
     folder,
     hooks,
   );
-  return { outputs, clock, suggested, asked, notices, log, formats };
+  return { outputs, clock, suggested, asked, notices, said, log, formats };
 }
 
 it('имя вида в папке данных, формат — по расширению, следующий раз — та же папка', async () => {
@@ -70,6 +77,8 @@ it('имя вида в папке данных, формат — по расши
     ['curvesSaved', 'кривые.csv'],
   ]);
   expect(p.log).toEqual(['ok', 'ok']);
+  // Итог заменяет «Записываю…»: тема одна
+  expect(p.said.slice(0, 2)).toEqual(['saving рис 1.SVG saving', 'MSG-021 рис 1.SVG saving']);
   expect(readdirSync(at('отчёт')).sort()).toEqual(['кривые.csv', 'рис 1.SVG']);
 });
 
@@ -78,6 +87,7 @@ it('расширение дописано, а такой файл есть: си
   writeFileSync(at('данные', 'рис.png'), 'чужой');
   const refused = program([at('данные', 'рис'), null]);
   await refused.outputs.run(1, command);
+  expect(refused.said).toEqual(['saving рис.png saving', '-']);
   expect(refused.suggested[1]).toBe(at('данные', 'рис.png'));
   expect(readFileSync(at('данные', 'рис.png'), 'utf8')).toBe('чужой');
   // Во втором диалоге имя полное: замену подтвердил системный вопрос
@@ -106,6 +116,7 @@ it('не записалось: причина названа, прежний ф�
   expect(p.asked[1]).toMatchObject({ msg: 'MSG-025', reason: 'file_not_found' });
   expect(p.notices).toEqual([]);
   expect(p.log).toEqual(['file_no_space', 'file_not_found']);
+  expect(p.said).toEqual(['saving lah.png saving', '-', 'saving lah.png saving', '-']);
 });
 
 it('диск молчит: через срок — отказ, а поздний ответ файла не оставляет', async () => {
@@ -115,6 +126,8 @@ it('диск молчит: через срок — отказ, а поздний
   disk.hang('СЕТЬ', 2);
   const done = p.outputs.run(1, command);
   await vi.waitFor(() => expect(disk.stuck('СЕТЬ')).toHaveLength(1));
+  // Пока диск думает, видно, чем занята программа
+  expect(p.said).toEqual(['saving lah.png saving']);
   p.clock.tick(SILENCE);
   await done;
   expect(p.asked[0]).toMatchObject({ msg: 'MSG-025', reason: 'disk_silent' });
@@ -122,13 +135,14 @@ it('диск молчит: через срок — отказ, а поздний
   await vi.waitFor(() => expect(readdirSync(at('СЕТЬ'))).toEqual([]));
 });
 
-it('молчит папка данных: диалог всё равно откроется', async () => {
+it('молчит папка данных: диалог её почти не ждёт (R-4.6-9)', async () => {
   mkdirSync(at('свой'));
   const p = program([at('свой', 'lah.pdf')], undefined, at('СЕТЬ'));
   disk.hang('СЕТЬ');
   const done = p.outputs.run(1, command);
   await vi.waitFor(() => expect(disk.stuck('СЕТЬ')).toHaveLength(1));
-  p.clock.tick(SILENCE);
+  expect(p.suggested).toEqual([]);
+  p.clock.tick(200);
   await done;
   expect(readFileSync(at('свой', 'lah.pdf'), 'utf8')).toBe('<pdf>');
 });

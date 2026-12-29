@@ -6,7 +6,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import type { Clock, Problem } from '../contract';
 import { problem } from '../contract';
 import type { ExportFile, ShellCommand } from '../session';
-import type { Notice } from './bridge';
+import type { Hush, Notice } from './bridge';
 import type { Hooks, Task } from './disk';
 import { DiskError, ask, diskProblem, writeAtomic } from './disk';
 import { patient } from './pulse';
@@ -16,9 +16,12 @@ export interface ExportScreen {
   /** Системный диалог; `null` — закрыли. О замене файла он спрашивает сам. */
   pick(id: number, path: string, formats: readonly ExportFile['format'][]): Promise<string | null>;
   ask(id: number, reason: Problem): Promise<unknown>;
-  notify(id: number, notice: Notice): void;
+  notify(id: number, notice: Notice | Hush): void;
   log(action: 'write', code: string): void;
 }
+
+/** Дольше диалог папку не ждёт, мс: на живом диске она готова раньше. */
+const FOLDER_WAIT = 200;
 
 export type ExportCommand = Extract<ShellCommand, { t: 'shell.export' }>;
 
@@ -44,17 +47,20 @@ export class Exports {
     try {
       const formats = files.map(({ format }) => format);
       const folder = this.#folder;
-      // Папки ещё нет — диалог откроется в своей; о беде с диском скажет запись
-      await this.#patient(folder, () => mkdir(folder, { recursive: true })).catch(() => undefined);
+      await this.#prepare(folder);
       let suggested = join(folder, `${name}.${formats[0]}`);
       for (;;) {
         const picked = await this.#screen.pick(id, suggested, formats);
         if (picked === null) return;
         const { path, file } = target(picked, files);
+        // Диск может отвечать долго: пусть видно, что запись идёт
+        const saving: Problem = { reason: 'saving', args: { name: basename(path) }, severity: 'info' };
+        this.#screen.notify(id, { problem: saving, kind: 'info', actions: [], topic: 'saving' });
         try {
           // О замене этого файла система не спрашивала: пусть спросит
           if (path !== picked && (await this.#exists(path))) {
             suggested = path;
+            this.#screen.notify(id, { hush: 'saving' });
             continue;
           }
           await patient(this.#clock, (task) =>
@@ -64,6 +70,7 @@ export class Exports {
           if (!(error instanceof DiskError || (error instanceof Error && 'code' in error))) throw error;
           const { reason, args } = diskProblem(error);
           this.#screen.log('write', reason);
+          this.#screen.notify(id, { hush: 'saving' });
           await this.#screen.ask(id, problem('MSG-025', reason, { args: { ...args, name: basename(path) } }));
           return;
         }
@@ -72,12 +79,21 @@ export class Exports {
         const args = { name: basename(path) };
         const saved: Problem =
           kind === 'figure' ? problem('MSG-021', undefined, { args, severity: 'info' }) : { reason: 'curvesSaved', args, severity: 'info' };
-        this.#screen.notify(id, { problem: saved, kind: 'ok', actions: [] });
+        this.#screen.notify(id, { problem: saved, kind: 'ok', actions: [], topic: 'saving' });
         return;
       }
     } finally {
       this.#busy.delete(id);
     }
+  }
+
+  /** Папки ещё нет — диалог откроется в своей; о беде с диском скажет запись. */
+  async #prepare(folder: string): Promise<void> {
+    let timer: unknown;
+    const late = new Promise<void>((done) => (timer = this.#clock.setTimeout(done, FOLDER_WAIT)));
+    const made = this.#patient(folder, () => mkdir(folder, { recursive: true })).catch(() => undefined);
+    await Promise.race([made, late]);
+    this.#clock.clearTimeout(timer);
   }
 
   #patient<T>(path: string, work: () => Promise<T>): Promise<T> {

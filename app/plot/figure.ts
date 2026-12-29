@@ -1,9 +1,10 @@
 // Рисунок в файл: та же модель поля, что у окна, но размером с лист. Кривые,
 // отметки, деления и места подписей второй раз не считаются по другим правилам —
 // меняется только размер поля.
-import type { FigureFormat, FigureRequest, FigureStyle, Problem, SyncCore } from '../contract';
+import type { FigureFormat, FigureRequest, FigureStyle, MarkKind, Problem, SyncCore } from '../contract';
 import type { Rich } from '../i18n';
 import type { PlotController } from './controller';
+import { LOCI } from './controller';
 import { column } from './labels';
 import type { CurveStyle } from './model';
 
@@ -15,14 +16,18 @@ const STEP = 20 * PX;
 const DETAIL = 3;
 /** Строк легенды, которые помещаются в обычную высоту рисунка. */
 const ROWS = 2;
+/** Лист не выше, мм: столько принимает и ядро. */
+const MOST = 500;
 /** Высота строки легенды, мм: полтора кегля. */
 const ROW = 18 / PX;
 
-/** Образец в легенде. */
+/** Образец в легенде: линия с маркером, а без линии (`dots`) — только знак. */
 export interface LegendItem {
   style: CurveStyle;
   text: Rich;
   held: boolean;
+  dots?: boolean;
+  mark?: MarkKind;
 }
 
 export interface FigureSize {
@@ -50,9 +55,9 @@ function paperIndex(styles: readonly CurveStyle[]): (style: CurveStyle) => numbe
 export function defaultSize(core: SyncCore, equal: boolean, legend: readonly LegendItem[]): FigureSize {
   const size = equal ? { widthMm: 120, heightMm: 120 } : { widthMm: 165, heightMm: 100 };
   // Лист с запасом: считаются только строки
-  const answer = core.ask({ kind: 'figureLayout', ...size, heightMm: 500, yLabels: [], legend: legend.map((l) => l.text) });
+  const answer = core.ask({ kind: 'figureLayout', ...size, heightMm: MOST, yLabels: [], legend: legend.map((l) => l.text) });
   const rows = answer.ok ? new Set(answer.reply.layout.legend.map(({ at }) => at.y)).size : 0;
-  return { ...size, heightMm: size.heightMm + Math.max(0, rows - ROWS) * ROW };
+  return { ...size, heightMm: Math.min(MOST, size.heightMm + Math.max(0, rows - ROWS) * ROW) };
 }
 
 /** Запрос рисунка и его столбцы; `Problem` — такой не построить, `null` — рисовать нечего. */
@@ -82,8 +87,17 @@ export function figureRequest(
       fresh.forEach((labels, axis) => yLabels[axis]?.push(...labels));
       continue;
     }
-    // Подпись легенды есть у каждой кривой, кроме фона
-    const named = model.curves.filter(({ quiet }) => !quiet);
+    // Корни годографа — маркеры своей ветви: отметок гуще трети шага, и другим знаком
+    // они закрыли бы её стиль. Полюсы, нули и выход на границу — своими знаками
+    const locus = LOCI.has(plot.sources[0]?.diagram.kind ?? 'process');
+    const isRoot = ({ kind }: { kind: MarkKind }) => locus && kind === 'root';
+    const rooted = new Set<string>();
+    const rootsOf = (series: string, dots?: boolean) => {
+      if (rooted.has(series)) return [];
+      rooted.add(series);
+      // Облако корней и так нарисовано точками
+      return dots ? [] : model.marks.filter((m) => isRoot(m) && m.series === series).flatMap(({ x, y }) => [x, y]);
+    };
     const indexOf = paperIndex(model.curves.map(({ style }) => style));
     const styleOf = (style: CurveStyle, held: boolean): FigureStyle => ({
       index: indexOf(style),
@@ -100,20 +114,21 @@ export function figureRequest(
       xTicks: model.xTicks,
       yTicks: model.yTicks,
       axisNames: model.axisNames,
-      curves: model.curves.map(({ style, held, quiet, lines, markers, mark }) => ({
+      curves: model.curves.map(({ series, style, held, quiet, lines, markers, mark, dots }) => ({
         style: styleOf(style, held),
         quiet: quiet ?? false,
         line: add(column(lines)),
         // Два знака на одной точке на бумаге слились бы: цвета нет
-        markers: add(mark ? new Float64Array() : Float64Array.from(markers)),
+        markers: add(mark && !isRoot({ kind: mark }) ? new Float64Array() : Float64Array.of(...markers, ...rootsOf(series, dots))),
       })),
       guides: model.guides.map(({ kind, line, closed }) => ({ kind, line: add(Float64Array.from(line)), closed })),
-      marks: model.marks.map(({ kind, x, y, style }) => ({ kind, index: indexOf(style), at: { x, y } })),
+      marks: model.marks.filter((m) => !isRoot(m)).map(({ kind, x, y, style }) => ({ kind, index: indexOf(style), at: { x, y } })),
       labels: model.labels.map(({ x, y, text }) => ({ at: { x, y }, text })),
-      legend: legend.map(({ style, held }, i) => {
-        const { dots, mark } = named[i] ?? {};
-        return { style: styleOf(style, held), line: !dots, ...(mark && { mark }) };
-      }),
+      legend: legend.map(({ style, held, dots, mark }) => ({
+        style: styleOf(style, held),
+        line: !dots,
+        ...(mark && !isRoot({ kind: mark }) && { mark }),
+      })),
     };
     return [request, columns];
   }

@@ -2,6 +2,7 @@ import type {
   CursorPart,
   Curve,
   Diagram,
+  DiagramKind,
   Envelope,
   Guide,
   Mark,
@@ -24,7 +25,7 @@ import { placeLabels } from './labels';
 import type { CurveStyle, GuideKind, PlotInput, PlotMetrics, PlotModel, Tick } from './model';
 import { thin } from './thin';
 import type { Points } from './trace';
-import { markersAlong, nearest, trace } from './trace';
+import { markersAlong, nearest, trace, within } from './trace';
 
 /** Слова диаграммы: их даёт `view`, сам слой словаря не знает. */
 export interface PlotTexts {
@@ -67,6 +68,8 @@ export interface PlotOptions {
   moving?: boolean;
   /** Провести оси через ноль и −180° (3.4, разделы 8 и 10). */
   axes?: boolean;
+  /** Цвета нет: ветви годографа — одна линия и один маркер, как при снимках. */
+  mono?: boolean;
 }
 
 interface Shown {
@@ -154,6 +157,8 @@ const quietly = ({ kind }: Diagram, { role }: Curve): boolean => kind === 'minim
 /** Индекс на экране не мельче, точек (R-uib-33). */
 const SCREEN_SCRIPT = 12;
 const MINUS_ONE: Rich = [{ text: '\u22121', style: 'normal' }];
+/** Годографы: ветви одной серии — одна система при разных A или K. */
+export const LOCI: ReadonlySet<DiagramKind> = new Set(['rootLocus', 'rootLocusK']);
 /** Опорные линии, общие для всех серий. */
 const COMMON = new Set<Guide['kind']>(['criticalPoint', 'criticalLevel', 'unitCircle']);
 const INDICATOR_MARKS = new Set([
@@ -331,7 +336,7 @@ export class PlotController implements PlotInput {
    */
   twin(): PlotController {
     const twin = new PlotController(this.#core, this.#texts, () => undefined);
-    twin.#options = { ...this.#options, moving: false, axes: true };
+    twin.#options = { ...this.#options, moving: false, axes: true, mono: true };
     twin.#current = this.#current;
     twin.#held = this.#held;
     twin.#selected = this.#selected;
@@ -544,6 +549,12 @@ export class PlotController implements PlotInput {
     if (maps) this.click(maps.x.to(x), (maps.y[0] as AxisMap).to(y), false, series);
   }
 
+  /** Все серии поля: текущая и снимки того же вида. */
+  get sources(): Plotted[] {
+    const kind = this.#lead?.diagram.kind;
+    return [...(this.#current ? [this.#current] : []), ...this.#held].filter((s) => s.diagram.kind === kind);
+  }
+
   get hasCursor(): boolean {
     return this.#cursors.length > 0;
   }
@@ -628,7 +639,7 @@ export class PlotController implements PlotInput {
     const held = this.#held.filter((h) => h.diagram.kind === lead.diagram.kind);
     const sources = [...(this.#current ? [this.#current] : []), ...held];
     // Серия — один стиль. Пока снимков нет, стили делят кривые самого расчёта
-    const styled = held.some((h) => h.style);
+    const styled = held.some((h) => h.style) || (this.#options.mono === true && LOCI.has(lead.diagram.kind));
     let index = 0;
     sources.forEach((source, n) => {
       const { diagram, columns } = source;
@@ -801,8 +812,8 @@ export class PlotController implements PlotInput {
       this.#clouds.set(key, cloud);
     }
     for (let i = cloud.count; i < x.length; i += 1) {
-      const [px, py] = [mx.to(x[i] ?? NaN), my.to(y[i] ?? NaN)];
-      if (!(px >= 0 && px <= width && py >= 0 && py <= height)) continue;
+      const [px, py] = [within(mx.to(x[i] ?? NaN), width), within(my.to(y[i] ?? NaN), height)];
+      if (Number.isNaN(px) || Number.isNaN(py)) continue;
       const at = Math.floor(py / cell) * columns + Math.floor(px / cell);
       if (cloud.seen[at]) continue;
       cloud.seen[at] = 1;
@@ -873,8 +884,8 @@ export class PlotController implements PlotInput {
         if (name !== this.#selected && mark.kind !== 'frequency') return [];
         const my = maps.y[mark.axis];
         if (!my) return [];
-        const [x, y] = [maps.x.to(mark.x), my.to(mark.y)];
-        if (!(x >= 0 && x <= width && y >= 0 && y <= height)) return [];
+        const [x, y] = [within(maps.x.to(mark.x), width), within(my.to(mark.y), height)];
+        if (Number.isNaN(x) || Number.isNaN(y)) return [];
         const owner = shown.findIndex((s) => s.series === name && s.curve.id === mark.curve);
         const style = shown[owner]?.style ?? { role: 'main' as const, index: 0 };
         return [{ mark, id: `mark-${n}-${point}`, series: Math.max(0, owner), owner: name, point, x, y, style }];
@@ -1015,7 +1026,8 @@ export class PlotController implements PlotInput {
       case 'unitCircle':
         return this.#options.marginArc ? arc(0, 360, 'unitCircle', true) : null;
       case 'marginArc':
-        return this.#options.marginArc ? arc(-180, guide.phase, 'marginArc', false) : null;
+        // Фаза развёрнута и бывает −836°: дуга — до того же направления, не больше оборота
+        return this.#options.marginArc ? arc(-180, guide.phase - 360 * Math.ceil(guide.phase / 360), 'marginArc', false) : null;
       case 'level': {
         const y = maps.y[guide.axis]?.to(guide.y);
         return y === undefined || y < 0 || y > height ? null : line('level', [0, y, width, y]);

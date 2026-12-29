@@ -99,10 +99,16 @@ export function trace({ x, y }: Points, mx: AxisMap, my: AxisMap, width: number,
   return lines;
 }
 
+/** Точка на самом краю поля из-за округления бывает чуть за ним. */
+const EDGE = 0.01;
+/** Место на поле шириной `size`; `NaN` — за полем. */
+export const within = (v: number, size: number) => (v >= -EDGE && v <= size + EDGE ? Math.min(size, Math.max(0, v)) : NaN);
+
 /**
  * Маркеры вдоль кривой через `step` точек пути, начало сдвинуто по номеру
  * кривой. Рисунок в файл берёт их отсюда же, со своим шагом. Ближе трети шага к
- * отметкам `marks` (x0, y0, x1, y1…) маркер не ставится (3.4, раздел 4).
+ * отметкам `marks` (x0, y0, x1, y1…) и к другому маркеру этой кривой маркер не
+ * ставится (3.4, раздел 4): дребезжащая линия на миллиметр поля проходит много.
  */
 export function markersAlong(
   lines: Float32Array[],
@@ -112,18 +118,23 @@ export function markersAlong(
   height: number,
   marks: readonly number[] = [],
 ): Float32Array {
+  const out: number[] = [];
   const near = (x: number, y: number) => {
-    for (let i = 0; i < marks.length; i += 2) {
-      if (Math.hypot((marks[i] ?? 0) - x, (marks[i + 1] ?? 0) - y) < step / 3) return true;
+    for (const taken of [marks, out]) {
+      for (let i = 0; i < taken.length; i += 2) {
+        if (Math.hypot((taken[i] ?? 0) - x, (taken[i + 1] ?? 0) - y) < step / 3) return true;
+      }
     }
     return false;
   };
-  const out: number[] = [];
   let path = step * (0.35 + 0.07 * index);
   for (const line of lines) {
     // Одинокая точка между разрывами: линии у неё нет, без маркера её не видно
     const [ax = 0, ay = 0, bx, by] = line;
-    if (line.length === 4 && ax === bx && ay === by && ax >= 0 && ax <= width && ay >= 0 && ay <= height) out.push(ax, ay);
+    if (line.length === 4 && ax === bx && ay === by) {
+      const [x, y] = [within(ax, width), within(ay, height)];
+      if (!Number.isNaN(x) && !Number.isNaN(y)) out.push(x, y);
+    }
     for (let i = 2; i + 1 < line.length; i += 2) {
       const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = line.subarray(i - 2, i + 2);
       path += Math.hypot(x1 - x0, y1 - y0);

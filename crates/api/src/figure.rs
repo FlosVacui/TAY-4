@@ -207,6 +207,51 @@ pub struct FigureRequest {
     pub legend: Vec<FigureSample>,
 }
 
+/// Координаты не дальше этого, точек. Окно обрезает их до ±16 000.
+const FAR: f64 = 32_768.0;
+/// Знаков в одной подписи и во всех вместе.
+const TEXT: usize = 500;
+const TEXTS: usize = 50_000;
+
+fn near(v: f64) -> bool {
+    v.abs() <= FAR
+}
+
+/// Подписи разумной длины.
+fn readable(lengths: impl Iterator<Item = usize>) -> bool {
+    let mut all = 0;
+    for length in lengths {
+        all += length;
+        if length > TEXT || all > TEXTS {
+            return false;
+        }
+    }
+    true
+}
+
+/// Знаков в подписи.
+fn length(text: &[LabelPart]) -> usize {
+    text.iter().map(|part| part.text.chars().count()).sum()
+}
+
+/// Всё, кроме столбцов: числа конечные и на листе, подписи не бесконечные.
+fn sound(request: &FigureRequest) -> bool {
+    let FigureLayout { font, field, legend } = &request.layout;
+    let at = |p: &FieldPoint| near(p.x) && near(p.y);
+    let ticks = || request.x_ticks.iter().chain(request.y_ticks.iter().flatten());
+    let texts = legend.iter().map(|row| &row.text);
+    let texts = texts.chain(&request.axis_names).chain(request.labels.iter().map(|l| &l.text));
+    // Форматов три, каждый — раз
+    request.formats.len() <= 3
+        && (1.0..=100.0).contains(font)
+        && [field.x, field.y, field.width, field.height].iter().all(|v| (0.0..=FAR).contains(v))
+        && legend.iter().all(|row| at(&row.at))
+        && request.marks.iter().all(|m| at(&m.at) && m.index < STYLES)
+        && request.labels.iter().all(|l| at(&l.at))
+        && ticks().all(|t| near(t.at))
+        && readable(texts.map(|t| length(t)).chain(ticks().map(|t| t.label.chars().count())))
+}
+
 fn parts(text: &[LabelPart]) -> Vec<figure::Part> {
     text.iter().map(part).collect()
 }
@@ -218,6 +263,10 @@ pub(crate) fn layout(
     y_labels: &[Vec<String>],
     legend: &[Vec<LabelPart>],
 ) -> Result<FigureLayout, Problem> {
+    let numbers = y_labels.iter().flatten().map(|label| label.chars().count());
+    if !readable(numbers.chain(legend.iter().map(|text| length(text)))) {
+        return Err(Problem::bad_request());
+    }
     let texts: Vec<_> = legend.iter().map(|text| parts(text)).collect();
     let done = figure::layout(width, height, y_labels, &texts)
         .map_err(|figure::WrongSize| Problem::new(MsgCode::M023))?;
@@ -234,10 +283,12 @@ pub(crate) fn layout(
     })
 }
 
-/// Стилей девять.
+/// Стилей кривых.
+const STYLES: u32 = 9;
+
 fn look(style: FigureStyle) -> Option<figure::Look> {
     let FigureStyle { index, held, second } = style;
-    let index = usize::try_from(index).ok().filter(|i| *i < 9)?;
+    let index = usize::try_from(index).ok().filter(|_| index < STYLES)?;
     Some(figure::Look { index, held, second })
 }
 
@@ -281,23 +332,30 @@ fn picture<'a>(
     layout: &'a figure::Layout,
     columns: &'a [Vec<f64>],
 ) -> Option<figure::Picture<'a>> {
-    // Пары чисел, бесконечностей нет; NaN — разрыв
-    let column = |i: u32| {
+    if !sound(request) {
+        return None;
+    }
+    let column = |i: u32, fits: fn(f64) -> bool| {
         let points = columns.get(i as usize)?.as_slice();
-        let ok = points.len().is_multiple_of(2) && points.iter().all(|v| !v.is_infinite());
+        let ok = points.len().is_multiple_of(2) && points.iter().all(|v| fits(*v));
         ok.then_some(points)
     };
+    // Пары чисел; у линии NaN — разрыв, у места его быть не может
+    let line = |i| column(i, |v| v.is_nan() || near(v));
+    let spots = |i| column(i, near);
     let ticks = |list: &[FigureTick]| list.iter().map(|t| (t.at, t.label.clone())).collect();
     let curves = request.curves.iter().map(|curve| {
         Some(figure::Curve {
             look: look(curve.style)?,
             quiet: curve.quiet,
-            line: column(curve.line)?,
-            markers: column(curve.markers)?,
+            line: line(curve.line)?,
+            markers: spots(curve.markers)?,
         })
     });
     let guides = request.guides.iter().map(|g| {
-        Some(figure::Guide { look: guide(g.kind), line: column(g.line)?, closed: g.closed })
+        let line =
+            if g.kind == FigureGuideKind::CriticalPoint { spots(g.line) } else { line(g.line) };
+        Some(figure::Guide { look: guide(g.kind), line: line?, closed: g.closed })
     });
     let marks = request.marks.iter().map(|m| figure::Spot {
         look: mark(m.kind),

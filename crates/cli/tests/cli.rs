@@ -919,6 +919,127 @@ fn stopped_process_is_written_and_reported() {
     assert!(q.contains("y∞: процесс не досчитан") && q.contains("Система неустойчива"), "{q}");
 }
 
+/// Осциллятор с кубической силой: ошибка растёт сама и к 40 с доходит до первой
+/// цифры. Замечание выводится и тогда, когда процесс потом уходит в бесконечность.
+#[test]
+fn sensitive_process_is_reported() {
+    let dir = folder("sensitive");
+    let write = |name: &str, law: &str, kind: u8, f: &str| {
+        let element = |position: &str, kind: u8, params: &str| {
+            format!(
+                r#"{{"position": "{position}", "type": {kind}, "selected": true, "params": [{params}]}}"#
+            )
+        };
+        let elements = [
+            element("W", 3, r#""1", "1""#),
+            element("R", 1, r#""1""#),
+            element("H", 1, r#""0""#),
+            r#"{"position": "G", "type": 21, "selected": true, "params": [], "formula": "9/(p^2+0.9p)"}"#
+                .to_owned(),
+            element("N", 7, law),
+            element("f", kind, f),
+            element("g", 1, ""),
+            element("v", 3, r#""0.5", "3.6""#),
+            element("z", 1, ""),
+        ];
+        let v = dir.join(name);
+        let head = r#""format": "TAU-4 CONTROL variant", "version": 3, "order": "N""#;
+        fs::write(&v, format!("{{{head}, \"elements\": [{}]}}", elements.join(", "))).unwrap();
+        v
+    };
+    let cubic = r#""-1", "0", "1""#;
+    let calm = write("calm.json", cubic, 1, r#""0""#);
+    let r = calc(&dir, &calm, &["-tmax", "5", "-tpoints", "50", "-step", "a.csv"]);
+    assert!(!r.err.contains("гарантирована"), "{}", r.err);
+    // До конца: ступень в 40 с делает кривую большой, а ошибка была раньше
+    let jump = write("jump.json", cubic, 6, r#""300", "40""#);
+    let r = calc(&dir, &jump, &["-tmax", "41", "-tpoints", "410", "-step", "b.csv"]);
+    let note = "Кривая гарантирована до t = 8.";
+    assert!(r.err.contains(note), "{}", r.err);
+    // Раньше конца: и отказ, и замечание
+    let law = r#""-1", "0", "1", "0", "-0.00000001""#;
+    let blow = write("blow.json", law, 6, r#""20000", "40""#);
+    let r = attempt(&dir, &blow, &["-tmax", "45", "-tpoints", "450", "-step", "c.csv"]);
+    assert_eq!(r.code, 3, "{}", r.err);
+    assert!(r.err.contains("Процесс не досчитан. Число больше предела."), "{}", r.err);
+    assert!(
+        r.err.contains(note) && r.err.contains("второй, более точный расчёт расходится с ней на"),
+        "{}",
+        r.err
+    );
+}
+
+/// Примеры ревью RV-5.6-bug007-1: ломаная с 74 пересечениями и кусочно-постоянный u.
+/// Показатели такой кривой не выводятся, лучший вариант поиска — с замечанием.
+#[test]
+fn doubtful_numbers_are_not_printed() {
+    let dir = folder("doubtful");
+    let element = |position: &str, body: &str| {
+        format!(r#"{{"position": "{position}", "selected": true, {body}}}"#)
+    };
+    let list =
+        |params: &[&str]| params.iter().map(|p| format!("\"{p}\"")).collect::<Vec<_>>().join(", ");
+    let link =
+        |kind: u8, params: &[&str]| format!(r#""type": {kind}, "params": [{}]"#, list(params));
+    let formula = |f: &str| format!(r#""type": 21, "params": [], "formula": "{f}""#);
+    let write = |name: &str, own: [String; 5]| {
+        let [w, g, n, f, v] = own;
+        let all = [
+            element("W", &w),
+            element("R", &link(1, &["1"])),
+            element("H", &link(1, &["0"])),
+            element("G", &g),
+            element("N", &n),
+            element("f", &f),
+            element("g", &link(1, &[])),
+            element("v", &v),
+            element("z", &link(1, &[])),
+        ];
+        let path = dir.join(name);
+        let head = r#""format": "TAU-4 CONTROL variant", "version": 3, "order": "N", "letters": {"A": "1"}"#;
+        fs::write(&path, format!("{{{head}, \"elements\": [{}]}}", all.join(", "))).unwrap();
+        path
+    };
+    let table = [
+        "-1952", "-2013", "-781", "486.4", "-0.7536", "0", "0.7536", "0", "781", "-520.1", "1952",
+        "2541",
+    ];
+    let broken = write(
+        "broken.json",
+        [
+            link(3, &["1", "1"]),
+            formula("12.81/(p^2+0.861p)"),
+            link(12, &table),
+            link(1, &["0"]),
+            link(3, &["447.1", "3.563"]),
+        ],
+    );
+    let square = write(
+        "square.json",
+        [
+            link(3, &["A", "1"]),
+            link(20, &["1", "0.1"]),
+            link(7, &["0", "1.9"]),
+            link(1, &["1"]),
+            link(1, &[]),
+        ],
+    );
+    for (v, to, from) in [(&broken, "30", "8."), (&square, "10", "4.")] {
+        let args =
+            ["-force", "-tmax", to, "-tpoints", "400", "-quality", "q.txt", "-step", "s.csv"];
+        let r = calc(&dir, v, &args);
+        let note = format!("Кривая гарантирована до t = {from}");
+        assert_eq!(r.err.matches(&note).count(), 1, "{}", r.err);
+        let q = text(&dir.join("q.txt"));
+        assert!(q.contains("кривая к этому времени не гарантирована"), "{q}");
+    }
+    let args = ["-arange", "0.5:1.5:0.5", "-treg", "10", "-min", "m.csv", "-minreport", "r.txt"];
+    let r = calc(&dir, &square, &args);
+    let note = "вариант ненадёжен: его кривая гарантирована до t = ";
+    assert!(r.err.contains(note), "{}", r.err);
+    assert!(text(&dir.join("r.txt")).contains(note));
+}
+
 #[test]
 fn control_tab_blocks() {
     let dir = folder("tab");

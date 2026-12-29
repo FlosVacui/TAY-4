@@ -448,7 +448,8 @@ describe('подпись закреплённой кривой называет 
     p.view.run('curves.hold');
     p.session.run({ t: 'params.set', patch: { locusA: { from: '0', to: '4', step: '0.5' } } });
     await p.live();
-    expect(legend(p, 'roots')[3]).toBe('ветвь 1 — A = 0…10, шаг 1');
+    // При снимках ветви одной серии — одного цвета, и запись у них одна (R-4.6-1)
+    expect(legend(p, 'roots')).toEqual(['ветви', 'ветви — A = 0…10, шаг 1']);
     const rows = read(p.view.indicators).sections[0]?.rows.map((r) => richText(r.caption));
     expect(rows).toEqual(['A = 0', 'A = 4', 'A = 0…10, шаг 1 — A = 0', 'A = 0…10, шаг 1 — A = 10']);
   });

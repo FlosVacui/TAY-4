@@ -4,7 +4,7 @@ import { envelope } from '../../contract';
 import { Dictionary } from '../../i18n';
 import type { LegendItem } from '../../plot/figure';
 import type { Plotted } from '../../plot';
-import { PlotController, defaultSize, figureRequest, plotted } from '../../plot';
+import { LOCI, PlotController, defaultSize, figureRequest, plotted } from '../../plot';
 import { Words } from '../../view/words';
 import { core } from './real';
 
@@ -63,15 +63,16 @@ export const overlap = (a: Box, b: Box): number =>
 
 export const words = (lang: 'ru' | 'en' = 'ru') => new Words(new Dictionary(lang), core);
 
-/** Легенда, какой её строит вкладка без снимков. */
-const legendOf = (list: Plotted[], w: Words): LegendItem[] =>
-  list.flatMap(({ diagram, style }, n) =>
-    diagram.curves.filter(({ role }) => diagram.kind !== 'minimumError' || role !== 'branch').map((curve, i) => ({
-      style: style ?? { role: curve.role, index: diagram.y.length > 1 ? 0 : i % 9 },
-      held: n > 0,
-      text: w.curve(diagram, curve),
-    })),
-  );
+/** Легенда, какой её строит вкладка: у годографа — запись на серию. */
+function legendOf(plot: PlotController, w: Words): LegendItem[] {
+  const locus = LOCI.has(plot.sources[0]?.diagram.kind ?? 'process');
+  const seen = new Set<string>();
+  return (plot.model()?.curves ?? []).flatMap(({ series, style, held, caption, quiet, dots, mark }) => {
+    if (quiet || (locus && seen.has(series))) return [];
+    seen.add(series);
+    return [{ style, held, text: locus ? w.rich('curve.branches') : caption, ...(dots && { dots }), ...(mark && { mark }) }];
+  });
+}
 
 /** Запрос рисунка диаграммы из ответа ядра. */
 export function requestOf(
@@ -94,7 +95,7 @@ export function requestOf(
   // Окно другого размера, чем лист: на рисунок это не влияет
   plot.resize(830, 480);
   plot.show(shown, held);
-  const legend = legendOf([shown, ...held], w);
+  const legend = legendOf(plot, w);
   const made = figureRequest(core, plot, size ?? defaultSize(core, shown.diagram.frame === 'equal', legend), {
     formats,
     grid: true,

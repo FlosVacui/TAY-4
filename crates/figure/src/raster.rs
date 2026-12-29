@@ -56,8 +56,8 @@ fn chains(steps: &[Step], scale: f64) -> Vec<Chain> {
     all
 }
 
-/// Разрезать линию на штрихи.
-fn dashed((points, closed): &Chain, dash: &[f64], scale: f64) -> Vec<Chain> {
+/// Разрезать линию на штрихи. Их бывает много: об отмене спрашивают и здесь.
+fn dashed((points, closed): &Chain, dash: &[f64], scale: f64, cancel: &dyn Cancel) -> Vec<Chain> {
     let mut points = points.clone();
     if *closed {
         points.extend(points.first().copied());
@@ -72,6 +72,9 @@ fn dashed((points, closed): &Chain, dash: &[f64], scale: f64) -> Vec<Chain> {
         let whole = length(a, b);
         let mut gone = 0.0;
         while whole - gone > left {
+            if cancel.is_cancelled() {
+                return out;
+            }
             gone += left;
             let k = gone / whole;
             let cut = Point { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
@@ -293,7 +296,7 @@ impl Bitmap {
                 if dash.is_empty() {
                     strokes(line, width * scale, &mut all);
                 } else {
-                    for part in dashed(line, dash, scale) {
+                    for part in dashed(line, dash, scale, cancel) {
                         strokes(&part, width * scale, &mut all);
                     }
                 }
@@ -408,6 +411,19 @@ mod tests {
         // Линия по краю поля обрезана по долям точки
         let edge = vec![Step::Move(point(2.0, 0.0)), Step::Line(point(2.0, 10.0))];
         assert!((ink(&drawn(edge, None, pen, true)) - 0.75 * 6.0).abs() < 0.8);
+    }
+
+    /// Штрихов может быть больше, чем кто-либо дождётся: просьбу слышно и там.
+    #[test]
+    fn a_stop_is_heard_between_dashes() {
+        struct Now;
+        impl Cancel for Now {
+            fn is_cancelled(&self) -> bool {
+                true
+            }
+        }
+        let line = (vec![point(0.0, 0.0), point(1e12, 0.0)], false);
+        assert!(dashed(&line, &[1.0, 1.0], 1.0, &Now).is_empty());
     }
 
     /// Просьба пришла посреди длинной линии: она не дорисовывается.

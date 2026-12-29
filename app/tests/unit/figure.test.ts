@@ -4,12 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DiagramKind } from '../../contract';
 import { SCENARIOS } from '../../dev/samples';
 import type { Plotted } from '../../plot';
-import { plotted } from '../../plot';
+import { PlotController, defaultSize, plotted } from '../../plot';
 import type { Output } from '../../view';
-import { CURRENT, richText } from '../../view';
+import { richText } from '../../view';
 import type { Box } from './figure-tools';
-import { filesOf, jobOf, made, of, overlap, parse, requestOf } from './figure-tools';
-import { UC03, core, open, read } from './real';
+import { filesOf, jobOf, made, of, overlap, parse, requestOf, words } from './figure-tools';
+import { UC03, core, example, open, read } from './real';
 
 const MM = 25.4 / 96;
 /** Срок рисунка, мс; на занятой машине CI — с запасом. */
@@ -111,9 +111,23 @@ describe('рисунок показывает числа ответа', () => {
       plot.resize(field.width, field.height);
       const window = plot.model();
       const file = parse(filesOf(request, columns)[0] ?? new Uint8Array());
-      const marks = of(file, 'mark').map(({ box }) => [(box.left + box.right) / 2, (box.top + box.bottom) / 2]);
-      expect(marks, name).toHaveLength(window?.marks.length ?? NaN);
-      window?.marks.forEach(({ x, y }, i) => {
+      const centers = (boxes: Box[]) => boxes.map((box) => [(box.left + box.right) / 2, (box.top + box.bottom) / 2]);
+      const marks = centers(of(file, 'mark').map(({ box }) => box));
+      // Корни годографа — среди маркеров своей ветви
+      const isRoot = ({ kind }: { kind: string }) => kind === 'root' && shown.diagram.kind !== 'poleZero';
+      const [roots, others] = [window?.marks.filter(isRoot) ?? [], window?.marks.filter((m) => !isRoot(m)) ?? []];
+      const spots = centers(of(file, 'marker').flatMap(({ lines }) => lines.map((l) => ({
+        left: Math.min(...l.map(([x]) => x)),
+        right: Math.max(...l.map(([x]) => x)),
+        top: Math.min(...l.map(([, y]) => y)),
+        bottom: Math.max(...l.map(([, y]) => y)),
+      }))));
+      for (const { x, y } of roots) {
+        const far = spots.map(([sx = NaN, sy = NaN]) => Math.hypot(sx - file.field.left - x * MM, sy - file.field.top - y * MM));
+        expect(Math.min(...far), name).toBeLessThan(0.02);
+      }
+      expect(marks, name).toHaveLength(others.length);
+      others.forEach(({ x, y }, i) => {
         // У маркеров серий центр рамки чуть смещён: треугольник не симметричен
         expect(Math.abs((marks[i]?.[0] ?? NaN) - file.field.left - x * MM), name).toBeLessThan(0.02);
         expect(Math.abs((marks[i]?.[1] ?? NaN) - file.field.top - y * MM), name).toBeLessThan(0.2);
@@ -322,6 +336,35 @@ describe('большой рисунок', () => {
   });
 });
 
+describe('дуга запаса (R-4.6-7)', () => {
+  it('фаза за оборотом: дуга кончается там же, но круг не обходит', () => {
+    const w = new PlotController(core, words().plot, () => undefined);
+    const own = SHOWN.find(([name]) => name === 'uc-05: nyquist')?.[1] as Plotted;
+    w.setOptions({ marginArc: true, indicatorMarks: true });
+    w.resize(600, 500);
+    const arc = (phase: number) => {
+      const guides = own.diagram.guides.map((g) => (g.kind === 'marginArc' ? { ...g, phase } : g));
+      w.show({ ...own, diagram: { ...own.diagram, guides } });
+      return [...(w.model()?.guides.find((g) => g.kind === 'marginArc')?.line ?? [])];
+    };
+    const near = arc(-116);
+    expect(near.length).toBeGreaterThan(20);
+    for (const turns of [-720, -360, 360]) {
+      arc(-116 + turns).forEach((v, i) => expect(v).toBeCloseTo(near[i] ?? NaN, 2));
+    }
+    expect(arc(0).slice(-2)[0]).toBeGreaterThan(near.slice(-2)[0] ?? NaN);
+  });
+});
+
+it('критерии в легенде «Минимума» — с индексами', () => {
+  const styles = SHOWN.filter(([, { diagram }]) => diagram.kind === 'minimumError').flatMap(([, { diagram }]) =>
+    diagram.curves.filter(({ id }) => id.startsWith('best')).map((curve) => words().curve(diagram, curve)),
+  );
+  expect(styles.length).toBeGreaterThan(1);
+  const subs = new Set(styles.flat().filter(({ style }) => style === 'sub').map(({ text }) => text));
+  expect(subs).toEqual(new Set(['1', '2', 'р']));
+});
+
 describe('команды вывода', () => {
   type FileOutput = Extract<Output, { to: 'file' }>;
   const spied = (p: ReturnType<typeof open>) => {
@@ -360,9 +403,9 @@ describe('команды вывода', () => {
     tidy(file, 'снимки и семейство');
     // Снимок и кривая семейства — разными штрихами: цвета на бумаге нет
     expect(of(file, 'curve').map((s) => s.attributes['stroke-dasharray'])).toEqual([
+      '0.3 0.6',
       '0.6 1.2',
-      '0.6 1.2',
-      '3 1.5',
+      '1.5 0.75',
       '3 1.5',
       '2 1',
       undefined,
@@ -419,6 +462,107 @@ describe('команды вывода', () => {
     expect(many.heightMm).toBeCloseTo(100 + (rows - 2) * 4.7625, 6);
   });
 
+  it('годограф и восемь снимков: одна запись на серию, рисунок сохраняется (R-4.6-1)', async () => {
+    const p = open(example('uc-04.json'), 'roots');
+    p.model().input.resize(600, 400);
+    p.session.run({ t: 'params.set', patch: { pade: 10 } });
+    await p.live();
+    const got = spied(p) as FileOutput[];
+    const draw = async () => {
+      p.view.run('output.export');
+      await p.live(800);
+      return parse(got.at(-1)?.files[0]?.bytes ?? new Uint8Array());
+    };
+    // Ветви в окне различает цвет, на бумаге — одна запись и выход на границу
+    const branches = p.model().plot?.curves.length ?? 0;
+    expect(branches).toBeGreaterThan(5);
+    expect(p.model().legend).toHaveLength(branches);
+    expect(of(await draw(), 'legend').map((s) => s.text)).toEqual(['ветви', 'выход на мнимую ось']);
+    for (let i = 0; i < 8; i += 1) {
+      p.view.run('curves.hold');
+      p.session.run({ t: 'params.set', patch: { locusA: { from: '0', to: String(i + 2), step: '0.5' } } });
+      await p.live(800);
+    }
+    expect(p.model().held).toBe(8);
+    // При снимках цвет у серии один и в окне
+    expect(p.model().legend).toHaveLength(9);
+    const file = await draw();
+    expect(got).toHaveLength(2);
+    expect(file.height).toBeLessThan(200);
+    tidy(file, 'годограф со снимками');
+    const samples = of(file, 'sample').filter((s) => s.attributes['stroke-width'] !== '0.3');
+    expect(new Set(samples.map((s) => s.attributes['stroke-dasharray'])).size).toBe(9);
+  });
+
+  it('годограф по K: полюсы, нули и выход на границу названы в легенде своими знаками', async () => {
+    const p = open(example('uc-09.json'), 'analysis');
+    p.view.selectView('analysis', 'rootLocusK');
+    p.model().input.resize(600, 400);
+    await p.live(800);
+    const got = spied(p) as FileOutput[];
+    p.view.run('output.export');
+    await p.live(800);
+    const file = parse(got[0]?.files[0]?.bytes ?? new Uint8Array());
+    expect(of(file, 'legend').map((s) => s.text)).toEqual(['ветви', 'полюсы', 'нули', 'выход на мнимую ось']);
+    // Знак образца — тот же, что у отметок на поле: форма, размер, заливка
+    const look = ({ box, attributes, lines }: { box: Box; attributes: Record<string, string>; lines: unknown[] }) =>
+      [lines.length, (box.right - box.left).toFixed(1), attributes.fill].join();
+    const [, , pole, zero, critical] = of(file, 'sample').map(look);
+    expect(new Set(of(file, 'mark').map(look))).toEqual(new Set([pole, zero, critical]));
+  });
+
+  it('легенда не поместилась и на высокий лист — сказано о ней, а не о размерах', async () => {
+    const p = await start();
+    const got = spied(p);
+    const ask = core.ask.bind(core);
+    const spy = vi.spyOn(core, 'ask').mockImplementation((request, ...rest) =>
+      request.kind === 'figureLayout' ? { ok: false, problem: { msg: 'MSG-023', args: {}, severity: 'error' } } : ask(request, ...rest),
+    );
+    p.view.run('output.picture');
+    await p.live();
+    spy.mockRestore();
+    expect(got).toEqual([]);
+    expect(read(p.view.notices).map((n) => n.text.title + n.text.text).join()).toContain('легенда не помещается');
+  });
+
+  it('легенда не выше листа', () => {
+    const text = [{ text: 'слово '.repeat(20), style: 'normal' as const }];
+    const legend = Array.from({ length: 46 }, () => ({ style: { role: 'main' as const, index: 0 }, held: false, text }));
+    const size = defaultSize(core, false, legend);
+    expect(size.heightMm).toBe(500);
+    expect(core.ask({ kind: 'figureLayout', ...size, yLabels: [], legend: legend.map((l) => l.text) }).ok).toBe(true);
+  });
+
+  it('в легенде те же линия и знак, что на поле (R-4.6-2)', () => {
+    const loci = SHOWN.filter(([, { diagram }]) => diagram.kind === 'rootLocus' || diagram.kind === 'rootLocusK');
+    expect(loci.length).toBeGreaterThan(4);
+    for (const [name, shown] of loci) {
+      const [request, columns] = requestOf(shown);
+      const file = parse(filesOf(request, columns)[0] ?? new Uint8Array());
+      const looks = (kind: string) =>
+        new Set(of(file, kind).map(({ attributes: a }) => [a['stroke-dasharray'], a['stroke-width'], a.fill].join()));
+      const [line, sign] = of(file, 'sample');
+      expect(looks('curve'), name).toEqual(new Set([[line?.attributes['stroke-dasharray'], line?.attributes['stroke-width'], 'none'].join()]));
+      // Корни — маркеры ветви, того же размера и заливки, что в легенде
+      expect(looks('marker'), name).toEqual(new Set([[undefined, '0.3', sign?.attributes.fill].join()]));
+      const wide = (box?: Box) => (box ? box.right - box.left : NaN);
+      const markers = of(file, 'marker').flatMap(({ lines }) => lines.map((l) => Math.max(...l.map(([x]) => x)) - Math.min(...l.map(([x]) => x))));
+      const roots = shown.diagram.marks.filter((m) => m.kind === 'root').length;
+      expect(markers.length, name).toBeGreaterThanOrEqual(Math.min(roots, 5));
+      expect(Math.max(...markers), name).toBeCloseTo(wide(sign?.box), 2);
+      expect(request.marks.some((m) => m.kind === 'root'), name).toBe(false);
+    }
+  });
+
+  it('у снимка L и φ — разными штрихами, и в легенде тоже (R-4.6-10)', () => {
+    const shown = SHOWN.find(([name]) => name === 'uc-04: bode')?.[1] as Plotted;
+    const [request, columns] = requestOf(shown, { held: [{ ...shown, series: 'pin-1', style: { role: 'main', index: 1 } }] });
+    const file = parse(filesOf(request, columns)[0] ?? new Uint8Array());
+    const dashes = (kind: string) => of(file, kind).filter((s) => s.attributes['stroke-width'] !== '0.3').map((s) => s.attributes['stroke-dasharray']);
+    expect(dashes('sample')).toEqual([undefined, '2 1', '3 1.5', '1.5 0.75']);
+    expect(dashes('curve').reverse()).toEqual(dashes('sample'));
+  });
+
   it('пока кривые считаются или устарели, команды недоступны, и причина названа', async () => {
     const p = await start();
     const got = spied(p);
@@ -459,16 +603,14 @@ describe('команды вывода', () => {
     expect([...png.slice(1, 4)]).toEqual([...'PNG'].map((c) => c.charCodeAt(0)));
   });
 
-  it('кривые — выбранной серии, со словами и знаком настроек', async () => {
+  it('кривые — всех серий на поле: серия в первой колонке, знак — из настроек (FR-OUT-020)', async () => {
     const p = await start();
     const got = spied(p) as FileOutput[];
     p.view.run('curves.hold');
     p.session.run({ t: 'letters.set', letter: 'A', text: '3' });
     await p.live();
-    const lines = async (sign: 'comma' | 'dot', series: string) => {
+    const lines = async (sign: 'comma' | 'dot') => {
       p.session.run({ t: 'settings.set', patch: { csvSign: sign } });
-      p.view.selectSeries('freq', series);
-      await p.live();
       p.view.run('output.csv');
       await p.live();
       const output = got.at(-1);
@@ -476,18 +618,22 @@ describe('команды вывода', () => {
       // TextDecoder знак BOM снимает сам
       return new TextDecoder().decode(output?.files[0]?.bytes).trimEnd().split('\n');
     };
-    const own = await lines('comma', CURRENT);
-    expect(own[0]).toBe('кривая;параметр;x;y;код');
-    const answer = p.view.tab.runner.answer?.data;
-    const points = answer?.meta.diagrams[0]?.curves.reduce((n, c) => n + (answer.columns[c.x]?.length ?? 0), 0);
-    expect(own).toHaveLength(1 + (points ?? NaN));
-    expect(own[1]).toMatch(/^Lраз\(ω\), A = 3;/);
-    // Числа — без потери цифр
-    const [, , x, y] = (own[5] ?? '').split(';').map((v) => Number(v.replace(',', '.')));
-    expect([x, y]).toEqual([answer?.columns[0]?.[4], answer?.columns[1]?.[4]]);
-    const held = await lines('dot', 'pin-1');
-    expect(held[0]).toBe('кривая,параметр,x,y,код');
-    expect(held[1]).toMatch(/^"Lраз\(ω\), A = 1",/);
+    // Выбор серии состава не меняет
+    p.view.selectSeries('freq', 'pin-1');
+    const comma = await lines('comma');
+    expect(comma[0]).toBe('серия;кривая;параметр;x;y;код');
+    const [current, held] = p.model().series.map(({ title }) => richText(title));
+    expect(current).not.toBe(held);
+    const rows = comma.slice(1).map((line) => line.split(';'));
+    expect([...new Set(rows.map(([series]) => series))]).toEqual([current, held]);
+    expect([...new Set(rows.map(([, curve]) => curve))]).toEqual(['Lраз(ω), A = 3', 'φраз(ω), A = 3', 'Lраз(ω), A = 1', 'φраз(ω), A = 1']);
+    // Числа каждой серии — её собственные, без потери цифр
+    for (const { diagram, columns, series } of p.view.tab.plot.sources) {
+      const own = rows.filter(([name]) => name === (series === 'pin-1' ? held : current)).map((row) => row.slice(3, 5).map((v) => Number(v.replace(',', '.'))));
+      const want = diagram.curves.flatMap((c) => Array.from(columns[c.x] ?? [], (x, i) => [x, columns[c.y]?.[i]]));
+      expect(own).toEqual(want);
+    }
+    expect((await lines('dot'))[0]).toBe('серия,кривая,параметр,x,y,код');
   });
 
   it('негодные размеры ядро отклоняет: MSG-023', () => {

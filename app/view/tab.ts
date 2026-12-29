@@ -6,6 +6,7 @@ import type {
   Envelope,
   JobRequest,
   Letter,
+  MarkKind,
   Priority,
   Problem,
   ProcessPath,
@@ -18,8 +19,8 @@ import type {
 import { envelope } from '../contract';
 import type { Key, Rich } from '../i18n';
 import { parseRich, richText } from '../i18n';
-import type { CurveStyle, PlotModel, Plotted } from '../plot';
-import { PlotController, plotted } from '../plot';
+import type { CurveStyle, LegendItem, PlotModel, Plotted } from '../plot';
+import { LOCI, PlotController, plotted } from '../plot';
 import type { Pin, SessionClient, SessionCommand, Snapshot } from '../session';
 import { PIN_LIMIT, handHeld, pinKey, pinParams, systemOf } from '../session';
 import type { CommandId } from './command-ids';
@@ -56,6 +57,13 @@ export interface Line {
   /** Числа прежние: вместо них — почему нынешних нет. */
   blank?: string;
 }
+
+/** Отметки годографа, у которых своей кривой нет, и как они названы в легенде рисунка. */
+const SIGNS: readonly [MarkKind, Key][] = [
+  ['pole', 'curve.poles'],
+  ['zero', 'curve.zeros'],
+  ['critical', 'curve.critical'],
+];
 
 /** Что нажать при отказе. Скользящий режим повтор не посчитает, а режим 1.1 — да (IMP-004). */
 const remedy = ({ reason }: Problem): CommandId[] => (reason === 'slidingMode' ? ['calc.compat'] : ['calc.recalc']);
@@ -717,19 +725,7 @@ export class Tab {
       views: this.spec.views.map((v) => ({ id: v.id, label: words.t(v.label) })),
       activeView: this.#view,
       ...(drawing && { plot: drawing }),
-      legend: (drawing?.curves ?? []).flatMap(({ series, style, caption, held, quiet }) => {
-        // Сотни вариантов перебора подписал бы только список длиннее окна
-        if (quiet) return [];
-        const own = held ? this.#questions.find(({ pin }) => pin.id === series) : undefined;
-        const answer = own && this.#pins.answer(own.pin.id)?.data;
-        if (!own || !answer) return [{ style, held, text: caption }];
-        // Подпись кривой уже может называть значения букв
-        const rest = this.#rest(own.pin, own.request, now, answer);
-        const whole = this.#nameOf(own.pin, own.request, now, answer, titled);
-        const text = richText(caption);
-        const more = rest && whole.endsWith(rest) && text.includes(',') ? parseRich(`, ${rest}`) : parseRich(` — ${whole}`);
-        return [{ style, held, text: text.includes(whole) ? caption : [...caption, ...more] }];
-      }),
+      legend: this.#legend(drawing, now, titled, false),
       series,
       held: handHeld(this.#snapshot.pins),
       limit: PIN_LIMIT,
@@ -749,6 +745,52 @@ export class Tab {
       onDemand: demand,
       kept: this.kept,
     };
+  }
+
+  /** Легенда рисунка: цвета на бумаге нет, поэтому у годографа одна запись на серию. */
+  get paperLegend(): LegendItem[] {
+    const now = this.#now();
+    return this.#legend(this.model.value.plot, now, this.#titles(now), true);
+  }
+
+  /**
+   * Подписи кривых. Ветви годографа одного стиля — одна запись: при снимках стиль у
+   * серии один и в окне, без них ветви там различает цвет. `mono` — цвета нет.
+   */
+  #legend(drawing: PlotModel | undefined, now: JobRequest, titled: ReturnType<typeof titles>, mono: boolean): LegendItem[] {
+    const words = this.#owner.words();
+    const { sources } = this.plot;
+    const locus = LOCI.has(sources[0]?.diagram.kind ?? 'process');
+    const join = locus && (mono || sources.length > 1);
+    const joined = new Set<string>();
+    const rows = (drawing?.curves ?? []).flatMap(({ series, style, caption: own, held, quiet, dots, mark }): LegendItem[] => {
+      // Сотни вариантов перебора подписал бы только список длиннее окна
+      if (quiet) return [];
+      if (join && joined.has(series)) return [];
+      joined.add(series);
+      const caption = join ? words.rich('curve.branches') : own;
+      const item = { style, held, ...(dots && { dots }), ...(mark && { mark }) };
+      const pin = held ? this.#questions.find((one) => one.pin.id === series) : undefined;
+      const answer = pin && this.#pins.answer(pin.pin.id)?.data;
+      if (!pin || !answer) return [{ ...item, text: caption }];
+      // Подпись кривой уже может называть значения букв
+      const rest = this.#rest(pin.pin, pin.request, now, answer);
+      const whole = this.#nameOf(pin.pin, pin.request, now, answer, titled);
+      const text = richText(caption);
+      const more = rest && whole.endsWith(rest) && text.includes(',') ? parseRich(`, ${rest}`) : parseRich(` — ${whole}`);
+      return [{ ...item, text: text.includes(whole) ? caption : [...caption, ...more] }];
+    });
+    if (!locus || !mono) return rows;
+    // Знаки, которыми отмечено остальное: в окне их называет таблица
+    const signs = SIGNS.filter(([mark]) => drawing?.marks.some(({ kind }) => kind === mark));
+    return rows.concat(
+      signs.map(([mark, name]) => ({ style: styleOf(null), held: false, text: words.rich(name), dots: true, mark })),
+    );
+  }
+
+  /** Имя серии для файла: то же, что в списке сравнения. */
+  nameOf(series: string | undefined): string {
+    return richText(this.model.value.series.find(({ id }) => id === (series ?? CURRENT))?.title ?? []);
   }
 
   /** Место для долгих занято: чего ждёт открытый вид. Кто его держит, говорит диспетчер. */

@@ -52,17 +52,22 @@ const SMALL: f64 = 1.3;
 /// Штрих опорных линий, мм. Им же — вторая кривая текущей серии.
 const GUIDE_DASH: &[f64] = &[2.0, 1.0];
 
-/// Штрихи серий, мм, и маркеры: 3.4, раздел 4.
-const STYLES: [(&[f64], Shape); 9] = [
-    (&[], Shape::Circle),
-    (&[3.0, 1.5], Shape::Square),
-    (&[0.6, 1.2], Shape::Triangle),
-    (&[6.0, 1.5, 0.6, 1.5], Shape::Diamond),
-    (&[9.0, 2.0], Shape::Cross),
-    (&[6.0, 1.5, 0.6, 1.5, 0.6, 1.5], Shape::Plus),
-    (&[10.0, 1.5, 3.0, 1.5], Shape::TriangleDown),
-    (&[0.5, 3.0], Shape::Star),
-    (&[12.0, 2.0, 0.6, 2.0, 0.6, 2.0, 0.6, 2.0], Shape::Bowtie),
+/// Штрихи серий, мм, и маркеры: 3.4, раздел 4. В середине — штрих второй кривой той
+/// же серии: вдвое мельче, чтобы L и φ снимка различались и на поле, и в образце.
+const STYLES: [(&[f64], &[f64], Shape); 9] = [
+    (&[], GUIDE_DASH, Shape::Circle),
+    (&[3.0, 1.5], &[1.5, 0.75], Shape::Square),
+    (&[0.6, 1.2], &[0.3, 0.6], Shape::Triangle),
+    (&[6.0, 1.5, 0.6, 1.5], &[3.0, 0.75, 0.3, 0.75], Shape::Diamond),
+    (&[9.0, 2.0], &[4.5, 1.0], Shape::Cross),
+    (&[6.0, 1.5, 0.6, 1.5, 0.6, 1.5], &[3.0, 0.75, 0.3, 0.75, 0.3, 0.75], Shape::Plus),
+    (&[10.0, 1.5, 3.0, 1.5], &[5.0, 0.75, 1.5, 0.75], Shape::TriangleDown),
+    (&[0.5, 3.0], &[0.25, 1.5], Shape::Star),
+    (
+        &[12.0, 2.0, 0.6, 2.0, 0.6, 2.0, 0.6, 2.0],
+        &[6.0, 1.0, 0.3, 1.0, 0.3, 1.0, 0.3, 1.0],
+        Shape::Bowtie,
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -406,9 +411,8 @@ const fn solid(width: f64, gray: Gray) -> Pen {
 
 /// Перо кривой.
 fn pen(look: Look) -> Pen {
-    let own = STYLES[look.index % STYLES.len()].0;
-    // Вторая кривая — своим штрихом, где у серии он сплошной
-    let dash = if look.second && own.is_empty() { GUIDE_DASH } else { own };
+    let (main, second, _) = STYLES[look.index % STYLES.len()];
+    let dash = if look.second { second } else { main };
     Pen { width: if look.held { HELD } else { CURRENT }, dash, gray: INK }
 }
 
@@ -535,7 +539,7 @@ impl Canvas<'_> {
             let steps = self.line(line, false);
             let ink = if *quiet { solid(THIN, GRID) } else { pen(*look) };
             self.push("curve", steps, None, Some(ink), true);
-            let (fill, shape) = (filled(look.index), STYLES[look.index % STYLES.len()].1);
+            let (fill, shape) = (filled(look.index), STYLES[look.index % STYLES.len()].2);
             if !quiet {
                 let steps = self.spots(shape, markers, SMALL);
                 self.push("marker", steps, Some(fill), Some(solid(MARKER_LINE, INK)), true);
@@ -609,7 +613,7 @@ impl Canvas<'_> {
                     let steps = vec![Step::Move(from), Step::Line(to)];
                     self.push("sample", steps, None, Some(pen(*look)), false);
                 }
-                let own = (STYLES[look.index % STYLES.len()].1, filled(look.index), SMALL);
+                let own = (STYLES[look.index % STYLES.len()].2, filled(look.index), SMALL);
                 let (shape, fill, size) = mark.map_or(own, |mark| sign(mark, look.index));
                 let mut steps = Vec::new();
                 let middle = Point { x: (from.x + to.x) / 2.0, y: from.y };
@@ -624,7 +628,7 @@ impl Canvas<'_> {
 /// Чем рисуется отметка: форма, заливка и поперечник.
 const fn sign(look: MarkLook, index: usize) -> (Shape, Gray, f64) {
     match look {
-        MarkLook::Series => (STYLES[index % STYLES.len()].1, filled(index), MARKER),
+        MarkLook::Series => (STYLES[index % STYLES.len()].2, filled(index), MARKER),
         MarkLook::Cross => (Shape::Cross, PAPER, 1.3 * MARKER),
         MarkLook::Dot => (Shape::Circle, INK, 0.6 * MARKER),
         MarkLook::Ring => (Shape::Circle, PAPER, MARKER),
