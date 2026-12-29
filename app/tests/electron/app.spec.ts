@@ -270,7 +270,7 @@ test('исключение в окне: запись в журнал без те
   await expect(part(page, 'notices')).toContainText(/Внутренняя ошибка|Internal error/);
   await expect.poll(journal).toContain('"name":"RangeError"');
   expect(journal()).toContain('{"');
-  expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
+  await expect.poll(journal).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
   expect(journal()).not.toMatch(/ivanov|секрет/);
   await expect(part(page, 'window')).toBeAttached();
 });
@@ -492,7 +492,7 @@ test('UC-03: открыть, найти Kкр по Раусу и Гурвицу,
   expect(readdirSync(profile).filter((name) => /\.(tmp|bak)/.test(name))).toEqual([]);
   expect(errors).toEqual([]);
   // В журнале — вид операции и код, а не имя файла
-  expect(journal()).toMatch(/"e":"file","action":"write","code":"ok"/);
+  await expect.poll(journal).toMatch(/"e":"file","action":"write","code":"ok"/);
   expect(journal()).not.toContain('Kкр');
 });
 
@@ -1565,7 +1565,7 @@ test('вид сломался, а правка есть: программа не
   );
   await gone;
   expect(readFileSync(path, 'utf8')).toContain('"6"');
-  expect(journal()).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
+  await expect.poll(journal).toMatch(/"e":"fault","where":"window","name":"TypeError"/);
   await again();
 });
 
