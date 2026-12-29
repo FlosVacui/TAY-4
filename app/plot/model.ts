@@ -96,6 +96,8 @@ export interface PlotMetrics {
   markerStep: number;
   /** Кегль подписей поля. */
   fontSize: number;
+  /** Наименьший кегль индекса. Не задан — 12, как на экране; у печати границы нет. */
+  leastScript?: number;
   /** Точек рисунка на логическую точку: у печати они мельче, и прореживание тоже. */
   detail?: number;
 }

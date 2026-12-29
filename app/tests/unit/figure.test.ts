@@ -1,6 +1,6 @@
 // Рисунок в файл: числа на нём — числа ответа, места — те же, что у окна, ничего не
 // наложено и не обрезано. Всё проверяется по готовому SVG.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DiagramKind } from '../../contract';
 import { SCENARIOS } from '../../dev/samples';
 import type { Plotted } from '../../plot';
@@ -107,7 +107,7 @@ describe('рисунок показывает числа ответа', () => {
     for (const [name, shown] of SHOWN) {
       const [request, columns, plot] = requestOf(shown);
       const { field } = request.layout;
-      plot.metrics({ markerStep: (20 * 96) / 25.4, fontSize: request.layout.font, detail: 3 });
+      plot.metrics({ markerStep: (20 * 96) / 25.4, fontSize: request.layout.font, leastScript: 0, detail: 3 });
       plot.resize(field.width, field.height);
       const window = plot.model();
       const file = parse(filesOf(request, columns)[0] ?? new Uint8Array());
@@ -153,6 +153,31 @@ describe('подписи', () => {
 
   it.each(['ru', 'en'] as const)('ни одна не наложена и не обрезана: все виды, %s', (lang) => {
     for (const [name, shown] of SHOWN) tidy(draw(shown, { lang }), name);
+  });
+
+  it('индекс — три четверти кегля, и меряют его таким же, каким рисуют', () => {
+    let checked = 0;
+    for (const [name, shown] of SHOWN) {
+      const ask = vi.spyOn(core, 'ask');
+      const [request, columns] = requestOf(shown);
+      const asked = ask.mock.calls.flatMap(([one]) => (one.kind === 'placeLabels' ? [one.request] : [])).at(-1);
+      ask.mockRestore();
+      if (!asked) continue;
+      expect(asked.font.script, name).toBe(0.75 * request.layout.font);
+      const answer = core.ask({ kind: 'placeLabels', request: { ...asked, lines: [], markers: [] } }, []);
+      if (!answer.ok) throw new Error(answer.problem.reason);
+      const file = parse(filesOf(request, columns)[0] ?? new Uint8Array());
+      for (const { id, rect } of answer.reply.placement.placed) {
+        const text = asked.labels.find((l) => l.id === id)?.text ?? [];
+        const drawn = of(file, 'label').find((l) => l.text === text.map((part) => part.text).join(''));
+        if (!drawn || !text.some(({ style }) => style === 'sub')) continue;
+        checked += 1;
+        // Подложка — по 4 точки с боков, у крайних букв свои просветы
+        const width = (drawn.box.right - drawn.box.left) / MM;
+        expect(Math.abs(rect.width - 8 - width), `${name}: ${drawn.text}`).toBeLessThan(3);
+      }
+    }
+    expect(checked).toBeGreaterThan(5);
   });
 
   it('ни одна не лежит на кривой', () => {

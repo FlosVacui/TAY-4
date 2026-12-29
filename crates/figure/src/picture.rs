@@ -445,10 +445,7 @@ impl Canvas<'_> {
     /// Текст: `at` — начало на линии шрифта, точки листа.
     fn text(&mut self, class: &'static str, text: &[Part], at: Point, size: f64) {
         let mut steps = Vec::new();
-        // Правило индексов — в точках, контуры — в миллиметрах
-        let Font { size, script, sub, sup } = Font::of(size);
-        let own = Font { size: size * MM, script: script * MM, sub: sub * MM, sup: sup * MM };
-        own.outline(text, Self::on_sheet(at), &mut steps);
+        Font::of(size * MM).outline(text, Self::on_sheet(at), &mut steps);
         let words = text.iter().map(|part| part.text.as_str()).collect();
         self.items.push(Item {
             class,

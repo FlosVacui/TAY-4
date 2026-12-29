@@ -217,7 +217,7 @@ describe('что уходит в ядро', () => {
     expect(reach()).toBe(160);
   });
 
-  it('индекс — три четверти кегля, но не мельче 12 точек', () => {
+  it('индекс на экране — три четверти кегля, но не мельче 12 точек; границу задаёт профиль', () => {
     const [own] = family('0.702');
     if (!own) throw new Error();
     const script = (size: number) => {
@@ -225,6 +225,10 @@ describe('что уходит в ядро', () => {
       return last.request.font.script;
     };
     expect([10, 12, 13, 16, 20].map(script)).toEqual([10, 12, 12, 12, 15]);
+    const plot = five(622, 285);
+    plot.metrics({ markerStep: 90, fontSize: 12, leastScript: 0 });
+    plot.model();
+    expect(last.request.font.script).toBe(9);
   });
 
   it('единичная окружность и дуга запаса — линии данных, оси — нет', () => {

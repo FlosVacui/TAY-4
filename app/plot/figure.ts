@@ -71,7 +71,7 @@ export function figureRequest(
     const answer = core.ask({ kind: 'figureLayout', ...size, yLabels, legend: legend.map((l) => l.text) });
     if (!answer.ok) return answer.problem;
     const { layout } = answer.reply;
-    sheet.metrics({ markerStep: STEP, fontSize: layout.font, detail: DETAIL });
+    sheet.metrics({ markerStep: STEP, fontSize: layout.font, leastScript: 0, detail: DETAIL });
     sheet.resize(layout.field.width, layout.field.height);
     const model = sheet.model();
     if (!model) return null;

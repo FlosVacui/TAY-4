@@ -32,6 +32,7 @@ export interface FieldScene {
   width: number;
   height: number;
   fontSize: number;
+  leastScript: number;
   /** Ломаные каждой кривой. */
   curves: Float32Array[][];
   guides: PlotModel['guides'];
@@ -51,10 +52,8 @@ export interface PlacedLabels {
   missed: NonNullable<PlotModel['missed']>;
 }
 
-/** Сдвиги индекса в кеглях — те же, что у рисующего кода. */
-const SCRIPT = { sub: 0.25, sup: 0.35 };
-/** Кегль индекса: три четверти, но не мельче 12 точек и не крупнее самой подписи. То же у ядра. */
-const scriptOf = (size: number) => Math.max(0.75 * size, Math.min(size, 12));
+/** Индекс в кеглях: размер и сдвиги — те же, что у рисующего кода. */
+const SCRIPT = { size: 0.75, sub: 0.25, sup: 0.35 };
 /** Отступы — `labels.md`, «Геометрия». */
 const GAPS = { edge: 6, text: 6, data: 4, own: 6, padX: 4, padY: 2, leader: 2, shoulder: 12 };
 /** Длина выноски: в малом поле и в широком. */
@@ -93,6 +92,8 @@ const spec = ({ id, priority, series, point, event, x, y, radius, free, text }: 
 /** Запрос `placeLabels` и его столбцы. */
 export function labelRequest(scene: FieldScene, labels: readonly FieldLabel[]): [LabelRequest, Float64Array[]] {
   const { width, height, fontSize: size } = scene;
+  // Не мельче границы профиля, но и не крупнее самой подписи
+  const script = Math.max(SCRIPT.size * size, Math.min(size, scene.leastScript));
   const columns: Float64Array[] = [];
   const col = (lines: readonly ArrayLike<number>[]) => columns.push(column(lines)) - 1;
   const places = (ticks: Tick[]) => ticks.map((t) => t.at);
@@ -101,7 +102,7 @@ export function labelRequest(scene: FieldScene, labels: readonly FieldLabel[]): 
   const request: LabelRequest = {
     width,
     height,
-    font: { size, script: scriptOf(size), sub: SCRIPT.sub * size, sup: SCRIPT.sup * size },
+    font: { size, script, sub: SCRIPT.sub * size, sup: SCRIPT.sup * size },
     gaps: { ...GAPS, reach: width >= WIDE ? REACH.wide : REACH.small },
     lines: [
       ...scene.curves.map((lines) => ({ col: col(lines), kind: 'data' as const })),

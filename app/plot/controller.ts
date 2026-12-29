@@ -151,6 +151,8 @@ const QUIET = STYLES - 1;
 
 /** Рядовой вариант поиска минимума. */
 const quietly = ({ kind }: Diagram, { role }: Curve): boolean => kind === 'minimumError' && role === 'branch';
+/** Индекс на экране не мельче, точек (R-uib-33). */
+const SCREEN_SCRIPT = 12;
 const MINUS_ONE: Rich = [{ text: '\u22121', style: 'normal' }];
 /** Опорные линии, общие для всех серий. */
 const COMMON = new Set<Guide['kind']>(['criticalPoint', 'criticalLevel', 'unitCircle']);
@@ -719,6 +721,7 @@ export class PlotController implements PlotInput {
         width,
         height,
         fontSize: this.#metrics.fontSize,
+        leastScript: this.#metrics.leastScript ?? SCREEN_SCRIPT,
         curves: curves.map((c) => c.lines),
         // Оси обходят и там, где их не рисуют: места у окна и файла одни
         guides: [...axes, ...lines],
