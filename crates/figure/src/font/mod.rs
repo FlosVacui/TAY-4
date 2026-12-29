@@ -2,6 +2,7 @@
 //!
 //! Кернинга в таблице нет: разница — доли точки, её покрывает подложка.
 
+mod outline;
 mod table;
 
 /// Кусок таблицы: первый знак и размеры подряд идущих — ширина, низ и верх.
@@ -67,6 +68,12 @@ fn glyph(runs: &[Run], c: char) -> [i16; 3] {
 }
 
 impl Font {
+    /// Печать кеглем `size`: индекс — три четверти, без нижней границы (3.4, раздел 10).
+    /// Граница есть только у экрана, её задаёт запрос `placeLabels`.
+    pub(crate) fn of(size: f64) -> Self {
+        Self { size, script: 0.75 * size, sub: 0.25 * size, sup: 0.35 * size }
+    }
+
     /// Размер готовой строки с индексами.
     #[must_use]
     pub fn measure(&self, text: &[Part]) -> Size {
@@ -124,6 +131,11 @@ mod tests {
         assert!(sub.below > plain.below && sup.above > plain.above);
         assert!(sub.width < plain.width && sup.width == sub.width);
         assert_eq!(FONT.measure(&[part("2", Style::Sup)]).width, 5.72 * 0.75);
+    }
+
+    #[test]
+    fn a_printed_index_is_smaller_than_the_letter() {
+        assert_eq!([8.0, 12.0, 20.0].map(|size| Font::of(size).script), [6.0, 9.0, 15.0]);
     }
 
     /// Куски таблицы идут по возрастанию и не перекрываются: иначе поиск врёт.

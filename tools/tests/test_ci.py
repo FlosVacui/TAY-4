@@ -71,7 +71,7 @@ CONDITIONS = {
     "steps.compare.outputs.lost != ''", "github.event_name == 'schedule'", "needs.due.outputs.due == 'true'",
     "always() && needs.due.outputs.due == 'true'", "always() && needs.verdict.outputs.kind != 'no-machine'",
     "always() && needs.due.outputs.due == 'true' && needs.verdict.outputs.kind != 'no-machine'",
-    *("${{ !cancelled() && steps.norm.outputs.%s == 'true' }}" % case for case in ("es1", "es1_check", "es2", "es3")),
+    *("${{ !cancelled() && steps.norm.outputs.%s == 'true' }}" % case for case in ("es1", "es1_check", "es1_window", "es2", "es3")),
     "inputs.rust == 'true'", "inputs.packages == 'true'", "inputs.node == 'true' || inputs.packages == 'true'",
 }
 # Где «|| …» не прячет сбой сверки

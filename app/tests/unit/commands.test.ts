@@ -69,6 +69,7 @@ describe('клавиши (3.2, раздел 6)', () => {
       ['edit.redo', 'Mod+KeyY', 'Mod+Shift+KeyZ'],
       ['edit.redo', 'Mod+Shift+KeyZ', 'Mod+Shift+KeyZ'],
       ['edit.copy', 'Mod+KeyC', 'Mod+KeyC'],
+      ['edit.copyPicture', 'Mod+KeyC', 'Mod+KeyC'],
       ['output.print', 'Mod+KeyP', 'Mod+KeyP'],
       ['curves.hold', 'Mod+Shift+KeyP', 'Mod+Shift+KeyP'],
       ...(['system', 'roots', 'routh', 'freq', 'process', 'minimum', 'analysis'] as const).map(
@@ -172,7 +173,7 @@ describe('меню (3.2, раздел 5)', () => {
   it('чего ещё нет, работающим не выглядит: в меню недоступно, в списке клавиш его нет', () => {
     const { view } = windowFor(false);
     const soon: CommandId[] = [
-      'file.recent', 'file.examples', 'output.picture', 'output.export', 'output.print', 'output.csv', 'output.table',
+      'file.recent', 'file.examples', 'output.print', 'output.table',
       'output.screenshot', 'output.windowshot', 'edit.copyMathcad', 'window.detach', 'window.restore',
       'scale.in', 'scale.out', 'scale.reset', 'help.context', 'help.contents', 'help.cli',
     ];
@@ -184,13 +185,13 @@ describe('меню (3.2, раздел 5)', () => {
     const keys = dialog?.kind === 'keys' ? dialog.list.map((k) => k.key) : [];
     view.show(null);
     expect(keys).toEqual(expect.arrayContaining(['F2', 'F9', 'Ctrl+S']));
-    for (const key of ['F1', 'F5', 'F7', 'Ctrl+P']) expect(keys).not.toContain(key);
+    for (const key of ['F1', 'F5', 'F6', 'Ctrl+P']) expect(keys).not.toContain(key);
     // Нажатие занято программой и отвечает уведомлением, а не молчит
-    expect(view.press(pressOf('F7'), 'plot')).toBe(true);
+    expect(view.press(pressOf('F5'), 'plot')).toBe(true);
     expect(read(view.notices).map((n) => [n.kind, n.text.title])).toEqual([['info', why]]);
     // Удержание второй раз не срабатывает (FR-UI-012)
     view.closeNotices();
-    expect(view.press({ ...pressOf('F7'), repeat: true }, 'plot')).toBe(true);
+    expect(view.press({ ...pressOf('F5'), repeat: true }, 'plot')).toBe(true);
     expect(read(view.notices)).toEqual([]);
   });
 
@@ -243,7 +244,7 @@ describe('меню (3.2, раздел 5)', () => {
     p.view.run('scheme.slider');
     expect(read(p.view.values).letters[0]?.slider?.open).toBe(true);
     const copied: string[] = [];
-    p.view.outputs.deliver = ({ bytes }) => copied.push(new TextDecoder().decode(bytes));
+    p.view.outputs.deliver = (output) => copied.push('text' in output ? output.text : '');
     p.view.run('edit.copy');
     expect(copied).toEqual([read(p.view.indicators).copyText]);
     expect(copied[0]).toContain('γ');
@@ -356,6 +357,23 @@ describe('уведомления (R-ui1-18)', () => {
     say(view, 'error', 'e6');
     expect(names(read(view.notices))).toEqual(['e2', 'e3', 'e4', 'e5', 'e6']);
     expect(names(read(view.noticeLog))).toEqual(['e1', 'o1', 'w1', 'i1', 'o2', 'e2', 'e3', 'e4', 'e5', 'i2', 'e6']);
+  });
+
+  it('новое о том же заменяет прежнее на экране и в списке, а отменённое пропадает (R-4.6-9)', () => {
+    const { view } = windowFor(false);
+    const about = (name: string, topic?: string) => view.notify(problem('MSG-021', undefined, { args: { name } }), 'info', [], topic);
+    const seen = () => [names(read(view.notices)), names(read(view.noticeLog))];
+    about('a1');
+    about('b1', 'saving');
+    expect(seen()).toEqual([['a1', 'b1'], ['a1', 'b1']]);
+    about('b2', 'saving');
+    expect(seen()).toEqual([['a1', 'b2'], ['a1', 'b2']]);
+    // Обычное уведомление чужой темы не трогает
+    about('c1');
+    view.hush('saving');
+    expect(seen()).toEqual([['a1', 'c1'], ['a1', 'c1']]);
+    view.hush('saving');
+    expect(seen()).toEqual([['a1', 'c1'], ['a1', 'c1']]);
   });
 
   it('ошибка, о которой напомнили сведением, остаётся ошибкой — с действиями (R-6.0c-7)', () => {

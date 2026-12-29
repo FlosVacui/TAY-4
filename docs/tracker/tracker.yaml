@@ -1125,6 +1125,18 @@ history:
     who: "Приёмка и технический писатель — субагенты Opus 5.6 / high; решения — оркестратор"
     rounds: 1
     link: "docs/reviews/RV-3.6-1.md"
+  - date: 2026-12-30
+    item: "4.6"
+    what: "Часть 1: рисунок в SVG, PDF, PNG, CSV и буфер; подписи по правилам Astra; влито в main"
+    who: "Opus / high, ревью Opus / high"
+    rounds: 2
+    link: "docs/reviews/RV-4.6-2.md"
+  - date: 2026-12-30
+    item: "5.10"
+    what: "У-5: замеры ЭС-1…ЭС-3 на windows-latest, все в норме"
+    who: "Opus / high, ревью Opus / high"
+    rounds: 1
+    link: "docs/reviews/RV-speed-1.md"
 
 reviews:
   - id: "R-0.2-1"
@@ -8720,7 +8732,7 @@ reviews:
     text: "Бюджеты скорости записаны, но не измеряются. «Замеры на ней идут в CI автоматически» — неверно. Замер есть только в `spike-core.yml`: он запускается …"
     repro: "см. docs/reviews/RV-3.6-1.md"
     by: "Приёмка этапа (субагент Opus 5.6 / high)"
-    status: "открыто"
+    status: "исправлено"
     comment: "SRS исправлен; задание CI — условие У-5, до 15.01.2027"
   - id: "R-3.6-10"
     item: "3.6"
