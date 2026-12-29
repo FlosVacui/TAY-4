@@ -1,0 +1,15 @@
+*.png
+!plot-nyquist-1280-ru-light.png
+!plot-step-1280-ru-light.png
+!plot-analysis-1280-ru-light.png
+!plot-long-1280-ru-light.png
+!plot-error-1280-ru-light.png
+!plot-stale-1280-ru-light.png
+!plot-nyquist-1280-ru-dark.png
+!plot-nyquist-1280-ru-hc.png
+!plot-step-1280-en-dark.png
+!plot-nyquist-1920-ru-light.png
+!plot-step-1920-en-dark.png
+!input-nyquist-1280-ru-light.png
+!input-step-1280-ru-light.png
+!input-analysis-1280-ru-light.png

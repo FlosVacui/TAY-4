@@ -7,7 +7,7 @@ use crate::diagram::{
     Col, Curve, Diagram, DiagramKind, Jump, PointRun, Quantity, Subject, Viewport,
 };
 use crate::formula::MathNode;
-use crate::number::{Unit, Value};
+use crate::number::{NumberFormat, Unit, Value};
 use crate::problem::Problem;
 
 /// Пройденный путь процесса: по нему «Продолжить» восстанавливает расчёт
@@ -154,6 +154,8 @@ pub enum IndicatorId {
     OscillationIndex,
     /// Степень затухания ψ.
     Damping,
+    /// Число корней замкнутой системы справа от мнимой оси.
+    RightRoots,
     /// Критическое значение буквы A.
     CriticalA,
     /// Критический множитель усиления Kкр: годограф по K.
@@ -273,6 +275,53 @@ pub struct IndicatorGroup {
     pub cycle: Option<CycleKind>,
     /// Показатели, порядок — как на экране.
     pub items: Vec<Indicator>,
+}
+
+/// Показатели во всех узлах годографа, столбцами. Узел выбранной точки — тот, у
+/// которого значение параметра равно её параметру.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeIndicators {
+    /// Параметр: буква A или усиление K.
+    pub quantity: Quantity,
+    /// Столбец значений параметра, по узлам.
+    pub at: Col,
+    /// Показатели, порядок — как на экране.
+    pub items: Vec<NodeColumn>,
+}
+
+/// Один показатель во всех узлах.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeColumn {
+    /// Какой.
+    pub id: IndicatorId,
+    /// Единица и число знаков: само число — в столбце. Пусто (NaN) — причина в `notes`.
+    pub unit: Unit,
+    /// Как писать число.
+    pub format: NumberFormat,
+    /// Столбец значений.
+    pub col: Col,
+    /// Участки с причиной или пометкой, по возрастанию. У пустого числа причина есть
+    /// всегда (NFR-ACC-004).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<NodeNote>>"))]
+    pub notes: Vec<NodeNote>,
+}
+
+/// Почему в узлах `from`…`to` числа нет или что о нём надо сказать.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNote {
+    /// Первый узел участка.
+    pub from: u32,
+    /// Последний, включительно.
+    pub to: u32,
+    /// Причина.
+    pub reason: Problem,
 }
 
 /// Строка панели гармонической линеаризации. FR-ANL-006.
@@ -468,6 +517,11 @@ pub struct StudyResult {
     pub tables: Vec<Table>,
     /// Показатели.
     pub indicators: Vec<IndicatorGroup>,
+    /// Показатели во всех узлах годографа: у выбранной точки показывают их.
+    /// FR-ROO-009.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub nodes: Option<NodeIndicators>,
     /// Замечания: «запаздывание заменено дробью Паде».
     pub notes: Vec<Problem>,
     /// Формулы.

@@ -529,6 +529,15 @@ export class PlotController implements PlotInput {
     return this.#cursors.length > 0;
   }
 
+  /** Выбранная точка кривой с параметром: у годографа — чья она и при каком A или K. */
+  get pointed(): { series: string; at: number } | null {
+    const cursor = this.#cursors.at(-1);
+    const shown = cursor && this.#shown()[cursor.curve];
+    // Именно точка под курсором: после смены сетки он стоит на ближайшей к прежней
+    const at = cursor && shown?.param?.[cursor.index];
+    return shown && at !== undefined ? { series: shown.series, at } : null;
+  }
+
   clearCursor(): void {
     if (!this.hasCursor) return;
     this.#cursors = [];

@@ -7,7 +7,7 @@ mod functions;
 mod harmonic;
 mod minimum;
 mod partition;
-mod plot;
+pub(crate) mod plot;
 mod process;
 mod response;
 mod roots;

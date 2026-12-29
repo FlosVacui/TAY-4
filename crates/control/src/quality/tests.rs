@@ -3,6 +3,7 @@ use tay4_core::math::{cos, sin};
 use tay4_core::quality::{Band, Boundary, Curve, Direction, RootPoint, compat, step_quality};
 
 use super::*;
+use crate::linear::LinearModel;
 use crate::testing::{Cell, letters, linear, number, process, variant};
 use Position::{G, H, InF, InG, InV, InZ, N, R, W};
 
@@ -301,7 +302,9 @@ fn m_k_113_gain_by_letter() {
     let q = critical_gain(&algebraic, &l, PadeOrder::P4, &nodes, &()).unwrap();
     let [e] = q.events[..] else { panic!("{q:?}") };
     assert_eq!((e.value, e.omega, e.boundary()), (-2.0, 0.0, Some(Boundary::Destabilizes)));
-    assert_eq!(q.unresolved, [(1, 2)]);
+    assert!(q.unresolved.is_empty(), "{q:?}");
+    let [e] = q.escapes[..] else { panic!("{q:?}") };
+    assert!((e.value + 1.0).abs() < 1e-14 && e.boundary() == Some(Boundary::Stabilizes), "{e:?}");
     // W = 1/(Ap + 1): при A = 0 система не собирается, MSG-007. Нуля в сетке нет, и
     // весь поиск из-за него не отказывает; корень там уходит через бесконечность.
     let lag = variant(&[(W, 3, &["1", "A"])]);

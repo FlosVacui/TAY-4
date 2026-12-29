@@ -695,7 +695,7 @@ fn limits_belong_to_one_variant() {
     let mut c = c;
     c.limits.max_switches = 1000;
     let (r, all) = variants(&c);
-    assert_eq!(all[0].outcome, Err(Skip::Process(Halt::Event)), "{all:?}");
+    assert_eq!(all[0].outcome, Err(Skip::Process(Halt::Switches)), "{all:?}");
     assert_eq!((r.count, r.complete, r.only_among_counted()), (2, true, true));
     // Шаги и память — тоже по полям запроса
     let mut c = case(&[(W, 21, &["1/(p+1)*exp(-A*p)"]), STEP], ["0.1", "0.1", "0"], NONE, "10");

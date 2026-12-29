@@ -169,6 +169,7 @@ export class Tab {
   /** Ответы снимков по местам. */
   readonly #held = new Map<string, PinRunner>();
   #drawn: { data: Envelope<StudyResult>; plot: Plotted | null } | null = null;
+  #pointedKey = 'null';
   readonly #resumes = new Map<string, Resume>();
   #asked: { snapshot: Snapshot; view: ViewId; list: Held[] } | null = null;
   #shown: Plotted[] = [];
@@ -198,10 +199,23 @@ export class Tab {
     const { place } = this.view;
     let plot = this.#plots.get(place);
     if (!plot) {
-      plot = new PlotController(this.#owner.core, this.#owner.words().plot, () => this.refresh());
+      plot = new PlotController(this.#owner.core, this.#owner.words().plot, () => {
+        this.refresh();
+        // Показатели корней — у выбранной точки свои: панель живёт отдельно от вида
+        const key = JSON.stringify(this.pointed);
+        if (key === this.#pointedKey) return;
+        this.#pointedKey = key;
+        this.#owner.changed();
+      });
       this.#plots.set(place, plot);
     }
     return plot;
+  }
+
+  /** Точка годографа, на которой стоит курсор: показатели — при её A или K. */
+  get pointed(): { series: string; at: number } | null {
+    const { view } = this;
+    return view.id === 'rootLocus' || view.id === 'rootLocusK' ? this.plot.pointed : null;
   }
 
   get runner(): Runner {

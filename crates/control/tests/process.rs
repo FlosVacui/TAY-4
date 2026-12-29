@@ -11,9 +11,10 @@ use tay4_control::Position::{G, H, InF, InG, InV, InZ, N, R, W};
 use tay4_control::process::curve::{Jump, JumpNode};
 use tay4_control::process::study::{portrait, step_response};
 use tay4_control::process::window::{DurationSource, cells, clamp_range};
-use tay4_control::process::{Curve, Grid, Pole, duration};
+use tay4_control::process::{Curve, Grid, Pole, duration, settle};
 use tay4_control::{
-    Halt, LetterValues, Process, ProcessError, ProcessModel, Quantity, Settings, Side, Value,
+    BlockOrder, Halt, LetterValues, Process, ProcessError, ProcessModel, Quantity, Settings, Side,
+    Value,
 };
 use tay4_core::Complex;
 use tay4_core::cancel::Cancel;
@@ -963,7 +964,8 @@ fn m_f_016_limit_names_the_reason() {
         assert_eq!(halted(&r.end), Some(Halt::Sliding));
         assert_eq!(r.out.events.iter().filter(|e| e.counted).count(), 1001);
     }
-    // Циклы, которые держатся на запаздывании, — «событие», и замечания у них нет:
+    // Циклы, которые держатся на запаздывании, — «слишком много переключений», и
+    // замечания у них нет:
     // установившийся; с медленным дрейфом; дрейф у схемы без запаздывания
     let late = (W, 21, &["exp(-0.1p)/(p+1)"][..]);
     for cells in [
@@ -973,7 +975,7 @@ fn m_f_016_limit_names_the_reason() {
     ] {
         let m = model(&cells);
         let r = run(&m, &grid("0", "50", 1), &at_most(100));
-        assert_eq!(halted(&r.end), Some(Halt::Event));
+        assert_eq!(halted(&r.end), Some(Halt::Switches));
         let r = ok(&m, &grid("0", "50", 1), &main_mode());
         assert!(r.out.events.iter().filter(|e| e.counted).count() > 200);
         assert_eq!(r.process.sensitivity(), None);
@@ -1054,6 +1056,553 @@ fn m_f_016_sensitive_curve_is_marked() {
     }
 }
 
+/// Схема BUG-004: N — полином пятой степени, u доходит до 6·10⁸. Ошибка шага вырастает
+/// за 1,5 с в 10¹⁰ раз.
+fn runaway() -> ProcessModel {
+    model_nr(&[
+        (W, 16, &["0.008", "2.67", "0", "0"]),
+        (R, 1, &["-1.71"]),
+        (H, 11, &["0.098", "0.28", "1.75", "0.45"]),
+        (G, 15, &["0.013", "1.92", "1.64", "0.082"]),
+        (N, 7, &["2.54", "-1.68", "0.33", "0", "-1.01"]),
+        (InF, 2, &["0.011", "1.75"]),
+        (InG, 3, &["2.23", "0", "-0.78", "0.078", "0.052", "0"]),
+        (InV, 10, &["-0.56", "2.78", "0"]),
+        (InZ, 8, &["-2.37", "0.37"]),
+    ])
+}
+
+#[test]
+fn m_f_016_runaway_polynomial_is_marked() {
+    let m = runaway();
+    // y в 0,3; 0,6; …; 1,5 с — экстраполяция Грэгга — Булирша — Штёра, 50 знаков
+    let want = [
+        -2.679_148_716_829_11,
+        -1.708_647_935_188_55,
+        -0.653_207_405_759_375,
+        1.203_939_012_920_12,
+        3.841_320_505_695_62,
+    ];
+    for n in [5, 500, 4000] {
+        let r = ok(&m, &grid("0", "1.5", n), &main_mode());
+        let error = |i: usize| (r.at((i + 1) * n / 5, Y) - want[i]).abs();
+        // Начало верно, в конце неверна уже первая цифра
+        assert!(error(0) < 3e-7 && error(4) > 0.1, "{n}: {:e} {:e}", error(0), error(4));
+        // Замечание — на всех сетках, и момент в нём верный
+        let found = r.process.sensitivity().unwrap();
+        assert!((0.3..0.6).contains(&found.from) && found.error.unwrap() > 0.1, "{found:?}");
+        // f64 на это не хватает: и при rtol = 10⁻¹⁴ ошибка в сотни раз больше допуска
+        assert_eq!(r.process.finer(), None);
+    }
+    let last = settle(&m, &grid("0", "1.5", 5), &main_mode(), &()).unwrap();
+    assert!(last.end.is_ok() && last.process.sensitivity().is_some());
+    let options = Options { rtol: 1e-14, atol: 1e-17, ..Options::default() };
+    let s = Settings { options, ..main_mode() };
+    let y = ok(&m, &grid("0", "1.5", 5), &s).last(Y);
+    assert!((1e-5..1e-3).contains(&(y - want[4]).abs()), "{y}");
+}
+
+#[test]
+fn m_f_016_polynomial_is_counted_again_where_f64_is_enough() {
+    // Ошибка вырастает в сотни раз: первый расчёт — 22 E_тр, пересчёт с меньшим
+    // допуском укладывается. Ответ — экстраполяция Грэгга — Булирша — Штёра, 45 знаков
+    let mut v = variant(&[
+        (W, 15, &["0.072", "2.65", "0.086", "0"]),
+        (R, 13, &["-1.47", "2.52", "0.06", "0", "1.41"]),
+        (H, 16, &["0.062", "1.79", "0", "0"]),
+        (G, 1, &["-0.58"]),
+        (N, 7, &["2.15", "0.02", "-2.32", "-1.82", "0.009"]),
+        (InF, 5, &["20.7", "2.35", "2.53"]),
+        (InG, 6, &["0.7", "0.045"]),
+        (InV, 1, &["-19.1", "0.073", "2.08", "-2"]),
+        (InZ, 6, &["2.15", "0.043"]),
+    ]);
+    v.set_order(Some(BlockOrder::NR));
+    v.random_seed = Some(4_232_984_606);
+    let (m, g) = (model_of(&v), grid("0", "1.5", 50));
+    let want = 0.739_656_173_653_265;
+    let allowed = 100.0 * (1e-9 * 0.74 + 1e-12);
+    let first = ok(&m, &g, &main_mode());
+    let error = (first.last(Y) - want).abs();
+    let found = first.process.sensitivity().unwrap().error.unwrap();
+    assert!(error > 20.0 * allowed && (found / error - 1.0).abs() < 0.2, "{error:e} {found:e}");
+    let finer = first.process.finer().unwrap();
+    assert!((1e-12..1e-10).contains(&finer.rtol), "{finer:?}");
+    // atol уменьшен во столько же раз
+    near(finer.atol / finer.rtol, 1e-3, 1e-15);
+    let r = settle(&m, &g, &main_mode(), &()).unwrap();
+    assert_eq!((&r.end, r.process.sensitivity()), (&Ok(()), None));
+    let last = r.out.column(Y).last().unwrap();
+    near(last, want, 0.5 * allowed);
+    // Второму расчёту не хватило шагов: остаётся первый, с замечанием
+    let options = Options { max_steps: 700, ..Options::default() };
+    let r = settle(&m, &g, &Settings { options, ..main_mode() }, &()).unwrap();
+    assert_eq!((&r.end, &r.out), (&Ok(()), &first.out));
+    assert!(r.process.sensitivity().is_some());
+    // Отмена приходит и во втором расчёте; без проверки второго нет
+    let steps = first.process.stats().unwrap().accepted as usize;
+    let late = Every(4 * steps, AtomicUsize::new(0));
+    assert_eq!(settle(&m, &g, &main_mode(), &late).unwrap_err(), ProcessError::Cancelled);
+    let r = settle(&m, &g, &unchecked(), &()).unwrap();
+    assert_eq!(r.out, first.out);
+}
+
+#[test]
+fn m_f_016_fast_pulse_into_a_polynomial_is_checked() {
+    // Импульс высотой 19 700 входит в полином пятой степени: скорости порядка 10²⁰
+    // быстрее наименьшего шага. Проверке помогает запасной шаг, и кривая верна
+    let m = model_nr(&[
+        (W, 15, &["2.5", "2.66", "2.73", "0.054"]),
+        (R, 19, &["0.088", "0.081"]),
+        (H, 1, &["0.28"]),
+        (G, 3, &["0.065", "2.12"]),
+        (N, 7, &["1.81", "0.067", "0.009", "2.13", "1.5"]),
+        (InF, 7, &["0.23", "-0.84", "0.059", "0.3", "0.53"]),
+        (InG, 9, &["-197", "0.01", "0.008"]),
+        (InV, 4, &["-0.5", "0"]),
+        (InZ, 6, &["0", "0.016"]),
+    ]);
+    let r = ok(&m, &grid("0", "1.5", 50), &main_mode());
+    assert_eq!(r.process.sensitivity(), None);
+    // y в 0,3; 0,6; …; 1,5 с — экстраполяция Грэгга — Булирша — Штёра, 30 знаков
+    let want = [
+        145.937_679_356_417,
+        44.332_058_900_978_3,
+        30.182_884_214_154_6,
+        21.194_680_151_161_4,
+        15.446_205_579_569_3,
+    ];
+    let y: Vec<f64> = r.out.column(Y).skip(10).step_by(10).collect();
+    for (y, want) in y.iter().zip(want) {
+        near(*y, want, 100.0 * 1e-9 * 146.0);
+    }
+}
+
+/// Контур в общем виде: порядок N → R, если `nr`.
+fn plain(cells: &[Cell<'_>], nr: bool) -> ProcessModel {
+    if nr { model_nr(cells) } else { model(cells) }
+}
+
+/// W = 1/(p + 1), вокруг N — G через чистое запаздывание, H = 0: u кусочно-постоянно.
+fn delayed_map(law: Cell<'_>, tau: &str, gain: &str) -> ProcessModel {
+    model_nr(&[LAG, OPEN, (G, 20, &[gain, tau]), law, STEP])
+}
+
+#[test]
+fn m_f_016_every_law_with_thresholds_is_checked() {
+    // Осциллятор с ломаной, 74 пересечения порогов: ошибка доходит до 10⁶ E_тр, а
+    // проверка прежде ждала сотого пересечения. R-bug007-1
+    let law = [
+        "-1952", "-2013", "-781", "486.4", "-0.7536", "0", "0.7536", "0", "781", "-520.1", "1952",
+        "2541",
+    ];
+    let m = model_nr(&[
+        LAG,
+        OPEN,
+        (G, 21, &["12.81/(p^2+0.861p)"]),
+        (N, 12, &law),
+        (InV, 3, &["447.1", "3.563", "0"]),
+        (InF, 1, &["0"]),
+    ]);
+    let r = ok(&m, &grid("0", "30", 40), &main_mode());
+    let found = r.process.sensitivity().unwrap();
+    near(found.from, 8.2, 0.5);
+    assert!(found.error.unwrap() > 1.0, "{found:?}");
+    let crossed = |e: &&Event| matches!(e.kind, Kind::Cross(_));
+    assert!(r.out.events.iter().filter(crossed).count() < 100);
+}
+
+#[test]
+fn m_f_016_piecewise_constant_curve_is_checked() {
+    // u(t) = N(1 − u(t − τ)): оба расчёта округляют одинаково и без сдвига совпали бы до
+    // бита, а верной цифры к концу нет ни одной. y — точная итерация, 400 знаков
+    for (law, tau, end, wrong) in [
+        ((N, 7, &["0", "1.9"][..]), "0.1", "10", 0.834_15),
+        ((N, 7, &["0", "1.7"]), "0.1", "10", 0.704_27),
+        ((N, 7, &["0", "1.9"]), "0.125", "10", 0.864_06),
+        ((N, 7, &["0", "1.9"]), "0.37", "30", 0.801_11),
+    ] {
+        let r = ok(&delayed_map(law, tau, "1"), &grid("0", end, 100), &main_mode());
+        let found = r.process.sensitivity().unwrap();
+        assert!(found.error.unwrap() > 0.01, "{found:?}");
+        assert!((r.last(Y) - wrong).abs() > 0.01, "{}", r.last(Y));
+    }
+    // Та же петля без растяжения: верно, и замечания нет
+    let calm = [
+        delayed_map((N, 7, &["0", "0.5"]), "0.1", "1"),
+        delayed_map((N, 9, &["3", "0.2"]), "0.1", "0.3"),
+        delayed_map((N, 10, &["0.25"]), "0.1", "0.4"),
+        delayed_map((N, 3, &["1", "0.1"]), "0.1", "0.5"),
+    ];
+    for m in calm {
+        let r = ok(&m, &grid("0", "10", 100), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{:?}", m.nonlinearity());
+    }
+}
+
+#[test]
+fn m_f_016_nudge_and_a_relay_at_its_threshold() {
+    // Вход реле стоит ровно на пороге. Сдвигаются только запаздывающие сигналы, поэтому
+    // без них покой остаётся покоем: порог 0,5 — половина кванта, 0,1001 = a + δ
+    let rest = |law: Cell<'_>, f: &str, g: Cell<'_>| {
+        let m = model_nr(&[LAG, OPEN, g, law, (InF, 1, &[f])]);
+        ok(&m, &grid("0", "10", 100), &main_mode()).process.sensitivity()
+    };
+    let none = (G, 1, &["0"][..]);
+    assert_eq!(rest((N, 10, &["1"]), "0.5", none), None);
+    assert_eq!(rest((N, 3, &["1", "0.1"]), "0.1001", none), None);
+    // Запаздывающий ноль сдвигать нечем
+    assert_eq!(rest((N, 3, &["1", "0.6"]), "0.6001", (G, 20, &["1", "0.1"])), None);
+    // А здесь на пороге держит сам запаздывающий сигнал: 1 − 0,5·u = 0,5. Последний
+    // разряд решает, ноль или единица, и об этом сказано
+    let found = rest((N, 10, &["1"]), "1", (G, 20, &["0.5", "0.1"]));
+    assert!(found.unwrap().error.unwrap() > 0.01);
+}
+
+#[test]
+fn m_f_016_check_gets_three_times_the_steps() {
+    // Проверке дают втрое больше шагов, чем сделал расчёт, и ещё десять тысяч. На
+    // обычных схемах этого хватает с запасом
+    let m = model(&[
+        (W, 21, &["2.5/((0.7p+1)*(0.2p+1))"]),
+        (H, 20, &["1", "0.4"]),
+        (N, 3, &["1", "0.1"]),
+        (InF, 1, &["0.2"]),
+    ]);
+    for n in [1, 100, 5000] {
+        let r = ok(&m, &grid("0", "50", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None);
+        assert!(r.out.events.len() > 50);
+    }
+}
+
+#[test]
+fn m_f_016_curve_after_a_coarse_step_is_checked() {
+    // Местная связь через запаздывание вокруг звеньев без инерции: фронт u на каждом
+    // обороте круче, но пересечений порогов — десятки. Запасной шаг фронт проходит, и
+    // второй расчёт — тоже: кривая верна
+    let m = plain(
+        &[
+            (W, 21, &["1.1935/((2.2849p+1)*(0.0465p+1))"]),
+            (R, 1, &["4.675"]),
+            (G, 20, &["0.615", "0.1121"]),
+            (N, 2, &["1.008", "0.437", "0.937", "0.1"]),
+            (InF, 1, &["0.539"]),
+            (InV, 3, &["0.3", "2"]),
+        ],
+        true,
+    );
+    let r = ok(&m, &grid("0", "2", 50), &main_mode());
+    assert_eq!((r.process.sensitivity(), r.process.finer()), (None, None));
+    assert!(r.process.stats().unwrap().coarse > 0);
+    // Проверка не заказана — замечания нет, кривая та же
+    let free = ok(&m, &grid("0", "2", 50), &unchecked());
+    assert_eq!((free.process.sensitivity(), &free.out), (None, &r.out));
+}
+
+/// Схема BUG-007: W = 0, вся работа — в местной связи через запаздывание 0,68 с. За
+/// каждый его период сигнал возводится примерно в пятую степень.
+fn fifth_power_echo() -> ProcessModel {
+    model_nr(&[
+        (W, 9, &["0", "0.12", "0", "0", "0.005"]),
+        (R, 3, &["-1", "0.34"]),
+        (H, 7, &["1.17", "0.016", "2.97", "2.27"]),
+        (G, 20, &["-1.85", "0.68"]),
+        (N, 7, &["0", "0.71", "-1.22", "-1.28", "0.018"]),
+        (InF, 9, &["-2.31", "0.41", "2.47"]),
+        (InG, 6, &["-1.54", "0"]),
+        (InV, 2, &["0.015", "-0.89"]),
+        (InZ, 1, &["0", "-2.53", "-0.39", "0"]),
+    ])
+}
+
+#[test]
+fn bug_007_result_does_not_depend_on_the_grid() {
+    // В 0,68 и 1,36 с выход R проходит через ноль со скоростью до 10⁶¹. Счёт вставал
+    // там в зависимости от сетки, а при пяти интервалах говорил «переполнение».
+    // Решение конечно. u — ряды Тейлора по периодам запаздывания, 45 знаков
+    let want: [(usize, f64); 5] = [
+        (1, -16_562_032_892.669_586),
+        (2, -6_852_558_355.141_656),
+        (3, 4.406_690_794_240_228e51),
+        (4, 1.981_811_019_685_877e51),
+        (5, -1.548_092_744_620_583e257),
+    ];
+    let m = fifth_power_echo();
+    for n in [5, 50, 500, 2000, 4000] {
+        let r = ok(&m, &grid("0", "1.5", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{n}");
+        assert!(r.process.stats().unwrap().coarse > 0, "{n}");
+        assert!(r.out.column(Y).all(|y| y == -1.54));
+        let u: Vec<f64> = r.out.column(U).step_by(n / 5).collect();
+        let mut top = 3.7e10_f64;
+        for (i, want) in want {
+            top = top.max(want.abs());
+            assert!((u[i] - want).abs() <= 100.0 * 1e-9 * top, "{n} {i}: {} {want}", u[i]);
+        }
+    }
+}
+
+#[test]
+fn bug_007_growing_loop_with_a_dead_zone_is_finished() {
+    // Обычный неустойчивый контур: две инерции, запаздывание в H, зона
+    // нечувствительности. Когда размах доходит до 10⁶, зона проходится за 10⁻⁸ с, и
+    // поиск события упирался в округление времени: отказ в 8,84 с. y — РК4 с шагом
+    // τ/256000, своя программа
+    let m = model_nr(&[
+        (W, 21, &["6.5505/((0.4530p+1)*(0.2812p+1))"]),
+        (R, 1, &["1.068"]),
+        (H, 20, &["1", "1.1290"]),
+        (N, 9, &["3.444", "0.061"]),
+        (InF, 1, &["1.261"]),
+    ]);
+    let want: [(usize, f64); 6] = [
+        (2, -125.340_243_985_317),
+        (4, 4_984.246_776_596_457),
+        (6, -62_359.593_697_294),
+        (8, -3_506_982.276_589_16),
+        (9, -18_283_194.282_643_3),
+        (10, 219_234_781.755_892),
+    ];
+    for n in [10, 50, 2000] {
+        let r = ok(&m, &grid("0", "10", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{n}");
+        assert!(r.process.stats().unwrap().coarse > 0, "{n}");
+        let y: Vec<f64> = r.out.column(Y).step_by(n / 10).collect();
+        let mut top = 0.0_f64;
+        for (i, want) in want {
+            top = top.max(want.abs());
+            assert!((y[i] - want).abs() <= 100.0 * 1e-9 * top, "{n} {i}: {} {want}", y[i]);
+        }
+    }
+}
+
+#[test]
+fn bug_007_growing_loop_is_finished_with_the_integrals() {
+    // Интегралы добавляют к событиям нули ошибки, и укороченный шаг длится десяток
+    // единиц времени. Отказ был в 2,335 с. R-bug007-2
+    let m = model_nr(&[
+        (W, 21, &["7.027/((0.126p+1)*(1.45p+1))"]),
+        (R, 1, &["3.695"]),
+        (H, 20, &["1", "0.239"]),
+        (N, 9, &["5.497", "0.794"]),
+        (InF, 1, &["1.868"]),
+    ]);
+    let run = |integrals, n| ok(&m, &grid("0", "5", n), &Settings { integrals, ..main_mode() });
+    let want = run(false, 50);
+    for n in [5, 50, 2000] {
+        let r = run(true, n);
+        assert_eq!(r.process.sensitivity(), None);
+        assert!((r.last(Y) / want.last(Y) - 1.0).abs() < 1e-7, "{n}");
+        let (first, second) = r.process.integrals().unwrap().unwrap();
+        assert!(first > 0.0 && second > first);
+    }
+}
+
+#[test]
+fn m_f_016_fast_bounded_answer_is_not_an_overflow() {
+    // Постоянная времени короче разрешения времени: y не больше 10. Шаг по ней возможен,
+    // только пока она не короче его самого, и до конца окна шагов не хватит.
+    // R-bug007-4
+    let options = Options { max_steps: 20_000, ..Options::default() };
+    for (t, want) in [
+        ("0.00000000000001", Halt::StepBudget),
+        ("0.000000000000001", Halt::StepAccuracy),
+        ("0.0000000000000001", Halt::StepAccuracy),
+    ] {
+        let w = format!("10/({t}p+1)");
+        for law in [(N, 1, &[][..]), (N, 8, &["1", "5"])] {
+            let m = model(&[(W, 21, &[&w]), OPEN, law, STEP]);
+            let r = run(&m, &grid("0", "1", 10), &Settings { options, ..unchecked() });
+            assert_eq!(halted(&r.end), Some(want), "{t}");
+        }
+    }
+}
+
+#[test]
+fn m_f_016_switch_limit_has_its_own_reason() {
+    // Обычное реле, а не квантователь: переключений больше полумиллиона. R-bug007-7
+    let m = model(&[(W, 21, &["100/(p+1)"]), (N, 3, &["1", "0.001"]), (InF, 1, &["0"])]);
+    let r = run(&m, &grid("0", "50", 10), &unchecked());
+    let Err(ProcessError::Halted { halt: Halt::Switches, at }) = r.end else {
+        panic!("{:?}", r.end)
+    };
+    near(at, 11.0, 0.5);
+}
+
+#[test]
+fn bug_007_bounded_local_loop_is_finished() {
+    // y не больше единицы, а счёт вставал в 1,57 с: фронты u в местной связи короче
+    // 10⁻⁹ с. y — РК4 с шагом τ/200000, своя программа
+    let m = model(&[
+        (W, 21, &["1.3848/((0.6216p+1)*(0.0472p+1))"]),
+        (R, 1, &["2.614"]),
+        (G, 20, &["0.440", "0.1063"]),
+        (N, 2, &["1.410", "0.131", "0.631", "0.1"]),
+        (InF, 1, &["1.419"]),
+        (InV, 3, &["0.3", "2"]),
+    ]);
+    let want = [(3, 0.837_875_39), (4, 0.834_783_57), (5, 0.756_479_87), (6, 0.764_912_72)];
+    for n in [6, 30, 600] {
+        let r = ok(&m, &grid("0", "3", n), &main_mode());
+        assert_eq!(r.process.sensitivity(), None, "{n}");
+        assert!(r.process.stats().unwrap().coarse > 0, "{n}");
+        let y: Vec<f64> = r.out.column(Y).step_by(n / 6).collect();
+        for (i, want) in want {
+            near(y[i], want, 1e-7);
+        }
+    }
+}
+
+#[test]
+fn m_f_013_without_coarse_steps_the_bits_are_old() {
+    // Запасной шаг начинается там, где раньше был отказ. Схемы, которым он не
+    // понадобился, обязаны считаться до бита как прежде: след снят кодом f64154f
+    let mut seed = 5_u64;
+    let mut draw = |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n
+    };
+    let (mut trace, mut coarse) = (0xCBF2_9CE4_8422_2325_u64, 0);
+    for _ in 0..200 {
+        let mut milli = |low, high| format!("{:.3}", (low + draw(high - low)) as f64 / 1000.0);
+        let w = format!("{}/(({}p+1)*({}p+1))", milli(300, 9000), milli(20, 2000), milli(20, 2000));
+        let (gain, tau, input) = (milli(300, 4000), milli(20, 1500), milli(500, 2000));
+        let (k, a) = (milli(500, 5000), milli(50, 800));
+        let kind = [8, 9, 9, 3][draw(4) as usize];
+        let m = plain(
+            &[
+                (W, 21, &[&w]),
+                (R, 1, &[&gain]),
+                (H, 20, &["1", &tau]),
+                (N, kind, &[&k, &a]),
+                (InF, 1, &[&input]),
+            ],
+            draw(2) == 0,
+        );
+        let r = run(&m, &grid("0", "10", 40), &unchecked());
+        if r.process.stats().unwrap().coarse > 0 {
+            coarse += 1;
+            continue;
+        }
+        assert_eq!(r.end, Ok(()));
+        for x in r.out.column(Y).chain(r.out.column(U)).chain(r.out.events.iter().map(|e| e.t)) {
+            trace = (trace ^ x.to_bits()).wrapping_mul(0x0100_0000_01B3).rotate_left(5);
+        }
+    }
+    assert_eq!((coarse, trace), (25, 2_859_321_423_969_382_559));
+}
+
+#[test]
+fn m_f_016_studies_say_that_the_curve_is_sensitive() {
+    // Портрет: нулевая траектория — та же кривая
+    let p = portrait(&runaway(), &grid("0", "1.5", 50), &main_mode(), &()).unwrap();
+    assert!(p.tracks[0].sensitivity.unwrap().error.unwrap() > 0.1);
+    // Переходная: своя схема, вход полинома — порядка единицы
+    let study = |max_steps| {
+        let m = model(&[
+            (W, 5, &["1.23", "0", "1.36", "1.82", "0.068"]),
+            (R, 1, &["-0.64"]),
+            (H, 10, &["0", "0.022", "0.032", "0.021", "0.064"]),
+            (G, 4, &["2.87", "0", "0.16", "2.06", "1.2"]),
+            (N, 7, &["0.069", "0", "-954", "2295", "-1798200"]),
+        ]);
+        let options = Options { max_steps, ..Options::default() };
+        let s = Settings { options, ..main_mode() };
+        step_response(&m, &grid("0", "1.5", 50), &s, &()).unwrap().sensitivity
+    };
+    // Пересчёт укладывается в допуск, а без шагов на него остаётся замечание
+    assert_eq!(study(Options::default().max_steps), None);
+    assert!(study(20_000).unwrap().error.unwrap() > 1e-4);
+}
+
+/// Осциллятор с кубической силой: слабое затухание, гармоническое v. Ошибка в нём
+/// растёт сама, y остаётся порядка единицы. `late` — что случится в конце.
+fn oscillator(delay: bool, law: &[&str], late: Cell<'_>) -> ProcessModel {
+    let w = if delay { "exp(-0.0005p)/(p+1)" } else { "1/(p+1)" };
+    let force = (InV, 3, &["0.5", "3.6", "0"][..]);
+    model_nr(&[(W, 21, &[w]), OPEN, (G, 21, &["9/(p^2+0.9p)"]), (N, 7, law), force, late])
+}
+
+#[test]
+fn m_f_016_late_growth_does_not_hide_an_early_error() {
+    // В 40 с y вырастает в тысячи раз или уходит в бесконечность. Допуск по |y| всего
+    // окна вырос бы вместе с ним, и ошибка до 40 с осталась бы без замечания
+    let cubic = &["-1", "0", "1"][..];
+    let weak = &["-1", "0", "1", "0", "-0.00000001"][..];
+    let calm = oscillator(false, cubic, (InF, 1, &["0"]));
+    let want = ok(&calm, &grid("0", "39.5", 79), &main_mode());
+    let found = want.process.sensitivity().unwrap();
+    assert!((8.0..10.0).contains(&found.from), "{found:?}");
+    for (law, late, end, halt) in [
+        (weak, (InF, 6, &["20000", "40"][..]), "45", Some(Halt::Overflow)),
+        (cubic, (InF, 6, &["300", "40"]), "41", None),
+        (cubic, (InF, 9, &["300", "0.05", "40"]), "41", None),
+    ] {
+        let r = run(&oscillator(false, law, late), &grid("0", end, 450), &main_mode());
+        assert_eq!(halted(&r.end), halt);
+        let late = r.process.sensitivity().unwrap();
+        // Моменты сравнения у окон свои
+        assert!((late.from - found.from).abs() < 0.5 && late.error.unwrap() > 1e-3, "{late:?}");
+        // К концу неверна первая цифра: пересчёту f64 не хватит
+        assert_eq!(r.process.finer(), None, "{late:?}");
+    }
+}
+
+#[test]
+fn m_f_016_finer_tolerance_is_useless_when_a_delay_holds_the_step() {
+    // Запаздывание 0,5 мс держит шаг: ошибка — от округления, и меньший допуск даёт тот
+    // же расчёт. Замечание остаётся, второго счёта нет
+    let m = oscillator(true, &["-1", "0", "1"], (InF, 1, &["0"]));
+    let r = ok(&m, &grid("0", "44", 44), &main_mode());
+    assert!(r.process.sensitivity().unwrap().error.is_some());
+    assert_eq!(r.process.finer(), None);
+}
+
+#[test]
+fn m_f_016_growth_in_a_later_window_raises_the_tolerance() {
+    // y = 0 до 6 с, потом 1000·(1 − cos): в третьем окне y проходит через ноль, а ошибка
+    // остаётся порядка 10⁻⁹ от размаха. Допуск — по размаху, замечания нет
+    let m = model(&[
+        (W, 21, &["1/(p^2+1)"]),
+        OPEN,
+        (N, 7, &["1", "0.000000001"]),
+        (InF, 6, &["1000", "6"]),
+    ]);
+    let mut p = Process::new(&m, &grid("0", "5", 5), &main_mode()).unwrap();
+    let mut out = Trajectory::new();
+    p.run(&(), &mut out).unwrap();
+    for _ in 0..2 {
+        p.resume(&m, &(), &mut out).unwrap();
+    }
+    assert!(out.column(Y).any(|y| y > 1900.0) && p.grid().to() == &q("15"));
+    assert_eq!(p.sensitivity(), None);
+}
+
+#[test]
+fn m_f_016_check_of_a_polynomial_survives_a_stop_and_a_new_window() {
+    let m = runaway();
+    // До 0,3 с кривая верна, расхождение приходит во втором окне
+    let start = || Process::new(&m, &grid("0", "0.3", 5), &main_mode()).unwrap();
+    let mut whole = start();
+    whole.run(&(), &mut ()).unwrap();
+    assert_eq!(whole.sensitivity(), None);
+    whole.resume(&m, &(), &mut ()).unwrap();
+    whole.resume(&m, &(), &mut ()).unwrap();
+    let found = whole.sensitivity().unwrap();
+    assert!((0.3..0.6).contains(&found.from), "{found:?}");
+    let (mut parts, stop) = (start(), Every(300, AtomicUsize::new(0)));
+    let mut stops = 0;
+    while parts.grid() != whole.grid() || !parts.is_complete() {
+        stops += u32::from(parts.resume(&m, &stop, &mut ()).is_err());
+    }
+    assert!(stops > 3, "{stops}");
+    assert_eq!((parts.sensitivity(), parts.state()), (whole.sensitivity(), whole.state()));
+    // Не заказана — не проверяется; линейному члену проверка не нужна
+    let r = ok(&m, &grid("0", "1.5", 5), &unchecked());
+    assert_eq!((r.process.sensitivity(), r.process.finer()), (None, None));
+}
+
 #[test]
 fn m_f_010_rounding_of_large_inputs_is_reported() {
     // Σ ≈ 2A: при A = 10⁸ округление ещё в допуске, при 10¹⁰ — нет, и y верен
@@ -1100,6 +1649,8 @@ fn m_f_013_finite_time_blow_up_has_one_reason() {
     for n in [5, 7, 50, 77, 500, 777, 2000, 3999] {
         let r = run(&m, &grid("0", "5", n), &main_mode());
         assert_eq!(halted(&r.end), Some(Halt::Overflow), "{n}");
+        // Проверочный расчёт уходит в бесконечность там же: замечания нет
+        assert_eq!(r.process.sensitivity(), None, "{n}");
     }
 }
 

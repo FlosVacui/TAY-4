@@ -2427,6 +2427,114 @@ fn m_k_114_order_drops_at_a_node() {
     }
 }
 
+/// Поиск на сетке `values` так, как его зовёт программа: корни ищет [`find`], старший
+/// коэффициент положителен.
+fn assembled(family: impl Fn(f64) -> Vec<f64> + Sync, values: &[f64]) -> Critical {
+    let poly = |a: f64| -> Result<Bounded, Error> {
+        let c = family(a);
+        let c = &c[c.iter().position(|x| *x != 0.0).unwrap()..];
+        Ok((&Poly::new(c.iter().map(|x| x * c[0].signum()).collect())?).into())
+    };
+    let node = |&a: &f64| LocusNode::new(a, &find(&poly(a).unwrap(), &()).unwrap());
+    let nodes: Vec<LocusNode> = values.iter().map(node).collect();
+    critical(&nodes, |a| poly(a).map(NodePoly::Poly), &()).unwrap()
+}
+
+/// W = K/p² со скоростной связью G = A/(Tp + 1): при A = 0 пара стоит на оси, и с неё
+/// сетка начинается. Ответ — «граница на краю», какой бы стороной пару ни округлило.
+/// BUG-014.
+#[test]
+fn m_k_114_a_pair_on_the_axis_at_the_edge() {
+    for (k, r, t) in [
+        (4.0, 2.48, 0.99),
+        (8.15, 0.28, 1.02),
+        (6.5, 1.8, 0.055),
+        (1.5, 1.99, 0.12),
+        (0.668, 2.15, 0.096),
+        (7.7, 0.269, 0.977),
+    ] {
+        for (from, to) in [(0.0, 2.0), (-2.0, 0.0)] {
+            for steps in [1, 10, 400] {
+                // демпфирование растёт от нуля внутрь сетки
+                let family = |a: f64| vec![t, 1.0 + r * a.abs(), r * k * t, r * k];
+                let at = |i: i32| from + (to - from) * f64::from(i) / f64::from(steps);
+                let values: Vec<f64> = (0..=steps).map(at).collect();
+                let q = assembled(family, &values);
+                let place = format!("{k} {r} {t} [{from}; {to}] {steps}: {q:?}");
+                assert_eq!(q.first(), Err(Missing::BoundaryAtEdge), "{place}");
+                let e = q.edge().unwrap();
+                assert!(e.value == 0.0 && (e.omega - (r * k).sqrt()).abs() < 1e-12, "{place}");
+                assert_eq!((q.events.len(), q.escapes.len()), (1, 0), "{place}");
+                assert_eq!((q.unresolved.len(), q.undamped.len()), (0, 0), "{place}");
+                // в узле пара на оси, внутри устойчива
+                let (edge, inside) =
+                    if from == 0.0 { (e.before, e.after) } else { (e.after, e.before) };
+                assert_eq!((edge, inside), (count(0, 2), count(0, 0)), "{place}");
+            }
+        }
+    }
+    // Настоящее пересечение дальше от края остаётся, а край — не Kкр: пара уходит вправо
+    // при A = 1, а при A = 0 стоит на оси
+    let both = |a: f64| vec![1.0, a * (1.0 - a), 4.0];
+    let q = assembled(both, &steps(0, 3));
+    let e = q.first().unwrap();
+    assert!((e.value - 1.0).abs() < 1e-12 && e.direction == Direction::Right, "{q:?}");
+    assert_eq!(q.events.len(), 2, "{q:?}");
+}
+
+/// W = K/p² и постоянная времени A от нуля: при A = 0 пара стоит на оси, и там же растёт
+/// порядок — корень приходит из бесконечности. Граница всё равно на краю. R-bug010-3.
+#[test]
+fn m_k_114_a_pair_at_the_edge_where_the_order_grows() {
+    for family in [
+        (|a: f64| vec![a, 1.0, 0.0, 0.791]) as Family,
+        |a: f64| vec![a, 1.36, 7.62 * a, 7.62],
+        |a: f64| vec![a, 1.0, 0.0, 6.696],
+    ] {
+        for values in [steps(0, 5), (0..=100).map(|k| 0.05 * f64::from(k)).collect()] {
+            let q = assembled(family, &values);
+            assert_eq!(q.first(), Err(Missing::BoundaryAtEdge), "{q:?}");
+            assert_eq!((q.edge().unwrap().value, q.events.len()), (0.0, 1), "{q:?}");
+            assert_eq!((q.unresolved.len(), q.undamped.len()), (0, 0), "{q:?}");
+        }
+    }
+}
+
+/// При A = 0 порядок падает сразу на два: через бесконечность уходит пара. Место события —
+/// сам узел, и оно определено.
+#[test]
+fn m_k_114_the_order_drops_by_two() {
+    let q = assembled(|a| vec![-17.0 * a, a, 2.0 * a - 1.1], &steps(-3, 3));
+    let [e] = q.escapes[..] else { panic!("{q:?}") };
+    assert_eq!((e.value, e.before.right, e.after.right), (0.0, 1, 2));
+    let [e] = q.events[..] else { panic!("{q:?}") };
+    assert!((e.value - 0.55).abs() < 1e-15 && e.omega == 0.0, "{e:?}");
+    assert!(q.unresolved.is_empty(), "{q:?}");
+}
+
+/// Старший и свободный коэффициенты меняют знак в одном шаге, а набор знаков на краях
+/// сетки тот же: сборка меняет знак всего многочлена. R-bug010-2.
+#[test]
+fn m_k_114_escape_and_zero_in_one_step() {
+    let family = |a: f64| vec![30.0 * a - 16.0, -2.5 - 1.2 * a, 4.4 - 6.0 * a];
+    for values in [
+        (-5..=5).map(|k| 2.0 * f64::from(k)).collect::<Vec<_>>(),
+        (0..=5).map(|k| 2.0 * f64::from(k)).collect(),
+        (-10..=10).map(f64::from).collect(),
+    ] {
+        let q = assembled(family, &values);
+        let [e] = q.events[..] else { panic!("{values:?} {q:?}") };
+        assert!((e.value - 4.4 / 6.0).abs() < 1e-12 && e.omega == 0.0, "{e:?}");
+        let [e] = q.escapes[..] else { panic!("{values:?} {q:?}") };
+        assert!((e.value - 16.0 / 30.0).abs() < 1e-12, "{e:?}");
+        assert!(q.unresolved.is_empty(), "{q:?}");
+    }
+    // порядок 1: оба знака меняются вместе, и по знакам не видно ничего
+    let first = |a: f64| vec![a - 0.3, 0.7 - a];
+    let q = assembled(first, &steps(-2, 3));
+    assert_eq!((q.events.len(), q.escapes.len(), q.unresolved.len()), (1, 1, 0), "{q:?}");
+}
+
 /// Группа корней: скорости у неё нет, и судить приходится по форме поворота. Коэффициенты
 /// двоичные, поэтому пара кратности 2 — точно двойная.
 #[test]

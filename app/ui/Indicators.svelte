@@ -55,6 +55,20 @@
     margin: 0;
     text-align: right;
   }
+  /* В одном столбце могут соседствовать числа, ссылки на точки и причины пропусков. */
+  section:has(dd button) dl {
+    align-items: center;
+    grid-auto-rows: minmax(var(--size-target-min), auto);
+    row-gap: 0;
+  }
+  dd button {
+    display: block;
+    margin-inline-end: calc(-1 * (var(--space-2) + var(--border-hairline)));
+    margin-inline-start: auto;
+    min-height: var(--size-target-min);
+    padding-inline: var(--space-2);
+    text-align: inherit;
+  }
   .curve {
     margin: var(--space-3) 0 var(--space-1);
   }

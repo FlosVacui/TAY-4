@@ -147,9 +147,10 @@ pub(super) fn one(
     if lost > 0 {
         notes.push(Problem::note(ReasonCode::EtaUnavailable).count("count", lost));
     }
-    if found.boundaries.is_empty() {
+    if found.boundaries.is_empty() && found.unresolved.is_empty() {
         notes.push(Problem::note(ReasonCode::NoCriticalValue));
     }
+    notes.extend(unresolved(&found.x, &found.unresolved, letter));
     notes.extend(task.pade_note());
     let stable: Vec<f64> = (found.x.iter().zip(&found.nodes))
         .filter(|(_, n)| n.kind == NodeKind::Stable)
@@ -188,6 +189,25 @@ pub(super) fn one(
         ..StudyResult::default()
     };
     Ok(Envelope { columns: vec![found.x, eta, stable, level], ..done(meta) })
+}
+
+/// Участки, где граница возможна, но не определена: молчать о них нельзя. Соседние
+/// шаги — один участок, участков названо не больше трёх. BUG-013.
+fn unresolved(x: &[f64], steps: &[(usize, usize)], letter: Letter) -> Vec<Problem> {
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    for &(a, b) in steps {
+        match parts.last_mut() {
+            Some(last) if last.1 >= a => last.1 = b,
+            _ => parts.push((a, b)),
+        }
+    }
+    let name = if letter == Letter::B { "B" } else { "A" };
+    let text = |k: usize| super::plot::number_text(x[k], 6);
+    let note = |&(a, b): &(usize, usize)| {
+        let note = Problem::note(ReasonCode::BoundaryUnresolvedAt);
+        note.text("name", name).text("from", text(a)).text("to", text(b))
+    };
+    parts.iter().take(3).map(note).collect()
 }
 
 /// Есть ли у узла число η вообще: у вырожденного и без корней его не бывает.

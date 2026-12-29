@@ -239,6 +239,7 @@ fn every_refusal_has_its_message() {
         (Error::HistoryMemory, Halt::Memory),
         (Error::StepAccuracy, Halt::StepAccuracy),
         (Error::EventFailure, Halt::Event),
+        (Error::SwitchBudget, Halt::Switches),
         (Error::Sliding, Halt::Sliding),
         (Error::Rk4Unstable, Halt::Rk4Unstable),
         (Error::RangeHigh, Halt::Overflow),

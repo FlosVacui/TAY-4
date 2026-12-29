@@ -480,10 +480,12 @@ describe('годограф UC-04 на стенде', () => {
     const seen = () => read(view.indicators).sections[0]?.rows.map((r) => [richText(r.caption), r.cells[0]?.text]);
     view.selectView('roots', 'rootLocus');
     await live();
-    expect(seen()).toEqual([['A = 0', '0,36223'], ['A = 0,702', '0,36223']]);
+    // Показатели — при нынешнем A, а не при краях сетки
+    expect(seen()).toEqual([['A = 0', '0,36223']]);
     session.run({ t: 'params.set', patch: { locusA: { from: '0.34', to: '0.38', step: '0.002' } } });
     await live();
-    expect(seen()).toEqual([['A = 0,34', '0,36223'], ['A = 0,38', '0,36223']]);
+    // Нынешнее A теперь вне сетки: числа всё равно его
+    expect(seen()).toEqual([['A = 0', '0,36223']]);
   });
 });
 

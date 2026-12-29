@@ -6,8 +6,8 @@ use tay4_control::tables::{
     Nodes, PointNote, RootsOf, Session, Setup, StepNote, StepPlan, TableError, layout,
 };
 use tay4_control::{
-    BuildError, Letter, LetterValues, Mode, NumberText, Opening, Position, ProcessError, Value,
-    Variant,
+    BlockOrder, BuildError, Letter, LetterValues, Mode, NumberText, Opening, Position,
+    ProcessError, Value, Variant,
 };
 use tay4_core::Error;
 use tay4_core::freq::Range;
@@ -271,6 +271,29 @@ fn step_plan_and_notes() {
     let old = session(links, Setup { mode: Mode::Compat11, ..Setup::default() });
     let notes = old.step(&plan, &()).unwrap().notes;
     assert!(notes.iter().all(|n| matches!(n, StepNote::ShortPulses(p) if *p == [Position::InF])));
+}
+
+/// Замечание о чувствительности доходит до таблицы: схема BUG-004. М-F-016.
+#[test]
+fn sensitive_curve_is_in_the_notes() {
+    let mut v = variant(&[
+        (Position::W, 16, &["0.008", "2.67", "0", "0"]),
+        (Position::R, 1, &["-1.71"]),
+        (Position::H, 11, &["0.098", "0.28", "1.75", "0.45"]),
+        (Position::G, 15, &["0.013", "1.92", "1.64", "0.082"]),
+        (Position::N, 7, &["2.54", "-1.68", "0.33", "0", "-1.01"]),
+        (Position::InF, 2, &["0.011", "1.75"]),
+        (Position::InG, 3, &["2.23", "0", "-0.78", "0.078", "0.052", "0"]),
+        (Position::InV, 10, &["-0.56", "2.78", "0"]),
+        (Position::InZ, 8, &["-2.37", "0.37"]),
+    ]);
+    v.set_order(Some(BlockOrder::NR));
+    let s = Session::build(&v, Setup::default()).unwrap();
+    let to = |text: &str| StepPlan { to: Some(text.parse().unwrap()), intervals: 50 };
+    let notes = s.step(&to("3/2"), &()).unwrap().notes;
+    let [StepNote::Sensitive { from, error: Some(error) }] = notes[..] else { panic!("{notes:?}") };
+    assert!((0.3..0.6).contains(&from) && error > 0.1, "{from} {error}");
+    assert_eq!(s.step(&to("3/10"), &()).unwrap().notes, []);
 }
 
 /// Корни не разделены: длительность запасная, и об этом сказано. М-F-001.

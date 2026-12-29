@@ -529,8 +529,13 @@ proptest! {
         for w in c.grid(6000) {
             let Ok(z) = ch.at(w).unwrap().nyquist() else { last = None; continue };
             if let Some((a, before)) = last {
+                // Точка у самого узла (ближе разряда) не попадает ни в одну из двух клеток, а
+                // знак Im в узле уже сменился: клетка неясна, как и у срезов (BUG-011)
+                let near = |x: f64| x >= a * (1.0 - 1e-15) && x <= w * (1.0 + 1e-15);
                 let vague = real.gaps.iter().any(|g| g.from <= w && g.to >= a)
-                    || real.points.iter().any(|c| c.touch && c.omega >= a && c.omega <= w);
+                    || real.points.iter().any(|c| {
+                        near(c.omega) && (c.touch || c.omega - a < 1e-15 || w - c.omega < 1e-15)
+                    });
                 let count = real.points.iter().filter(|c| c.omega > a && c.omega < w).count();
                 prop_assert!(vague || (count % 2 == 1) == (before * z.im < 0.0), "ось [{}; {}]", a, w);
             }

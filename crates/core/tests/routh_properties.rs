@@ -143,6 +143,8 @@ proptest! {
         match text.parse::<GridNumber>() {
             Ok(x) => prop_assert_eq!(x.to_f64(), text.parse::<f64>().unwrap()),
             Err(Error::RangeHigh) => prop_assert!(text.parse::<f64>().unwrap().is_infinite()),
+            // порядок ниже −5000: у f64 это ноль
+            Err(Error::RangeLow) => prop_assert_eq!(text.parse::<f64>().unwrap(), 0.0),
             Err(e) => {
                 prop_assert_eq!(e, Error::DecimalSyntax);
                 // Разбор Rust шире грамматики М-V-001 только на знак «+».

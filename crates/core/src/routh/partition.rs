@@ -13,6 +13,8 @@ use crate::cancel::{Cancel, Latch};
 use crate::error::Error;
 use crate::grid::Grid;
 use crate::poly::Bounded;
+use crate::quality::{Crossing, Direction, LocusNode, critical};
+use crate::roots::find;
 
 /// Узлов порции на поток у D-разбиения по одной величине: на порядке 60 это
 /// десятки миллисекунд. На ответ не влияет.
@@ -67,6 +69,9 @@ pub struct Partition1 {
     /// Все найденные границы по порядку узлов. Если η = 0 в нескольких узлах
     /// подряд, это отрезок границы: здесь только его концы.
     pub boundaries: Vec<f64>,
+    /// Номера соседних узлов, между которыми граница возможна, но не определена:
+    /// [`crate::quality::Critical::unresolved`].
+    pub unresolved: Vec<(usize, usize)>,
 }
 
 /// Отрезок границы: два конца (a, b).
@@ -84,8 +89,9 @@ pub struct Partition2 {
     /// Граница η = 0.
     pub segments: Vec<Segment>,
     /// Клетки (i, j), где граница есть, но не построена: η в центре спорной
-    /// клетки — ноль или неизвестна либо внутри ребра встретился узел без
-    /// стороны.
+    /// клетки — ноль или неизвестна, внутри ребра встретился узел без стороны либо
+    /// граница проходит так, что по углам её не видно, — дважды через одно ребро,
+    /// сразу за узлом на границе или петлёй внутри клетки.
     pub unresolved: Vec<(usize, usize)>,
 }
 
@@ -149,7 +155,7 @@ fn eta_node<E: From<Error>>(
 ///
 /// Деление пополам до |x₂ − x₁| ≤ 10⁻¹⁴·max(|x₂|, min(1, h)), h — расстояние
 /// между соседними узлами сетки. `None` — внутри встретился узел без стороны.
-fn crossing<E>(
+pub(super) fn crossing<E>(
     (mut x1, from): (f64, NodeKind),
     (mut x2, to): (f64, NodeKind),
     side: impl Fn(f64) -> Result<NodeKind, E>,
@@ -228,7 +234,7 @@ pub fn partition_1d_in_portions<E: From<Error> + Send>(
         poll(cancel)?;
         kind(&node(x)?, cancel)
     };
-    let found = map_ordered::<_, E>(x.len(), |i| {
+    let mut found = map_ordered::<_, E>(x.len(), |i| {
         let here = nodes[i].kind;
         let next = nodes.get(i + 1);
         if here == NodeKind::Boundary {
@@ -244,7 +250,122 @@ pub fn partition_1d_in_portions<E: From<Error> + Send>(
             _ => Ok(None),
         }
     })?;
-    Ok(Partition1 { x, nodes, boundaries: found.into_iter().flatten().collect() })
+    let kinds: Vec<NodeKind> = nodes.iter().map(|n| n.kind).collect();
+    let hidden = hidden(&x, &kinds, &node, cancel)?;
+    let mut boundaries: Vec<f64> = found.drain(..).flatten().collect();
+    // найденное по знакам остаётся до бита, добавляется только то, чего по ним не видно
+    let own = boundaries.clone();
+    for (step, value) in hidden.boundaries {
+        let near = NEAR * (x[step + 1] - x[step]).abs();
+        if !own.iter().any(|b| (b - value).abs() <= near) {
+            boundaries.push(value);
+        }
+    }
+    let falling = x.first() > x.last();
+    boundaries.sort_by(|a, b| if falling { b.total_cmp(a) } else { a.total_cmp(b) });
+    Ok(Partition1 { x, nodes, boundaries, unresolved: hidden.unresolved })
+}
+
+/// Ближе этой доли шага две границы — одна, найденная двумя способами.
+const NEAR: f64 = 1e-6;
+
+/// Границы устойчивости вдоль линии узлов: номер шага и значение.
+#[derive(Default)]
+struct Hidden {
+    boundaries: Vec<(usize, f64)>,
+    unresolved: Vec<(usize, usize)>,
+}
+
+/// Событие, за которым система устойчива с одной стороны и не устойчива с другой, либо
+/// точка, где она стоит на самой границе.
+fn is_border(e: &Crossing) -> bool {
+    let of = |s: Stability| [e.before, e.after].map(|c| c.stability() == s);
+    match e.direction {
+        // корень стоит на оси: с одной стороны граница, с другой — нет
+        Direction::OnAxis => {
+            let [a, b] = of(Stability::Boundary);
+            a != b
+        }
+        Direction::Touch => of(Stability::Stable) == [true, true],
+        _ => e.boundary().is_some(),
+    }
+}
+
+/// Все границы на линии узлов `x`, а не только видимые по знакам η в них: узел может
+/// стоять на границе, а две границы — попасть в один шаг. Ищет тот же поиск, что у
+/// годографа ([`critical`]), поэтому окна отвечают одинаково. М-K-061, BUG-013.
+///
+/// Линия делится на участки у вырожденных узлов. От такого узла участок начинается на
+/// [`NEAR`] шага в сторону: само вырождение границей не считается.
+fn hidden<E: From<Error> + Send>(
+    x: &[f64],
+    kinds: &[NodeKind],
+    node: &(impl Fn(f64) -> Result<NodePoly, E> + Sync),
+    cancel: &dyn Cancel,
+) -> Result<Hidden, E> {
+    let mut out = Hidden::default();
+    let bare = |k: &NodeKind| matches!(k, NodeKind::Degenerate(_));
+    // номер шага у каждого значения участка
+    let mut parts: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
+    for (i, k) in kinds.iter().enumerate() {
+        if !bare(k) {
+            let step = i.min(x.len().saturating_sub(2));
+            if let Some(part) = parts.last_mut() {
+                part.push((step, x[i]));
+            }
+            continue;
+        }
+        if i > 0 && !bare(&kinds[i - 1]) {
+            let near = x[i] + NEAR * (x[i - 1] - x[i]);
+            if let Some(part) = parts.last_mut() {
+                part.push((i - 1, near));
+            }
+        }
+        parts.push(Vec::new());
+        if kinds.get(i + 1).is_some_and(|k| !bare(k)) {
+            let near = x[i] + NEAR * (x[i + 1] - x[i]);
+            if let Some(part) = parts.last_mut() {
+                part.push((i, near));
+            }
+        }
+    }
+    for mut part in parts {
+        if part.len() < 2 {
+            continue;
+        }
+        if part[0].1 > part[part.len() - 1].1 {
+            part.reverse();
+        }
+        let roots = map_ordered::<_, E>(part.len(), |k| {
+            poll(cancel)?;
+            let NodePoly::Poly(d) = node(part[k].1)? else { return Ok(None) };
+            match find(&d, cancel) {
+                Ok(roots) => Ok(Some(LocusNode::new(part[k].1, &roots))),
+                Err(Error::Cancelled) => Err(Error::Cancelled.into()),
+                Err(_) => Ok(None),
+            }
+        })?;
+        // шаг между соседними значениями участка — меньший из их номеров
+        let step = |k: usize| part[k].0.min(part[k + 1].0);
+        let Some(nodes) = roots.into_iter().collect::<Option<Vec<_>>>() else {
+            out.unresolved.extend((0..part.len() - 1).map(|k| (step(k), step(k) + 1)));
+            continue;
+        };
+        let q = critical(&nodes, node, cancel)?;
+        // без корней η не определена, и границей такой узел не бывает
+        let empty = |value: f64, k: usize| {
+            let near = NEAR * (nodes[k + 1].value - nodes[k].value).abs();
+            nodes[k..k + 2].iter().any(|n| n.roots.is_empty() && (n.value - value).abs() <= near)
+        };
+        let events = q.events.iter().filter(|e| is_border(e)).map(|e| (e.value, e.nodes.0));
+        let escapes = q.escapes.iter().filter(|e| e.boundary().is_some());
+        let all = events.chain(escapes.map(|e| (e.value, e.nodes.0)));
+        out.boundaries.extend(all.filter(|(v, k)| !empty(*v, *k)).map(|(v, k)| (step(k), v)));
+        out.unresolved.extend(q.unresolved.iter().map(|u| (step(u.0), step(u.0) + 1)));
+    }
+    out.unresolved.sort_unstable();
+    out.unresolved.dedup();
+    Ok(out)
 }
 
 /// Знаки η строго разные.
@@ -387,6 +508,7 @@ pub fn partition_2d_in_rows<E: From<Error> + Send>(
         }
     })?;
     points.extend(keys.into_iter().zip(found));
+    unresolved.extend(unseen(&a, &b, &rows, &node, cancel)?);
 
     let mut segments = Vec::with_capacity(lines.len());
     for (cell, p, q) in lines {
@@ -400,4 +522,72 @@ pub fn partition_2d_in_rows<E: From<Error> + Send>(
     unresolved.sort_unstable_by_key(|&(i, j)| (j, i));
     unresolved.dedup();
     Ok(Partition2 { a, b, rows, segments, unresolved })
+}
+
+/// Клетки, где граница проходит иначе, чем видно по углам. Каждая линия сетки
+/// просматривается целиком ([`hidden`]): на ребре с разными сторонами граница одна, с
+/// одинаковыми — ни одной. Петлю внутри клетки выдаёт только её центр. BUG-013.
+fn unseen<E: From<Error> + Send>(
+    a: &[f64],
+    b: &[f64],
+    rows: &[Vec<EtaNode>],
+    node: &(impl Fn(f64, f64) -> Result<NodePoly, E> + Sync),
+    cancel: &dyn Cancel,
+) -> Result<Vec<(usize, usize)>, E> {
+    // номера шагов линии, где границ не столько, сколько говорят её концы
+    let odd =
+        |x: &[f64], kinds: &[NodeKind], line: &(dyn Fn(f64) -> Result<NodePoly, E> + Sync)| {
+            let found = hidden(x, kinds, &line, cancel)?;
+            let inner = |k: usize| {
+                let near = NEAR * (x[k + 1] - x[k]).abs();
+                let inside = |v: f64| (v - x[k]).abs() > near && (v - x[k + 1]).abs() > near;
+                found.boundaries.iter().filter(|(s, v)| *s == k && inside(*v)).count()
+            };
+            let sided = |k: usize| kinds[k].has_side() && kinds[k + 1].has_side();
+            let steps = (0..x.len() - 1).filter(|&k| {
+                let expected = usize::from(opposite(kinds[k], kinds[k + 1]));
+                sided(k) && (inner(k) != expected || found.unresolved.contains(&(k, k + 1)))
+            });
+            Ok::<_, E>(steps.collect::<Vec<usize>>())
+        };
+    let (width, height) = (a.len() - 1, b.len() - 1);
+    let mut out = Vec::new();
+    for (j, row) in rows.iter().enumerate() {
+        let kinds: Vec<_> = row.iter().map(|n| n.kind).collect();
+        for i in odd(a, &kinds, &|x| node(x, b[j]))? {
+            out.extend(
+                [j.checked_sub(1), (j < height).then_some(j)].into_iter().flatten().map(|j| (i, j)),
+            );
+        }
+    }
+    for (i, &x) in a.iter().enumerate() {
+        let kinds: Vec<_> = rows.iter().map(|row| row[i].kind).collect();
+        for j in odd(b, &kinds, &|y| node(x, y))? {
+            out.extend(
+                [i.checked_sub(1), (i < width).then_some(i)].into_iter().flatten().map(|i| (i, j)),
+            );
+        }
+    }
+    let center = map_ordered::<_, E>(width * height, |k| {
+        poll(cancel)?;
+        let (i, j) = (k % width, k / width);
+        let corners = [rows[j][i], rows[j][i + 1], rows[j + 1][i], rows[j + 1][i + 1]];
+        let first = corners[0].kind;
+        if !matches!(first, NodeKind::Stable | NodeKind::Unstable)
+            || corners.iter().any(|c| c.kind != first)
+        {
+            return Ok(None);
+        }
+        let middle = node(0.5 * a[i] + 0.5 * a[i + 1], 0.5 * b[j] + 0.5 * b[j + 1])?;
+        Ok(opposite(first, kind::<E>(&middle, cancel)?).then_some((i, j)))
+    })?;
+    out.extend(center.into_iter().flatten());
+    // угол без стороны: у такой клетки границу не строят
+    let sided = |&(i, j): &(usize, usize)| {
+        [rows[j][i], rows[j][i + 1], rows[j + 1][i], rows[j + 1][i + 1]]
+            .iter()
+            .all(|n| n.kind.has_side())
+    };
+    out.retain(sided);
+    Ok(out)
 }

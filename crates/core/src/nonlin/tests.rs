@@ -222,6 +222,10 @@ fn m_f_008_sign_threshold() {
 
 #[test]
 fn m_f_008_polynomial() {
+    // Наклон не ограничен, только если есть член выше первой степени
+    let curved = |kind, p: &[f64]| law(kind, p).unwrap().is_curved();
+    assert!(!curved(7, &[2.0]) && curved(7, &[1.0, 2.0]) && curved(7, &[0.0, 0.0, 0.0, 0.0, 1.0]));
+    assert!(!curved(8, &[1.0, 2.0]) && !curved(1, &[]));
     let n = law(7, &[1.0, 2.0]).unwrap();
     assert_eq!(at(&n, -2.0), 6.0);
     let n = law(7, &[1.0, 2.0, 3.0, 4.0, 5.0]).unwrap();
@@ -267,6 +271,14 @@ fn m_f_009_quantizer() {
     assert_eq!(q(0.6e300, 1e300), 1e300);
     assert_eq!(q(-1e-320, 1e300), 0.0);
     assert_eq!(q(9_007_199_254_740_991.0, 1.0), 9_007_199_254_740_991.0);
+    // От 2⁵² до 2⁵³ ступеней соседние пороги сливаются со входом: ветвь — сам вход, а не
+    // ноль. R-bug007-6
+    let fine = law(10, &[0.258]).unwrap();
+    for x in [7.28e15 * 0.258, -7.28e15 * 0.258, 4.6e15 * 0.258, 1e17] {
+        let branch = fine.branch(x, &fine.initial_memory());
+        assert_eq!(branch.line.map(|l| l.output(x)), Some(x), "{x:e}");
+        assert!(branch.low <= x && x <= branch.high);
+    }
 }
 
 #[test]
@@ -391,7 +403,7 @@ fn m_f_015_branches() {
     for x in [1.0, -1.0] {
         assert_eq!(line(branch(10, &[1e-300], x)), (0.0, 0.0, 1.0));
     }
-    assert_eq!(ends(branch(10, &[0.5], -1e17)), (-inf, -4_503_599_627_370_496.0));
+    assert_eq!(ends(branch(10, &[0.5], -1e17)), (-inf, -2_251_799_813_685_248.0));
     // Люфт при удержанном 1: зона 0,8…1,2 и ход в обе стороны
     let n = law(11, &[1.0, 0.2]).unwrap();
     let held = Memory { output: 1.0, ..memory };

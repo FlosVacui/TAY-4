@@ -4,6 +4,7 @@ use crate::error::LoopReason;
 use crate::minimum::plan::LONGEST;
 use crate::minimum::search::SearchError;
 use crate::minimum::variant::{Marks, Scores, Skip};
+use crate::process::twin::Sensitivity;
 
 /// Что осталось от варианта после счёта.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +75,10 @@ pub struct Best {
     pub edge: [Option<End>; 2],
     /// Следующий вариант; `None` — посчитан один.
     pub rival: Option<Rival>,
+    /// Второй расчёт с кривой этого варианта разошёлся: оценкам верить нельзя. Каждый
+    /// вариант так не проверяется, поэтому лучшим мог оказаться и другой. `None` —
+    /// расхождения нет, перебор ещё не закончен или режим 1.1. М-F-016.
+    pub sensitivity: Option<Sensitivity>,
 }
 
 /// Сколько вариантов пропущено по одной причине.
@@ -265,7 +270,8 @@ impl Tally {
                 (0, _) => Some(End::First),
                 (i, last) => (i == last).then_some(End::Last),
             });
-            Some(Best { number, index, letters: record.letters, scores, edge, rival })
+            let letters = record.letters;
+            Some(Best { number, index, letters, scores, edge, rival, sensitivity: None })
         };
         Report {
             last_index,
