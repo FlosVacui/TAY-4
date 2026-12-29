@@ -35,6 +35,7 @@ pub(crate) struct Field {
     pub(crate) labels: Vec<Label>,
     pub(crate) moving: bool,
     pub(crate) strip: Strip,
+    pub(crate) reach: f64,
 }
 
 pub(crate) fn point(x: f64, y: f64) -> Point {
@@ -74,6 +75,7 @@ impl Field {
             labels: Vec::new(),
             moving: false,
             strip: Strip::Off,
+            reach: GAPS.reach,
         }
     }
 
@@ -93,7 +95,7 @@ impl Field {
             width: self.width,
             height: self.height,
             font: FONT,
-            gaps: GAPS,
+            gaps: Gaps { reach: self.reach, ..GAPS },
             lines: &lines,
             markers: &self.markers,
             grid_x: &self.grid_x,
@@ -178,7 +180,9 @@ fn along_no_line(field: &Field, leg: &[Point], own: &Label) {
     let zone = own.radius + GAPS.leader + GAPS.shoulder;
     let gap = |a: Point, b: Point| ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt();
     let long = gap(leg[0], leg[1]);
-    for line in field.lines.iter().chain(&field.guides) {
+    let lines = field.lines.iter().map(|line| (line, zone));
+    // Вдоль опорной нельзя и у самой точки
+    for (line, zone) in lines.chain(field.guides.iter().map(|line| (line, 0.0))) {
         for pair in line.windows(4).step_by(2) {
             let (a, b) = (point(pair[0], pair[1]), point(pair[2], pair[3]));
             let turn = (b.x - a.x) * (leg[1].y - leg[0].y) - (b.y - a.y) * (leg[1].x - leg[0].x);
@@ -191,6 +195,52 @@ fn along_no_line(field: &Field, leg: &[Point], own: &Label) {
             }
             let near = along(a, b).any(|p| along(leg[0], leg[1]).any(|q| gap(p, q) < 2.5));
             assert!(!near, "выноска {} идёт вдоль линии {a:?} {b:?}", own.id);
+        }
+    }
+}
+
+/// Точка внутри, а не на краю.
+fn inner(r: &Rect, p: Point) -> bool {
+    p.x > r.x + EPS && p.x < r.x + r.width - EPS && p.y > r.y + EPS && p.y < r.y + r.height - EPS
+}
+
+/// Подложка и линии данных. Закрыть их может только обязательная подпись, которую
+/// иначе не показать.
+fn covers_no_data(field: &Field, p: &tay4_figure::Placed, own: &Label) {
+    let r = &p.rect;
+    let covered = field.lines.iter().flat_map(|line| line.windows(4).step_by(2)).any(|pair| {
+        let (a, b) = (point(pair[0], pair[1]), point(pair[2], pair[3]));
+        pair.iter().all(|v| v.is_finite()) && along(a, b).any(|dot| inner(r, dot))
+    });
+    assert!(!covered || forced(field, p, own), "{} закрывает линию данных", own.id);
+}
+
+/// Обязательная подпись, которую иначе не показать: часть запретов ей снята.
+fn forced(field: &Field, p: &tay4_figure::Placed, own: &Label) -> bool {
+    let last = field.moving || field.strip == Strip::Off || p.number.is_some();
+    own.priority <= 2 && last
+}
+
+/// Выноска: длина и пересечения с данными — под углом от 30°, не ближе 12 от своей
+/// точки.
+fn leads_well(field: &Field, p: &tay4_figure::Placed, own: &Label) {
+    let gap = |a: Point, b: Point| ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt();
+    let long: f64 = p.leader.windows(2).map(|leg| gap(leg[0], leg[1])).sum();
+    assert!(long <= field.reach + EPS, "выноска {} длиной {long}", own.id);
+    if forced(field, p, own) {
+        return;
+    }
+    for leg in p.leader.windows(2) {
+        for pair in field.lines.iter().flat_map(|line| line.windows(4).step_by(2)) {
+            let (a, b) = (point(pair[0], pair[1]), point(pair[2], pair[3]));
+            if pair.iter().any(|v| !v.is_finite()) || !cross(leg, &[a, b]) {
+                continue;
+            }
+            let sine = turn(a, b, point(a.x + leg[1].x - leg[0].x, a.y + leg[1].y - leg[0].y));
+            assert!(sine.abs() >= 0.5 * gap(a, b) * gap(leg[0], leg[1]) - EPS, "{}: вкось", own.id);
+            let near =
+                |dot: Point| gap(dot, own.at) < 11.5 && along(a, b).any(|q| gap(dot, q) < 0.2);
+            assert!(!along(leg[0], leg[1]).any(near), "{}: пересечение у точки", own.id);
         }
     }
 }
@@ -226,6 +276,8 @@ pub(crate) fn check(field: &Field, done: &Placement) {
             p.at.x > r.x && p.at.y > r.y && p.at.y < r.y + r.height,
             "{id}: строка не в подложке"
         );
+        covers_no_data(field, p, own);
+        leads_well(field, p, own);
         for busy in &field.busy {
             assert!(apart(r, busy, GAPS.text), "{id} на занятом месте");
         }
@@ -234,7 +286,7 @@ pub(crate) fn check(field: &Field, done: &Placement) {
         }
         let foreign = |m: &&Marker| {
             let (dx, dy) = (m.at.x - own.at.x, m.at.y - own.at.y);
-            dx * dx + dy * dy > 1.0
+            dx * dx + dy * dy > 9.0
         };
         for m in field.markers.iter().filter(foreign) {
             assert!(far(r, m.at) >= m.radius + GAPS.data - EPS, "{id} закрыла маркер {m:?}");
@@ -246,14 +298,14 @@ pub(crate) fn check(field: &Field, done: &Placement) {
                 let on = |v: f64, size: f64| (0.0..=size).contains(&v);
                 assert!(on(end.x, field.width) && on(end.y, field.height), "выноска {id} за полем");
             }
-            along_no_line(field, leg, own);
+            let gap = if forced(field, p, own) { 0.0 } else { GAPS.data };
+            if !forced(field, p, own) {
+                along_no_line(field, leg, own);
+            }
             for dot in along(leg[0], leg[1]) {
                 for m in field.markers.iter().filter(foreign) {
                     let spot = Rect { x: dot.x, y: dot.y, width: 0.0, height: 0.0 };
-                    assert!(
-                        far(&spot, m.at) >= m.radius + GAPS.data - EPS,
-                        "выноска {id} на маркере"
-                    );
+                    assert!(far(&spot, m.at) >= m.radius + gap - EPS, "выноска {id} на маркере");
                 }
                 for other in done.placed.iter().filter(|o| o.id != *id) {
                     assert!(

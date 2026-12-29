@@ -6,6 +6,8 @@ import type { PlotModel, Tick } from './model';
 export interface FieldLabel {
   /** Имя, которое не меняется от перерисовки к перерисовке. */
   id: string;
+  /** Чья: имя серии. Общая для всех — не задана. */
+  owner?: string;
   /**
    * 1 — критическое место, 2 — выбор пользователя, 3 — сравнение, 4 — повторы.
    * Подписи 1 и 2 обязательны.
@@ -30,6 +32,7 @@ export interface FieldScene {
   width: number;
   height: number;
   fontSize: number;
+  leastScript: number;
   /** Ломаные каждой кривой. */
   curves: Float32Array[][];
   guides: PlotModel['guides'];
@@ -49,16 +52,19 @@ export interface PlacedLabels {
   missed: NonNullable<PlotModel['missed']>;
 }
 
-/** Индекс рисуется в 0,75 кегля; сдвиги — те же, что у рисующего кода. */
-const SCRIPT = { script: 0.75, sub: 0.25, sup: 0.35 };
+/** Индекс в кеглях: размер и сдвиги — те же, что у рисующего кода. */
+const SCRIPT = { size: 0.75, sub: 0.25, sup: 0.35 };
 /** Отступы — `labels.md`, «Геометрия». */
 const GAPS = { edge: 6, text: 6, data: 4, own: 6, padX: 4, padY: 2, leader: 2, shoulder: 12 };
-/** Длина выноски: в малом окне и в широком, где кегль 16. */
+/** Длина выноски: в малом поле и в широком. */
 const REACH = { small: 96, wide: 160 };
-const WIDE_FONT = 16;
+/** Ширина широкого поля. Считается по полю, а не по окну: у файла окна нет (R-uib-34). */
+const WIDE = 1000;
+/** Линии данных: подпись их не закрывает. Дуга запаса лежит на той же окружности. */
+const DATA = new Set<PlotModel['guides'][number]['kind']>(['unitCircle', 'marginArc']);
 
 /** Ломаные одним столбцом; за каждой — пара NaN, это разрыв. */
-function column(lines: readonly ArrayLike<number>[]): Float64Array {
+export function column(lines: readonly ArrayLike<number>[]): Float64Array {
   const out = new Float64Array(lines.reduce((n, line) => n + line.length + 2, 0));
   let at = 0;
   for (const line of lines) {
@@ -86,6 +92,8 @@ const spec = ({ id, priority, series, point, event, x, y, radius, free, text }: 
 /** Запрос `placeLabels` и его столбцы. */
 export function labelRequest(scene: FieldScene, labels: readonly FieldLabel[]): [LabelRequest, Float64Array[]] {
   const { width, height, fontSize: size } = scene;
+  // Не мельче границы профиля, но и не крупнее самой подписи
+  const script = Math.max(SCRIPT.size * size, Math.min(size, scene.leastScript));
   const columns: Float64Array[] = [];
   const col = (lines: readonly ArrayLike<number>[]) => columns.push(column(lines)) - 1;
   const places = (ticks: Tick[]) => ticks.map((t) => t.at);
@@ -94,13 +102,13 @@ export function labelRequest(scene: FieldScene, labels: readonly FieldLabel[]): 
   const request: LabelRequest = {
     width,
     height,
-    font: { size, script: SCRIPT.script * size, sub: SCRIPT.sub * size, sup: SCRIPT.sup * size },
-    gaps: { ...GAPS, reach: size >= WIDE_FONT ? REACH.wide : REACH.small },
+    font: { size, script, sub: SCRIPT.sub * size, sup: SCRIPT.sup * size },
+    gaps: { ...GAPS, reach: width >= WIDE ? REACH.wide : REACH.small },
     lines: [
       ...scene.curves.map((lines) => ({ col: col(lines), kind: 'data' as const })),
-      ...guides.map(({ line, closed }) => ({
+      ...guides.map(({ kind, line, closed }) => ({
         col: col([closed ? [...line, ...line.subarray(0, 2)] : line]),
-        kind: 'guide' as const,
+        kind: DATA.has(kind) ? ('data' as const) : ('guide' as const),
       })),
     ],
     // У отметок разрывов нет: лишняя точка стала бы отметкой
@@ -127,7 +135,12 @@ export function placeLabels(core: SyncCore, scene: FieldScene, all: readonly Fie
   const textOf = (id: string) => own.get(id)?.text ?? [];
   const answer = core.ask({ kind: 'placeLabels', request }, columns);
   if (!answer.ok) {
-    const missed = labels.map(({ text, priority }) => ({ text, reason: 'failed' as const, required: priority <= 2 }));
+    const missed = labels.map(({ text, owner, priority }) => ({
+      ...(owner !== undefined && { series: owner }),
+      text,
+      reason: 'failed' as const,
+      required: priority <= 2,
+    }));
     return { labels: [], leaders: [], missed };
   }
   const { placed, missed } = answer.reply.placement;
@@ -146,6 +159,9 @@ export function placeLabels(core: SyncCore, scene: FieldScene, all: readonly Fie
     // Повтор — не потеря: то же число стоит у другой кривой
     missed: missed
       .filter((m) => m.reason !== 'repeated' && once(m.id))
-      .map(({ id, reason, required }) => ({ text: textOf(id), reason, required })),
+      .map(({ id, reason, required }) => {
+        const series = own.get(id)?.owner;
+        return { ...(series !== undefined && { series }), text: textOf(id), reason, required };
+      }),
   };
 }

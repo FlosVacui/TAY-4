@@ -121,7 +121,7 @@
       "todo": ""
     },
     "MSG-025": {
-      "title": "Picture was not saved",
+      "title": "The file was not saved",
       "text": "File {name}.",
       "todo": "Choose another folder."
     },
@@ -688,6 +688,11 @@
     "folder_unavailable": "The disk or network folder is not available.",
     "disk_silent": "The disk is not responding.",
     "backup_failed": "The .bak copy of the previous file failed, so the file was not written: {code}.",
+    "pictureCopied": "The picture is copied to the clipboard.",
+    "clipboardFailed": "Could not copy: another program is using the clipboard.",
+    "legendTooLong": "The picture was not made: the legend does not fit on the sheet. Remove some of the snapshots.",
+    "saving": "Saving {name}…",
+    "curvesSaved": "The curves are saved. File {name}.",
     "own_edit_kept": "Your edit is saved next to the file: {name}."
   }
 }

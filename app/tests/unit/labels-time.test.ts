@@ -12,6 +12,11 @@ import { crowd } from './labels-cases';
 import { loadWasm } from './wasm';
 
 const file = process.env.TAY4_TIME;
+/** Отметок на кривой у редкой сетки: ни прореживания, ни запасных кривых. */
+const REFERENCE = 20;
+/** Во сколько раз частая сетка может быть дороже: измерено 4,0–4,7 и 7,2–8,0. */
+const OFTEN = 8;
+const DENSE = 16;
 
 it.skipIf(!file)('кадр 830×480: 9 кривых по 2000 точек, 54 отметки — не дольше 8 мс', () => {
   const core = loadWasm();
@@ -36,14 +41,19 @@ it.skipIf(!file)('кадр 830×480: 9 кривых по 2000 точек, 54 о�
   }
 });
 
-it.skipIf(!file)('частая сетка: пять кривых по 1000 отметок — до 30 мс, по 10 000 — до 100', () => {
+/**
+ * Частая сетка — против редкой на тех же кривых, вперемешку: нагрузка машины бьёт по
+ * обеим одинаково, и на занятой машине порог не срывается. До прореживания
+ * (R-6.0b-3) 5 × 1000 были дороже редкой раз в сто.
+ */
+it.skipIf(!file)('частая сетка дороже редкой в разы, а не на порядки', () => {
   const texts = { lang: 'ru' as const, axis: () => [], curve: () => [], value: () => '', point: () => '' };
   const mark = (_: unknown, text: string) => [{ text: `ω = ${text}`, style: 'normal' as const }];
   const found = scenario('uc-04').answers.flatMap(({ study, result }) => {
     const own = study.kind === 'nyquist' && 'marks' in study && study.marks && result ? plotted(result) : null;
     return own ? [own] : [];
   });
-  for (const [count, limit] of [[1000, 30], [10_000, 100]] as const) {
+  const plotOf = (count: number) => {
     const all = found.slice(0, 5).map(({ diagram, columns }): Plotted => {
       const [x = new Float64Array(), y = x] = [columns[diagram.curves[0]?.x ?? 0], columns[diagram.curves[0]?.y ?? 0]];
       const marks = Array.from({ length: count }, (_, i): Mark => {
@@ -57,14 +67,22 @@ it.skipIf(!file)('частая сетка: пять кривых по 1000 от�
     expect(all).toHaveLength(5);
     const plot = new PlotController(loadWasm(), { ...texts, mark }, () => undefined);
     plot.show(all[0] ?? null, all.slice(1));
-    const times = Array.from({ length: 20 }, (_, i) => {
+    return plot;
+  };
+  const runs = [REFERENCE, 1000, 10_000].map((count) => ({ count, plot: plotOf(count), times: [] as number[] }));
+  for (let i = 0; i < 40; i += 1) {
+    for (const { plot, times } of runs) {
       plot.resize(622 + (i % 2), 285);
       const start = performance.now();
       plot.model();
-      return performance.now() - start;
-    }).sort((a, b) => a - b);
-    const [middle = NaN, most = NaN] = [times[10], times[19]];
-    appendFileSync(file as string, `5 × ${count}: медиана ${middle.toFixed(1)}, наибольшее ${most.toFixed(1)} мс\n`);
-    expect(middle, `${count}`).toBeLessThan(limit);
+      if (i >= 10) times.push(performance.now() - start);
+    }
   }
+  const middle = runs.map(({ times }) => times.sort((a, b) => a - b)[times.length >> 1] ?? NaN);
+  const [rare = NaN, often = NaN, dense = NaN] = middle;
+  runs.forEach(({ count, times }, i) =>
+    appendFileSync(file as string, `5 × ${count}: медиана ${middle[i]?.toFixed(1)}, наибольшее ${times.at(-1)?.toFixed(1)} мс, к редкой ${((middle[i] ?? NaN) / rare).toFixed(1)}\n`),
+  );
+  expect(often / rare).toBeLessThan(OFTEN);
+  expect(dense / rare).toBeLessThan(DENSE);
 });

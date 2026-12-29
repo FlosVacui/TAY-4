@@ -39,6 +39,7 @@ export function crowd(curves: number, points: number, marks: number, width = 830
     width,
     height,
     fontSize: 12,
+    leastScript: 12,
     curves: lines.map((line) => [line]),
     guides: [
       { kind: 'criticalPoint', line: Float32Array.of(0.4 * width, 0.45 * height), closed: false },

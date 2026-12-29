@@ -192,7 +192,7 @@ export class Words {
 
   /** Кривая перебора: «№ 5: A = 1», «лучший по I₁, I₂: A = 4», «выбранный: A = 1». */
   #variant(head: string, n: string, values: string): Rich {
-    const by = [...n].map((digit) => plainName(this.t(CRITERIA[Number(digit) - 1] ?? 'q.number'))).join(', ');
+    const by = [...n].map((digit) => this.t(CRITERIA[Number(digit) - 1] ?? 'q.number')).join(', ');
     const name =
       head === 'best' ? this.t('curve.best', { by }) : head === 'asked' ? this.t('curve.asked') : `№ ${n}`;
     return parseRich(values ? `${name}: ${values}` : name);
