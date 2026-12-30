@@ -46,6 +46,8 @@ export interface Finding {
   place: string;
   /** Сколько их самое большее на одном экране. */
   most: number;
+  /** Сколько их на всех экранах вместе. */
+  sum: number;
   /** Для сообщения: где и что. */
   examples: string[];
 }
@@ -109,9 +111,10 @@ export async function auditAll(browser: Browser, lanes: number) {
     for (const { rule, place, text } of report.found) {
       const own = SHAPE.includes(rule) && !look.half ? '100 %' : look.name;
       const key = `${own} | ${rule} | ${place}`;
-      const one = found.get(key) ?? { look: own, rule, place, most: 0, examples: [] };
+      const one = found.get(key) ?? { look: own, rule, place, most: 0, sum: 0, examples: [] };
       here.set(key, (here.get(key) ?? 0) + 1);
       one.most = Math.max(one.most, here.get(key) ?? 0);
+      one.sum += 1;
       if (one.examples.length < 3) one.examples.push(`${id} ${look.lang}: ${text}`);
       found.set(key, one);
     }
@@ -123,7 +126,8 @@ export async function auditAll(browser: Browser, lanes: number) {
       const context = await browser.newContext();
       const page = await context.newPage();
       const ids = await openStates(page);
-      queue ??= ids;
+      // Своя копия: по `ids` считается номер состояния
+      queue ??= [...ids];
       for (let id = queue.shift(); id; id = queue.shift()) {
         const turn = ids.indexOf(id);
         for (const lang of ['ru', 'en'] as const) {

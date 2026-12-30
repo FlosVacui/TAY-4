@@ -5,6 +5,8 @@ import { Store } from './store';
 
 /** Сколько видно новое. То же число — в `tokens.json`, `notice.timeout`. */
 export const NOTICE_TIME = 8000;
+/** Меньше этого новое не видно и тогда, когда за ним ждёт ошибка. */
+export const NOTICE_LEAST = 2000;
 
 export const WEIGHT: Record<NoticeModel['kind'], number> = { ok: 0, info: 1, warn: 2, error: 3 };
 
@@ -13,8 +15,8 @@ const stays = ({ kind, actions }: NoticeModel) => WEIGHT[kind] >= WEIGHT.warn ||
 
 /**
  * Новое видно свои 8 секунд, потом — самое важное из незакрытых, среди равных — последнее.
- * Ошибка за другими сообщениями дольше этих 8 секунд не прячется: пришло ещё одно — срок
- * идёт прежний. Наведение, фокус и открытый диалог останавливают время.
+ * Ошибка ждёт за другим сообщением, а пришло ещё одно — срок идёт прежний, но не меньше двух
+ * секунд. Всего ошибка скрыта не дольше десяти (R-a11y-6). Наведение, фокус и открытый диалог останавливают время.
  */
 export class Line {
   readonly #clock: Clock;
@@ -23,6 +25,8 @@ export class Line {
   /** Номер нового, пока оно видно свои секунды. */
   #fresh: number | null = null;
   #left = 0;
+  /** Сколько ошибка уже ждёт за другими сообщениями. */
+  #waited = 0;
   #since = 0;
   #timer: unknown = null;
   readonly model: Store<NoticeLine>;
@@ -40,7 +44,10 @@ export class Line {
     this.#log = log;
     if (own) {
       this.#pause();
-      if (!covered) this.#left = NOTICE_TIME;
+      if (covered) {
+        const most = NOTICE_TIME + NOTICE_LEAST - this.#waited;
+        this.#left = Math.min(Math.max(this.#left, NOTICE_LEAST), most);
+      } else [this.#left, this.#waited] = [NOTICE_TIME, 0];
       this.#fresh = own.id;
     } else if (!log.some(({ id }) => id === this.#fresh)) this.#fresh = null;
     this.#settle();
@@ -56,6 +63,11 @@ export class Line {
     if (on) this.#holds.add(by);
     else this.#holds.delete(by);
     this.#settle();
+  }
+
+  /** Фокус — на уведомлении с этим номером. */
+  get read(): number | null {
+    return this.#holds.has('focus') ? (this.model.value.notice?.id ?? null) : null;
   }
 
   dispose(): void {
@@ -78,13 +90,18 @@ export class Line {
     if (this.#timer === null) return;
     this.#clock.clearTimeout(this.#timer);
     this.#timer = null;
-    this.#left -= this.#clock.now() - this.#since;
+    const spent = this.#clock.now() - this.#since;
+    this.#left -= spent;
+    this.#waited += spent;
   }
 
   #settle(): void {
     const notice = this.#shown;
-    // Строка исчезла: «указатель ушёл» от неё уже не придёт
-    if (!notice) for (const by of ['pointer', 'focus']) this.#holds.delete(by);
+    const { value } = this.model;
+    // Кнопок прежнего уведомления нет, а с ними и фокуса; нет строки — нет и указателя. Сами
+    // они об этом не скажут
+    if (notice?.id !== value.notice?.id) this.#holds.delete('focus');
+    if (!notice) this.#holds.delete('pointer');
     if (this.#fresh === null || this.#holds.size > 0) this.#pause();
     else if (this.#timer === null) {
       this.#since = this.#clock.now();
@@ -95,7 +112,6 @@ export class Line {
       }, Math.max(0, this.#left));
     }
     const others = this.#log.length - (notice ? 1 : 0);
-    const { value } = this.model;
     if (value.notice !== notice || value.others !== others) this.model.set({ ...value, notice, others });
   }
 }

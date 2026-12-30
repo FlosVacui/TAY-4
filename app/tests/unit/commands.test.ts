@@ -11,7 +11,7 @@ import { menuTemplate } from '../../shell/menu';
 import type { Area, CommandId, KeyPress } from '../../view';
 import { AppView, richText } from '../../view';
 import { NOTICES } from '../../view/app-view';
-import { NOTICE_TIME } from '../../view/notice-line';
+import { NOTICE_LEAST, NOTICE_TIME } from '../../view/notice-line';
 import { commandSpecs } from '../../view/command-specs';
 import { UC03, core, read, timed } from './real';
 import { FakeClock } from './tools';
@@ -489,6 +489,52 @@ describe('уведомления (R-ui1-18)', () => {
     say(view, 'ok', 'o2');
     clock.tick(NOTICE_TIME - 1);
     expect(line()).toEqual(['o2', 1]);
+  });
+
+  it('R-a11y-6. Пока ждёт ошибка, новое видно не меньше двух секунд, а она скрыта не дольше десяти', () => {
+    const { view, clock, line } = lined();
+    say(view, 'error', 'e1');
+    say(view, 'ok', 'o1');
+    clock.tick(NOTICE_TIME - 100);
+    say(view, 'ok', 'o2');
+    clock.tick(NOTICE_LEAST - 1);
+    expect(line()).toEqual(['o2', 2]);
+    clock.tick(1);
+    expect(line()).toEqual(['e1', 2]);
+    // Частые успехи десяти секунд не продлят
+    for (let i = 0; i < 9; i += 1) {
+      say(view, 'ok', `o${i + 3}`);
+      clock.tick(1100);
+      expect(line()[0]).toBe(`o${i + 3}`);
+    }
+    say(view, 'ok', 'o20');
+    clock.tick(99);
+    expect(line()[0]).toBe('o20');
+    clock.tick(1);
+    expect(line()[0]).toBe('e1');
+  });
+
+  it('R-a11y-5. Кнопки уведомления исчезли — фокус в исследование', () => {
+    const { view, clock, line, notice, hold } = lined();
+    const wishes: { line: unknown; lost: boolean; areas: readonly Area[] }[] = [];
+    view.onFocus(({ areas, lost }) => wishes.push({ line: line()[0], lost, areas }));
+    const wish = { lost: true, areas: ['plot', 'table', 'tabs'] };
+    say(view, 'ok', 'o1');
+    notice()?.close();
+    expect(wishes.splice(0)).toEqual([{ line: null, ...wish }]);
+    // Новое сменило то, которое читали. Время пошло: «фокус ушёл» от прежних кнопок не придёт
+    say(view, 'ok', 'o1');
+    hold('focus', true);
+    say(view, 'ok', 'o2');
+    expect(wishes.splice(0)).toEqual([{ line: 'o2', ...wish }]);
+    clock.tick(NOTICE_TIME);
+    expect(line()).toEqual([null, 2]);
+    // Никто не читал — и просить не о чем
+    say(view, 'ok', 'o3');
+    say(view, 'ok', 'o4');
+    expect(wishes).toEqual([]);
+    view.closeNotices();
+    expect(wishes).toEqual([{ line: null, ...wish }]);
   });
 
   it('R-3.6-13. Наведение, фокус и диалог останавливают время, остаток не теряется', () => {

@@ -281,7 +281,7 @@ export class AppView {
           if (!job) continue;
           const stop = () => {
             job.stop();
-            this.#stopped();
+            this.#vanished();
           };
           return { ...job, stop };
         }
@@ -679,6 +679,7 @@ export class AppView {
       drop(this.#notices);
       this.#line.follow(this.#noticeLog.value);
       this.#publish();
+      this.#vanished();
     };
     const repeats = (n: NoticeModel) => n.text.title === text.title && n.text.text === text.text;
     const known = this.#noticeLog.value.find(repeats);
@@ -688,9 +689,12 @@ export class AppView {
     const others = (all: NoticeModel[]) => all.filter((n) => !repeats(n) && (topic === undefined || n.topic !== topic));
     this.#noticeLog.update((all) => add(others(all), notice, NOTICES.listed));
     this.#notices.update((all) => add(others(all), notice, NOTICES.shown));
+    const read = this.#line.read;
     this.#line.follow(this.#noticeLog.value, id);
     // Идёт обмен — команды обновит он
     if (!this.#busy) this.#publish();
+    // Фокус был на кнопке прежнего: её сменило новое
+    if (read !== null) this.#vanished();
   }
 
   /** Есть незакрытые уведомления. */
@@ -704,6 +708,7 @@ export class AppView {
     this.#noticeLog.set([]);
     this.#line.follow([]);
     this.#publish();
+    this.#vanished();
   }
 
   /**
@@ -871,16 +876,19 @@ export class AppView {
   /** Прервать счёт исследования. */
   stop(): void {
     this.tab.stop();
-    this.#stopped();
+    this.#vanished();
   }
 
   stopAll(): void {
     for (const tab of this.#tabs.values()) if (tab.busy) tab.stop();
-    this.#stopped();
+    this.#vanished();
   }
 
-  /** Счёта нет — нет и кнопки «Стоп»: если фокус был на ней, он уходит в исследование (R-esc-2). */
-  #stopped(): void {
+  /**
+   * Кнопки больше нет: счёт прерван (R-esc-2), уведомление закрыто (R-a11y-5). Если фокус был
+   * на ней, он уходит в исследование.
+   */
+  #vanished(): void {
     this.#wish(this.#stops(['plot', 'table', 'tabs']), true);
   }
 

@@ -8,14 +8,15 @@ const keyOf = (look: string, rule: string, place: string) => `${look} | ${rule} 
 
 /** Чем найденное отличается от списка исключений — в обе стороны. */
 function compare(found: readonly Finding[]): string[] {
-  const known = new Map(KNOWN.map(([look, rule, place, most]) => [keyOf(look, rule, place), most]));
+  const known = new Map(KNOWN.map(([look, rule, place, most, sum]) => [keyOf(look, rule, place), { most, sum }]));
   const wrong: string[] = [];
-  for (const { look, rule, place, most, examples } of found) {
+  for (const { look, rule, place, most, sum, examples } of found) {
     const key = keyOf(look, rule, place);
-    const allowed = known.get(key) ?? 0;
+    const allowed = known.get(key) ?? { most: 0, sum: 0 };
     known.delete(key);
-    if (most > allowed) wrong.push(`нарушение: ${key}: ${most}, разрешено ${allowed}. ${examples.join(' · ')}`);
-    if (most < allowed) wrong.push(`в audit-known.ts уменьшить до ${most}: ${key}`);
+    const own = `${key}: ${most} на экране и ${sum} всего, в списке ${allowed.most} и ${allowed.sum}`;
+    if (most > allowed.most || sum > allowed.sum) wrong.push(`нарушение: ${own}. ${examples.join(' · ')}`);
+    else if (most < allowed.most || sum < allowed.sum) wrong.push(`исправлено, уменьшить в audit-known.ts: ${own}`);
   }
   for (const key of known.keys()) wrong.push(`в audit-known.ts убрать, исправлено: ${key}`);
   return wrong;
@@ -50,6 +51,7 @@ const SPOILED = [
 ] as const;
 
 test('R-3.6-6. Аудит замечает порчу по каждому правилу', async ({ page }) => {
+  test.setTimeout(90_000);
   await openStates(page);
   await show(page, 'freq-ready', 'ru');
   const count = async (rule: string, look: Parameters<typeof wear>[1]) => {
@@ -73,6 +75,25 @@ test('R-3.6-6. Аудит замечает порчу по каждому пра
     for (const e of document.querySelectorAll('label')) e.replaceWith(...e.childNodes);
   });
   if ((await count('nameFail', LIGHT)) < names + 8) missed.push('nameFail');
+  // Чужой слой: текст под ним не виден, кнопка с фокусом — тоже (R-a11y-4)
+  await show(page, 'special-held', 'ru');
+  await wear(page, LIGHT);
+  const open = await audit(page, LIGHT);
+  await page.evaluate(() => {
+    const { left, top, width, height } = document.querySelector('[data-area=indicators]')?.getBoundingClientRect() ?? new DOMRect();
+    const cover = document.body.appendChild(document.createElement('div'));
+    Object.assign(cover.style, { position: 'fixed', background: 'white', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    cover.id = 'cover';
+  });
+  const under = await audit(page, LIGHT);
+  const unseen = (r: typeof open) => r.found.filter((f) => f.rule === 'focusFail' && f.text.startsWith('не видно')).length;
+  if (under.text > open.text - 10 || unseen(under) <= unseen(open)) missed.push('чужой слой');
+  await page.evaluate(() => document.getElementById('cover')?.remove());
+  // Цвет ползунка виден, только если его задали (R-a11y-3)
+  await show(page, 'special-slider', 'ru');
+  const plain = await count('nonTextFail', LIGHT);
+  await page.evaluate(() => (document.documentElement.style.accentColor = '#e8e8e8'));
+  if ((await count('nonTextFail', LIGHT)) <= plain) missed.push('ползунок');
   expect(missed).toEqual([]);
 });
 

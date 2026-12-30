@@ -1449,6 +1449,8 @@ function auditScreen({
     for (const n of [document.documentElement, document.body]) { const c = rgb(cs(n).backgroundColor); if (c[3] > 0) return c.slice(0, 3); }
     return matchMedia('(prefers-color-scheme: dark)').matches ? [18, 18, 18] : [255, 255, 255];
   }
+  // Чужой — не предок, не потомок и не сосед по тому же рисунку
+  const alien = (l, self) => !self.contains(l) && !l.contains(self) && !(self.ownerSVGElement && self.ownerSVGElement === l.ownerSVGElement);
   // Фон под точкой без самого элемента `self` (и без всего, что над ним); includeSelf — с заливкой самого элемента.
   function bgAt(x, y, self, includeSelf) {
     const stack = document.elementsFromPoint(x, y);
@@ -1456,7 +1458,8 @@ function auditScreen({
     if (self && i < 0 && self instanceof SVGElement && self.ownerSVGElement && !(self instanceof SVGGeometryElement || self instanceof SVGTextContentElement)) {
       i = stack.indexOf(self.ownerSVGElement); includeSelf = true;   // <g> в стопку не попадает: берём его <svg>
     }
-    if (self && i < 0) return null;                          // элемента в точке не видно: перекрыт или обрезан
+    if (self && i < 0) return null;                          // элемента в точке не видно: обрезан или под диалогом
+    if (self && stack.slice(0, i).some(l => alien(l, self) && (paint(l, x, y)?.[3] ?? 0) > 0.95)) return null;   // закрыт чужим слоем
     const below = stack.slice(i < 0 ? 0 : includeSelf ? i : i + 1).reverse();
     let bg = canvasColor();
     for (const l of below) { const c = paint(l, x, y); if (c && c[3] > 0) bg = mix(c, bg); }
@@ -1573,6 +1576,11 @@ function auditScreen({
     nt(e, 'дорожка', inset ? rgb(inset[0]) : trc, out);   // у полой дорожки (контрастная тема) граница — кольцо box-shadow
     const th = rgb(getComputedStyle(tr, '::after').backgroundColor); nt(e, 'ползунок', th, mix(trc, out || [255, 255, 255]));
   }
+  // ползунок и ход счёта: цвет заполнения. Не задан — рисует браузер, и прочитать его нельзя
+  for (const e of document.querySelectorAll('input[type=range], progress')) {
+    const c = rgb(cs(e).accentColor); if (!/^(rgb|color)/.test(cs(e).accentColor) || !visible(e) || disabled(e)) continue;
+    c[3] *= opac(e); nt(e, e.matches('progress') ? 'ход счёта' : 'ползунок', c, outerBg(e));
+  }
   // выбранная вкладка — подчёркивание; нажатый сегмент — заливка к соседнему фону
   for (const e of document.querySelectorAll('[role=tab][aria-selected=true]')) {
     if (!visible(e)) continue;
@@ -1611,7 +1619,8 @@ function auditScreen({
     // Прокрутка к элементу — как у человека: иначе за краем списка рамку сравнить не с чем
     e.focus({ focusVisible: true }); if (document.activeElement !== e) continue;
     fills = new Map();
-    if (app && !ownBg(e)) { bad('focusFail', e, `не видно: ${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}`); continue; }
+    // Закрыт или обрезан: у макетов под открытой палитрой это обычное дело, в программе — нарушение
+    if (!ownBg(e)) { if (app) bad('focusFail', e, `не видно: ${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}`); continue; }
     const st = cs(e); res.focus++;
     const ow = parseFloat(st.outlineWidth), oc = rgb(st.outlineColor), on = st.outlineStyle !== 'none' && ow >= 2;
     let adj = ownBg(e); const ring = st.boxShadow.match(/(rgba?\([^)]*\)|color\([^)]*\)) 0px 0px 0px [3-9]px inset|inset 0px 0px 0px [3-9]px (rgba?\([^)]*\))/);
