@@ -360,7 +360,7 @@
   "prop.denominator": "Denominator",
   "prop.noParams": "This type has no parameters",
   "prop.formula": "X(p) =",
-  "prop.formula.hint": "Formula in p, up to 400 characters",
+  "prop.formula.hint": "up to 400 chars",
   "value.processOnly": "used in Response and Minimum",
   "value.none": "No letters in parameters",
   "value.hint": "One value for all studies",
