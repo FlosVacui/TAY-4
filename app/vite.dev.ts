@@ -25,7 +25,8 @@ export default defineConfig({
   plugins: [svelte({ configFile: false }), csp],
   // Токены лежат в docs/design/tokens
   server: { port: 5174, strictPort: true, fs: { allow: [path('..')] } },
-  preview: { port: 5175, strictPort: true },
+  // Свой порт — TAY4_PORT: рядом может идти чужой прогон
+  preview: { port: Number(process.env.TAY4_PORT ?? 5175), strictPort: true },
   build: {
     outDir: path('dist/dev'),
     emptyOutDir: true,
