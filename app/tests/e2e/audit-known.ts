@@ -4,6 +4,8 @@
 // стала сама проверка или в витрине новое состояние с прежним нарушением — от него растёт сумма.
 // Причину — в сообщение коммита.
 // 30.12.2026: закрытое чужим слоем больше не считается видимым (R-a11y-4) — отсюда новые `focusFail`.
+// 30.12.2026: на стартовом экране витрины появились последние варианты (6.1), при 200 % список не
+// помещается — `other button.plain`.
 
 /** Где кнопка с фокусом закрыта другим: состояние и сколько таких. Просьба 65. */
 export const COVERED: Readonly<Record<string, number>> = { 'special-notices-five': 4 };
@@ -59,6 +61,7 @@ export const KNOWN: readonly (readonly [string, string, string, number, number, 
   ['200 %', 'cut', 'window aside', 1, 122, 64],
   ['200 %', 'focusFail', 'indicators button.plain', 2, 16, 64],
   ['200 %', 'focusFail', 'other button', 1, 1, 64],
+  ['200 %', 'focusFail', 'other button.plain', 4, 8, 64],
   ['200 %', 'focusFail', 'properties select', 1, 12, 64],
   ['200 %', 'focusFail', 'scheme button.block', 3, 17, 64],
   ['200 %', 'focusFail', 'settings select', 1, 8, 64],
