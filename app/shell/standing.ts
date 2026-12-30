@@ -7,7 +7,7 @@ import { app } from 'electron';
 import { nodeClock } from './clock';
 import { folders, programFolder } from './folders';
 import type { Standing, Visit } from './instance';
-import { accept, begin, begun, filesFrom, handed, parseVisit, privateFolder, settle } from './instance';
+import { accept, begin, begun, filesFrom, handed, lockFree, parseVisit, privateFolder, settle } from './instance';
 
 /** Проверки без экрана: окна не показываются. В собранной программе не действует. */
 export const hidden = !app.isPackaged && process.env.TAY4_HIDDEN === '1';
@@ -87,6 +87,7 @@ export const standing: Standing = trusted
   ? await settle(
       () => app.requestSingleInstanceLock({ ...own }),
       () => handed(chromium, own.id, nodeClock),
+      process.platform === 'darwin' ? () => lockFree(chromium, nodeClock) : undefined,
     )
   : 'alone';
 
