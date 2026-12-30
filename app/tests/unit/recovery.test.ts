@@ -1,6 +1,6 @@
 // Снимки в файле, черновики, последние варианты и отметка запуска: настоящий диск, своя
 // временная папка (ADR-0005, разделы 3 и 5; variant-v3, разделы 3.1 и 6; IMP-008).
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,7 +27,8 @@ vi.setConfig({ testTimeout: 30_000 });
 const core = loadWasm();
 let root: string;
 beforeEach(() => {
-  root = join(mkdtempSync(join(tmpdir(), 'tay4-recovery-')), 'Студент ТАУ');
+  // На GitHub TEMP в Windows записан коротким именем (RUNNER~1), а программа отдаёт полное
+  root = join(realpathSync.native(mkdtempSync(join(tmpdir(), 'tay4-recovery-'))), 'Студент ТАУ');
   mkdirSync(join(root, 'файлы'), { recursive: true });
 });
 afterEach(() => {
@@ -556,7 +557,8 @@ describe('черновики', () => {
   });
 
   it('имя исходного файла длинное — черновик всё равно пишется', async () => {
-    const name = `${'Ж'.repeat(200)}.json`;
+    // В Linux имя — не длиннее 255 байт, в Windows и macOS — 255 знаков
+    const name = `${'Ж'.repeat(process.platform === 'linux' ? 124 : 200)}.json`;
     writeFileSync(at(name), example('uc-05.json'));
     const p = await start();
     await p.open(name);
