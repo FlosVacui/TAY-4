@@ -142,6 +142,29 @@ describe('процесс на настоящем ядре', () => {
     expect(reason()).toContain('гарантирована не до конца');
   });
 
+  it('автопересчёт выключили посреди жеста: после отпускания — полный счёт (R-imp009-3)', async () => {
+    const p = open(UC07);
+    await p.live();
+    const answer = () => JSON.parse(p.view.tab.runner.answer?.key ?? '{}') as JobRequest;
+    p.session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    p.session.run({ t: 'slider.move', gesture: 1, text: '2.2' });
+    await p.live(200);
+    p.session.run({ t: 'settings.set', patch: { autoRecalc: false } });
+    p.session.run({ t: 'slider.move', gesture: 1, text: '2.3' });
+    await p.live(200);
+    // В жесте выключенный автопересчёт уже действует: нового черновика нет
+    expect([answer().draft, answer().system.letters.A]).toEqual([true, '2.2']);
+    p.session.run({ t: 'slider.end', gesture: 1 });
+    await p.live();
+    expect([answer().draft, answer().system.letters.A, p.model().status]).toEqual([undefined, '2.3', 'ready']);
+    expect(p.model().notes.join('\n')).not.toContain('Черновик');
+    expect(cell(p, 'integral1')?.text).toMatch(/\d/);
+    // Дальше — как при выключенном: правка ждёт F9
+    p.session.run({ t: 'letters.set', letter: 'A', text: '2.4' });
+    await p.live();
+    expect([answer().system.letters.A, p.model().status]).toEqual(['2.3', 'stale']);
+  });
+
   it('ползунок: верная кривая после отпускания получает числа, линейная их не теряет', async () => {
     const slide = async (p: Opened, text: string) => {
       p.session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });

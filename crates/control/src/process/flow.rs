@@ -453,8 +453,22 @@ impl Flow {
         Branch { low: f64::NEG_INFINITY, high: f64::INFINITY, line: Some(line) }
     }
 
-    /// Память и ветвь после скачка входа: `left` — вход и выход слева.
-    fn jump(&self, left: Option<(f64, f64)>, at: &Point<'_, Phase>, next: &mut Phase) -> bool {
+    /// Вход N, который стоит в точке `p`: неотличимый от порога — на самом пороге. М-F-009.
+    fn standing(&self, xi: f64, p: &Point<'_, Phase>) -> f64 {
+        let size = |i: usize| self.drives[i].size(p.t, p.mode.levels[i]);
+        let noise = self.xi.rounding(p.y, p.delayed, from_fn(size));
+        self.law.at_threshold(xi, noise, &p.mode.memory)
+    }
+
+    /// Память и ветвь после скачка входа: `left` — вход и выход слева и память о них.
+    fn jump(
+        &self,
+        left: Option<((f64, f64), Memory)>,
+        at: &Point<'_, Phase>,
+        next: &mut Phase,
+    ) -> bool {
+        let memory = left.map_or(next.memory, |(_, memory)| memory);
+        let left = left.map(|(left, _)| left);
         let point = Point { mode: next, ..*at };
         // ξ от выхода N не зависит: прежняя ветвь годится.
         let xi = self.wires(&point).0.xi;
@@ -467,14 +481,11 @@ impl Flow {
         if left.is_some_and(|(x, _)| x == xi) && self.law.kind() != 10 {
             return false;
         }
-        let memory = left.map_or(next.memory, |(x, y)| self.law.remember(x, y, &next.memory));
         let old = self.through(next, xi);
         // Скачок меньше η — тот же вход с округлением: память остаётся
         let landed = left.is_none_or(|(x, _)| (x - xi).abs() >= ETA);
         // Вход, неотличимый от порога, стоит на пороге: решает закон, а не запись f64
-        let size = |i: usize| self.drives[i].size(at.t, next.levels[i]);
-        let noise = self.xi.rounding(at.y, at.delayed, from_fn(size));
-        let x = self.law.at_threshold(xi, noise, &memory);
+        let x = self.standing(xi, &Point { mode: next, ..*at });
         let y =
             if landed { self.law.output_landed(x, &memory) } else { self.law.output(x, &memory) };
         self.settle_memory(x, y, &memory, next);
@@ -556,6 +567,10 @@ impl Flow {
             (s.level.next_up(), s.level.next_down())
         };
         let old = self.through(before.mode, s.level);
+        // Край ветви — сам вход, который стоял на пороге: запоминается порог, а не вход
+        // рядом с ним. У обычного края порог — он сам
+        let stood = self.standing(s.level, before);
+        let inside = if stood == s.level { inside } else { stood };
         let memory = self.law.remember(inside, old, &next.memory);
         let y = self.law.output(outside, &memory);
         self.settle_memory(outside, y, &memory, next);
@@ -651,10 +666,14 @@ impl System for Flow {
             Cause::Jump { until } => {
                 let (w, _) = self.wires(before);
                 let left = (w.xi, self.through(before.mode, w.xi));
+                // В память прежний вход уходит по тому же правилу порога, по которому на
+                // нём решал закон
+                let stood = self.standing(w.xi, before);
                 if next.next <= *until {
                     self.apply_edges(*until, next);
                 }
-                self.jump(Some(left), at, next)
+                let memory = self.law.remember(stood, left.1, &next.memory);
+                self.jump(Some((left, memory)), at, next)
             }
             Cause::Cross(s) => self.cross(before, s, next),
         }
@@ -846,7 +865,8 @@ mod tests {
         let at = |from: f64| {
             let mut next = phase.clone();
             let point = Point { t: 0.0, y: &[0.0], delayed: &[], mode: &phase };
-            f.jump(Some((from, 1.0)), &point, &mut next);
+            let memory = f.law.remember(from, 1.0, &next.memory);
+            f.jump(Some(((from, 1.0), memory)), &point, &mut next);
             next.memory.output
         };
         assert_eq!((at(5e-11), at(1e-3)), (1.0, 0.0));

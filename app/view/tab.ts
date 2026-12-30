@@ -112,6 +112,8 @@ const CHECKED: ReadonlySet<JobRequest['study']['kind']> = new Set(['process', 'w
 const isChecked = ({ system, calc, study }: JobRequest): boolean =>
   CHECKED.has(study.kind) && calc.mode === 'main' && system.elements.some((e) => e.position === 'N' && e.type !== 1);
 
+const isDraft = (key: string): boolean => (JSON.parse(key) as JobRequest).draft === true;
+
 /** Процесс, каким его задают схема и параметры: полоса на кривую не влияет. */
 function processOf({ system, calc, study }: JobRequest): string | null {
   if (study.kind !== 'process') return null;
@@ -454,9 +456,12 @@ export class Tab {
       const { runner, view } = this;
       const same = wanted !== null && runner.answer?.data.meta.complete === true && sameSearch(runner.answer.key, wanted.request.meta);
       const demand = !same && this.onDemand;
+      // Черновик на экране — ещё не ответ: после отпускания он досчитывается и тогда,
+      // когда автопересчёт выключили посреди жеста
+      const draft = snapshot.sliding === null && runner.answer !== null && isDraft(runner.answer.key);
       const manual =
         demand ||
-        this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null);
+        this.#owner.careful || (!snapshot.settings.autoRecalc && runner.answer !== null && !draft);
       if (wanted && (force || !manual)) {
         const sliding = snapshot.sliding !== null;
         const pins = this.#pins;

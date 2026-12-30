@@ -138,16 +138,21 @@ impl Samples {
     }
 
     pub(crate) fn pass(&mut self, step: &Step<'_>) {
-        let line = step.combine(self.first, &self.weights);
-        let mark = |t: f64| Mark { t, value: line.value(t), top: step.sizes()[1] };
+        // Моменты сравнения бывают не на каждом шаге, а многочлен — дороже самого конца
+        let mut line = None;
+        let mut value =
+            |t: f64| line.get_or_insert_with(|| step.combine(self.first, &self.weights)).value(t);
+        let top = step.sizes()[1];
         while self.marks.len() < POINTS && self.moment(self.marks.len()) <= step.end() {
-            self.marks.push(mark(self.moment(self.marks.len())));
+            let t = self.moment(self.marks.len());
+            self.marks.push(Mark { t, value: value(t), top });
         }
         if let Some(t) = self.extra.filter(|&t| t <= step.end()) {
-            self.node = Some(mark(t));
+            self.node = Some(Mark { t, value: value(t), top });
             self.extra = None;
         }
-        self.last = mark(step.end());
+        let value = step.combine_end(self.first, &self.weights);
+        self.last = Mark { t: step.end(), value, top };
     }
 
     /// Выдан узел `t`.

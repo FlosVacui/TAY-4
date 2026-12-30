@@ -1291,6 +1291,51 @@ fn m_f_009_input_stands_at_half_a_quantum() {
     near(ok(&m, &grid("0", "60", 60), &main_mode()).last(U), 0.2, 1e-15);
 }
 
+/// R-imp009-1: вход реле с памятью стоял на пороге, и в память он уходит порогом, а не
+/// числом рядом с ним. Иначе следующий скачок переключил бы реле не туда.
+#[test]
+fn m_f_009_input_remembered_at_the_threshold() {
+    let lag = (W, 21, &["1/(0.5p+1)"][..]);
+    let fed = (G, 20, &["1", "0.7"][..]);
+    // Тип 4, a − δ = 0,1998, a + δ = 0,2: вход 0,2 — ещё полоса. В 0,7 с он уходит
+    // внутрь, и снаружи до этого не был: u остаётся 0,3
+    let m = model(&[lag, OPEN, fed, (N, 4, &["0.3", "0.1999"]), (InF, 1, &["0.2"])]);
+    for s in [main_mode(), compat()] {
+        let r = ok(&m, &grid("0", "6", 600), &s);
+        assert!(r.out.column(U).all(|u| (u - 0.3).abs() < 1e-15));
+        near(r.last(Y), 0.3, 2e-6);
+    }
+    // Тип 6, b + δ = 0,4: прежний вход −0,4 стоит в полосе, а не за ней
+    let m = model_nr(&[
+        lag,
+        OPEN,
+        fed,
+        (N, 6, &["0.2", "0.2999", "0.3999"]),
+        (InF, 1, &["-0.4"]),
+        (InV, 6, &["-0.03", "3.7"]),
+    ]);
+    let [own, old] = [main_mode(), compat()].map(|s| ok(&m, &grid("0", "6", 600), &s));
+    for (a, b) in own.out.column(U).zip(old.out.column(U)).skip(1) {
+        near(a, b, 1e-12);
+    }
+    // Тип 4 стоял на внутреннем пороге 0,2999 и сразу пошёл внутрь: снаружи он был, и
+    // выход меняет знак — какой бы стороной ни легла запись суммы
+    for k in 1..=8 {
+        let (start, until) = (format!("{:.4}", 0.2999 + 0.1 * f64::from(k)), k.to_string());
+        let m = model(&[
+            lag,
+            OPEN,
+            (N, 4, &["1", "0.3"]),
+            (InF, 4, &[&until, "0.5"]),
+            (InV, 1, &[&start, "-0.1"]),
+        ]);
+        let r = ok(&m, &grid("0", "10", 1000), &main_mode());
+        let at = |t: i32| r.at((100 * t) as usize, U);
+        assert_eq!((r.at(100 * k as usize - 1, U), r.at(100 * k as usize + 1, U)), (1.0, -1.0));
+        assert!((k + 1..=10).all(|t| at(t) == -1.0), "{k}");
+    }
+}
+
 #[test]
 fn m_f_016_check_gets_three_times_the_steps() {
     // Проверке дают втрое больше шагов, чем сделал расчёт, и ещё десять тысяч. На
