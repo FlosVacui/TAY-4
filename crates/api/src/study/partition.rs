@@ -4,14 +4,15 @@
 //! (М-K-012); там, где они не разделены, точка кривой пуста, и это сказано.
 
 use tay4_control::slider::shortest_text;
-use tay4_control::{Letter, Scalar};
+use tay4_control::{BuildError, CharacteristicFamily, Letter, LetterValues, Scalar};
 use tay4_core::grid::Grid;
 use tay4_core::poly::Bounded;
 use tay4_core::routh::{
-    Degeneracy, EtaNode, NodeKind, Partition2, Segment, partition_1d_in_portions,
+    Degeneracy, EtaNode, NodeKind, NodePoly, Partition2, Segment, partition_1d_in_portions,
     partition_2d_in_rows,
 };
 
+use super::roots::escape_notes;
 use super::routh::grid_number;
 use super::{Task, degenerate_notes, done, subject};
 use crate::Envelope;
@@ -24,6 +25,7 @@ use crate::problem::{MsgCode, Problem, ReasonCode};
 use crate::reply::StudyResult;
 use crate::request::NodeGrid;
 use crate::run::Sink;
+use crate::system::NodeError;
 
 /// Пределы числа узлов: по одной букве и на сторону сетки. М-K-061, М-K-062.
 const NODES_1: u32 = 1000;
@@ -112,6 +114,42 @@ fn missing_letter() -> Problem {
     Problem::new(MsgCode::M036)
 }
 
+/// Система в узлах D-разбиения.
+struct Family<'a> {
+    task: &'a Task<'a>,
+    ready: CharacteristicFamily<'a>,
+}
+
+impl<'a> Family<'a> {
+    fn new(task: &'a Task<'a>) -> Self {
+        Self { task, ready: CharacteristicFamily::new(&task.variant, task.pade) }
+    }
+
+    fn letters(&self, a: Option<f64>, b: Option<f64>) -> Result<LetterValues, NodeError> {
+        let own = self.task.values;
+        let scalar = |x: Option<f64>, own: Scalar| x.map_or(Ok(own), Scalar::try_from);
+        Ok(LetterValues { a: scalar(a, own.a)?, b: scalar(b, own.b)?, ..own })
+    }
+
+    /// Многочлен узла, те же биты и отказы, что у [`Task::node`], но дешевле. О
+    /// запаздывании здесь не узнать: его замечает [`Task::node`] в крайних узлах.
+    fn at(&self, a: Option<f64>, b: Option<f64>) -> Result<NodePoly, NodeError> {
+        match self.ready.at(&self.letters(a, b)?) {
+            Ok(d) => Ok(NodePoly::Poly(d)),
+            Err(_) => self.task.node(a, b),
+        }
+    }
+
+    /// То же и там, где 1 + R·G = 0: системы нет, а граница там бывает. Годограф ищет
+    /// события по такому же многочлену, поэтому окна отвечают одинаково.
+    fn beyond(&self, a: Option<f64>, b: Option<f64>) -> Result<NodePoly, NodeError> {
+        match self.ready.beyond(&self.letters(a, b)?) {
+            Ok(d) => Ok(NodePoly::Poly(d)),
+            Err(_) => self.task.node(a, b),
+        }
+    }
+}
+
 /// η по одной букве: граница устойчивости и сторона узлов. М-K-061.
 pub(super) fn one(
     task: &Task<'_>,
@@ -127,13 +165,17 @@ pub(super) fn one(
         _ => return Err(missing_letter()),
     };
     let grid = nodes(task, letter, range, NODES_1)?;
-    let node = |x: f64| match letter {
-        Letter::B => task.node(None, Some(x)),
-        _ => task.node(Some(x), None),
-    };
+    let place = |x: f64| if letter == Letter::B { (None, Some(x)) } else { (Some(x), None) };
+    let family = Family::new(task);
+    for k in [0, grid.last()] {
+        let (a, b) = place(grid.node(k).map_err(crate::problem::from_core)?);
+        task.node(a, b).map_err(|e| e.problem())?;
+    }
+    let node = |x: f64| family.at(place(x).0, place(x).1);
+    let beyond = |x: f64| family.beyond(place(x).0, place(x).1);
     let total = range.nodes;
     let eta_of = |d: &Bounded| task.stability_degree(d);
-    let found = partition_1d_in_portions(&grid, node, eta_of, task.cancel, |from, part| {
+    let found = partition_1d_in_portions(&grid, node, beyond, eta_of, task.cancel, |from, part| {
         // узлов не больше 1000
         sink.progress((from + part.len()) as u32, total);
     });
@@ -147,10 +189,16 @@ pub(super) fn one(
     if lost > 0 {
         notes.push(Problem::note(ReasonCode::EtaUnavailable).count("count", lost));
     }
-    if found.boundaries.is_empty() && found.unresolved.is_empty() {
+    if found.boundaries.is_empty() && found.unresolved.is_empty() && found.escapes.is_empty() {
         notes.push(Problem::note(ReasonCode::NoCriticalValue));
     }
-    notes.extend(unresolved(&found.x, &found.unresolved, letter));
+    let looped = |x: f64| {
+        let letters = family.letters(place(x).0, place(x).1).ok();
+        letters.is_some_and(|l| matches!(task.build(&l), Err(BuildError::DirectLoop(_))))
+    };
+    let name = if letter == Letter::B { "B" } else { "A" };
+    notes.extend(escape_notes(&found.escapes, name, looped));
+    notes.extend(unresolved(&found.x, &found.unresolved, name));
     notes.extend(task.pade_note());
     let stable: Vec<f64> = (found.x.iter().zip(&found.nodes))
         .filter(|(_, n)| n.kind == NodeKind::Stable)
@@ -193,7 +241,7 @@ pub(super) fn one(
 
 /// Участки, где граница возможна, но не определена: молчать о них нельзя. Соседние
 /// шаги — один участок, участков названо не больше трёх. BUG-013.
-fn unresolved(x: &[f64], steps: &[(usize, usize)], letter: Letter) -> Vec<Problem> {
+fn unresolved(x: &[f64], steps: &[(usize, usize)], name: &str) -> Vec<Problem> {
     let mut parts: Vec<(usize, usize)> = Vec::new();
     for &(a, b) in steps {
         match parts.last_mut() {
@@ -201,7 +249,6 @@ fn unresolved(x: &[f64], steps: &[(usize, usize)], letter: Letter) -> Vec<Proble
             _ => parts.push((a, b)),
         }
     }
-    let name = if letter == Letter::B { "B" } else { "A" };
     let text = |k: usize| super::plot::number_text(x[k], 6);
     let note = |&(a, b): &(usize, usize)| {
         let note = Problem::note(ReasonCode::BoundaryUnresolvedAt);
@@ -259,9 +306,15 @@ pub(super) fn two(
         return Err(missing_letter());
     }
     let (ga, gb) = (nodes(task, Letter::A, a, NODES_2)?, nodes(task, Letter::B, b, NODES_2)?);
-    let node = |x: f64, y: f64| task.node(Some(x), Some(y));
+    let family = Family::new(task);
+    for (i, j) in [(0, 0), (ga.last(), 0), (0, gb.last()), (ga.last(), gb.last())] {
+        let at = |g: &Grid, k| g.node(k).map_err(crate::problem::from_core);
+        task.node(Some(at(&ga, i)?), Some(at(&gb, j)?)).map_err(|e| e.problem())?;
+    }
+    let node = |x: f64, y: f64| family.at(Some(x), Some(y));
+    let beyond = |x: f64, y: f64| family.beyond(Some(x), Some(y));
     let eta = |d: &Bounded| task.stability_degree(d);
-    let found = partition_2d_in_rows(&ga, &gb, node, eta, task.cancel, |j, _| {
+    let found = partition_2d_in_rows(&ga, &gb, node, beyond, eta, task.cancel, |j, _| {
         sink.progress(j as u32 + 1, b.nodes);
     });
     let found = found.map_err(|e| e.problem())?;

@@ -501,7 +501,7 @@ describe('подпись закреплённой кривой называет 
     p.view.tab.plot.clearCursor();
     expect(row()[0]).toBe('A = 1,018');
     // Вне диапазона: показатели есть, отметки нет
-    const current = () => p.model('roots').plot?.marks.filter((m) => m.kind === 'current').length;
+    const current = () => p.model('roots').plot?.marks.filter((m) => m.current).length;
     expect(current()).toBe(3);
     await letter(p, '30');
     expect(row()).toEqual(['A = 30', ...(await table('30'))]);
@@ -536,6 +536,30 @@ describe('подпись закреплённой кривой называет 
     expect(panel(p).rightRoots).toBe('2');
     aim(p, 1);
     expect(panel(p)).toEqual(before);
+  });
+
+  it('корни при K = 1 и нынешнем A — залитые точки, и в легенде рисунка они названы (R-bug010-7)', async () => {
+    const p = open(UC03, 'analysis');
+    // W = 2·(0,5p + 1)·(0,2p + 1)/(p·(p + 1)·(2p + 1)): нули у объекта есть
+    p.session.run({ t: 'edit.type', position: 'W', type: 21 });
+    p.session.run({ t: 'edit.formula', position: 'W', text: 'A*(0.5*p+1)*(0.2*p+1)/(p*(p+1)*(2*p+1))' });
+    const names = () => p.view.tab.paperLegend.map(({ text, mark }) => [mark, richText(text)]);
+    const signs = (tab: 'roots' | 'analysis') => {
+      const marks = p.model(tab).plot?.marks ?? [];
+      return { filled: marks.filter((m) => m.current).map((m) => m.kind), zeros: marks.filter((m) => m.kind === 'zero') };
+    };
+    await letter(p, '1.5');
+    await show(p, 'rootLocusK');
+    expect(new Set(signs('analysis').filled)).toEqual(new Set(['root']));
+    expect(signs('analysis').zeros).toHaveLength(2);
+    expect(names()).toContainEqual(['zero', 'нули']);
+    expect(names()).toContainEqual(['current', 'корни при нынешних значениях']);
+    p.view.run('lang.en');
+    expect(names()).toContainEqual(['current', 'roots at the current values']);
+    p.view.run('lang.ru');
+    await show(p, 'rootLocus', { locusA: { from: '0', to: '3', step: '0.1' } });
+    expect(signs('roots').filled).toEqual(['root', 'root', 'root', 'root']);
+    expect(names()).toContainEqual(['current', 'корни при нынешних значениях']);
   });
 
   it('схему изменили, пока семейство считалось: снимки — от прежней схемы, и это названо', async () => {

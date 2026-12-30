@@ -771,7 +771,13 @@ export class PlotController implements PlotInput {
         ...holes.rest,
         ...(left > 0 ? [{ text: [], reason: 'thinned' as const, required: false, count: left }] : []),
       ],
-      marks: marks.map(({ mark, owner, x, y, style }) => ({ series: owner, kind: mark.kind, x, y, style })),
+      marks: marks.map(({ mark, owner, x, y, style }) => ({
+        series: owner,
+        ...(mark.kind === 'current' && LOCI.has(diagram.kind) ? { kind: 'root', current: true } : { kind: mark.kind }),
+        x,
+        y,
+        style,
+      })),
       guides: [...guides, ...placed.leaders],
       cursors: this.#cursorTexts(shown, maps),
       drawnPoints: curves.reduce(

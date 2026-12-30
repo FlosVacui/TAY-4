@@ -44,6 +44,21 @@ describe('файл настроек (FR-UI-003, ADR-0005)', () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
+  it('папка настроек чужая (запуск без замка): файл читается, но не пишется и не переименовывается; сказано один раз', async () => {
+    put('{"theme":"dark"}');
+    const foreign = () => new Preferences(path, clock, (reason) => failures.push(reason), true);
+    const own = foreign();
+    expect(await own.read()).toEqual({ theme: 'dark' });
+    own.write({ grid: false });
+    own.write({ grid: true });
+    await own.finish();
+    expect(text()).toBe('{"theme":"dark"}');
+    expect(failures).toMatchObject([{ msg: 'MSG-066', reason: 'settings_elsewhere' }]);
+    put('{"theme":');
+    expect(await foreign().read()).toEqual({});
+    expect(readdirSync(join(folder, 'own'))).toEqual(['settings.json']);
+  });
+
   it('нет файла — читать нечего; в новый идёт только сменённое', async () => {
     const own = open();
     expect(await own.read()).toBeNull();

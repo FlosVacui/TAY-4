@@ -18,18 +18,23 @@ const VERSION = 1;
 export const FIRST_WAIT = 1000;
 
 type Raw = Record<string, unknown>;
+/** Что пишется в файл. Последние варианты — не настройка окна: снимку сеанса они не нужны. */
+export type Patch = Partial<Settings> & { readonly recent?: readonly string[] };
 
 export class Preferences {
   readonly #path: string;
   readonly #clock: Clock;
   readonly #failed: (reason: Problem) => void;
   /** Сменил пользователь, а в файле этого ещё нет. */
-  #changes: Partial<Settings> | null = null;
+  #changes: Patch | null = null;
   #writing: Promise<void> | null = null;
   #told = false;
+  /** Папка настроек — у другой запущенной программы: файл только читается (ADR-0005, раздел 3). */
+  readonly #foreign: boolean;
 
   /** `failed` — записать не удалось: один раз, пока запись снова не удастся. */
-  constructor(path: string, clock: Clock, failed: (reason: Problem) => void) {
+  constructor(path: string, clock: Clock, failed: (reason: Problem) => void, foreign = false) {
+    this.#foreign = foreign;
     this.#path = path;
     this.#clock = clock;
     this.#failed = failed;
@@ -38,7 +43,7 @@ export class Preferences {
   /** Что в файле, как есть; `null` — его нет или он не прочитался. */
   async read(): Promise<Raw | null> {
     // Программу могли снять посреди записи: временный файл с того раза остался
-    void patient(this.#clock, (task) => removeStale(this.#path, Date.now(), task)).catch(() => undefined);
+    if (!this.#foreign) void patient(this.#clock, (task) => removeStale(this.#path, Date.now(), task)).catch(() => undefined);
     try {
       return await patient(this.#clock, (task) => this.#load(task).then(({ raw }) => raw));
     } catch {
@@ -47,7 +52,12 @@ export class Preferences {
   }
 
   /** Записать смену. Записи идут по одной; неудавшаяся ждёт следующей смены или выхода. */
-  write(patch: Partial<Settings>): void {
+  write(patch: Patch): void {
+    if (this.#foreign) {
+      if (!this.#told) this.#failed(problem('MSG-066', 'settings_elsewhere', { severity: 'warning' }));
+      this.#told = true;
+      return;
+    }
     this.#changes = { ...this.#changes, ...patch };
     this.#writing ??= this.#drain().finally(() => (this.#writing = null));
   }
@@ -75,7 +85,7 @@ export class Preferences {
         const { reason, args } = diskProblem(error);
         if (!this.#told) this.#failed(problem('MSG-066', reason, { args, severity: 'warning' }));
         this.#told = true;
-        const newer = this.#changes as Partial<Settings> | null;
+        const newer = this.#changes as Patch | null;
         this.#changes = { ...own, ...newer };
         if (!newer) return;
       }
@@ -86,7 +96,7 @@ export class Preferences {
    * Файл перечитывается перед каждой записью: незнакомые поля, значения новой версии и
    * смены другой запущенной программы остаются. Не прочитался — не пишется.
    */
-  async #save(own: Partial<Settings>, task: Task): Promise<void> {
+  async #save(own: Patch, task: Task): Promise<void> {
     const folder = dirname(this.#path);
     await ask(task, folder, () => mkdir(folder, { recursive: true }));
     for (;;) {
@@ -104,6 +114,7 @@ export class Preferences {
     if (text === null) return { raw: {}, text };
     const raw = parse(text);
     if (raw) return { raw, text };
+    if (this.#foreign) return { raw: {}, text };
     // Другая программа могла успеть отложить его сама и записать хороший
     if ((await this.#text(task)) !== text) return this.#load(task);
     await ask(task, this.#path, () => rename(this.#path, `${this.#path}.bad`));

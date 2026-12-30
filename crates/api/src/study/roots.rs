@@ -672,6 +672,7 @@ fn critical_items(found: &Found, letter: bool) -> Vec<Indicator> {
     let ids = [gain, I::CriticalFrequency];
     let coarse = found.as_ref().ok().and_then(|e| e.coarse.clone());
     let loops = found.as_ref().map_or(&[][..], |e| &e.loops);
+    let (name, looped) = (if letter { "A" } else { "K" }, |x: f64| loops.contains(&x));
     let reason = match found.as_ref().map(|e| (&e.critical, e.critical.first())) {
         Err(problem) => problem.clone(),
         Ok((_, Ok(e))) => {
@@ -690,7 +691,7 @@ fn critical_items(found: &Found, letter: bool) -> Vec<Indicator> {
             // «Не пересекают» — не вся правда, если корень ушёл через бесконечность
             // или шаг велик
             if let (Missing::NoCrossing, Some(better)) =
-                (m, coarse.or_else(|| Some(escape_note(c.escapes.first()?, letter, loops))))
+                (m, coarse.or_else(|| escape_notes(&c.escapes, name, looped).into_iter().next()))
             {
                 return ids.map(|id| absent(id, better.clone())).into();
             }
@@ -761,9 +762,7 @@ fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
     if named.len() > EVENTS {
         notes.push(Problem::note(ReasonCode::MoreEvents).count("count", named.len() - EVENTS));
     }
-    let escapes = critical.escapes.iter().take(3);
-    let letter = quantity == Quantity::LetterA;
-    notes.extend(escapes.map(|e| escape_note(e, letter, loops)));
+    notes.extend(escape_notes(&critical.escapes, name, |x| loops.contains(&x)));
     // Соседние нерешённые шаги — один участок
     for (steps, reason) in [
         (&critical.unresolved, ReasonCode::CriticalUnresolvedAt),
@@ -804,14 +803,23 @@ fn next(boundary: Option<Boundary>) -> &'static str {
     }
 }
 
+/// Уходы корня через бесконечность — не больше трёх; те же слова у годографа и у
+/// D-разбиения. `looped` — вырождена ли при этом значении прямая петля.
+pub(super) fn escape_notes(
+    escapes: &[Escape],
+    name: &str,
+    looped: impl Fn(f64) -> bool,
+) -> Vec<Problem> {
+    escapes.iter().take(3).map(|e| escape_note(e, name, looped(e.value))).collect()
+}
+
 /// Корень ушёл через бесконечность: на оси его нет, но устойчивость смениться могла.
 /// R-4.3c-22.
-fn escape_note(e: &Escape, letter: bool, loops: &[f64]) -> Problem {
+fn escape_note(e: &Escape, name: &str, looped: bool) -> Problem {
     // Место найдено делением пополам: у нуля от него остаётся 10⁻³³
     let value = if e.value.abs() < 1e-15 { 0.0 } else { e.value };
-    let looped = loops.contains(&e.value);
     Problem::note(if looped { ReasonCode::LoopEscapes } else { ReasonCode::RootEscapes })
-        .text("name", if letter { "A" } else { "K" })
+        .text("name", name)
         .text("value", plain(value))
         .text("next", next(e.boundary()))
         .count("right", e.after.right)
@@ -830,9 +838,10 @@ fn node_cost(n: usize) -> usize {
 }
 
 /// Цена сборок поиска событий на одном шаге порядка `n`, мкс: около пяти сборок, даже
-/// если на шаге ничего нет. Замер RV-bug010-1: порядок 5 — 140, 12 — 330, 40 — 2000.
+/// если на шаге ничего нет. Замер 30.12.2026, разность с годографом без них: порядок 3 —
+/// 19–26, 7 — 37–61, 10 — 95–126, 15 — 205, 20 — 244, 30 — 545, 40 — 900.
 fn step_cost(n: usize) -> usize {
-    25 * n + 3 * n * n / 5
+    7 * n + n * n / 3
 }
 
 /// Дольше 0,2 с в четырёх потоках быстрой очереди — в долгую. ADR-0003, раздел 3,
@@ -1115,10 +1124,13 @@ mod tests {
         );
     }
 
-    /// Сборки входят в цену: замер RV-bug010-1, с точностью до полутора раз. R-bug010-4.
+    /// Сборки входят в цену: замер 30.12.2026, с точностью до полутора раз. R-bug010-4,
+    /// R-bug010-11.
     #[test]
     fn quiet_steps_have_a_price() {
-        for (order, steps, seconds) in [(5, 10_000, 1.4), (12, 10_000, 3.3), (40, 3000, 6.0)] {
+        for (order, steps, seconds) in
+            [(5, 10_000, 0.45), (10, 10_000, 1.1), (20, 3000, 0.73), (40, 3000, 2.7)]
+        {
             let quiet = vec![StepView { event: false, solves: 0 }; steps];
             let nodes = far_nodes(steps + 1, order);
             let cost = search_cost(nodes.iter().zip(&quiet)) as f64 / 1e6;
@@ -1147,10 +1159,10 @@ mod tests {
         let kept = values(chosen(far_nodes(10_001, 60), &views(1, &[57, 58, 80])).unwrap());
         assert_eq!(kept.len(), 251 + 4);
         assert!([57.0, 58.0, 59.0, 80.0, 81.0].iter().all(|x| kept.contains(x)));
-        // Дешёвый поиск — по всем узлам; у порядка 60 дороги уже сами сборки, скопления
-        // корней дороги всегда (R-bug010-4)
+        // Дешёвый поиск — по всем узлам, скопления корней дороги всегда. Одни сборки по
+        // карману и порядку 60 (R-bug010-11)
         assert_eq!(chosen(far_nodes(10_001, 20), &views(0, &[])).unwrap().len(), 10_001);
-        assert_eq!(chosen(far_nodes(10_001, 60), &views(0, &[])).unwrap().len(), 251);
+        assert_eq!(chosen(far_nodes(10_001, 60), &views(0, &[])).unwrap().len(), 10_001);
         assert_eq!(chosen(far_nodes(10_001, 30), &views(1, &[])).unwrap().len(), 10_001);
         assert_eq!(chosen(far_nodes(10_001, 30), &views(20, &[])).unwrap().len(), 251);
         // На короткой сетке упрощать нечего

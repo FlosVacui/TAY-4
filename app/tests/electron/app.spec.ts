@@ -181,7 +181,7 @@ test('правка идёт через главный процесс и возв
   await expect(k).toHaveValue('');
 });
 
-test('песочница: в окне нет Node, моста хватает только на восемь вызовов', async () => {
+test('песочница: в окне нет Node, моста хватает только на десять вызовов', async () => {
   const inside = await page.evaluate(() => ({
     require: typeof (globalThis as Record<string, unknown>).require,
     process: typeof (globalThis as Record<string, unknown>).process,
@@ -190,7 +190,7 @@ test('песочница: в окне нет Node, моста хватает т�
   expect(inside).toEqual({
     require: 'undefined',
     process: 'undefined',
-    bridge: ['fault', 'hello', 'onAsk', 'onCore', 'onMenu', 'onNotice', 'onSnapshot', 'send'],
+    bridge: ['drop', 'fault', 'hello', 'onAsk', 'onCore', 'onLists', 'onMenu', 'onNotice', 'onSnapshot', 'send'],
   });
   const prefs = await program.evaluate(({ webContents }) => {
     const [contents] = webContents.getAllWebContents();
@@ -800,11 +800,20 @@ test('вывод: рисунок трёх форматов, кривые и ка
   await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
   await page.getByRole('menuitem', { name: /CSV/ }).click();
   await expect(notices).toContainText(/(Файл|File) кривые\.csv/);
-  const lines = readFileSync(csv, 'utf8').trimEnd().split('\n');
-  expect(lines[0]).toMatch(/^\uFEFF(серия;кривая;параметр|series;curve;parameter);x;y;/);
-  expect(lines.length).toBeGreaterThan(500);
+  const lines = () => readFileSync(csv, 'utf8').trimEnd().split('\n');
+  // Знак — от региона системы, пока его не сменили (FR-OUT-020): у русского — запятая и «;»
+  const russian = lines()[0]?.includes('серия');
+  expect(lines()[0]).toMatch(russian ? /^\uFEFFсерия;кривая;параметр;x;y;/ : /^\uFEFFseries,curve,parameter,x,y,/);
+  expect(lines()[1]).toMatch(russian ? /;\d+,\d+/ : /,\d+\.\d+/);
+  expect(lines().length).toBeGreaterThan(500);
   // Обе серии: текущая и снимок
-  expect(new Set(lines.slice(1).map((line) => line.split(';')[0])).size).toBe(2);
+  expect(new Set(lines().slice(1).map((line) => line.split(russian ? ';' : ',')[0])).size).toBe(2);
+  // Сменили командой меню — следующий файл уже с другим
+  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
+  await page.getByRole('menuitemcheckbox', { name: russian ? /^Точка/ : /^Comma/ }).click();
+  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
+  await page.getByRole('menuitem', { name: /CSV/ }).click();
+  await expect.poll(() => lines()[0]).toMatch(russian ? /^\uFEFFсерия,кривая/ : /^\uFEFFseries;curve/);
 
   // Буфер обмена подставной: настоящий проверка не трогает
   await program.evaluate(({ clipboard }) => {

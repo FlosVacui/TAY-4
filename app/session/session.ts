@@ -1,6 +1,7 @@
-import type { FieldRule, Position, Problem, ReasonCode, StepGrid, SyncCore, SystemInput, VariantData } from '../contract';
+import type { FieldRule, Position, Problem, ReasonCode, StepGrid, SyncCore, SystemInput } from '../contract';
 import { problem } from '../contract';
 import type { CommandReply, Load, SessionCommand } from './commands';
+import type { Content } from './content';
 import type { Kept } from './history';
 import { History } from './history';
 import type {
@@ -84,8 +85,17 @@ export function blocksOf(variant: Variant, target: SliderTarget): Position[] {
     : blocks.filter((position) => selected(variant, position).params.includes(target.letter));
 }
 
-/** Вариант для записи в файл: те же поля, только без запрета на правку. */
-export const dataOf = (variant: Variant): VariantData => variant as unknown as VariantData;
+/** Граница окна процесса — точная запись числа: ничего, кроме печатных знаков. */
+const PLAIN = /^[\x21-\x7e]{1,64}$/;
+
+/** Система снимка: название и незнакомые поля файла — у самого варианта. */
+const systemPart = ({ order, randomSeed, letters, elements }: Variant): Variant => ({
+  title: '',
+  order,
+  randomSeed,
+  letters,
+  elements,
+});
 
 interface Gesture {
   /** Номер окна: по нему узнаются движения того же жеста. */
@@ -119,6 +129,7 @@ export class Session {
   /** Номер последнего снимка и семейства: не переиспользуется. */
   #pinned = 0;
   #snapshot: Snapshot;
+  #content: Content;
 
   constructor(id: number, core: SyncCore, start: Partial<Load> & { settings?: Settings } = {}) {
     this.id = id;
@@ -130,18 +141,26 @@ export class Session {
       variant: start.variant ?? DEFAULT_VARIANT,
       params: DEFAULT_PARAMS,
       settings: start.settings ?? DEFAULT_SETTINGS,
-      file: { name: null, dirty: false, ...start.file },
-      pins: [],
+      file: { name: null, ...start.file, dirty: start.dirty ?? false },
+      pins: this.#renamed(start.pins),
       undo: null,
       redo: null,
       sliding: null,
       accepted: null,
       adopted: null,
     };
+    this.#content = { variant: this.#snapshot.variant, pins: this.#snapshot.pins };
   }
 
   get snapshot(): Snapshot {
     return this.#snapshot;
+  }
+
+  /** Что писать в файл: тот же объект, пока ни вариант, ни снимки не сменились. */
+  get content(): Content {
+    const { variant, pins } = this.#snapshot;
+    if (this.#content.variant !== variant || this.#content.pins !== pins) this.#content = { variant, pins };
+    return this.#content;
   }
 
   subscribe(run: (snapshot: Snapshot) => void): () => void {
@@ -151,11 +170,22 @@ export class Session {
   }
 
   /** Другой вариант в том же окне: история очищается, параметры остаются. */
-  load({ variant, file }: Load): void {
+  load({ variant, pins, file, dirty = false }: Load): void {
     this.#history.clear();
     this.#gesture = null;
     const opened = this.#snapshot.opened + 1;
-    this.#publish({ variant, file: { ...file, dirty: false }, opened, sliding: null, accepted: null, adopted: null, pins: [] });
+    const own = this.#renamed(pins);
+    this.#publish({ variant, file: { ...file, dirty }, opened, sliding: null, accepted: null, adopted: null, pins: own });
+  }
+
+  /** Снимки файла под именами этого сеанса: прежние имена не повторяются. */
+  #renamed(pins: readonly Pin[] = []): Pin[] {
+    const families = new Map<string, string>();
+    return pins.map((pin) => {
+      const { group } = pin;
+      if (group && !families.has(group.id)) families.set(group.id, `family-${this.#pinned + 1}`);
+      return { ...pin, id: this.#name(), group: group && { ...group, id: families.get(group.id) ?? group.id } };
+    });
   }
 
   /** «Новый вариант»: вариант по умолчанию в том же окне (FR-SCH-008). */
@@ -164,9 +194,9 @@ export class Session {
   }
 
   /** Записано, не записано, переименовано: сообщает владелец. */
-  setFile(patch: Partial<Omit<FileState, 'problem'>> & { problem?: Problem | undefined }): void {
-    const { problem: reason, ...rest } = { ...this.#snapshot.file, ...patch };
-    this.#publish({ file: { ...rest, ...(reason && { problem: reason }) } });
+  setFile(patch: Partial<Omit<FileState, 'problem' | 'partial'>> & { problem?: Problem | undefined; partial?: Problem | undefined }): void {
+    const { problem: reason, partial, ...rest } = { ...this.#snapshot.file, ...patch };
+    this.#publish({ file: { ...rest, ...(reason && { problem: reason }), ...(partial && { partial }) } });
   }
 
   /** Окна больше нет: ползунок отпускать некому. Сообщает владелец окна. */
@@ -312,16 +342,17 @@ export class Session {
     }
   }
 
-  /** Снимки меняются с отменой, но файл от этого не изменён. */
+  /** Снимки меняются с отменой и лежат в файле: сменились — он изменён. */
   #setPins(pins: readonly Pin[], label: 'hold' | 'unhold'): void {
     const { variant, pins: before } = this.#snapshot;
     this.#history.pushPins(variant, { t: label }, { before, after: pins });
-    this.#publish({ pins });
+    this.#publish({ pins, file: this.#dirty() });
   }
 
   #hold({ variant, params, resume }: Pick<Pin, 'variant' | 'params' | 'resume'>): void {
     const { pins } = this.#snapshot;
-    const own = { variant, params, resume };
+    const own = { variant: systemPart(variant), params, resume };
+    if (resume && ![resume.from, resume.to].every((text) => PLAIN.test(text))) throw badRequest();
     if (repeated(pins, own)) throw new Refusal(because('pinRepeated'));
     if (handHeld(pins) >= PIN_LIMIT) throw new Refusal(because('pinLimit', { limit: PIN_LIMIT }));
     let slot = 1;
@@ -338,8 +369,14 @@ export class Session {
    * Семейство по A (М-H-019): все значения, кроме последнего, — снимки, последнее —
    * буква A. Новое сменяет прежнее, ручные снимки остаются. Отмена — одна на всё.
    */
-  #family(texts: readonly string[], range: StepGrid): void {
+  #family(texts: readonly string[], asked: StepGrid): void {
     if (texts.length === 0 || texts.length > FAMILY_LIMIT) throw badRequest();
+    // Диапазон лежит в файле вместе со снимками: негодному там не место. Шага нет — значения
+    // перечислены, а не построены
+    const listed = asked.step === '';
+    const range = this.#range(asked, { ...GRID_RULES.locusA, ...(listed && { step: LETTER_RULE }) });
+    const built = listed ? null : this.#core.ask({ kind: 'familyValues', a: range });
+    if (built && !built.ok) throw new Refusal(built.problem);
     const { variant, params, pins: before } = this.#snapshot;
     const values = texts.map((text) => this.#field(text, LETTER_RULE, { field: 'A' }));
     const last = values.at(-1) ?? '';
@@ -353,7 +390,7 @@ export class Session {
     const group = { id: `family-${this.#pinned + 1}`, range, last };
     const own = variants.map((held, i): Pin => ({
       id: this.#name(),
-      variant: held,
+      variant: systemPart(held),
       params: pinParams(params),
       resume: null,
       group,
@@ -362,7 +399,7 @@ export class Session {
     const pins = [...before.filter((pin) => !pin.group), ...own];
     // Снимки и последнее значение приходят в окно вместе
     this.#history.push(variant, next, { t: 'family' }, null, { pins: { before, after: pins } });
-    this.#publish({ pins, variant: next, ...(next !== variant && { file: this.#dirty() }) });
+    this.#publish({ pins, variant: next, file: this.#dirty() });
   }
 
   /**
@@ -443,6 +480,14 @@ export class Session {
     return params.mode === 'compat11' && params.pade > 4 ? { ...params, pade: 4 } : params;
   }
 
+  #range({ from, to, step }: StepGrid, rules: Record<keyof StepGrid, FieldRule>): StepGrid {
+    return {
+      from: this.#field(from, rules.from, undefined),
+      to: this.#field(to, rules.to, undefined),
+      step: this.#field(step, rules.step, undefined),
+    };
+  }
+
   #storedParams(patch: Partial<SessionParams>): Partial<SessionParams> {
     const stored: Record<string, unknown> = {};
     for (const name of Object.keys(patch) as (keyof SessionParams)[]) {
@@ -451,13 +496,7 @@ export class Session {
         const text = this.#field(String(value), NUMBER_RULES[name as keyof typeof NUMBER_RULES], undefined);
         stored[name] = typeof value === 'number' ? Number(text) : text;
       } else if (name in GRID_RULES) {
-        const rules = GRID_RULES[name as keyof typeof GRID_RULES];
-        const { from, to, step } = value as StepGrid;
-        stored[name] = {
-          from: this.#field(from, rules.from, undefined),
-          to: this.#field(to, rules.to, undefined),
-          step: this.#field(step, rules.step, undefined),
-        };
+        stored[name] = this.#range(value as StepGrid, GRID_RULES[name as keyof typeof GRID_RULES]);
       }
     }
     return stored;
@@ -494,7 +533,7 @@ export class Session {
       params: { ...params, ...back },
       ...(pins && { pins }),
       ...(resume !== undefined && whole && { adopted: { version: this.#snapshot.version + 1, resume } }),
-      ...(variant !== this.#snapshot.variant && { file: this.#dirty() }),
+      ...((variant !== this.#snapshot.variant || (pins && pins !== this.#snapshot.pins)) && { file: this.#dirty() }),
     });
   }
 

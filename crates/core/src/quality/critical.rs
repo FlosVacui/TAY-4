@@ -13,7 +13,7 @@ use crate::complex::{Complex, ComplexDd};
 use crate::dd::Dd;
 use crate::error::{Error, Result};
 use crate::math::{exp10, log10};
-use crate::poly::Bounded;
+use crate::poly::{Bounded, Poly};
 use crate::roots::{Roots, find};
 use crate::routh::{Degeneracy, NodePoly, RootCount, Routh, Stability, map_ordered, routh};
 
@@ -560,17 +560,46 @@ impl<E: From<Error> + Send, S: Fn(f64) -> core::result::Result<NodePoly, E> + Sy
         Ok(share(&here) <= VANISHED * near)
     }
 
-    /// Уход одного вещественного корня через бесконечность — всё, что случилось при
-    /// значении `x`: справа стало на один корень больше или меньше, а на оси пусто.
-    fn is_alone(&self, x: f64, c: &Change) -> core::result::Result<bool, E> {
-        let (a, b) = (c.before.count, c.after.count);
+    /// Уход корней через бесконечность — всё, что случилось при значении `x`: корни,
+    /// которые остались конечными, на оси не стоят, и число нулевых не менялось.
+    ///
+    /// Уйти может и несколько сразу: при 1 + R·G = 0 обращаются в ноль все коэффициенты,
+    /// где стоит эта сумма (R-bug010-12). Конечные корни — у многочлена без них.
+    /// `sides` — как у [`Search::leaves`].
+    fn is_alone(
+        &self,
+        x: f64,
+        (before, after): (&Routh, &Routh),
+        sides: [f64; 2],
+    ) -> core::result::Result<bool, E> {
         // нулевые корни, которые стоят на месте, уходу не помеха
-        let still = c.before.zero_roots.min(c.after.zero_roots);
-        if a.axis != still || b.axis != still || a.right.abs_diff(b.right) != 1 {
+        let still = before.zero_roots.min(after.zero_roots);
+        if before.count.axis != still || after.count.axis != still {
             return Ok(false);
         }
-        let on_axis = |r: &RootPoint| is_still(r) && r.z != Complex::ZERO;
-        Ok(self.node(x)?.is_some_and(|n| !n.roots.iter().any(on_axis)))
+        let (Some(here), around) = (self.powers(x)?, self.around(x, sides)?) else {
+            return Ok(false);
+        };
+        // доля каждого коэффициента от него же рядом; тот, что нуль и рядом, — тоже нуль
+        let coeff = |c: &[f64], k: usize| c.get(k).copied().unwrap_or(0.0).abs();
+        let count = around.iter().map(Vec::len).max().unwrap_or(0);
+        let share = |k: usize| {
+            let near = around.iter().map(|c| coeff(c, k)).fold(0.0, f64::max);
+            if near > 0.0 { coeff(&here, k) / near } else { 0.0 }
+        };
+        let shares: Vec<f64> = (0..count).map(share).collect();
+        let least = VANISHED * shares.iter().copied().fold(0.0, f64::max);
+        let Some(top) = shares.iter().rposition(|s| *s > least) else { return Ok(false) };
+        if top < still || shares[still] <= least {
+            // вместе со старшим исчез и свободный член: через ноль прошёл другой корень
+            return Ok(false);
+        }
+        let finite: Vec<f64> = here[still..=top].iter().rev().copied().collect();
+        match find(&(&Poly::new(finite)?).into(), self.cancel) {
+            Ok(roots) => Ok(!roots.groups().iter().any(|g| is_still(&RootPoint::from(g)))),
+            Err(Error::Cancelled) => Err(Error::Cancelled.into()),
+            Err(_) => Ok(false),
+        }
     }
 
     /// Повороты ветвей в узле `k + 1`, которые дошли до оси или неотличимы от этого:
@@ -608,43 +637,125 @@ impl<E: From<Error> + Send, S: Fn(f64) -> core::result::Result<NodePoly, E> + Sy
         Ok(out)
     }
 
-    /// Пара, которая стоит на оси ровно в крайнем узле `edge`, внутри сетки с неё сходит:
-    /// число корней в самом узле и первое значение внутри, где пара уже в стороне, с его
+    /// Пара, которая стоит на оси ровно в узле `at`, рядом с ним с неё сходит: число
+    /// корней в самом узле и первое значение в сторону `to`, где пара уже в стороне, с его
     /// числом корней. `None` — пары на оси нет или решить нельзя.
     ///
     /// В узле решают корни, а не счёт по Раусу: сторону пары на оси он выбирает по
     /// округлению коэффициентов, и рядом с узлом тоже (BUG-014).
-    fn edge(&self, edge: &LocusNode, next: &LocusNode) -> core::result::Result<Option<Settled>, E> {
-        if !undamped(edge) || edge.value == next.value {
-            return Ok(None);
-        }
+    fn settled(&self, at: &LocusNode, to: f64) -> core::result::Result<Option<Settled>, E> {
         let sum = |n: &LocusNode, of: &dyn Fn(&RootPoint) -> bool| {
             n.roots.iter().filter(|r| of(r)).map(|r| r.multiplicity).sum::<usize>()
         };
+        let zeros = |n: &LocusNode| sum(n, &|r| r.z == Complex::ZERO);
+        // двойной нуль — та же пара, но при ω = 0
+        if (!undamped(at) && zeros(at) < 2) || at.value == to {
+            return Ok(None);
+        }
         let right = |r: &RootPoint| r.z.re > 0.0 && !is_still(r);
-        let count = RootCount { right: sum(edge, &right), axis: sum(edge, &is_still) };
+        let count = RootCount { right: sum(at, &right), axis: sum(at, &is_still) };
         for share in EDGE {
-            let x = edge.value + share * (next.value - edge.value);
+            let x = at.value + share * (to - at.value);
             let Some(node) = self.node(x)? else { return Ok(None) };
-            if undamped(&node) {
+            let pair = |r: &RootPoint| r.z.im != 0.0 && is_exact(r);
+            if node.roots.iter().any(pair) || (!undamped(at) && zeros(&node) == zeros(at)) {
                 continue;
             }
             // остальные корни сторону не сменили, иначе рядом есть и другое событие
-            let same = |(p, q): &Link| is_still(p) || right(p) == right(q);
-            let alone = follow(&edge.roots, &node.roots).iter().all(same);
-            let Some(c) = self.count(x)?.filter(|c| alone && c.count.right == sum(&node, &right))
-            else {
+            let right_here = |r: &RootPoint| r.z.re > 0.0 && !is_exact(r);
+            let same = |(p, q): &Link| is_still(p) || right(p) == right_here(q);
+            if !follow(&at.roots, &node.roots).iter().all(same) {
                 return Ok(None);
-            };
-            let zero_roots = sum(edge, &|r| r.z == Complex::ZERO);
-            return Ok(Some(Settled { edge: Routh { count, zero_roots, ..c }, x, inside: c }));
+            }
+            // сторона решена, когда корни и счёт по Раусу согласны
+            let Some(c) = self.count(x)? else { return Ok(None) };
+            if c.count.right == sum(&node, &right_here) {
+                let at = Routh { count, zero_roots: zeros(at), ..c };
+                return Ok(Some(Settled { at, x, inside: c }));
+            }
         }
         Ok(None)
     }
 
+    /// Окрестность внутреннего узла `at`, в котором пара стоит на оси. Событие там одно, и
+    /// место его — узел: по Раусу рядом выходило ещё одно, ложное (R-bug010-10). `near` —
+    /// куда смотреть в обе стороны, `steps` — номера соседних шагов.
+    fn stand(
+        &self,
+        at: &LocusNode,
+        near: [f64; 2],
+        steps: (usize, usize),
+    ) -> core::result::Result<Option<Stand>, E> {
+        // пара рядом с осью, но не на ней
+        if !at.roots.iter().any(is_exact) {
+            return Ok(None);
+        }
+        let Some(a) = self.settled(at, near[0])? else { return Ok(None) };
+        let Some(b) = self.settled(at, near[1])? else { return Ok(None) };
+        // Пара вернулась на свою сторону. Если от оси она отошла не сразу, между узлом и
+        // этим местом могло быть и два перехода: их найдёт общий поиск
+        let far = |s: &Settled, to: f64| (s.x - at.value) / (to - at.value) > 2.0 * EDGE[1];
+        if a.inside.count == b.inside.count && (far(&a, near[0]) || far(&b, near[1])) {
+            return Ok(None);
+        }
+        // Медленная пара рядом с осью тоже кажется стоящей на ней, а место её события —
+        // дальше от узла: его найдёт общий поиск
+        let mut found = Vec::new();
+        self.changes((a.x, a.inside), (b.x, b.inside), steps, &mut found)?;
+        let away = |x: f64| {
+            let to = if x < at.value { near[0] } else { near[1] };
+            (x - at.value) / (to - at.value) > EDGE[0]
+        };
+        if found.iter().any(|c| away(c.low) || away(c.high)) {
+            return Ok(None);
+        }
+        // Все перемены — в стороне от узла: место события точное, общий поиск найдёт его же
+        if let (Some(first), Some(last)) = (found.first(), found.last()) {
+            let band = self.band(at, near)?;
+            if first.low > at.value + band || last.high < at.value - band {
+                return Ok(None);
+            }
+        }
+        let order = order(at);
+        if [&a, &b].iter().any(|s| s.inside.degree != order) {
+            // заодно уходит корень через бесконечность: решает общий поиск
+            return Ok(None);
+        }
+        let change = Change {
+            low: a.x,
+            high: b.x,
+            before: a.inside,
+            after: b.inside,
+            axis: Some((at.value, at.value)),
+            edge: false,
+            nodes: steps,
+        };
+        Ok(Some(Stand { from: Some(a), to: Some(b), change }))
+    }
+
+    /// Насколько место события может отойти от узла `at`, в котором пара стоит на оси:
+    /// 10⁻¹³ шага либо полоса, где сторону пары решает одно округление коэффициентов
+    /// ([`noise_width`] без запаса).
+    fn band(&self, at: &LocusNode, near: [f64; 2]) -> core::result::Result<f64, E> {
+        let step = (near[1] - at.value).max(at.value - near[0]);
+        let least = 1e-13 * step;
+        let Some(pair) = at.roots.iter().find(|r| r.z.im > 0.0 && is_exact(r)) else {
+            return Ok(least);
+        };
+        let h = 1e-4 * (near[1] - at.value).min(at.value - near[0]);
+        let poly = |x: f64| (self.system)(x);
+        let (NodePoly::Poly(d), NodePoly::Poly(low), NodePoly::Poly(high)) =
+            (poly(at.value)?, poly(at.value - h)?, poly(at.value + h)?)
+        else {
+            return Ok(least);
+        };
+        let width = noise_width(&d, (&low, &high), h, pair.z.im) / (4 * (d.degree() + 1)) as f64;
+        Ok(if width.is_finite() { least.max(width.min(EDGE[0] * step)) } else { least })
+    }
+
     /// Один шаг сетки: смены числа корней между узлами `k` и `k + 1`.
     ///
-    /// `ends` — где пара сошла с оси от краёв сетки: ближе к краю шаги не разбираются.
+    /// `stands` — узлы, где пара стоит на оси: их окрестности уже разобраны.
     fn step(
         &self,
         k: usize,
@@ -652,7 +763,7 @@ impl<E: From<Error> + Send, S: Fn(f64) -> core::result::Result<NodePoly, E> + Sy
         links: &[Vec<Link>],
         flips: &[Flip],
         turns: &[(f64, bool)],
-        ends: &[Option<Settled>; 2],
+        stands: &[Stand],
     ) -> core::result::Result<Part, E> {
         // спокойный шаг корней не считает, поэтому отмена опрашивается и здесь
         if self.cancel.is_cancelled() {
@@ -660,25 +771,24 @@ impl<E: From<Error> + Send, S: Fn(f64) -> core::result::Result<NodePoly, E> + Sy
         }
         let (a, b, link) = (&nodes[k], &nodes[k + 1], &links[k]);
         let mut out = Part::default();
-        let past = |s: &Settled| b.value <= s.x;
-        let before = |s: &Settled| a.value >= s.x;
-        if a.value == b.value
-            || ends[0].as_ref().is_some_and(past)
-            || ends[1].as_ref().is_some_and(before)
-        {
+        let known = |x: f64| stands.iter().any(|s| s.covers(x));
+        if a.value == b.value || stands.iter().any(|s| s.covers(a.value) && s.covers(b.value)) {
             return Ok(out);
         }
         // повороты ветвей, которые дошли до оси или неотличимы от этого внутри шага
-        let own = turns.iter().filter(|t| t.0 > a.value && t.0 <= b.value);
+        let own = turns.iter().filter(|t| t.0 > a.value && t.0 <= b.value && !known(t.0));
         let near = own.clone().any(|t| t.1);
         let turned: Vec<f64> = own.map(|t| t.0).collect();
-        let crossed = link.iter().any(|(p, q)| opposite(p.side(), q.side()));
+        // край области внутри шага
+        let start = stands.iter().filter(|s| s.covers(a.value)).find_map(|s| s.to.as_ref());
+        let end = stands.iter().filter(|s| s.covers(b.value)).find_map(|s| s.from.as_ref());
+        // у пары, которая стоит на оси, сторона случайна
+        let still =
+            |(p, q): &Link| (start.is_some() && is_still(p)) || (end.is_some() && is_still(q));
+        let crossed = link.iter().any(|l| opposite(l.0.side(), l.1.side()) && !still(l));
         // знак коэффициента сменился: пробные точки по обе стороны каждой смены
         let mut marks: Vec<f64> = flips.iter().filter(|f| f.step == k).map(|f| f.value).collect();
         let (left, right) = (Counts::of(&a.roots), Counts::of(&b.roots));
-        // край области внутри шага
-        let start = ends[0].as_ref().filter(|s| s.x > a.value);
-        let end = ends[1].as_ref().filter(|s| s.x < b.value);
         let whole = start.is_none() && end.is_none();
         let quiet = left.axis == 0 && left == right && !crossed && whole && marks.is_empty();
         if quiet && turned.is_empty() {
@@ -1214,6 +1324,23 @@ fn is_still(r: &RootPoint) -> bool {
     r.side() == RootSide::Axis || r.z.re.abs() <= STANDING * r.z.abs()
 }
 
+/// Корень на оси с точностью, до которой его находят: место события от узла не отличить.
+/// Своему кругу верят, пока он мал: у почти кратных корней он велик.
+fn is_exact(r: &RootPoint) -> bool {
+    let size = r.z.abs();
+    let own = if r.radius <= STANDING * size { r.radius } else { 0.0 };
+    r.z.re.abs() <= own.max(ROUND * size)
+}
+
+/// Правых корней нет, а на оси хотя бы один стоит. Решают корни: у D-разбиения и у
+/// годографа правило одно (BUG-014).
+pub(crate) fn stands_on_axis(node: &LocusNode) -> bool {
+    node.roots.iter().all(|r| is_exact(r) || r.z.re < 0.0) && node.roots.iter().any(is_exact)
+}
+
+/// Наибольшее |Re|/|z| пары, которую от оси отделяет одно округление коэффициентов.
+const ROUND: f64 = 1e-12;
+
 /// В узле на оси стоит пара ±jω.
 fn undamped(node: &LocusNode) -> bool {
     node.roots.iter().any(|r| r.z.im != 0.0 && is_still(r))
@@ -1242,16 +1369,53 @@ fn order(n: &LocusNode) -> usize {
     n.roots.iter().map(|r| r.multiplicity).sum()
 }
 
-/// Пара сошла с оси, на которой стояла в крайнем узле сетки.
+/// Пара сошла с оси, на которой стояла в узле.
 struct Settled {
     /// Число корней в самом узле.
-    edge: Routh,
-    /// Первое значение внутри, где пара уже в стороне, и число корней там.
+    at: Routh,
+    /// Первое значение рядом, где пара уже в стороне, и число корней там.
     x: f64,
     inside: Routh,
 }
 
-/// На какой доле шага внутрь от крайнего узла смотреть, сошла ли пара с оси.
+/// Узел, в котором пара стоит на оси, и что с ней вокруг него. У крайнего узла сетки
+/// одной стороны нет.
+struct Stand {
+    from: Option<Settled>,
+    to: Option<Settled>,
+    /// Смена числа корней, которая здесь случилась.
+    change: Change,
+}
+
+impl Stand {
+    /// Значение внутри окрестности узла, края включены.
+    fn covers(&self, x: f64) -> bool {
+        self.range().0 <= x && x <= self.range().1
+    }
+
+    /// Крайний узел сетки `value`.
+    fn at_edge(value: f64, s: Settled, nodes: (usize, usize)) -> Self {
+        let first = s.x > value;
+        let change = Change {
+            low: value.min(s.x),
+            high: value.max(s.x),
+            before: if first { s.at } else { s.inside },
+            after: if first { s.inside } else { s.at },
+            axis: Some((value, value)),
+            edge: true,
+            nodes,
+        };
+        let (from, to) = if first { (None, Some(s)) } else { (Some(s), None) };
+        Self { from, to, change }
+    }
+
+    fn range(&self) -> (f64, f64) {
+        let value = |s: &Option<Settled>, own: f64| s.as_ref().map_or(own, |s| s.x);
+        (value(&self.from, self.change.low), value(&self.to, self.change.high))
+    }
+}
+
+/// На какой доле шага от узла смотреть, сошла ли пара с оси.
 const EDGE: [f64; 3] = [1e-9, 1e-6, 1e-3];
 
 /// Скорость корня −D_A/D_p определена: он простой. У группы D_p — ноль.
@@ -1605,16 +1769,34 @@ pub fn critical<E: From<Error> + Send>(
         search.stands(&nodes[k], &nodes[k + 1], far)
     })?;
     let leaving = search.leaving(nodes, &standing)?;
-    // пара, которая на оси стоит только в самом крайнем узле
-    let end = |edge: usize, next: usize, step: usize| {
-        if standing[step] { Ok(None) } else { search.edge(&grid[edge], &grid[next]) }
-    };
-    let ends = if steps == 0 {
-        [None, None]
-    } else {
-        let last = grid.len() - 1;
-        [end(0, 1, 0)?, end(last, last - 1, steps - 1)?]
-    };
+    // узлы, в которых пара стоит на оси, а вокруг — нет
+    let stands = map_ordered::<_, E>(nodes.len(), |k| {
+        let near = [k.checked_sub(1), (k < steps).then_some(k)];
+        let busy = |s: usize| standing[s] || (near[0].is_some() && near[1].is_some() && leaving[s]);
+        if near.iter().flatten().any(|&s| busy(s)) {
+            return Ok(None);
+        }
+        let own = &nodes[k];
+        let (left, right) =
+            (near[0].map(|s| grid[home[s]].value), near[1].map(|s| grid[home[s] + 1].value));
+        let one = |to, steps| {
+            Ok::<_, E>(search.settled(own, to)?.map(|s| Stand::at_edge(own.value, s, steps)))
+        };
+        match (left, right) {
+            (Some(a), Some(b)) => search.stand(own, [a, b], (k - 1, k + 1)),
+            (None, Some(b)) => one(b, (0, 1)),
+            (Some(a), None) => one(a, (steps - 1, steps)),
+            (None, None) => Ok(None),
+        }
+    })?;
+    let mut known: Vec<Stand> = Vec::new();
+    for s in stands.into_iter().flatten() {
+        // две окрестности не пересекаются: вторую разбирает общий поиск
+        if known.last().is_none_or(|last| last.range().1 < s.range().0) {
+            known.push(s);
+        }
+    }
+    let stands = known;
     // Незатухающая пара: после округления коэффициентов её сторона случайна, и
     // счёт корней ничего не доказывает. Такие шаги не разбираются.
     let turns = map_ordered::<_, E>(steps.saturating_sub(1), |k| {
@@ -1628,48 +1810,25 @@ pub fn critical<E: From<Error> + Send>(
             return Ok(Part { unresolved: true, ..Part::default() });
         }
         let turns = turns[k.saturating_sub(1)..turns.len().min(k + 1)].concat();
-        search.step(k, nodes, &links, &flips, &turns, &ends)
+        search.step(k, nodes, &links, &flips, &turns, &stands)
     })?;
     out.undamped.extend((0..steps).filter(|&k| standing[k]).map(|k| (home[k], home[k] + 1)));
     let mut changes: Vec<Change> = Vec::new();
-    if let Some(e) = &ends[0] {
-        let axis = Some((nodes[0].value, nodes[0].value));
-        let (low, high) = (nodes[0].value, e.x);
-        changes.push(Change {
-            low,
-            high,
-            before: e.edge,
-            after: e.inside,
-            axis,
-            edge: true,
-            nodes: (0, 1),
-        });
-    }
     for (k, part) in parts.into_iter().enumerate() {
         if part.unresolved {
             out.unresolved.push((home[k], home[k] + 1));
         }
         changes.extend(part.changes);
     }
-    if let Some(e) = &ends[1] {
-        let axis = Some((nodes[steps].value, nodes[steps].value));
-        let (low, high) = (e.x, nodes[steps].value);
-        let nodes = (steps - 1, steps);
-        changes.push(Change {
-            low,
-            high,
-            before: e.inside,
-            after: e.edge,
-            axis,
-            edge: true,
-            nodes,
-        });
-    }
+    changes.extend(stands.iter().map(|s| s.change));
+    changes.sort_by(|a, b| a.low.total_cmp(&b.low).then(a.high.total_cmp(&b.high)));
     // Уход корня через бесконечность меняет их число справа. Число прежнее — значит, тут
     // же другой корень прошёл через ось, и развести их нельзя. У ухода в самом узле
     // смена бывает и по другую его сторону, поэтому смотрятся все шаги.
     for f in flips.iter().filter(|f| f.leaves && !standing[f.step] && !leaving[f.step]) {
-        let reach = 1e-6 * (nodes[f.step + 1].value - nodes[f.step].value);
+        // от исходного шага: у самого ухода добавленные узлы стоят теснее, чем ошибка места
+        let k = home[f.step];
+        let reach = 1e-6 * (grid[k + 1].value - grid[k].value);
         let near = |c: &Change| c.low - reach <= f.value && f.value <= c.high + reach;
         if !changes.iter().any(near) {
             out.unresolved.push((home[f.step], home[f.step] + 1));
@@ -1702,23 +1861,40 @@ pub fn critical<E: From<Error> + Send>(
             _ => merged.push(c),
         }
     }
-    for c in merged {
-        let (before, after) = (c.before.count, c.after.count);
-        // Отрезок накрыл узел, где коэффициент — точный ноль: событие в нём. Рядом с
-        // уходом корень огромен, и по нему ничего не решить.
-        let zeros = flips.iter().map(|f| f.value).filter(|x| c.low <= *x && *x <= c.high);
-        let mut zeros = zeros;
+    // Отрезок накрыл узел, где коэффициент — точный ноль: событие в нём. Рядом с уходом
+    // корень огромен, и по нему ничего не решить.
+    let place = |c: &Change| {
+        let mut zeros = flips.iter().map(|f| f.value).filter(|x| c.low <= *x && *x <= c.high);
         let exact = zeros.find(|x| nodes[c.nodes.0..=c.nodes.1].iter().any(|n| n.value == *x));
         let middle = exact.unwrap_or(0.5 * c.low + 0.5 * c.high);
-        let value = c.axis.map_or(middle, |(a, b)| 0.5 * a + 0.5 * b);
+        c.axis.map_or(middle, |(a, b)| 0.5 * a + 0.5 * b)
+    };
+    // Несколько корней ушли разом: коэффициенты обращаются в ноль в соседних f64, и число
+    // корней между ними меняется ступенями. Это один уход (R-bug010-12)
+    let mut whole: Vec<(Change, bool)> = Vec::with_capacity(merged.len());
+    for c in merged {
+        let k = home[c.nodes.0];
+        let reach = 1e-6 * (grid[k + 1].value - grid[k].value);
+        let value = place(&c);
+        let leaves = !c.edge && search.leaves(value, sides(c.nodes.0, value))?;
+        match whole.last_mut() {
+            Some((last, true)) if leaves && c.low - last.high <= reach => {
+                (last.high, last.after, last.nodes.1) = (c.high, c.after, c.nodes.1);
+                last.axis = None;
+            }
+            _ => whole.push((c, leaves)),
+        }
+    }
+    for (c, leaves) in whole {
+        let (before, after) = (c.before.count, c.after.count);
+        let value = place(&c);
         // номера исходных узлов
         let within = (home[c.nodes.0], home[c.nodes.1 - 1] + 1);
         // Корень ушёл через бесконечность: на оси его нет, а частота, найденная рядом, —
         // случайное число. Если тут же произошло и другое событие, разделить их нельзя:
         // шаг не определён (М-K-114).
         let near = sides(c.nodes.0, value);
-        let leaves = !c.edge && search.leaves(value, near)?;
-        if leaves && search.is_alone(value, &c)? {
+        if leaves && search.is_alone(value, (&c.before, &c.after), near)? {
             out.escapes.push(Escape { value, before, after, nodes: within });
             continue;
         }
@@ -1788,7 +1964,7 @@ mod tests {
         assert!(!found.is_empty() && found.iter().all(|t| !t.1 && t.0 < 1.0), "{found:?}");
         // левый шаг находит оба пересечения, правый — ничего
         let count = |k: usize| {
-            let part = search.step(k, &nodes, &links, &[], &found, &[None, None]).unwrap();
+            let part = search.step(k, &nodes, &links, &[], &found, &[]).unwrap();
             (part.changes.is_empty(), part.unresolved)
         };
         assert_eq!((count(0), count(1)), ((false, false), (true, false)));

@@ -34,3 +34,13 @@ for (const scale of [1, 1.5, 2]) {
     }
   });
 }
+
+// Корни при K = 1 — залитые точки: пустой кружок на годографе — нуль (R-bug010-7)
+for (const theme of ['light', 'dark', 'hc']) {
+  const name = `view-uc-03b-rootLocusK-1280-ru-${theme}`;
+  test(name, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await openState(page, 'view-uc-03b-rootLocusK', 'ru', theme);
+    await expect(page).toHaveScreenshot(`${name}.png`, { scale: 'device' });
+  });
+}

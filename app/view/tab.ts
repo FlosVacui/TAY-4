@@ -62,6 +62,7 @@ export interface Line {
 const SIGNS: readonly [MarkKind, Key][] = [
   ['pole', 'curve.poles'],
   ['zero', 'curve.zeros'],
+  ['current', 'curve.current'],
   ['critical', 'curve.critical'],
 ];
 
@@ -803,7 +804,7 @@ export class Tab {
     });
     if (!locus || !mono) return rows;
     // Знаки, которыми отмечено остальное: в окне их называет таблица
-    const signs = SIGNS.filter(([mark]) => drawing?.marks.some(({ kind }) => kind === mark));
+    const signs = SIGNS.filter(([mark]) => drawing?.marks.some(({ kind, current }) => (current ? 'current' : kind) === mark));
     return rows.concat(
       signs.map(([mark, name]) => ({ style: styleOf(null), held: false, text: words.rich(name), dots: true, mark })),
     );

@@ -5,8 +5,8 @@ import { mkdir, unlink } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import type { Clock, FileFormat, Problem, SaveRule, SyncCore } from '../contract';
 import { problem } from '../contract';
-import type { Variant } from '../session';
-import { dataOf } from '../session';
+import type { Content } from '../session';
+import { contentOf, dataOf } from '../session';
 import type { Hooks, Task } from './disk';
 import {
   DiskError,
@@ -30,14 +30,24 @@ export interface ReadFile {
   format: FileFormat;
   /** Содержимое, как на диске. */
   data: Uint8Array;
-  variant: Variant;
+  content: Content;
   warnings: Problem[];
 }
 
 /** Чем кончилась запись. */
 export type Saved =
-  /** Записано (или то же самое там уже лежит). `losses` — чего формат не хранит. */
-  | { t: 'saved'; path: string; moved: boolean; losses: Problem[]; notes: Problem[] }
+  /** Записано (или то же самое там уже лежит). `losses` — о чём ещё не сказано. */
+  | {
+      t: 'saved';
+      path: string;
+      moved: boolean;
+      losses: Problem[];
+      notes: Problem[];
+      /** Снимков, которые есть в окне, в файле нет, и пользователь на это не соглашался. */
+      partial: Problem | null;
+      /** Такого файла до этого не было. */
+      fresh: boolean;
+    }
   /** Файла у варианта нет. */
   | { t: 'unnamed' }
   /** Файл изменила другая программа, или имя тем временем занято (MSG-068). */
@@ -79,7 +89,7 @@ export async function readVariant(
     return { problem: problem(msg, reason, { args: { ...args, name }, ...(at && { at }) }) };
   }
   const { variant, format, warnings } = answer.reply;
-  return { path, format, data, variant, warnings };
+  return { path, format, data, content: contentOf(variant), warnings };
 }
 
 type Hold = (path: string, work: () => Promise<boolean>) => Promise<boolean>;
@@ -94,8 +104,10 @@ interface State {
   written: boolean;
   /** Имя выбрала программа: занятое меняется на следующее. */
   readonly numbered: boolean;
-  /** О потерях этого файла уже сказано. */
-  lossesSaid: boolean;
+  /** О каких потерях этого файла сказано: их причины и имена снимков. */
+  readonly told: Set<string>;
+  /** Снимки, с потерей которых пользователь согласился, выбрав формат. */
+  readonly agreed: ReadonlySet<string>;
   /** SHA-256 того, что писала сюда брошенная запись: окажется в файле — это не чужое. */
   tried: string | null;
 }
@@ -104,6 +116,8 @@ interface State {
 interface Job {
   readonly state: State;
   readonly pulse: Pulse;
+  /** Когда начато, мс. */
+  readonly at: number;
   /** Файлы, которые дело пишет или вот-вот начнёт. */
   readonly paths: Set<string>;
   /** Больше не ждать: документ ушёл или, если есть причина, диск молчит. */
@@ -139,7 +153,8 @@ const nameless: State = {
   known: null,
   written: false,
   numbered: false,
-  lossesSaid: false,
+  told: new Set(),
+  agreed: new Set(),
   tried: null,
 };
 
@@ -151,7 +166,7 @@ export class Document {
   readonly #core: SyncCore;
   readonly #hooks: Hooks | undefined;
   readonly #office: Office;
-  #state: State = { ...nameless };
+  #state: State = { ...nameless, told: new Set() };
   /** SHA-256 всего, что окно записало: прочитав такое снова, оно узнаёт свою работу. */
   readonly #mine = new Set<string>();
   /** Содержимое, у которого копия `.bak` уже есть. */
@@ -192,7 +207,7 @@ export class Document {
 
   /** Уйти к другому файлу. Дела прежнего бросаются: их итог уже никому не нужен. */
   #become(next: Partial<State>, own?: Job): void {
-    this.#state = { ...nameless, ...next };
+    this.#state = { ...nameless, told: new Set(), ...next };
     if (next.written && next.known) this.#mine.add(digestOf(next.known));
     for (const job of this.#jobs) if (job !== own) job.leave();
   }
@@ -224,6 +239,12 @@ export class Document {
   /** Диск молчит посреди дела. */
   get silent(): boolean {
     return [...this.#jobs].some(({ pulse }) => pulse.silent);
+  }
+
+  /** Сколько уже идёт запись, мс; ноль — не идёт. */
+  get writing(): number {
+    const now = this.#office.clock.now();
+    return Math.max(0, ...[...this.#jobs].filter(({ paths }) => paths.size > 0).map(({ at }) => now - at));
   }
 
   /** Дождаться `work`, но не дольше, чем диск отвечает. `false` — диск замолчал. */
@@ -276,6 +297,7 @@ export class Document {
       const job: Job = {
         state: this.#state,
         pulse,
+        at: this.#office.clock.now(),
         paths: new Set(path === null ? [] : [path]),
         leave: (why) => {
           if (!this.#jobs.delete(job)) return;
@@ -297,7 +319,7 @@ export class Document {
    * Автозапись и «Сохранить». `replace` — пользователь решил заменить то, что
    * записала другая программа: её содержимое сначала копируется.
    */
-  async save(variant: Variant, replace = false): Promise<Saved> {
+  async save(content: Content, replace = false): Promise<Saved> {
     const { path } = this.#state;
     if (path === null) return { t: 'unnamed' };
     const saved = await this.#run('wait', path, async (job): Promise<Saved> => {
@@ -312,26 +334,25 @@ export class Document {
         state.tried = null;
         if (current !== null && !replace && !same(current, state.known)) {
           if (state.known !== null || !state.numbered) return { t: 'external' };
-          return await this.#aside(variant, numbered(path), job);
+          return await this.#aside(content, numbered(path), job);
         }
-        const plan = this.#plan(variant, state.format, path, 'keep', current);
-        if (plan.newJson) return await this.#aside(variant, beside(path), job);
+        const plan = this.#plan(content, state.format, path, 'keep', current);
+        if (plan.newJson) return await this.#aside(content, beside(path), job);
         const data = Buffer.from(plan.text, 'utf8');
-        const losses = state.lossesSaid ? [] : plan.losses;
+        const fresh = current === null && state.known === null;
         if (!same(current, data)) {
           const copy = replace || plan.backup;
           if (!(await this.#put(path, data, current, copy, pulse))) {
             // Имя нового варианта заняли между чтением и созданием
             if (current === null && state.known === null && state.numbered) {
-              return await this.#aside(variant, numbered(path), job);
+              return await this.#aside(content, numbered(path), job);
             }
             return { t: 'external' };
           }
         }
         state.format = plan.format;
         this.#wrote(state, data);
-        state.lossesSaid ||= losses.length > 0;
-        return { t: 'saved', path, moved: false, losses, notes: [] };
+        return { t: 'saved', path, moved: false, ...lost(state, content, plan.losses), notes: [], fresh };
       } catch (error) {
         return { t: 'failed', problem: failure(path, error) };
       }
@@ -355,7 +376,7 @@ export class Document {
   async saveAs(
     path: string,
     format: FileFormat,
-    variant: Variant,
+    content: Content,
     confirm: (losses: Problem[]) => Promise<boolean>,
     { keep = false, own = false, chosenOwn = own }: { keep?: boolean; own?: boolean; chosenOwn?: boolean } = {},
   ): Promise<Saved> {
@@ -363,7 +384,7 @@ export class Document {
       const saved = await this.#run(own ? 'once' : 'beside', path, async (job): Promise<Saved> => {
         const { state, pulse } = job;
         const current = await readBytes(path, MAX_FILE, pulse);
-        const plan = this.#plan(variant, format, path, 'exact', current);
+        const plan = this.#plan(content, format, path, 'exact', current);
         if (plan.losses.length > 0 && !(await pulse.pause(() => confirm(plan.losses)))) return { t: 'cancelled' };
         const data = Buffer.from(plan.text, 'utf8');
         const to = plan.newJson ? await this.#fresh(beside(path), data, job) : path;
@@ -375,9 +396,11 @@ export class Document {
         }
         if (!pulse.needed) return { t: 'gone' };
         if (!keep) {
-          this.#become({ path: to, format: plan.format, known: data, written: true, lossesSaid: true }, job);
+          const ids = plan.losses.length > 0 ? content.pins.map(({ id }) => id) : [];
+          const told = new Set([...plan.losses.map(({ reason }) => reason ?? ''), ...ids]);
+          this.#become({ path: to, format: plan.format, known: data, written: true, told, agreed: new Set(ids) }, job);
         } else if (own) this.#wrote(state, data);
-        return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes };
+        return { t: 'saved', path: to, moved: plan.newJson, losses: [], notes: plan.notes, partial: null, fresh: false };
       });
       return saved === GONE ? { t: 'gone' } : saved;
     } catch (error) {
@@ -401,14 +424,18 @@ export class Document {
   }
 
   /** Один ли это вариант: сравнивается то, что хранит файл. */
-  alike(a: Variant, b: Variant): boolean {
-    const text = (variant: Variant) => this.#plan(variant, 'v3', 'x.json', 'exact', null).text;
-    return a === b || text(a) === text(b);
+  alike(a: Content, b: Content): boolean {
+    return a === b || Buffer.compare(this.bytes(a), this.bytes(b)) === 0;
   }
 
-  #plan(variant: Variant, format: FileFormat, path: string, rule: SaveRule, current: Uint8Array | null) {
+  /** Содержимое файла v3: для сравнения и для черновика. */
+  bytes(content: Content): Uint8Array {
+    return Buffer.from(this.#plan(content, 'v3', 'x.json', 'exact', null).text, 'utf8');
+  }
+
+  #plan(content: Content, format: FileFormat, path: string, rule: SaveRule, current: Uint8Array | null) {
     const answer = this.#core.ask(
-      { kind: 'writeVariant', variant: dataOf(variant), format, name: basename(path), rule },
+      { kind: 'writeVariant', variant: dataOf(content), format, name: basename(path), rule },
       [],
       current ? [current] : [],
     );
@@ -472,14 +499,13 @@ export class Document {
    * прежним: так «Перечитать» её не теряет. `like` — рядом с каким файлом.
    */
   async keepOwn(
-    variant: Variant,
+    content: Content,
     label: string,
     like = this.#state.path ?? '',
   ): Promise<{ path: string } | { problem: Problem }> {
     try {
-      const { text } = this.#plan(variant, 'v3', 'x.json', 'exact', null);
+      const data = this.bytes(content);
       const stem = join(dirname(like), `${basename(like, extname(like))} — ${label}.json`);
-      const data = Buffer.from(text, 'utf8');
       for (;;) {
         const path = await this.#run('beside', null, (job) => this.#fresh(beside(stem), data, job));
         if (path !== GONE) return { path };
@@ -505,15 +531,34 @@ export class Document {
   }
 
   /** Записать v3 в новый файл рядом: он становится текущим, прежний цел. */
-  async #aside(variant: Variant, names: Iterable<string>, job: Job): Promise<Saved> {
+  async #aside(content: Content, names: Iterable<string>, job: Job): Promise<Saved> {
     const { state, pulse } = job;
-    const { text, losses, notes } = this.#plan(variant, 'v3', `${state.path ?? ''}.json`, 'exact', null);
+    const { text, losses, notes } = this.#plan(content, 'v3', `${state.path ?? ''}.json`, 'exact', null);
     const data = Buffer.from(text, 'utf8');
     const path = await this.#fresh(names, data, job);
     if (!pulse.needed) return { t: 'gone' };
     this.#become({ path, known: data, written: true }, job);
-    return { t: 'saved', path, moved: !state.numbered, losses, notes };
+    return { t: 'saved', path, moved: !state.numbered, ...lost(this.#state, content, losses), notes, fresh: true };
   }
+}
+
+const SNAPSHOTS = ['loss_snapshots', 'loss_snapshots_large', 'loss_snapshots_bad'];
+
+/**
+ * Что сказать о потерях этой записи. О виде потери говорят один раз на файл, а о
+ * снимках — каждый раз, когда среди них появился новый (RV-6.1-1, R-6.1-1).
+ */
+function lost(state: State, { pins }: Content, losses: Problem[]): { losses: Problem[]; partial: Problem | null } {
+  const about = losses.filter(({ reason }) => SNAPSHOTS.includes(reason ?? ''));
+  const news = pins.some(({ id }) => !state.told.has(id));
+  const said = losses.filter((loss) => (about.includes(loss) ? news : !state.told.has(loss.reason ?? '')));
+  for (const { reason } of losses) state.told.add(reason ?? '');
+  if (about.length > 0) for (const { id } of pins) state.told.add(id);
+  const [first] = about;
+  if (!first || pins.every(({ id }) => state.agreed.has(id))) return { losses: said, partial: null };
+  const count = about.reduce((n, { args }) => n + Number(args.count), 0);
+  const reason = first.reason === 'loss_snapshots' ? 'snapshots_not_kept' : 'snapshots_not_fit';
+  return { losses: said, partial: { reason, args: { count }, severity: 'warning' } };
 }
 
 /** Файла нет вместе с папкой: у нового варианта это обычное дело. */

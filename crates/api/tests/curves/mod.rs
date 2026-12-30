@@ -450,6 +450,83 @@ fn boundary_at_the_first_node_is_named() {
     }
 }
 
+/// 1 + R·G = 0 при A = 2: D-разбиение и годограф говорят одно и то же, и совета увеличить
+/// число узлов нет — он не помог бы. R-bug010-8.
+#[test]
+fn partition_names_a_degenerate_loop_like_the_locus() {
+    let own = || {
+        system(
+            &[
+                (Position::W, 3, &["0.92", "1.17"]),
+                (Position::R, 1, &["A"]),
+                (Position::G, 1, &["-0.5"]),
+            ],
+            "1",
+            "",
+        )
+    };
+    let locus = ask(own(), Study::RootLocus { a: step("0.1", "5.1", "1") }).unwrap();
+    let said = named(&locus, ReasonCode::LoopEscapes);
+    assert_eq!(said.args["next"], ArgValue::Text("unstable".into()));
+    // узла в точке нет; он в ней точно — там годограф отказывает целиком
+    for (from, to, nodes) in [("0.1", "5.1", 6), ("0", "5", 6), ("0.1", "5.1", 501)] {
+        let range = NodeGrid { from: from.into(), to: to.into(), nodes };
+        let r = ask(own(), Study::DPartition1 { letter: Letter::A, range }).unwrap();
+        assert_eq!(named(&r, ReasonCode::LoopEscapes), said, "{from} {nodes}");
+        let at = marks(&r.meta.diagrams[0], MarkKind::Critical);
+        assert_eq!(at.len(), 1, "{from} {nodes}");
+        near(at[0].x, 2.0, 1e-12, "граница");
+        assert!(!r.meta.notes.iter().any(|n| {
+            matches!(n.reason, Some(ReasonCode::BoundaryUnresolvedAt | ReasonCode::NoCriticalValue))
+        }));
+    }
+    // узлы, добавленные у самого ухода, теснее ошибки его места: лишнего «не определено» нет
+    let near_node = system(
+        &[
+            (Position::W, 3, &["-0.252", "4.68"]),
+            (Position::R, 1, &["A"]),
+            (Position::H, 1, &["-0.82"]),
+            (Position::G, 1, &["-0.28"]),
+        ],
+        "1",
+        "",
+    );
+    let range = NodeGrid { from: "0".into(), to: "5".into(), nodes: 200 };
+    let r = ask(near_node, Study::DPartition1 { letter: Letter::A, range }).unwrap();
+    named(&r, ReasonCode::LoopEscapes);
+    assert!(!r.meta.notes.iter().any(|n| n.reason == Some(ReasonCode::BoundaryUnresolvedAt)));
+    // по двум буквам клетки вдоль такой линии построены
+    let two = system(
+        &[(Position::W, 3, &["0.92", "B"]), (Position::R, 1, &["A"]), (Position::G, 1, &["-0.5"])],
+        "1",
+        "1",
+    );
+    let grid = |from: &str, to: &str| NodeGrid { from: from.into(), to: to.into(), nodes: 6 };
+    let study = Study::DPartition2 { a: grid("0.1", "5.1"), b: grid("1", "2") };
+    let r = ask(two, study).unwrap();
+    assert!(!r.meta.notes.iter().any(|n| n.reason == Some(ReasonCode::CellsUnresolved)));
+}
+
+/// Узел A = 0, в котором пара стоит на оси, — на самой границе, а не рядом. R-bug010-9.
+#[test]
+fn partition_puts_the_boundary_into_the_node() {
+    for (k, r, t) in [("0.93", "9.8", "0.464"), ("8.15", "0.28", "1.02"), ("7.7", "0.269", "0.977")]
+    {
+        for kind in [3, 14] {
+            let own = system(
+                &[(Position::W, 13, &[k]), (Position::R, 1, &[r]), (Position::G, kind, &["A", t])],
+                "1",
+                "",
+            );
+            let range = NodeGrid { from: "0".into(), to: "2".into(), nodes: 11 };
+            let r = ask(own, Study::DPartition1 { letter: Letter::A, range }).unwrap();
+            let at: Vec<f64> =
+                marks(&r.meta.diagrams[0], MarkKind::Critical).iter().map(|m| m.x).collect();
+            assert_eq!(at, [0.0], "{k} {kind}");
+        }
+    }
+}
+
 #[test]
 fn locus_arrives_in_portions_and_stops() {
     let study = Study::RootLocus { a: step("0", "12", "0.005") };
@@ -1328,10 +1405,11 @@ fn cheap_locus_stays_in_the_fast_lane() {
         own.letters.a = Some("1".into());
         lane(&request(own, Study::RootLocus { a: step("0", nodes, "1") }).meta)
     };
-    for (order, nodes) in [(4, "5000"), (10, "2000"), (20, "700"), (30, "300"), (60, "10")] {
+    let fast = [(4, "10000"), (6, "10000"), (10, "5000"), (20, "1000"), (30, "400"), (60, "10")];
+    for (order, nodes) in fast {
         assert_eq!(of(order, nodes), Lane::Fast, "{order}, {nodes}");
     }
-    for (order, nodes) in [(4, "10000"), (10, "10000"), (20, "3000"), (30, "900"), (60, "100")] {
+    for (order, nodes) in [(7, "10000"), (10, "7000"), (20, "3000"), (30, "900"), (60, "100")] {
         assert_eq!(of(order, nodes), Lane::Long, "{order}, {nodes}");
     }
     // Порядок растёт вдоль A: у τ = 0 он 3, дальше — 7

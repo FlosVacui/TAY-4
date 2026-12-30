@@ -2482,6 +2482,64 @@ fn m_k_114_a_pair_on_the_axis_at_the_edge() {
     assert_eq!(q.events.len(), 2, "{q:?}");
 }
 
+/// То же во внутреннем узле: событие одно, и стоит оно в узле, а не рядом с ним.
+/// R-bug010-10.
+#[test]
+fn m_k_114_a_pair_on_the_axis_at_an_inner_node() {
+    let coefficients = [
+        (6.75, 2.8, 0.0809),
+        (4.0, 2.48, 0.99),
+        (8.15, 0.28, 1.02),
+        (6.5, 1.8, 0.055),
+        (0.668, 2.15, 0.096),
+    ];
+    let grids: [(i32, f64); 3] = [(5, 1.0), (100, 0.01), (1, 0.7)];
+    for (k, g, t) in coefficients {
+        for (half, step) in grids {
+            let values: Vec<f64> = (-half..=half).map(|i| f64::from(i) * step).collect();
+            // K/p² и R = A со скоростной связью: при A = 0 двойной нуль, корни сходятся к
+            // нему с вещественной оси и расходятся парой влево
+            let zero = |a: f64| vec![t, 1.0 + g * a, a * k * t, a * k];
+            // K/p² и связь A/(Tp + 1): пара ±jω проходит ось справа налево
+            let pair = |a: f64| vec![t, 1.0 + g * a, g * k * t, g * k];
+            // пара выходит на ось и возвращается
+            let touch = |a: f64| vec![t, 1.0 + g * a.abs(), g * k * t, g * k];
+            let check = |q: Critical, omega: f64, way, before, after| {
+                let [e] = q.events[..] else { panic!("{k} {g} {t} {half}: {q:?}") };
+                assert!(e.value == 0.0 && (e.omega - omega).abs() < 1e-12, "{k} {g} {t} {e:?}");
+                assert_eq!((e.direction, e.before, e.after), (way, before, after), "{k} {g} {t}");
+                assert_eq!((q.unresolved.len(), q.escapes.len()), (0, 0), "{q:?}");
+            };
+            let omega = (g * k).sqrt();
+            check(assembled(zero, &values), 0.0, Direction::Left, count(1, 0), count(0, 0));
+            check(assembled(pair, &values), omega, Direction::Left, count(2, 0), count(0, 0));
+            // на мелком шаге от касания не отличить два близких перехода: там решает общий
+            // поиск
+            if step > 0.1 {
+                check(assembled(touch, &values), omega, Direction::Touch, count(0, 0), count(0, 0));
+            }
+        }
+    }
+}
+
+/// Медленная пара рядом с узлом почти на оси, но пересечение не в нём. Место события —
+/// точное, к узлу его не притягивает.
+#[test]
+fn m_k_114_a_slow_pair_keeps_its_own_place() {
+    for shift in [3e-11, 4e-13, -2e-10] {
+        // Re = 0,01·(A − 2 − shift)
+        let at = 2.0 + shift;
+        let family = move |a: f64| {
+            let s = 0.01 * (a - at);
+            product(&[vec![1.0, -2.0 * s, s * s + 9.0], vec![1.0, 1.5]])
+        };
+        let q = assembled(family, &steps(0, 4));
+        let [e] = q.events[..] else { panic!("{shift}: {q:?}") };
+        assert!((e.value - at).abs() < 2e-14, "{shift}: {e:?}");
+        assert_eq!((e.before, e.after), (count(0, 0), count(2, 0)));
+    }
+}
+
 /// W = K/p² и постоянная времени A от нуля: при A = 0 пара стоит на оси, и там же растёт
 /// порядок — корень приходит из бесконечности. Граница всё равно на краю. R-bug010-3.
 #[test]

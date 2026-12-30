@@ -21,6 +21,7 @@ mod integral;
 mod roots;
 mod step;
 
+pub(crate) use critical::stands_on_axis;
 pub use critical::{
     Boundary, Critical, Crossing, Direction, Escape, LocusNode, StepView, critical, survey,
 };

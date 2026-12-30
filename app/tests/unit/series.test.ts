@@ -414,7 +414,7 @@ describe('предел, семейство, «Сделать текущим»', 
     expect(p.session.run({ t: 'pins.family', texts: ['1', '2'], range: RANGE })).toMatchObject({ ok: false });
   });
 
-  it('закрепить и снять — с отменой, но файла они не меняют', async () => {
+  it('закрепить и снять — с отменой, и файл они меняют', async () => {
     const p = open(UC03, 'freq');
     p.view.run('curves.hold');
     await letter(p, '2');
@@ -432,7 +432,12 @@ describe('предел, семейство, «Сделать текущим»', 
     expect(p.session.snapshot.pins.map((pin) => [pin.id, pin.slot])).toEqual([['pin-1', 1], ['pin-2', 2]]);
     p.view.run('edit.undo');
     expect(ids()).toEqual(['pin-1']);
-    expect(p.session.snapshot.file.dirty).toBe(false);
+    expect(p.session.snapshot.file.dirty).toBe(true);
+    // Сменились одни снимки: отмена — тоже правка файла
+    p.session.setFile({ dirty: false });
+    p.view.run('edit.redo');
+    expect(p.session.snapshot.file.dirty).toBe(true);
+    p.view.run('edit.undo');
     p.view.run('edit.undo');
     expect(p.session.snapshot).toMatchObject({ variant: { letters: { A: '1' } }, file: { dirty: true } });
     await p.live();
@@ -931,6 +936,7 @@ describe('доработка по RV-6.0a-1', () => {
   it('R-6.0a-5: сменился только режим — файл не изменён', async () => {
     const p = open(example('uc-04.json'), 'freq');
     await hold(p);
+    p.session.setFile({ dirty: false });
     p.session.run({ t: 'params.set', patch: { mode: 'compat11' } });
     get(p, 'pin-1').restore?.();
     expect([params(p).mode, p.session.snapshot.file.dirty]).toEqual(['main', false]);
@@ -1156,6 +1162,7 @@ describe('доработка по RV-6.0a-2', () => {
     const p = open(example('uc-04.json'), 'process');
     await show(p, 'process', 'process', { timeTo: '10' });
     await hold(p);
+    p.session.setFile({ dirty: false });
     await press(p, 'calc.continue');
     get(p, 'pin-1', 'process').restore?.();
     await p.live();
