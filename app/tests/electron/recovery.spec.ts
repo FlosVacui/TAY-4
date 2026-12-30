@@ -190,7 +190,8 @@ test('первая ещё грузится: второй запуск ждёт �
   const path = example('uc-05.json', 'a.json');
   const first = spawn(exe, ['-r', slow, ...argsFor()], { env: env(), stdio: 'ignore' });
   try {
-    await expect.poll(() => existsSync(join(profile, 'lockfile')), { timeout: 10_000 }).toBe(true);
+    // Замок Chromium: в Windows — файл, в Linux и macOS — ссылка в никуда, existsSync её не видит
+    await expect.poll(() => readdirSync(profile).some((name) => name === 'lockfile' || name === 'SingletonLock'), { timeout: 10_000 }).toBe(true);
     await new Promise((done) => void setTimeout(done, 300));
     const from = Date.now();
     expect(await again(path)).toBe(0);
