@@ -3,7 +3,9 @@
 // Дописывать сюда нельзя: нарушение исправляют там, где оно появилось. Исключений два: строже
 // стала сама проверка или в витрине новое состояние с прежним нарушением — от него растёт сумма.
 // Причину — в сообщение коммита.
-// 30.12.2026: закрытое чужим слоем больше не считается видимым (R-a11y-4) — отсюда новые `focusFail`.
+// 30.12.2026: закрытое чужим слоем — `unseen` — больше не считается видимым (R-a11y-4), а кегль
+// проверяется и за краем прокрутки: отсюда суммы больше прежних.
+// Список снят на Windows. Что из него сверяется на других системах — `compare` в audit.spec.ts.
 // 30.12.2026: на стартовом экране витрины появились последние варианты (6.1), при 200 % список не
 // помещается — `other button.plain`.
 
@@ -16,9 +18,9 @@ export const KNOWN: readonly (readonly [string, string, string, number, number, 
   ['100 %', 'nameFail', 'values button.plain', 2, 612, 60],
   ['200 %', 'nameFail', 'properties button.plain', 20, 946, 60],
   ['200 %', 'nameFail', 'values button.plain', 2, 306, 60],
-  ['100 %', 'smallText', 'properties katex', 10, 2386, 61],
-  ['100 %', 'smallText', 'scheme katex', 38, 16248, 61],
-  ['100 %', 'smallText', 'tab katex', 10, 168, 61],
+  ['100 %', 'smallText', 'properties katex', 66, 4274, 61],
+  ['100 %', 'smallText', 'scheme katex', 55, 23936, 61],
+  ['100 %', 'smallText', 'tab katex', 10, 232, 61],
   ['dark', 'textFail', 'table td.right', 7, 14, 62],
   ['light', 'textFail', 'tab dt', 7, 13, 62],
   ['light', 'textFail', 'tab katex', 73, 121, 62],
@@ -59,25 +61,18 @@ export const KNOWN: readonly (readonly [string, string, string, number, number, 
   ['200 %', 'cut', 'tabs tablist.tabs', 1, 122, 64],
   ['200 %', 'cut', 'values section.area', 1, 316, 64],
   ['200 %', 'cut', 'window aside', 1, 122, 64],
-  ['200 %', 'focusFail', 'indicators button.plain', 2, 16, 64],
-  ['200 %', 'focusFail', 'other button', 1, 1, 64],
-  ['200 %', 'focusFail', 'other button.plain', 4, 8, 64],
-  ['200 %', 'focusFail', 'properties select', 1, 12, 64],
-  ['200 %', 'focusFail', 'scheme button.block', 3, 17, 64],
-  ['200 %', 'focusFail', 'settings select', 1, 8, 64],
-  ['200 %', 'focusFail', 'tab button', 1, 6, 64],
-  ['200 %', 'focusFail', 'tab tab.segment', 4, 82, 64],
-  ['200 %', 'focusFail', 'tabs tab', 1, 242, 64],
   ['200 %', 'overflow', 'tabs tablist.tabs', 1, 314, 64],
   ['200 %', 'overflow', 'window toolbar.toolbar', 1, 316, 64],
-  ['dark', 'focusFail', 'indicators button.plain', 2, 2, 65],
-  ['dark', 'focusFail', 'settings switch', 2, 2, 65],
-  ['forced-light', 'focusFail', 'indicators button.plain', 2, 2, 65],
-  ['forced-light', 'focusFail', 'settings switch', 2, 2, 65],
-  ['hc', 'focusFail', 'indicators button.plain', 2, 2, 65],
-  ['hc', 'focusFail', 'settings switch', 2, 2, 65],
-  ['light', 'focusFail', 'indicators button.plain', 2, 2, 65],
-  ['light', 'focusFail', 'settings switch', 2, 2, 65],
-  ['dark', 'focusFail', 'table button', 1, 1, 67],
-  ['hc', 'focusFail', 'table button', 1, 1, 67],
+  ['200 %', 'unseen', 'indicators button.plain', 2, 16, 64],
+  ['200 %', 'unseen', 'other button', 1, 1, 64],
+  ['200 %', 'unseen', 'other button.plain', 4, 8, 64],
+  ['200 %', 'unseen', 'properties select', 1, 12, 64],
+  ['200 %', 'unseen', 'scheme button.block', 3, 17, 64],
+  ['200 %', 'unseen', 'settings select', 1, 8, 64],
+  ['200 %', 'unseen', 'tab button', 1, 6, 64],
+  ['200 %', 'unseen', 'tab tab.segment', 4, 82, 64],
+  ['200 %', 'unseen', 'tabs tab', 1, 242, 64],
+  ['100 %', 'unseen', 'indicators button.plain', 2, 8, 65],
+  ['100 %', 'unseen', 'settings switch', 2, 8, 65],
+  ['100 %', 'unseen', 'table button', 1, 2, 67],
 ];

@@ -1,7 +1,7 @@
 // Доступность самой программы (3.4, раздел 12; R-3.6-6): вся витрина, темы, языки, размеры.
 // Правила — в одном файле с макетами: docs/design/mockups/src/audit-screen.js.
 import { readFileSync } from 'node:fs';
-import type { Browser, Page } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 
 const RULES = readFileSync(
   new URL('../../../docs/design/mockups/src/audit-screen.js', import.meta.url),
@@ -38,7 +38,7 @@ const LOOKS: readonly Look[] = [
 ];
 
 /** Правила, которым тема безразлична: в списке у них один вид — «100 %». */
-const SHAPE = ['smallText', 'small', 'overflow', 'cut', 'nameFail'];
+const SHAPE = ['smallText', 'small', 'overflow', 'cut', 'unseen', 'nameFail'];
 
 export interface Finding {
   look: string;
@@ -65,6 +65,7 @@ declare global {
   interface Window {
     STATES: { id: string }[];
     showState(id: string, lang: string): void;
+    realFrame: typeof requestAnimationFrame;
   }
 }
 
@@ -79,8 +80,11 @@ export async function wear(page: Page, look: Look): Promise<void> {
     document.documentElement.dataset.theme = theme;
     const strip = document.querySelector<HTMLElement>('.source');
     if (strip) strip.hidden = true;
-    await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    // Настоящий кадр: наблюдатели размера сработали. Второй — отрисовано то, что они поменяли
+    for (let i = 0; i < 2; i += 1) await new Promise((done) => window.realFrame(done));
   }, look.theme);
+  // Плавная смена и отложенная перерисовка — по часам страницы, а они стоят
+  await page.clock.runFor(100);
 }
 
 export function audit(page: Page, look: Look): Promise<Report> {
@@ -88,15 +92,28 @@ export function audit(page: Page, look: Look): Promise<Report> {
   return page.evaluate(`(() => { ${RULES}\n return auditScreen(${options}); })()`);
 }
 
+/**
+ * Время страницы стоит и идёт только по `runFor`. Состояния витрины собираются паузами, а
+ * уведомления гаснут сами: по настоящим часам на занятой машине вышло бы другое состояние.
+ */
 export async function openStates(page: Page): Promise<string[]> {
+  await page.addInitScript(() => (window.realFrame = window.requestAnimationFrame.bind(window)));
+  await page.clock.install({ time: 0 });
   await page.goto('/states.html?bare');
-  await page.locator('[data-ready="true"]').waitFor();
+  await page.clock.pauseAt(10_000);
+  await settled(page, page.locator('[data-ready="true"]'));
   return page.evaluate(() => window.STATES.map(({ id }) => id));
 }
 
 export async function show(page: Page, id: string, lang: string): Promise<void> {
   await page.evaluate(([id, lang]) => window.showState(id, lang), [id, lang] as const);
-  await page.locator(`[data-state="${id}"][data-ready="true"]`).waitFor();
+  await settled(page, page.locator(`[data-state="${id}"][data-ready="true"]`));
+}
+
+/** Прожить столько времени страницы, сколько нужно, чтобы состояние собралось. */
+async function settled(page: Page, ready: Locator): Promise<void> {
+  for (let i = 0; i < 200 && (await ready.count()) === 0; i += 1) await page.clock.runFor(100);
+  await ready.waitFor();
 }
 
 /** Вся витрина во всех видах, `lanes` страниц разом. */
