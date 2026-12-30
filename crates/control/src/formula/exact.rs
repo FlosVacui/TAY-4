@@ -1,10 +1,11 @@
 //! Точное запаздывание формулы: счёту узлов РК4 нужна десятичная запись, а не
 //! ближайшее f64 (М-F-012, М-B-015).
 
+use tay4_core::EPS_ZERO;
 use tay4_core::poly::RBig;
 
-use super::Op;
-use crate::value::Letter;
+use super::{Op, ratio};
+use crate::value::{Letter, Scalar};
 
 /// Наибольшая степень точного многочлена. Аргументу exp хватает первой; запас —
 /// на записи вроде `(p+1)^2-p^2-1`.
@@ -19,9 +20,11 @@ type Poly = Vec<RBig>;
 /// Точное значение подвыражения.
 #[derive(Clone)]
 struct Value {
-    /// Дробь; `None` — превышены [`MAX_DEGREE`] или [`MAX_BYTES`]. Такое
-    /// выражение считается не нулём.
+    /// Дробь; `None` — превышены [`MAX_DEGREE`] или [`MAX_BYTES`].
     ratio: Option<(Poly, Poly)>,
+    /// Ноль ли это — по счёту `ratio`, а не по точной дроби: от ответа зависит,
+    /// чьё запаздывание у суммы.
+    is_zero: bool,
     /// Запаздывание; `None` — точно не найдено.
     tau: Option<RBig>,
 }
@@ -46,9 +49,21 @@ fn product(a: &Poly, b: &Poly) -> Poly {
     trim(out)
 }
 
+fn abs(x: &RBig) -> RBig {
+    if *x < RBig::ZERO { -x.clone() } else { x.clone() }
+}
+
+/// Сумма с правилом нуля М-B-003 по каждой паре слагаемых, как в `ratio::sum`.
 fn sum(a: &Poly, b: &Poly) -> Poly {
+    let eps = RBig::try_from(EPS_ZERO).unwrap_or(RBig::ZERO);
     let at = |p: &Poly, i: usize| p.get(i).cloned().unwrap_or(RBig::ZERO);
-    trim((0..a.len().max(b.len())).map(|i| at(a, i) + at(b, i)).collect())
+    let one = |i: usize| {
+        let (x, y) = (at(a, i), at(b, i));
+        let limit = &eps * (abs(&x) + abs(&y));
+        let s = x + y;
+        if abs(&s) <= limit { RBig::ZERO } else { s }
+    };
+    trim((0..a.len().max(b.len())).map(one).collect())
 }
 
 impl Value {
@@ -56,7 +71,7 @@ impl Value {
     fn new(mut n: Poly, mut d: Poly, tau: Option<RBig>) -> Self {
         if n.is_empty() {
             // знаменатель нуля запаздыванию не нужен
-            return Self { ratio: Some((n, vec![RBig::ONE])), tau };
+            return Self { ratio: Some((n, vec![RBig::ONE])), is_zero: true, tau };
         }
         while n[0] == RBig::ZERO && d.first() == Some(&RBig::ZERO) {
             n.remove(0);
@@ -64,17 +79,20 @@ impl Value {
         }
         let bytes =
             |c: &RBig| c.numerator().to_le_bytes().len() + c.denominator().to_le_bytes().len();
-        let short = n.len().max(d.len()) <= MAX_DEGREE + 1
+        // пустой знаменатель: в точных дробях он сократился, в счёте `ratio` — нет
+        let short = !d.is_empty()
+            && n.len().max(d.len()) <= MAX_DEGREE + 1
             && n.iter().chain(&d).map(bytes).sum::<usize>() <= MAX_BYTES;
-        Self { ratio: short.then_some((n, d)), tau }
+        Self { ratio: short.then_some((n, d)), is_zero: false, tau }
     }
 
     fn constant(x: RBig) -> Self {
         Self::new(trim(vec![x]), vec![RBig::ONE], Some(RBig::ZERO))
     }
 
-    fn is_zero(&self) -> bool {
-        self.ratio.as_ref().is_some_and(|r| r.0.is_empty())
+    /// То же значение с ответом `ratio`, ноль ли оно.
+    fn settle(self, is_zero: bool) -> Self {
+        if is_zero { Self::new(Vec::new(), Vec::new(), self.tau) } else { Self { is_zero, ..self } }
     }
 
     fn negate(mut self) -> Self {
@@ -87,11 +105,11 @@ impl Value {
     fn times(&self, b: &Self, divide: bool) -> Self {
         let tau = self.tau.as_ref().zip(b.tau.as_ref());
         let tau = tau.map(|(x, y)| if divide { x - y } else { x + y });
-        if self.is_zero() || b.is_zero() {
+        if self.is_zero || b.is_zero {
             return Self::new(Vec::new(), vec![RBig::ONE], tau);
         }
         let Some(((n, d), (p, q))) = self.ratio.as_ref().zip(b.ratio.as_ref()) else {
-            return Self { ratio: None, tau };
+            return Self { ratio: None, is_zero: false, tau };
         };
         let (p, q) = if divide { (q, p) } else { (p, q) };
         Self::new(product(n, p), product(d, q), tau)
@@ -114,14 +132,14 @@ impl Value {
 
     fn add(self, b: Self) -> Self {
         // запаздывание — у ненулевого слагаемого, у двух нулей — то, что есть
-        if self.is_zero() && (!b.is_zero() || self.tau == Some(RBig::ZERO)) {
+        if self.is_zero && (!b.is_zero || self.tau == Some(RBig::ZERO)) {
             return b;
         }
-        if b.is_zero() {
+        if b.is_zero {
             return self;
         }
         let Some(((n, d), (p, q))) = self.ratio.as_ref().zip(b.ratio.as_ref()) else {
-            return Self { ratio: None, tau: self.tau };
+            return Self { ratio: None, is_zero: false, tau: self.tau };
         };
         let n = if d == q { sum(n, p) } else { sum(&product(n, q), &product(p, d)) };
         let d = if d == q { d.clone() } else { product(d, q) };
@@ -143,17 +161,22 @@ impl Value {
 }
 
 /// Запаздывание формулы точно. Формула верна: её уже посчитал `ratio::eval`.
+///
+/// Рядом идёт тот же счёт `ratio`: ноль ли подвыражение, решает он. Иначе у суммы
+/// `(p+1)^9-(p+1)^9+exp(-p)` или `1-1e-16-1+exp(-p)` запаздывание бралось бы у
+/// слагаемого, которого в звене нет (BUG-016).
 /// `None` — аргумент exp сокращается до −a·p только через степени выше
 /// [`MAX_DEGREE`] или числа длиннее [`MAX_BYTES`].
-pub(super) fn delay(ops: &[Op], numbers: &[RBig], a: &RBig, b: &RBig) -> Option<RBig> {
+pub(super) fn delay(ops: &[Op], numbers: &[RBig], a: Scalar, b: Scalar) -> Option<RBig> {
     let mut stack: Vec<Value> = Vec::new();
+    let mut rounded = ratio::Stack::default();
     let mut numbers = numbers.iter();
     for op in ops {
         let mut pop = || stack.pop().unwrap_or_else(|| Value::constant(RBig::ZERO));
         let v = match op {
             Op::Number(_) => Value::constant(numbers.next()?.clone()),
-            Op::Letter(Letter::A) => Value::constant(a.clone()),
-            Op::Letter(_) => Value::constant(b.clone()),
+            Op::Letter(Letter::A) => Value::constant(a.exact()),
+            Op::Letter(_) => Value::constant(b.exact()),
             Op::P => Value::new(vec![RBig::ZERO, RBig::ONE], vec![RBig::ONE], Some(RBig::ZERO)),
             Op::Negate => pop().negate(),
             Op::Pow(n, _) => pop().pow(*n),
@@ -168,7 +191,8 @@ pub(super) fn delay(ops: &[Op], numbers: &[RBig], a: &RBig, b: &RBig) -> Option<
                 }
             }
         };
-        stack.push(v);
+        rounded.apply(*op, a, b).ok()?;
+        stack.push(v.settle(rounded.is_zero()));
     }
     stack.pop()?.tau
 }

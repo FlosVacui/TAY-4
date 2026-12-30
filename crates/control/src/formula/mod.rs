@@ -158,7 +158,7 @@ impl Formula {
     /// степени выше восьмой.
     #[must_use]
     pub fn exact_delay(&self, a: Scalar, b: Scalar) -> Option<RBig> {
-        exact::delay(&self.ops, &self.numbers, &a.exact(), &b.exact())
+        exact::delay(&self.ops, &self.numbers, a, b)
     }
 
     /// Встречается ли буква в формуле.
