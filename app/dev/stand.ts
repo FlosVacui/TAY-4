@@ -1,9 +1,7 @@
 import type { Clock, Problem, SyncCore } from '../contract';
 import { CoreClient, problem } from '../contract';
 import { Dispatcher } from '../core-host';
-import type { Key } from '../i18n';
-import { Dictionary } from '../i18n';
-import type { AnyCommand, CommandReply, FileCommand, Settings, ShellCommand } from '../session';
+import type { AnyCommand, CommandReply, ExampleId, FileCommand, Settings, ShellCommand } from '../session';
 import { DEFAULT_SETTINGS, DirectClient, Session } from '../session';
 import type { TabId } from '../view';
 import { AppView } from '../view';
@@ -35,6 +33,16 @@ export interface StandOptions {
   /** Показать стартовый экран. */
   start?: boolean;
 }
+
+/** Ядро здесь подставное и считать пример не может: открывается похожий сценарий. */
+const EXAMPLES: Readonly<Record<ExampleId, string>> = {
+  'pi-oscillatory': 'uc-05',
+  'pid-delay': 'uc-04',
+  'pid-two-parameters': 'uc-03a',
+  'pi-saturation': 'uc-06',
+  'relay-delay': 'uc-07',
+  'servo-load': 'uc-06',
+};
 
 /** Задержка страниц стенда, если в адресе нет `?latency=`. */
 export const LATENCY = 20;
@@ -92,7 +100,8 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
   const outside = (command: FileCommand | ShellCommand): CommandReply => {
     switch (command.t) {
       case 'file.example':
-        open(command.id);
+        open(EXAMPLES[command.id]);
+        view.showExample(command.id);
         break;
       case 'file.save':
         session.setFile({ dirty: false });
@@ -109,7 +118,6 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
     return { ok: true, version: session.snapshot.version };
   };
 
-  const words = new Dictionary(options.settings?.lang ?? 'ru');
   const slow = new SlowClient(clock, session, outside);
   const view = new AppView({
     session: slow,
@@ -130,11 +138,6 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
         drafts: [{ id: 'd1', name: null, at: new Date(2026, 11, 28, 18, 40).getTime() }],
         crashed: true,
       },
-      examples: SCENARIOS.filter((s) => s.id.startsWith('uc-')).map((s) => ({
-          id: s.id,
-          title: words.t(`example.${s.id}` as Key),
-          note: s.id.toUpperCase(),
-        })),
     }),
   });
   if (options.tab) view.selectTab(options.tab);

@@ -1,6 +1,6 @@
 // Снимки в файле, черновики, последние варианты и отметка запуска: настоящий диск, своя
 // временная папка (ADR-0005, разделы 3 и 5; variant-v3, разделы 3.1 и 6; IMP-008).
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,13 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Problem } from '../../contract';
 import type { Key } from '../../i18n';
 import { Dictionary } from '../../i18n';
-import type { FileCommand, Session } from '../../session';
-import { AUTOSAVE, SessionHost } from '../../session';
+import type { ExampleId, FileCommand, Session } from '../../session';
+import { AUTOSAVE, DEFAULT_PARAMS, EXAMPLE_IDS, SessionHost, parseCommand } from '../../session';
 import type { Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
 import { Documents } from '../../shell/documents';
 import { Drafts } from '../../shell/drafts';
-import { ANSWER_WAIT, START_WAIT, accept, begin, begun, filesFrom, handed, isPrivate, parseVisit, settle } from '../../shell/instance';
+import { EXAMPLE_FILES } from '../../shell/examples';
+import { ANSWER_WAIT, START_WAIT, accept, begin, begun, filesFrom, handed, isPrivate, lockFree, parseVisit, settle } from '../../shell/instance';
 import { Mark } from '../../shell/mark';
 import { RECENT_LIMIT, Recent } from '../../shell/recent';
 import { decimalOf } from '../../shell/region';
@@ -44,13 +45,14 @@ const files = () => (existsSync(folder()) ? readdirSync(folder()).sort() : []);
 const real = () => new Promise<void>((done) => void setTimeout(done, 2));
 
 /** Один запуск программы. Брошенный без `quit` — это авария. */
-async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: string) => Promise<void>) {
+async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: string) => Promise<void>, lang: 'ru' | 'en' = 'ru') {
   const clock = new FakeClock();
   const host = new SessionHost(core);
   const [asked, notices]: [Problem[], Notice[]] = [[], []];
   const [answers, picks]: [(Key | null)[], (string | null)[]] = [[], []];
   const suggested: string[] = [];
   const opened: number[] = [];
+  const shown: [number, ExampleId][] = [];
   const drafts = new Drafts(folder(), clock, hooks);
   await drafts.find();
   let stored: string[] | null = null;
@@ -75,7 +77,7 @@ async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: 
       notify: (_, notice) => void notices.push(notice),
       open: (id) => void opened.push(id),
       activate: () => undefined,
-      words: () => new Dictionary('ru'),
+      words: () => new Dictionary(lang),
       caught: (error) => {
         throw error;
       },
@@ -83,7 +85,7 @@ async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: 
     },
     join(root, 'файлы'),
     hooks,
-    { drafts, recent, ...(trash && { trash }) },
+    { drafts, recent, ...(trash && { trash }), shown: (id, example) => void shown.push([id, example]) },
   );
   const session = host.open() as Session;
   documents.attach(session.id);
@@ -118,7 +120,7 @@ async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: 
     await idle();
     return left !== null;
   };
-  return { clock, host, documents, drafts, recent, session, id, asked, notices, answers, picks, suggested, opened, live, run, open, edit, letter, close, idle, stored: () => stored };
+  return { clock, host, documents, drafts, recent, session, id, asked, notices, answers, picks, suggested, opened, shown, live, run, open, edit, letter, close, idle, stored: () => stored };
 }
 type Program = Awaited<ReturnType<typeof start>>;
 /** Открыть первый оставшийся черновик. */
@@ -812,6 +814,132 @@ describe('последние варианты (FR-FIL-011)', () => {
   });
 });
 
+describe('примеры моделей (FR-HLP-006)', () => {
+  it('открывается «без имени» со снимками; пока не правили, вопросов и черновика нет', async () => {
+    const p = await start();
+    for (const id of EXAMPLE_IDS) {
+      await p.run({ t: 'file.example', id });
+      const { file, variant, pins } = p.session.snapshot;
+      expect(file).toEqual({ name: null, dirty: false });
+      const own = JSON.parse(EXAMPLE_FILES[id]) as { title: string; snapshots?: unknown[] };
+      expect([variant.title, pins.length]).toEqual([own.title, own.snapshots?.length ?? 0]);
+    }
+    await p.live();
+    expect(p.shown).toEqual(EXAMPLE_IDS.map((id) => [p.id, id]));
+    expect([await p.close(), p.asked, files(), p.recent.list, p.opened]).toEqual([true, [], [], [], []]);
+  });
+
+  it('правка — в черновике; «Сохранить как» пишет свой файл, пример прежний', async () => {
+    const p = await start();
+    await p.run({ t: 'file.example', id: 'pi-oscillatory' });
+    p.edit('3.5');
+    await p.live();
+    expect(files()).toHaveLength(1);
+    expect(readdirSync(join(root, 'файлы'))).toEqual([]);
+    // Авария: работа на месте, со снимками
+    const q = await start();
+    await restore(q);
+    expect([q.letter(), q.session.snapshot.pins.length]).toEqual(['3.5', 2]);
+    q.picks.push(at('мой.json'));
+    await q.run({ t: 'file.save' });
+    expect(q.suggested).toEqual([join(root, 'файлы', 'ПИ-регулятор и колебательный объект.json')]);
+    expect(JSON.parse(text('мой.json'))).toMatchObject({ letters: { A: '3.5' }, snapshots: [{ slot: 1 }, { slot: 2 }] });
+    expect([q.session.snapshot.file.name, files()]).toEqual(['мой.json', []]);
+    // Дальше автозапись идёт в этот файл, а пример открывается прежним
+    q.edit('4');
+    await q.live();
+    expect(text('мой.json')).toContain('"A": "4"');
+    await q.run({ t: 'file.example', id: 'pi-oscillatory' });
+    expect(q.letter()).toBe('2');
+    q.edit('5');
+    await q.live();
+    expect(text('мой.json')).toContain('"A": "4"');
+  });
+
+  it('несохранённый вариант пример не вытесняет: вопрос, «Отмена» — всё на месте', async () => {
+    const p = await start();
+    p.edit('7');
+    p.answers.push('dlg.cancel');
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect([p.asked.map(({ msg }) => msg), p.letter(), p.shown]).toEqual([['MSG-062'], '7', []]);
+    p.answers.push('dlg.dontSave');
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect(p.letter()).toBe('1');
+  });
+
+  it('незаписанная правка прежнего файла дописана в него, правки примера туда не идут, файл свободен', async () => {
+    writeFileSync(at('a.json'), example('uc-04.json'));
+    const p = await start();
+    await p.open('a.json');
+    p.edit('0.9');
+    await p.run({ t: 'file.example', id: 'pi-oscillatory' });
+    expect(p.asked).toEqual([]);
+    expect(text('a.json')).toContain('"A": "0.9"');
+    const bytes = text('a.json');
+    p.edit('5');
+    await p.live();
+    await p.live(30_000);
+    expect(text('a.json')).toBe(bytes);
+    expect([readdirSync(at('')), files().length]).toEqual([['a.json'], 1]);
+    // Файл берёт другое окно, а не показывает это
+    const other = p.host.open() as Session;
+    p.documents.attach(other.id);
+    p.picks.push(at('a.json'));
+    await p.run({ t: 'file.open', window: 'same' }, other.id);
+    expect([other.snapshot.file.name, other.snapshot.variant.letters.A]).toEqual(['a.json', '0.9']);
+  });
+
+  it('закрепили в примере — это правка: черновик и вопрос; следующий пример черновик прежнего убирает', async () => {
+    const p = await start();
+    await p.run({ t: 'file.example', id: 'pi-oscillatory' });
+    p.session.run({ t: 'pins.hold', resume: { from: '0', to: '10', shifts: 1, nodes: 1001 } });
+    await p.live();
+    expect([p.session.snapshot.file.dirty, files().length]).toEqual([true, 1]);
+    p.answers.push('dlg.cancel');
+    expect([await p.close(), p.asked[0]?.msg]).toEqual([false, 'MSG-062']);
+    expect(p.asked[0]?.args).toMatchObject({ name: 'ПИ-регулятор и колебательный объект (без имени)' });
+    p.answers.push('dlg.dontSave');
+    await p.run({ t: 'file.example', id: 'pi-saturation' });
+    await p.live();
+    expect([p.session.snapshot.pins.length, files(), p.session.snapshot.file.dirty]).toEqual([1, [], false]);
+  });
+
+  it('пока шёл вопрос, прежний вариант поправили — спросит снова', async () => {
+    const p = await start();
+    p.edit('7');
+    let asked = 0;
+    p.answers.shift = () => {
+      asked += 1;
+      if (asked === 1) p.edit('9');
+      return asked < 3 ? 'dlg.dontSave' : null;
+    };
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect([asked, p.letter()]).toEqual([2, '1']);
+  });
+
+  it('параметры исследования — исходные, настройки программы — прежние; обычный файл параметров не трогает', async () => {
+    const p = await start();
+    p.session.run({ t: 'params.set', patch: { timeTo: '2', mode: 'compat11', locked: true, minimumB: { from: '1', to: '2', step: '1' } } });
+    p.host.adopt({ ...p.host.settings, csvSign: 'dot' });
+    const { settings } = p.session.snapshot;
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect(p.session.snapshot.params).toEqual(DEFAULT_PARAMS);
+    expect(p.session.snapshot.settings).toEqual(settings);
+    p.session.run({ t: 'params.set', patch: { timeTo: '3' } });
+    writeFileSync(at('a.json'), example('uc-04.json'));
+    await p.open('a.json');
+    expect(p.session.snapshot.params.timeTo).toBe('3');
+  });
+
+  it('название — на языке окна; имя — только из списка', async () => {
+    const p = await start(undefined, undefined, 'en');
+    await p.run({ t: 'file.example', id: 'relay-delay' });
+    expect(p.session.snapshot.variant.title).toBe('On-off temperature controller');
+    expect(parseCommand({ t: 'file.example', id: 'relay-delay' })).not.toBeNull();
+    for (const id of ['', 'uc-05', '../secret', 'relay-delay.json', 'constructor', 1]) expect(parseCommand({ t: 'file.example', id })).toBeNull();
+  });
+});
+
 describe('отметка запуска', () => {
   it('осталась — прошлый запуск кончился аварией; обычный выход и выключение её снимают', async () => {
     const mark = () => new Mark(join(root, 'running'), new FakeClock());
@@ -836,6 +964,33 @@ describe('второй запуск', () => {
     // Первая закончилась, пока ждали отклика
     const locks = [false, true];
     expect(await settle(() => locks.shift() ?? false, no)).toBe('first');
+  });
+
+  it('macOS: пока первая жива, замок второй раз не трогают (BUG-017)', async () => {
+    let asked = 0;
+    const lock = () => (asked += 1) > 1;
+    const no = () => Promise.resolve(false);
+    expect(await settle(lock, no, no)).toBe('alone');
+    expect(asked).toBe(1);
+    // Ссылки нет — первая закончилась и убрала замок
+    expect(await lockFree(root, clock(), () => true)).toBe(true);
+    // Не ссылка, папка не читается: лучше без замка, чем без окна
+    writeFileSync(join(root, 'SingletonLock'), '');
+    expect(await lockFree(root, clock(), () => false)).toBe(false);
+  });
+
+  // Ссылку на файл в Windows создаёт только администратор, а замка такого там и нет
+  it.skipIf(process.platform === 'win32')('macOS: номер процесса — из ссылки, в имени ПК бывают дефисы', async () => {
+    const link = join(root, 'SingletonLock');
+    symlinkSync('mac-mini-7.local-4321', link);
+    const seen: number[] = [];
+    const alive = (yes: boolean) => (pid: number) => (seen.push(pid), yes);
+    expect(await lockFree(root, clock(), alive(true))).toBe(false);
+    expect(await lockFree(root, clock(), alive(false))).toBe(true);
+    expect(seen).toEqual([4321, 4321]);
+    unlinkSync(link);
+    symlinkSync(`пк-${process.pid}`, link);
+    expect(await lockFree(root, clock())).toBe(false);
   });
 
   const ID = '0123456789abcdef';

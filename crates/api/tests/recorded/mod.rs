@@ -30,7 +30,7 @@ fn request(system: &SystemInput, study: &Study) -> Envelope<JobRequest> {
         digits: 5,
         history_mb: 192,
     };
-    Envelope::new(JobRequest { system: system.clone(), calc, study: study.clone() })
+    Envelope::new(JobRequest { system: system.clone(), calc, study: study.clone(), draft: false })
 }
 
 fn answer(system: &SystemInput, study: Study) -> Answer {

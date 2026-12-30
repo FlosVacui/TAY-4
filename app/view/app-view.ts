@@ -14,8 +14,8 @@ import type {
 import { problem } from '../contract';
 import type { Key, MessageText } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { AnyCommand, CoreState, FileLists, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
-import { COLUMN, DEFAULT_SETTINGS, PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
+import type { AnyCommand, CoreState, ExampleId, FileLists, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
+import { COLUMN, DEFAULT_SETTINGS, EXAMPLE_IDS, PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
 import { commandSpecs } from './command-specs';
 import type { CommandId } from './command-ids';
 import { calcForm, familyForm, limitsForm } from './forms';
@@ -70,8 +70,7 @@ export interface ViewDeps {
   careful?: boolean;
   /** Списки файлов есть только у оболочки. */
   lists?: FileLists;
-  examples?: StartModel['examples'];
-  /** Окно открыли без файла: показать стартовый экран, если в нём что-то есть. */
+  /** Окно открыли без файла: показать стартовый экран. */
   start?: boolean;
 }
 
@@ -219,8 +218,7 @@ export class AppView {
   /** Откуда раскрыли колонку поверх поля: туда вернётся фокус. */
   #coveredFrom: Area = 'other';
   readonly #start: Store<StartModel | null>;
-  /** `auto` — показать, если есть что; `asked` — попросили, показать всегда. */
-  #starting: 'no' | 'auto' | 'asked';
+  #starting: boolean;
   #lists: FileLists;
   readonly #dropping = new Store<string | null>(null);
   #words: Words;
@@ -320,7 +318,7 @@ export class AppView {
     this.#registry = new Registry(commandSpecs(this, deps), deps.mac, (why) =>
       typeof why === 'string' ? this.#tell({ title: this.t(why), text: '', todo: '' }, 'info') : this.notify(why, 'info'),
     );
-    this.#starting = deps.start ? 'auto' : 'no';
+    this.#starting = deps.start === true;
     this.#lists = deps.lists ?? { recent: [], drafts: [], crashed: false };
     this.#start = new Store<StartModel | null>(this.#startModel());
     const context = this.#context();
@@ -678,6 +676,11 @@ export class AppView {
     this.#tell(this.#words.problem(reason), kind, actions, topic);
   }
 
+  /** Пример открыт: его название и на что смотреть. Уйдёт вместе с примером. */
+  showExample(id: ExampleId): void {
+    this.#tell({ title: this.t(`example.${id}`), text: this.t(`exampleNote.${id}`), todo: '' }, 'info', [], 'example');
+  }
+
   /** Сказанное об этом больше не верно. */
   hush(topic: string): void {
     this.#noticeLog.value.find((n) => n.topic === topic)?.close();
@@ -808,13 +811,13 @@ export class AppView {
   }
 
   openStart(): void {
-    this.#starting = 'asked';
+    this.#starting = true;
     this.#start.set(this.#startModel());
   }
 
   /** Стартовый экран закрывают кнопкой, правкой, выбором исследования и другим вариантом. */
   closeStart(): void {
-    this.#starting = 'no';
+    this.#starting = false;
     if (this.#start.value) this.#start.set(null);
   }
 
@@ -973,6 +976,8 @@ export class AppView {
     }
     this.#sync();
     this.#sideMoved(right);
+    // О чём говорило пояснение примера, того в окне больше нет
+    if (snapshot.opened !== before.opened) this.hush('example');
   }
 
   /**
@@ -1217,7 +1222,7 @@ export class AppView {
     const why = file.problem && this.#fileProblem(file.problem);
     return {
       file: {
-        name: file.name ?? this.t('status.unnamed'),
+        name: this.#words.dict.variantName(file.name, this.#snapshot.variant.title),
         ...(file.path !== undefined && { path: file.path }),
         dirty: file.dirty,
         ...(why && { problem: why }),
@@ -1249,9 +1254,7 @@ export class AppView {
 
   #startModel(): StartModel | null {
     const { recent, drafts, crashed } = this.#lists;
-    const examples = this.#deps.examples ?? [];
-    const any = (recent?.length ?? 0) + drafts.length + examples.length > 0;
-    if (this.#starting === 'no' || (this.#starting === 'auto' && !any)) return null;
+    if (!this.#starting) return null;
     const when = new Intl.DateTimeFormat(this.#words.lang, { dateStyle: 'short', timeStyle: 'short' });
     return {
       recent: (recent ?? []).map(({ id, name, path, problem: why }) => ({
@@ -1262,7 +1265,7 @@ export class AppView {
         forget: () => this.send({ t: 'file.forget', id }),
       })),
       noRecent: recent ? null : this.t('why.portable'),
-      examples,
+      examples: EXAMPLE_IDS.map((id) => ({ id, title: this.t(`example.${id}`), note: this.t(`exampleNote.${id}`) })),
       drafts: drafts.map(({ id, name, at }) => ({ id, name, time: when.format(at) })),
       unsaved: drafts.length > 0 ? this.message(problem('MSG-070')) : null,
       crashed,

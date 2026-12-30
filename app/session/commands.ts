@@ -1,4 +1,5 @@
 import type { Letter, Position, Problem, ProcessPath, StepGrid } from '../contract';
+import type { ExampleId } from './examples';
 import type { Pin, SessionParams, Settings, SliderTarget, Variant } from './snapshot';
 
 /**
@@ -51,7 +52,8 @@ export type FileCommand =
   | { t: 'file.recent'; id: number }
   /** Убрать запись из списка последних; сам файл цел. */
   | { t: 'file.forget'; id: number }
-  | { t: 'file.example'; id: string }
+  /** Открыть пример как вариант «без имени». Имя — из закрытого списка. */
+  | { t: 'file.example'; id: ExampleId }
   | { t: 'file.draft'; id: string; action: 'open' | 'remove' };
 
 /** Готовый файл на запись: байты посчитало ядро. */
@@ -104,4 +106,6 @@ export interface Load {
   file: { name: string | null; path?: string };
   /** Черновик: в файле этой работы нет. */
   dirty?: boolean;
+  /** Пример: параметры сеанса — исходные. Он обещает картину, а чужие «t до» и режим её меняют. */
+  fresh?: boolean;
 }

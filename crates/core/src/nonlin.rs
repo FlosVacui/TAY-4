@@ -7,7 +7,6 @@
 //! М-F-016).
 
 use crate::ETA;
-use crate::dd::Dd;
 use crate::math::{exponent, ldexp, tan};
 
 /// Полуширина полосы реле δ = 10⁻⁴, в единицах входа (`f_process.md`, раздел 2).
@@ -319,6 +318,25 @@ impl Nonlinearity {
         if miss(&below) < miss(&above) { below } else { above }
     }
 
+    /// Вход `x`, известный с точностью `noise`: порог, на котором закон меняет выход
+    /// скачком, если вход от него неотличим, иначе сам `x`. М-F-009.
+    ///
+    /// Числа вводят десятичными. В f64 они записаны с ошибкой, и вход 0,15 у ступени
+    /// 0,1 оказался бы чуть ниже своей половины, а 0,45 — ровно на ней. Без этого
+    /// правила ответ зависел бы от двоичной записи. Годится для входа, который
+    /// встал; непрерывный проход через порог ищут по самому порогу.
+    #[must_use]
+    pub fn at_threshold(&self, x: f64, noise: f64, memory: &Memory) -> f64 {
+        let stepped = self.is_relay() || self.kind == 10;
+        // Ступени тоньше погрешности входа не различить: пусть решает сам вход
+        if !stepped || (self.kind == 10 && noise >= 0.25 * self.p[0]) {
+            return x;
+        }
+        let near = self.thresholds(x, memory).into_iter().flatten();
+        let near = near.filter(|t| (t - x).abs() <= noise);
+        near.fold(x, |best, t| if best == x || (t - x).abs() < (best - x).abs() { t } else { best })
+    }
+
     /// Кусок закона вокруг `p` — внутренней точки ветви.
     fn line(&self, p: f64, memory: &Memory) -> Option<Line> {
         let [p1, p2, p3, ..] = self.p;
@@ -473,20 +491,20 @@ fn interior(low: f64, high: f64) -> f64 {
 /// Тип 10: q·sign(x)·⌊|x|/q + 1/2⌋, половина — от нуля. М-F-009.
 ///
 /// Частное и сумма с 1/2 в f64 ошибаются у середины кванта. Поэтому номер
-/// уточняется по точному остатку |x| − nq (`f_process.md`, раздел 7, п. 2).
+/// уточняется сравнением с самим порогом (n + 1/2)q. Порог — тот же, что у
+/// [`Nonlinearity::thresholds`]: у входа, который стоит на нём, половина кванта
+/// достигнута (`f_process.md`, раздел 7, п. 2).
 fn quantize(x: f64, q: f64) -> f64 {
     let ratio = x.abs() / q;
     if ratio >= MAX_QUANTA {
         return x;
     }
     let mut n = ratio.floor();
-    // масштаб к q ∈ [1; 2): остаток точен на любых порядках
+    // масштаб к q ∈ [1; 2): порог округляется одинаково на любых порядках
     let k = -exponent(q).unwrap_or(0);
-    let (r, unit) = (ldexp(x.abs(), k), ldexp(q, k));
-    let rest = Dd::from(r) - Dd::from_prod(n, unit);
-    // Частное могло округлиться вверх до целого: тогда остаток чуть меньше
-    // нуля, а номер уже верен.
-    if rest + rest >= unit.into() {
+    // Частное могло округлиться вверх до целого: тогда вход чуть ниже nq, а номер
+    // уже верен.
+    if ldexp(x.abs(), k) >= (n + 0.5) * ldexp(q, k) {
         n += 1.0;
     }
     if x < 0.0 { -(n * q) } else { n * q }

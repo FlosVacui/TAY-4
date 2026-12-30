@@ -786,6 +786,7 @@ mod tests {
                 history_mb: 192,
             },
             study,
+            draft: false,
         }
     }
 

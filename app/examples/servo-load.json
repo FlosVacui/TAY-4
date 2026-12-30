@@ -1,0 +1,78 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "Сервопривод под нагрузкой",
+  "order": "R",
+  "letters": {
+    "A": "1"
+  },
+  "elements": [
+    {
+      "position": "W",
+      "type": 21,
+      "selected": true,
+      "params": [],
+      "formula": "1/(p*(0.8*p+1))"
+    },
+    {
+      "position": "R",
+      "type": 2,
+      "selected": true,
+      "params": [
+        "2",
+        "A",
+        "1",
+        "0.1"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 6,
+      "selected": true,
+      "params": [
+        "-0.5",
+        "4"
+      ]
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

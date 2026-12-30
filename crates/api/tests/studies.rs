@@ -83,7 +83,7 @@ fn request(system: SystemInput, study: Study) -> Envelope<JobRequest> {
         digits: 5,
         history_mb: 192,
     };
-    Envelope::new(JobRequest { system, calc, study })
+    Envelope::new(JobRequest { system, calc, study, draft: false })
 }
 
 #[derive(Default)]
@@ -105,7 +105,16 @@ impl Sink for Log {
 }
 
 fn ask(system: SystemInput, study: Study) -> Result<Envelope<StudyResult>, Problem> {
-    match run(&request(system, study), &mut Log::default(), &()) {
+    answered(&request(system, study))
+}
+/// То же, пока ползунок движется.
+fn ask_draft(system: SystemInput, study: Study) -> Result<Envelope<StudyResult>, Problem> {
+    let mut draft = request(system, study);
+    draft.meta.draft = true;
+    answered(&draft)
+}
+fn answered(request: &Envelope<JobRequest>) -> Result<Envelope<StudyResult>, Problem> {
+    match run(request, &mut Log::default(), &()) {
         Outcome::Done(r) => Ok(r),
         Outcome::Failed(p, None) => Err(p),
         other => panic!("{other:?}"),

@@ -1,5 +1,6 @@
 import type { Letter, Position } from '../contract';
 import type { AnyCommand } from './commands';
+import { EXAMPLE_IDS } from './examples';
 import type { Settings } from './snapshot';
 import { COLUMN, DEFAULT_PARAMS, DEFAULT_SETTINGS, FAMILY_LIMIT, LETTERS, POSITIONS } from './snapshot';
 
@@ -146,7 +147,7 @@ const SHAPES: Record<AnyCommand['t'], Shape> = {
   'file.saveControl2': {},
   'file.recent': { id: whole },
   'file.forget': { id: whole },
-  'file.example': { id },
+  'file.example': { id: oneOf(...EXAMPLE_IDS) },
   'file.draft': { id, action: oneOf('open', 'remove') },
   'shell.quit': {},
   'shell.restartCore': {},
