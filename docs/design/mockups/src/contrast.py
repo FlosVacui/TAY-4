@@ -58,6 +58,7 @@ TOKEN_PAIRS = [
     ('Диаграмма: (−1; j0)', 'plot.crit', 'plot.bg', 3), ('Диаграмма: курсор и его подпись', 'plot.cursor', 'plot.bg', 4.5),
     ('Диаграмма: семейство по A и подписи', 'plot.family-line', 'plot.bg', 4.5),
     ('Образец семейства в таблице', 'plot.family-line', 'surface', 3),
+    ('Кривые перебора', 'plot.quiet', 'plot.bg', 3),
     ('Диаграмма: отметки γ, Gm (с подписью)', 'plot.accent', 'plot.bg', 4.5),
 ] + [(f'Кривая {i}', f'curve.{i}', 'plot.bg', 3) for i in range(9)] + [(f'Образец кривой {i} в таблице (строка текущей)', f'curve.{i}', 'row-current', 3) for i in range(1)]
 # Не проверяются (декоративные, 1.4.11 их не нормирует): рамка поля диаграммы (plot.frame), сетка (plot.grid*), разделители (border, border-subtle).

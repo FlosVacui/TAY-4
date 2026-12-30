@@ -1,11 +1,11 @@
 """Различимость цветов кривых при дальтонизме (3.4, раздел 4; R-3.4-5).
 
-Цвета — из tokens.json (theme.light, theme.dark: curve.0…8). Модель — Machado, Oliveira, Fernandes (2009),
+Цвета — из tokens.json (curve.0…8 и plot.family-line). Модель — Machado, Oliveira, Fernandes (2009),
 полная тяжесть, в линейном RGB; расстояние — ΔE в OKLab ×100 (как в валидаторе палитр скилла dataviz).
 Пороги: при дальтонизме (протанопия, дейтеранопия) ≥ 8 — цель, 6…8 — допустимо только со вторым признаком
 (у нас он всегда есть: тип линии и маркер); без дальтонизма ≥ 15.
-Проверяются: соседние пары (порядок закрепления), все пары первых 5 кривых (на экране UC-04 их 5), все пары 9.
-Запуск: python docs/design/mockups/src/cvd.py   (таблица Markdown; код 1, если первые 5 или соседние ниже 8)"""
+Проверяются: соседние пары (порядок закрепления), все пары первых 5 кривых (на экране UC-04 их 5), все пары 9. Семейство — цвет 9, отдельно сравнивается с каждым из девяти во всех темах.
+Запуск: python docs/design/mockups/src/cvd.py   (таблица Markdown; код 1, если первые 5, соседние или семейство ниже 8 либо обычное зрение ниже 15)"""
 import itertools
 import json
 import math
@@ -62,11 +62,16 @@ def main():
     bad = 0
     print('| Тема | Пары | Протан- и дейтеранопия, худшая | Тританопия, худшая | Без дальтонизма, худшая |')
     print('|---|---|---|---|---|')
-    for th, label in (('light', 'светлая'), ('dark', 'тёмная')):
+    for th, label in (('light', 'светлая'), ('dark', 'тёмная'), ('hc', 'контрастная')):
         c = [t['theme'][th]['curve'][str(i)]['$value']['hex'] for i in range(9)]
         sets = (('соседние 0…8', [(i, i + 1) for i in range(8)], 8),
                 ('все пары 0…4 (UC-04)', list(itertools.combinations(range(5), 2)), 8),
                 ('все пары 0…8', list(itertools.combinations(range(9), 2)), 0))
+        c.append(t['theme'][th]['plot']['family-line']['$value']['hex'])
+        # Для контрастной палитры прежние пары различаются также штрихом и формой.
+        if th == 'hc':
+            sets = ()
+        sets += (('семейство и 0…8', [(i, 9) for i in range(9)], 8),)
         for name, pairs, need in sets:
             (cv, p1), (tr, p2), (nr, p3) = worst(c, pairs)
             fail = (need and cv < need) or nr < 15
