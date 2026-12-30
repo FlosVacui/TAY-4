@@ -1,6 +1,6 @@
 // Снимки в файле, черновики, последние варианты и отметка запуска: настоящий диск, своя
 // временная папка (ADR-0005, разделы 3 и 5; variant-v3, разделы 3.1 и 6; IMP-008).
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ import type { Hooks } from '../../shell/disk';
 import { Documents } from '../../shell/documents';
 import { Drafts } from '../../shell/drafts';
 import { EXAMPLE_FILES } from '../../shell/examples';
-import { ANSWER_WAIT, START_WAIT, accept, begin, begun, filesFrom, handed, isPrivate, parseVisit, settle } from '../../shell/instance';
+import { ANSWER_WAIT, START_WAIT, accept, begin, begun, filesFrom, handed, isPrivate, lockFree, parseVisit, settle } from '../../shell/instance';
 import { Mark } from '../../shell/mark';
 import { RECENT_LIMIT, Recent } from '../../shell/recent';
 import { decimalOf } from '../../shell/region';
@@ -964,6 +964,33 @@ describe('второй запуск', () => {
     // Первая закончилась, пока ждали отклика
     const locks = [false, true];
     expect(await settle(() => locks.shift() ?? false, no)).toBe('first');
+  });
+
+  it('macOS: пока первая жива, замок второй раз не трогают (BUG-017)', async () => {
+    let asked = 0;
+    const lock = () => (asked += 1) > 1;
+    const no = () => Promise.resolve(false);
+    expect(await settle(lock, no, no)).toBe('alone');
+    expect(asked).toBe(1);
+    // Ссылки нет — первая закончилась и убрала замок
+    expect(await lockFree(root, clock(), () => true)).toBe(true);
+    // Не ссылка, папка не читается: лучше без замка, чем без окна
+    writeFileSync(join(root, 'SingletonLock'), '');
+    expect(await lockFree(root, clock(), () => false)).toBe(false);
+  });
+
+  // Ссылку на файл в Windows создаёт только администратор, а замка такого там и нет
+  it.skipIf(process.platform === 'win32')('macOS: номер процесса — из ссылки, в имени ПК бывают дефисы', async () => {
+    const link = join(root, 'SingletonLock');
+    symlinkSync('mac-mini-7.local-4321', link);
+    const seen: number[] = [];
+    const alive = (yes: boolean) => (pid: number) => (seen.push(pid), yes);
+    expect(await lockFree(root, clock(), alive(true))).toBe(false);
+    expect(await lockFree(root, clock(), alive(false))).toBe(true);
+    expect(seen).toEqual([4321, 4321]);
+    unlinkSync(link);
+    symlinkSync(`пк-${process.pid}`, link);
+    expect(await lockFree(root, clock())).toBe(false);
   });
 
   const ID = '0123456789abcdef';

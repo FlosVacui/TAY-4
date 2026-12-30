@@ -15,7 +15,7 @@ use tay4_control::minimum::{
     Variant as Evaluated, Watch,
 };
 use tay4_control::process::curve::JumpNode as Node;
-use tay4_control::process::{Curve as Track, Halt};
+use tay4_control::process::{Curve as Track, Halt, Sensitivity};
 use tay4_control::slider::shortest_text;
 use tay4_control::{BlockOrder, CalcParams, Letter, NumberText};
 use tay4_core::grid::LOCUS_LAST;
@@ -38,7 +38,7 @@ use crate::reply::{
 use crate::request::{CalcMode, JobRequest, StepGrid, SystemInput};
 use crate::run::{Outcome, Sink};
 use crate::system::{NodeError, loop_reason};
-use crate::translate::doubtful_best;
+use crate::translate::{doubtful_best, doubtful_variant};
 
 /// Что просили.
 pub(super) struct Wish<'a> {
@@ -87,7 +87,7 @@ fn finish(
     task: &Task<'_>,
     wish: &Wish<'_>,
     run: &Run,
-    asked: Option<&Evaluated>,
+    asked: Option<&Picked>,
     finished: bool,
 ) -> Outcome {
     let report = run.search.report();
@@ -411,6 +411,9 @@ fn letters_of(task: &Task<'_>, letters: [f64; 2]) -> Vec<Subject> {
         .collect()
 }
 
+/// Выбранный по номеру вариант и до какого момента его кривая гарантирована.
+type Picked = (Evaluated, Option<Sensitivity>);
+
 /// Почему кривой выбранного варианта нет.
 enum Asked {
     Cancelled,
@@ -418,7 +421,7 @@ enum Asked {
 }
 
 /// Посчитать кривую выбранного варианта: те же биты, что в переборе. М-G-010.
-fn ask(task: &Task<'_>, run: &Run, number: u32) -> Result<Evaluated, Asked> {
+fn ask(task: &Task<'_>, run: &Run, number: u32) -> Result<Picked, Asked> {
     use tay4_control::minimum::CurveError;
     run.search.curve(number.into(), task.cancel).map_err(|e| match e {
         CurveError::Cancelled => Asked::Cancelled,
@@ -430,7 +433,7 @@ fn answer(
     task: &Task<'_>,
     wish: &Wish<'_>,
     run: &Run,
-    asked: Option<&Evaluated>,
+    asked: Option<&Picked>,
     complete: bool,
 ) -> Envelope<StudyResult> {
     let report = run.search.report();
@@ -440,7 +443,7 @@ fn answer(
     // Вариант после ошибки сборки в итог не входит, хотя кривая у него уже была
     let end = report.failure.as_ref().map_or(u64::MAX, |f| f.0);
     let front =
-        |n: u64| best.iter().any(|b| b.0.number == n) || asked.is_some_and(|v| v.number == n);
+        |n: u64| best.iter().any(|b| b.0.number == n) || asked.is_some_and(|(v, _)| v.number == n);
     // Рисуются с конца: лучшие — поверх остальных
     let tracks = run.search.best_curves();
     for (b, criteria) in &best {
@@ -450,7 +453,7 @@ fn answer(
         let id = format!("best-{names}");
         curves.push(front_curve(task, &id, CurveRole::Main, b.letters, track, &mut c));
     }
-    if let Some(v) = asked
+    if let Some((v, _)) = asked
         && let Some(track) = &v.curve
         && !best.iter().any(|b| b.0.number == v.number)
     {
@@ -470,6 +473,13 @@ fn answer(
     notes.extend(report_notes(task, &report));
     if let Some(note) = asked_note(task, wish, run, asked, complete) {
         notes.push(note);
+    }
+    // О лучшем по критерию уже сказано
+    if let (Some(number), Some((v, Some(s)))) = (wish.show, asked)
+        && v.outcome.is_ok()
+        && !best.iter().any(|b| b.0.number == v.number)
+    {
+        notes.push(doubtful_variant(number, s));
     }
     let meta = StudyResult {
         diagrams,
@@ -700,11 +710,11 @@ fn asked_note(
     task: &Task<'_>,
     wish: &Wish<'_>,
     run: &Run,
-    asked: Option<&Evaluated>,
+    asked: Option<&Picked>,
     complete: bool,
 ) -> Option<Problem> {
     let number = wish.show.filter(|_| complete)?;
-    let Some(v) = asked else {
+    let Some((v, _)) = asked else {
         let last = run.total().saturating_sub(1) as usize;
         return Some(
             Problem::note(ReasonCode::NoSuchVariant)

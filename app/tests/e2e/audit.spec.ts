@@ -6,19 +6,36 @@ import { COVERED, KNOWN } from './audit-known';
 
 const keyOf = (look: string, rule: string, place: string) => `${look} | ${rule} | ${place}`;
 
-/** Чем найденное отличается от списка исключений — в обе стороны. */
-function compare(found: readonly Finding[]): string[] {
-  const known = new Map(KNOWN.map(([look, rule, place, most, sum]) => [keyOf(look, rule, place), { most, sum }]));
+/**
+ * Список снят на Windows. На других системах у браузера свои высоты полей, и на экран попадает
+ * другое. Поэтому точно и везде сверяется то, что от вёрстки не зависит: имена и кегль.
+ */
+const EXACT = ['nameFail', 'smallText'];
+/** Есть ли место, решает вёрстка: эти правила — только на Windows. Альфа для неё. */
+const LAYOUT = ['cut', 'overflow', 'unseen'];
+
+/**
+ * Чем найденное отличается от списка исключений — в обе стороны. Цвет, рамка фокуса и мишени
+ * зависят от системы наполовину: правило то же, а видно больше или меньше. На чужой системе новое
+ * место или лишнее на экране — ошибка, а меньше и другая сумма — нет.
+ */
+function compare(all: readonly Finding[], home = process.platform === 'win32'): string[] {
+  const ours = (rule: string) => home || !LAYOUT.includes(rule);
+  const exact = (rule: string) => home || EXACT.includes(rule);
+  const found = all.filter(({ rule }) => ours(rule));
+  const known = new Map(
+    KNOWN.filter(([, rule]) => ours(rule)).map(([look, rule, place, most, sum]) => [keyOf(look, rule, place), { rule, most, sum }]),
+  );
   const wrong: string[] = [];
   for (const { look, rule, place, most, sum, examples } of found) {
     const key = keyOf(look, rule, place);
-    const allowed = known.get(key) ?? { most: 0, sum: 0 };
+    const allowed = known.get(key) ?? { rule, most: 0, sum: 0 };
     known.delete(key);
     const own = `${key}: ${most} на экране и ${sum} всего, в списке ${allowed.most} и ${allowed.sum}`;
-    if (most > allowed.most || sum > allowed.sum) wrong.push(`нарушение: ${own}. ${examples.join(' · ')}`);
-    else if (most < allowed.most || sum < allowed.sum) wrong.push(`исправлено, уменьшить в audit-known.ts: ${own}`);
+    if (most > allowed.most || (exact(rule) && sum > allowed.sum)) wrong.push(`нарушение: ${own}. ${examples.join(' · ')}`);
+    else if (exact(rule) && (most < allowed.most || sum < allowed.sum)) wrong.push(`исправлено, уменьшить в audit-known.ts: ${own}`);
   }
-  for (const key of known.keys()) wrong.push(`в audit-known.ts убрать, исправлено: ${key}`);
+  for (const [key, { rule }] of known) if (exact(rule)) wrong.push(`в audit-known.ts убрать, исправлено: ${key}`);
   return wrong;
 }
 
@@ -31,6 +48,27 @@ test('R-3.6-6. Витрина доступна: три темы, системн�
   expect(total.focus).toBeGreaterThan(25_000);
   expect(total.named).toBeGreaterThan(40_000);
   expect(compare(found)).toEqual([]);
+});
+
+test('R-3.6-6. Сверка со списком: на своей системе — до единицы, на чужой — что не от вёрстки', () => {
+  const listed: Finding[] = KNOWN.map(([look, rule, place, most, sum]) => ({ look, rule, place, most, sum, examples: [] }));
+  const change = (rule: string, change: Partial<Finding>) => {
+    const at = listed.findIndex((f) => f.rule === rule);
+    return listed.map((f, i) => (i === at ? { ...f, ...change } : f));
+  };
+  const verdicts = (found: Finding[]) => [true, false].map((home) => compare(found, home).length);
+  expect(verdicts(listed)).toEqual([0, 0]);
+  // Новое место: вёрстку на чужой системе не судим, остальное — ошибка везде
+  for (const rule of ['cut', 'overflow', 'unseen']) expect(verdicts(change(rule, { place: 'новое' })), rule).toEqual([2, 0]);
+  expect(verdicts(change('nameFail', { place: 'новое' }))).toEqual([2, 2]);
+  for (const rule of ['textFail', 'nonTextFail']) {
+    expect(verdicts(change(rule, { place: 'новое' })), rule).toEqual([2, 1]);
+    // Больше на экране — ошибка везде, другая сумма — только на своей
+    expect(verdicts(change(rule, { most: 999, sum: 9999 })), rule).toEqual([1, 1]);
+    expect(verdicts(change(rule, { sum: 9999 })), rule).toEqual([1, 0]);
+    expect(verdicts(change(rule, { most: 0, sum: 0 })), rule).toEqual([1, 0]);
+  }
+  for (const rule of ['nameFail', 'smallText']) expect(verdicts(change(rule, { sum: 9999 })), rule).toEqual([1, 1]);
 });
 
 // Порча вида: каждое правило обязано её заметить. Селекторы — роли и data-*: классы меняет Astra
@@ -86,7 +124,7 @@ test('R-3.6-6. Аудит замечает порчу по каждому пра
     cover.id = 'cover';
   });
   const under = await audit(page, LIGHT);
-  const unseen = (r: typeof open) => r.found.filter((f) => f.rule === 'focusFail' && f.text.startsWith('не видно')).length;
+  const unseen = (r: typeof open) => r.found.filter((f) => f.rule === 'unseen').length;
   if (under.text > open.text - 10 || unseen(under) <= unseen(open)) missed.push('чужой слой');
   await page.evaluate(() => document.getElementById('cover')?.remove());
   // Цвет ползунка виден, только если его задали (R-a11y-3)
@@ -140,6 +178,7 @@ test('R-3.6-6. Tab обходит окно по порядку и нигде н�
     expect(all.filter((_, i) => !went.includes(i)), `${id}: Tab не дошёл`).toEqual([]);
     const from = went.indexOf(0);
     expect([...went.slice(from), ...went.slice(0, from)], `${id}: порядок`).toEqual(all.map((_, i) => i));
-    expect(hidden.length, `${id}: фокус не виден: ${hidden.join(' ')}`).toBe(COVERED[id] ?? 0);
+    // Что под чем лежит — тоже вёрстка
+    if (process.platform === 'win32') expect(hidden.length, `${id}: фокус не виден: ${hidden.join(' ')}`).toBe(COVERED[id] ?? 0);
   }
 });

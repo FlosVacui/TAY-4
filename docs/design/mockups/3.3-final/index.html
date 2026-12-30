@@ -1443,7 +1443,7 @@ function auditScreen({
     return bg;
   }
   const keep = new CSSStyleSheet(); keep.replaceSync('*{pointer-events:auto!important}'); document.adoptedStyleSheets.push(keep);
-  const res = { text: 0, textFail: [], hidden: 0, disabled: 0, nonText: 0, nonTextFail: [], focus: 0, focusFail: [], targets: 0, small: [], smallText: [], found: [] };
+  const res = { text: 0, textFail: [], hidden: 0, disabled: 0, nonText: 0, nonTextFail: [], focus: 0, focusFail: [], targets: 0, unseen: [], small: [], smallText: [], found: [] };
   const skipped = e => !!e.closest(skip);
   // Место: область или часть окна и сам элемент. Классы Svelte с хешем не годятся: они меняются.
   const placeOf = e => {
@@ -1457,6 +1457,9 @@ function auditScreen({
   const isLarge = st => { const size = parseFloat(st.fontSize), bold = parseInt(st.fontWeight, 10) >= 700; return size >= 24 || (bold && size >= 18.66); };
   // Проверка одного «текста» по точкам: fg — цвет текста, e — элемент, includeSelf — фон самого элемента под текстом.
   function textCheck(label, fg, e, rects, includeSelf, st, scale = 1) {
+    // Кегль от места не зависит: проверяется и то, что ушло за край прокрутки. Так число нарушений одно на всех системах
+    const px = parseFloat(st.fontSize) * scale;
+    if (rects.length && px < MIN_FONT - 0.05 && !disabled(e)) bad('smallText', e, `${label.slice(0, 24)} ${px.toFixed(1)}px`);
     let worst = Infinity, seen = false;
     // Одному знаку хватает центра: до краёв от него несколько точек
     for (const r of rects) for (const [fx, fy] of r.width < 16 ? [[0.5, 0.5]] : [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5]]) {
@@ -1469,8 +1472,6 @@ function auditScreen({
     if (disabled(e)) { res.disabled++; return; }
     res.text++;
     if (worst < (isLarge(st) ? 3 : 4.5)) bad('textFail', e, `${label.slice(0, 30)} ${worst.toFixed(2)}`);
-    const px = parseFloat(st.fontSize) * scale;
-    if (px < MIN_FONT - 0.05) bad('smallText', e, `${label.slice(0, 24)} ${px.toFixed(1)}px`);
   }
   const disabled = e => !!e.closest(':disabled, [aria-disabled=true]');
   const center = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r]; };
@@ -1486,7 +1487,7 @@ function auditScreen({
   // --- 1.4.3: текст ---
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const e = n.parentElement; if (!e || !n.textContent.trim() || e.closest('script, style, title') || skipped(e)) continue;
+    const e = n.parentElement; if (!e || !n.textContent.trim() || e.closest('script, style, title, .katex-mathml') || skipped(e)) continue;
     const st = cs(e); if (st.visibility === 'hidden' || st.display === 'none') continue;
     const o = opac(e); if (o === 0) { res.hidden++; continue; }
     const svgText = e instanceof SVGElement;
@@ -1523,12 +1524,12 @@ function auditScreen({
       const fg = rgb(ps.color); fg[3] = (fg[3] === undefined ? 1 : fg[3]) * opac(e);
       const own = rgb(ps.backgroundColor);
       const pt = [r.left + Math.min(r.width, parseFloat(ps.width) || 8) / 2, r.top + r.height / 2];
+      if (parseFloat(ps.fontSize) < MIN_FONT - 0.05 && !disabled(e)) bad('smallText', e, `[${pe}] ${parseFloat(ps.fontSize).toFixed(1)}px`);
       let bg = bgAt(pt[0], pt[1], e, true); if (!bg) { res.hidden++; continue; }
       if (own[3] > 0) bg = mix(own, bg);
       if (disabled(e)) { res.disabled++; continue; }
       res.text++; const k = ratio(mix(fg, bg), bg);
       if (k < (isLarge(ps) ? 3 : 4.5)) bad('textFail', e, `[${pe} ${c.slice(1, -1)}] ${k.toFixed(2)}`);
-      if (parseFloat(ps.fontSize) < MIN_FONT - 0.05) bad('smallText', e, `[${pe}] ${parseFloat(ps.fontSize).toFixed(1)}px`);
     }
   }
   // --- 1.4.11: нетекстовые элементы ---
@@ -1596,8 +1597,9 @@ function auditScreen({
     // Прокрутка к элементу — как у человека: иначе за краем списка рамку сравнить не с чем
     e.focus({ focusVisible: true }); if (document.activeElement !== e) continue;
     fills = new Map();
-    // Закрыт или обрезан: у макетов под открытой палитрой это обычное дело, в программе — нарушение
-    if (!ownBg(e)) { if (app) bad('focusFail', e, `не видно: ${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}`); continue; }
+    // Закрыт или обрезан: у макетов под открытой палитрой это обычное дело, в программе — нарушение, но другое:
+    // оно от вёрстки, а рамка — от цвета
+    if (!ownBg(e)) { if (app) bad('unseen', e, `${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}`); continue; }
     const st = cs(e); res.focus++;
     const ow = parseFloat(st.outlineWidth), oc = rgb(st.outlineColor), on = st.outlineStyle !== 'none' && ow >= 2;
     let adj = ownBg(e); const ring = st.boxShadow.match(/(rgba?\([^)]*\)|color\([^)]*\)) 0px 0px 0px [3-9]px inset|inset 0px 0px 0px [3-9]px (rgba?\([^)]*\))/);

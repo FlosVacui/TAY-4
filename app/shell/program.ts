@@ -11,7 +11,7 @@ import { WasmCore, problem } from '../contract';
 import { Supervisor } from '../core-host';
 import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { CommandReply, Content, CoreState, FileCommand, FileLists, ShellCommand, SystemMenu } from '../session';
+import type { CommandReply, Content, CoreState, FileCommand, FileLists, ShellCommand, Snapshot, SystemMenu } from '../session';
 import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand, readSettings } from '../session';
 import type { CoreNews, Fault, Hello, Hush, Notice, Question, Shown } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
@@ -579,15 +579,20 @@ function openWindow(id: number, how: Reopen | 'first' = 'first', start = false):
   };
   windows.set(contentsId, opened);
   journal.write({ e: 'window', state: how === 'careful' ? 'careful' : 'open' });
+  /** Окон бывает несколько: на панели задач их различает имя файла. */
+  const entitle = ({ file: { name, dirty }, variant }: Snapshot) => {
+    const title = `${dirty ? '*' : ''}${words().variantName(name, variant.title)} — ${words().t('app.name')}`;
+    if (title !== window.getTitle()) window.setTitle(title);
+  };
   const off = host.subscribe(id, (snapshot) => {
     // Первый снимок страница берёт из hello
     if (opened.greeted) webContents.send(CHANNELS.snapshot, snapshot);
-    // Окон бывает несколько: на панели задач их различает имя файла
-    const { name, dirty } = snapshot.file;
-    const title = `${dirty ? '*' : ''}${words().variantName(name, snapshot.variant.title)} — ${words().t('app.name')}`;
-    if (title !== window.getTitle()) window.setTitle(title);
+    entitle(snapshot);
   });
-  webContents.on('page-title-updated', (event) => event.preventDefault());
+  const current = host.get(id)?.snapshot;
+  if (current) entitle(current);
+  // Именно у окна: событие страницы Electron обрабатывает раньше нас, и её заголовок стирал имя
+  window.on('page-title-updated', (event) => event.preventDefault());
   window.on('query-session-end', () => shutDown(false));
   window.on('session-end', () => shutDown(true));
   // Масштаб страницы жестом — не дело оболочки. До загрузки кадра ещё нет

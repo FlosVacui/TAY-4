@@ -260,11 +260,10 @@ fn m_f_009_quantizer() {
     let q = |x: f64, q: f64| at(&law(10, &[q]).unwrap(), x);
     // В f64 0,49999999999999994 + 0,5 = 1: без точного остатка вышел бы 1
     assert_eq!(q(0.499_999_999_999_999_94, 1.0), 0.0);
-    // Точное сравнение на битах: 2·fl(0,15) < 3·fl(0,1), 2·fl(0,35) < 7·fl(0,1),
-    // 2·fl(0,45) < 9·fl(0,1)
-    assert_eq!(q(0.15, 0.1), 0.1);
-    assert_eq!(q(0.35, 0.1), 0.1 * 3.0);
-    assert_eq!(q(0.45, 0.1), 0.4);
+    // Порог — ближайшее к (n + 1/2)q число f64: 0,25 и 0,45 на нём стоят, а 0,15 и
+    // 0,35 записаны на разряд ниже
+    assert_eq!((q(0.25, 0.1), q(0.45, 0.1)), (0.1 * 3.0, 0.5));
+    assert_eq!((q(0.15, 0.1), q(0.35, 0.1)), (0.1, 0.1 * 3.0));
     // Края диапазона
     assert_eq!(q(1e300, 1e-300), 1e300);
     assert_eq!(q(1e-310, 1e-310), 1e-310);
@@ -279,6 +278,37 @@ fn m_f_009_quantizer() {
         assert_eq!(branch.line.map(|l| l.output(x)), Some(x), "{x:e}");
         assert!(branch.low <= x && x <= branch.high);
     }
+}
+
+/// BUG-012: вход на половине ступени в десятичной записи.
+#[test]
+fn m_f_009_input_at_a_decimal_threshold() {
+    let noise = |x: f64| 8.0 * f64::EPSILON * x.abs();
+    let n = law(10, &[0.1]).unwrap();
+    let m = n.initial_memory();
+    for i in 0..400 {
+        // «i,5 ступени» — то, что введено, например 0,15; половина — от нуля
+        let x: f64 = format!("{}e-2", 10 * i + 5).parse().unwrap();
+        for x in [x, -x] {
+            let y = n.output(n.at_threshold(x, noise(x), &m), &m);
+            assert_eq!(y, x.signum() * f64::from(i + 1) * 0.1, "{x}");
+            // Порог — только свой: в 10⁻¹² от него вход остаётся собой
+            for x in [x * (1.0 + 1e-12), x * (1.0 - 1e-12)] {
+                assert_eq!(n.at_threshold(x, noise(x), &m), x);
+            }
+        }
+    }
+    // Ступень тоньше погрешности входа: снимать со входа нечего
+    let fine = law(10, &[1e-15]).unwrap();
+    assert_eq!(fine.at_threshold(1.3, noise(1.3), &m), 1.3);
+    // Реле: 0,4 − 0,0999 = a + δ при a = 0,3. Внутри полосы выход держится
+    let relay = law(3, &[-1.0, 0.3]).unwrap();
+    let (x, m) = (0.4 - 0.0999, relay.initial_memory());
+    assert_eq!(relay.output(x, &m), 1.0);
+    assert_eq!(relay.output(relay.at_threshold(x, noise(0.5), &m), &m), -1.0);
+    // Закон без скачков у порога непрерывен: решать нечего
+    let zone = law(9, &[1.0, 0.3]).unwrap();
+    assert_eq!(zone.at_threshold(0.3_f64.next_up(), 1e-15, &m), 0.3_f64.next_up());
 }
 
 #[test]

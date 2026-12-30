@@ -10,6 +10,7 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { requireShell } from '../../scripts/shell-ready.mjs';
 import { part } from '../e2e/tools';
+import { choose } from './menu';
 
 const app = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]$/, '');
 const exe = process.env.TAY4_ELECTRON ?? (createRequire(import.meta.url)('electron') as string);
@@ -34,6 +35,8 @@ async function launch(files: string[] = [], more?: Record<string, string>): Prom
   requireShell(app);
   program = await electron.launch({ args: argsFor(...files), executablePath: exe, env: env(more) });
   child = program.process();
+  // До ответа программы — хотя бы не номер прежней
+  pid = child.pid ?? 0;
   pid = await program.evaluate(() => process.pid);
   page = await program.firstWindow();
   await expect(part(page, 'window')).toBeAttached();
@@ -73,6 +76,11 @@ test.beforeEach(() => {
   child = undefined;
 });
 test.afterEach(async () => {
+  // Проверка упала: журнал программы — рядом с её отчётом, на CI это артефакт
+  const info = test.info();
+  if (info.status !== info.expectedStatus && existsSync(join(profile, 'control.log'))) {
+    writeFileSync(info.outputPath('журнал.txt'), journal());
+  }
   await quit();
   rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
@@ -152,9 +160,9 @@ test('первая программа не отвечает: вторая раб
     };
     process.getBuiltinModule('node:module').syncBuiltinESMExports();
   });
-  await launch();
-  const [second, secondChild, secondPid] = [program, child, pid];
   try {
+    // Внутри: не откроется — первую всё равно надо закрыть, иначе прогон ждал бы её полминуты
+    await launch();
     expect(await hello()).toMatchObject({ lists: { drafts: [] } });
     await send({ t: 'settings.set', patch: { grid: false } });
     await expect(part(page, 'notices')).toContainText(/Настройки не сохранены|Settings were not saved/);
@@ -170,7 +178,6 @@ test('первая программа не отвечает: вторая раб
     expect(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
     expect(existsSync(join(profile, 'running'))).toBe(true);
   } finally {
-    [program, child, pid] = [second, secondChild, secondPid];
     await quit();
     [program, child, pid] = [first, firstChild, firstPid];
   }
@@ -207,10 +214,15 @@ test('первая ещё грузится: второй запуск ждёт �
 test('несколько файлов в аргументах — каждый в своём окне, о лишних сказано', async () => {
   const files = Array.from({ length: 10 }, (_, i) => example('uc-05.json', `${i}.json`));
   await launch(files.slice(0, 2));
-  await expect.poll(() => program.windows().length).toBe(2);
-  await expect(status()).toContainText('0.json');
+  // Порядок — по номерам окон самой программы. Playwright отдаёт их в том порядке, в каком
+  // ответили страницы: первым бывает и второе
+  const names = () =>
+    program.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id).map((w) => w.getTitle().split(' — ')[0]));
+  await expect.poll(names, { timeout: 20_000 }).toEqual(['0.json', '1.json']);
   expect(await again(...files.slice(2))).toBe(0);
-  await expect.poll(() => program.windows().length, { timeout: 20_000 }).toBe(10);
+  await expect.poll(names, { timeout: 20_000 }).toEqual(files.map((_, i) => `${i}.json`));
+  await expect.poll(() => program.windows().length).toBe(10);
   await page.evaluate(() => {
     const data = new DataTransfer();
     data.items.add(new File(['{}'], 'собран.json'));
@@ -276,8 +288,7 @@ test('открыта файлом, а черновик остался: увед�
   await expect(start()).toHaveCount(0);
   await expect(part(page, 'notices')).toContainText(/Найдена несохранённая работа|Unsaved work found/);
   // Действия уведомлений рисует новый вид; в прежнем дорога одна — меню
-  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).dispatchEvent('click');
-  await page.getByRole('menuitem', { name: /^(Стартовый экран|Start screen)$/ }).dispatchEvent('click');
+  await choose(program, page, /^(Файл|File)$/, /^(Стартовый экран|Start screen)$/);
   await expect(start()).toContainText(/Несохранённая работа|Unsaved work/);
 });
 
