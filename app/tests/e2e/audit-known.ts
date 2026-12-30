@@ -6,8 +6,8 @@
 // 30.12.2026: закрытое чужим слоем — `unseen` — больше не считается видимым (R-a11y-4), а кегль
 // проверяется и за краем прокрутки: отсюда суммы больше прежних.
 // Список снят на Windows. Что из него сверяется на других системах — `compare` в audit.spec.ts.
-// 30.12.2026: на стартовом экране витрины появились последние варианты (6.1), при 200 % список не
-// помещается — `other button.plain`.
+// 30.12.2026: `other button.plain` при 200 % убрано, но не исправлено: списки стартового экрана по-прежнему
+// под правой колонкой (просьба 64). Аудит не смотрит то, что ниже края окна до прокрутки.
 
 /** Где кнопка с фокусом закрыта другим: состояние и сколько таких. Просьба 65. */
 export const COVERED: Readonly<Record<string, number>> = { 'special-notices-five': 4 };
@@ -65,7 +65,6 @@ export const KNOWN: readonly (readonly [string, string, string, number, number, 
   ['200 %', 'overflow', 'window toolbar.toolbar', 1, 316, 64],
   ['200 %', 'unseen', 'indicators button.plain', 2, 16, 64],
   ['200 %', 'unseen', 'other button', 1, 1, 64],
-  ['200 %', 'unseen', 'other button.plain', 4, 8, 64],
   ['200 %', 'unseen', 'properties select', 1, 12, 64],
   ['200 %', 'unseen', 'scheme button.block', 3, 17, 64],
   ['200 %', 'unseen', 'settings select', 1, 8, 64],
