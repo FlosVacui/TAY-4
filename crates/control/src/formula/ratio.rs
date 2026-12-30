@@ -258,11 +258,15 @@ fn without_low(p: &Poly<Dd>, k: usize) -> Poly<Dd> {
     polynomial(c[..c.len() - k].to_vec())
 }
 
-pub(super) fn eval(ops: &[Op], a: Scalar, b: Scalar) -> Result<FormulaValue> {
-    let mut stack: Vec<Ratio> = Vec::new();
-    for &op in ops {
+/// Значения подвыражений по ходу счёта.
+#[derive(Default)]
+pub(super) struct Stack(Vec<Ratio>);
+
+impl Stack {
+    /// Одно действие формулы.
+    pub(super) fn apply(&mut self, op: Op, a: Scalar, b: Scalar) -> Result<()> {
         // Разбор кладёт операнды до действия: стек пустым не бывает.
-        let mut pop = || stack.pop().unwrap_or_else(|| Ratio::constant(0.0));
+        let mut pop = || self.0.pop().unwrap_or_else(|| Ratio::constant(0.0));
         let r = match op {
             Op::Number(x) => Ratio::constant(x),
             Op::Letter(Letter::A) => Ratio::constant(a.value()),
@@ -281,9 +285,20 @@ pub(super) fn eval(ops: &[Op], a: Scalar, b: Scalar) -> Result<FormulaValue> {
                 }
             }
         };
-        stack.push(r);
+        self.0.push(r);
+        Ok(())
     }
-    let r = stack.pop().unwrap_or_else(|| Ratio::constant(0.0));
+
+    /// Ноль ли значение последнего действия.
+    pub(super) fn is_zero(&self) -> bool {
+        self.0.last().is_some_and(|r| r.n.is_zero())
+    }
+}
+
+pub(super) fn eval(ops: &[Op], a: Scalar, b: Scalar) -> Result<FormulaValue> {
+    let mut stack = Stack::default();
+    ops.iter().try_for_each(|&op| stack.apply(op, a, b))?;
+    let r = stack.0.pop().unwrap_or_else(|| Ratio::constant(0.0));
     if let Some(refusal) = r.late {
         return Err(refusal);
     }

@@ -151,6 +151,9 @@ fn m_f_012_exact_delays() {
         let m = process(&[LAG, (G, 20, &["1", &text]), (N, 1, &[])]).unwrap();
         assert_eq!(delay_steps(&m.delays()[3], &h), Ok(k.next_multiple_of(2) as usize), "{text}");
     }
+    // BUG-016: слагаемое, которого в звене нет, запаздывания не отнимает
+    let m = process(&[LAG, (G, 21, &["(p+1)^9-(p+1)^9+exp(-0.0125p)"])]).unwrap();
+    assert_eq!((m.links()[3].delay(), &m.delays()[3]), (0.0125, &ratio(125, 10_000)));
     // |τ| < η — без запаздывания; остальные типы — тоже
     let m = process(&[LAG, (G, 20, &["1", "9e-11"]), (H, 3, &["1", "7"])]).unwrap();
     assert_eq!(*m.delays(), [RBig::ZERO, RBig::ZERO, RBig::ZERO, RBig::ZERO]);
