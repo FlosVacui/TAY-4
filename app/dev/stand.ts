@@ -138,6 +138,8 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
     }),
   });
   if (options.tab) view.selectTab(options.tab);
+  // Выбор исследования экран закрывает
+  if (options.start) view.openStart();
   connect();
   view.setCore({ t: 'ready' });
 
