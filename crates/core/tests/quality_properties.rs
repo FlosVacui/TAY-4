@@ -164,23 +164,7 @@ proptest! {
         depth in -10.0..-2.0_f64, center in 2.0..3.0_f64, skew in -0.15..0.15_f64,
         slope in -0.5..0.5_f64, c in 0.02..0.32_f64, inside in any::<bool>(),
     ) {
-        let top = if inside { exp10(depth) } else { -exp10(depth) };
-        let steep = skew * skew / c / 3.0 + 0.02;
-        let poly = |a: f64| {
-            let x = a - center;
-            let s = top - x * x * (c + x * (skew + x * steep));
-            let w = 2.0 + slope * (a - 2.5);
-            // рядом стоит пара −0,3 ± j√5
-            let (b, d, e, f) = (-2.0 * s, s * s + w * w, 0.6, 5.09);
-            let all = vec![1.0, b + e, d + b * e + f, d * e + b * f, d * f];
-            Ok::<_, Error>(Bounded::from(&Poly::new(all)?))
-        };
-        let grid: Vec<LocusNode> = (0..6)
-            .map(|k| LocusNode::new(f64::from(k), &find(&poly(f64::from(k)).unwrap(), &()).unwrap()))
-            .collect();
-        let q = critical(&grid, |a| poly(a).map(NodePoly::Poly), &()).unwrap();
-        let want = if inside { 2 } else { 0 };
-        prop_assert!(q.events.len() == want || !q.unresolved.is_empty(), "{:?}", q);
+        check_turn(depth, center, skew, slope, c, inside);
     }
 }
 
@@ -212,6 +196,56 @@ proptest! {
         }
     }
 
+    /// То же, но вершина намного острее и кривее: за один шаг пара проходит от −100 до оси
+    /// и обратно, мимо неподвижной пары. BUG-010.
+    #[test]
+    fn sharp_window(
+        depth in -10.0..-2.0_f64, center in 2.0..3.0_f64, skew in -0.6..0.6_f64,
+        slope in -0.5..0.5_f64, order in -4.0..-0.4_f64, inside in any::<bool>(),
+    ) {
+        check_turn(depth, center, skew, slope, exp10(order), inside);
+    }
+
+    /// D = P + A·Q, степень Q на единицу больше: в узле A = 0 порядок ниже. Через ноль корень
+    /// проходит при A = −P(0)/Q(0), и потеряться это не должно. BUG-010.
+    #[test]
+    fn order_drops_at_a_node(
+        p in prop::collection::vec((0.05..10.0_f64, any::<bool>()), 1..4),
+        q in prop::collection::vec((0.05..10.0_f64, any::<bool>()), 4),
+        (gain, negative) in (0.05..20.0_f64, any::<bool>()), share in 0.02..0.98_f64,
+        steps in 1..6_i32,
+    ) {
+        let product = |t: &[(f64, bool)]| t.iter().fold(vec![1.0], |c, (t, left)| {
+            let t = if *left { *t } else { -t };
+            let mut out: Vec<f64> = c.iter().map(|x| x * t).collect();
+            out.push(0.0);
+            c.iter().zip(&mut out[1..]).for_each(|(x, y)| *y += x);
+            out
+        });
+        let (p, q) = (product(&p), product(&q[..=p.len()]));
+        let gain = if negative { -gain } else { gain };
+        let want = -1.0 / gain;
+        let poly = |a: f64| {
+            let low = core::iter::once(0.0).chain(p.iter().copied());
+            let all: Vec<f64> = q.iter().zip(low).map(|(q, p)| p + a * gain * q).collect();
+            let all = &all[all.iter().position(|x| *x != 0.0).unwrap()..];
+            // сборка держит старший коэффициент положительным
+            let all = all.iter().map(|x| x * all[0].signum()).collect();
+            Ok::<_, Error>(Bounded::from(&Poly::new(all)?))
+        };
+        let step = want.abs() / share;
+        let grid: Vec<LocusNode> = (-steps..=steps).map(|k| {
+            let a = step * f64::from(k);
+            LocusNode::new(a, &find(&poly(a).unwrap(), &()).unwrap())
+        }).collect();
+        let found = critical(&grid, |a| poly(a).map(NodePoly::Poly), &()).unwrap();
+        let hit = |value: f64, omega: f64| omega < 1e-6 && (value - want).abs() < 1e-9 * step;
+        prop_assert!(
+            found.events.iter().any(|e| hit(e.value, e.omega)) || !found.unresolved.is_empty(),
+            "{} {:?}", want, found
+        );
+    }
+
     /// Несколько пар с известными точками перехода, в том числе встречные
     /// внутри одного шага: найдены все, у каждой своя частота и счёт корней.
     #[test]
@@ -241,6 +275,27 @@ proptest! {
         }
         check_pairs(&pairs, nodes, 1e-6);
     }
+}
+
+/// Re пары — кривая четвёртой степени с вершиной ±10^depth при A = center, рядом стоит
+/// пара −0,3 ± j√5. Пересечений два или ни одного; другой ответ — только «не разделено».
+fn check_turn(depth: f64, center: f64, skew: f64, slope: f64, c: f64, inside: bool) {
+    let top = if inside { exp10(depth) } else { -exp10(depth) };
+    let steep = skew * skew / c / 3.0 + 0.02;
+    let poly = |a: f64| {
+        let x = a - center;
+        let s = top - x * x * (c + x * (skew + x * steep));
+        let w = 2.0 + slope * (a - 2.5);
+        let (b, d, e, f) = (-2.0 * s, s * s + w * w, 0.6, 5.09);
+        let all = vec![1.0, b + e, d + b * e + f, d * e + b * f, d * f];
+        Ok::<_, Error>(Bounded::from(&Poly::new(all)?))
+    };
+    let grid: Vec<LocusNode> = (0..6)
+        .map(|k| LocusNode::new(f64::from(k), &find(&poly(f64::from(k)).unwrap(), &()).unwrap()))
+        .collect();
+    let q = critical(&grid, |a| poly(a).map(NodePoly::Poly), &()).unwrap();
+    let want = if inside { 2 } else { 0 };
+    assert!(q.events.len() == want || !q.unresolved.is_empty(), "{q:?}");
 }
 
 /// Пары (точка перехода r, скорость k, уходит влево): Re = ±k·(A − r),

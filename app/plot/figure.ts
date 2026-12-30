@@ -88,9 +88,10 @@ export function figureRequest(
       continue;
     }
     // Корни годографа — маркеры своей ветви: отметок гуще трети шага, и другим знаком
-    // они закрыли бы её стиль. Полюсы, нули и выход на границу — своими знаками
+    // они закрыли бы её стиль. Полюсы, нули, корни самой системы и выход на границу —
+    // своими знаками
     const locus = LOCI.has(plot.sources[0]?.diagram.kind ?? 'process');
-    const isRoot = ({ kind }: { kind: MarkKind }) => locus && kind === 'root';
+    const isRoot = ({ kind, current }: { kind: MarkKind; current?: boolean }) => locus && kind === 'root' && !current;
     const rooted = new Set<string>();
     const rootsOf = (series: string, dots?: boolean) => {
       if (rooted.has(series)) return [];
@@ -127,7 +128,8 @@ export function figureRequest(
       legend: legend.map(({ style, held, dots, mark }) => ({
         style: styleOf(style, held),
         line: !dots,
-        ...(mark && !isRoot({ kind: mark }) && { mark }),
+        // Точка мельче выхода на границу: тот на бумаге тоже залит
+        ...(mark && !isRoot({ kind: mark }) && { mark: locus && mark === 'current' ? ('root' as const) : mark }),
       })),
     };
     return [request, columns];

@@ -41,6 +41,15 @@ const panel = (p: Page, row = 0) => {
     }),
   );
 };
+/** Курсор — на точку первой ветви, где параметр равен `at`. */
+const aim = (p: Page, at: number, series?: string) => {
+  const { tab } = p.view;
+  const data = series ? tab.lines.find((line) => line.id === series)?.data : tab.runner.answer?.data;
+  const curve = data?.meta.diagrams[0]?.curves[0];
+  const col = (n?: number): number[] => [...(data?.columns[n ?? -1] ?? [])];
+  const k = col(curve?.param?.col).indexOf(at);
+  tab.plot.point(col(curve?.x)[k] ?? NaN, col(curve?.y)[k] ?? NaN, series);
+};
 const labels = (m: TabModel) => (m.plot?.labels ?? []).map((l) => richText(l.text));
 
 describe('UC-01', () => {
@@ -170,9 +179,10 @@ describe('UC-03', () => {
     const locus = await show(p, 'rootLocus', { locusA: { from: '0', to: '12', step: '1' } });
     expect(locus.plot?.curves).toHaveLength(3);
     expect(locus.notes.join()).toContain('Aкр = 10,1849, ω = 2,68014 рад/с: корни уходят вправо; дальше система неустойчива.');
-    expect(panel(p, 1)).toMatchObject({ criticalA: '10,185', criticalFrequency: '2,6801\u00a0рад/с' });
+    expect(panel(p)).toMatchObject({ criticalA: '10,185', criticalFrequency: '2,6801\u00a0рад/с' });
     // У A = 0 все корни вещественные: затухания нет, а не «ноль»
-    expect(panel(p, 0).damping).toBe('Все левые корни вещественные: периода у затухания нет.');
+    aim(p, 0);
+    expect(panel(p).damping).toBe('Все левые корни вещественные: периода у затухания нет.');
     expect(labels(locus)).toContain('A = 10,185');
 
     await letter(p, '10.1849');
@@ -451,7 +461,105 @@ describe('подпись закреплённой кривой называет 
     // При снимках ветви одной серии — одного цвета, и запись у них одна (R-4.6-1)
     expect(legend(p, 'roots')).toEqual(['ветви', 'ветви — A = 0…10, шаг 1']);
     const rows = read(p.view.indicators).sections[0]?.rows.map((r) => richText(r.caption));
-    expect(rows).toEqual(['A = 0', 'A = 4', 'A = 0…10, шаг 1 — A = 0', 'A = 0…10, шаг 1 — A = 10']);
+    expect(rows).toEqual(['A = 1', 'A = 0…10, шаг 1 — A = 1']);
+  });
+
+  it('показатели годографа — при нынешнем A, у выбранной точки — при её', async () => {
+    const p = open(UC03, 'roots');
+    await letter(p, '1.018');
+    const locusA = { from: '0', to: '12', step: '1' };
+    const row = (n = 0) => {
+      const it = read(p.view.indicators).sections[0]?.rows[n];
+      return [it && richText(it.caption), panel(p, n).stabilityDegree, panel(p, n).rightRoots];
+    };
+    /** Те же числа у таблицы корней при этом A. */
+    const table = async (a: string) => {
+      const q = open(UC03, 'roots');
+      await letter(q, a);
+      await show(q, 'rootTable');
+      return [panel(q).stabilityDegree, panel(q).rightRoots];
+    };
+    await show(p, 'rootLocus', { locusA });
+    // 1,018 — не узел сетки; η сверена с mpmath: 0,78720, а у A = 0,1 — 1,0564
+    expect(row()[1]).toMatch(/^0,787/);
+    expect(row()).toEqual(['A = 1,018', ...(await table('1.018'))]);
+    for (const a of [4, 11]) {
+      aim(p, a);
+      expect(p.model('roots').plot?.cursors[0]?.text).toContain(`A = ${a}`);
+      expect(row(), `${a}`).toEqual([`A = ${a}`, ...(await table(String(a)))]);
+      // Kкр — у всего годографа
+      expect(panel(p).criticalA).toBe('10,185');
+    }
+    // Сетку сменили, узла 11 больше нет: курсор — на ближайшем, числа — его же
+    p.session.run({ t: 'params.set', patch: { locusA: { from: '0', to: '12', step: '3' } } });
+    await p.live();
+    const under = /A = (\d+)/.exec(p.model('roots').plot?.cursors[0]?.text ?? '')?.[1] ?? '';
+    expect(['9', '12']).toContain(under);
+    expect(row()).toEqual([`A = ${under}`, ...(await table(under))]);
+    p.session.run({ t: 'params.set', patch: { locusA } });
+    await p.live();
+    p.view.tab.plot.clearCursor();
+    expect(row()[0]).toBe('A = 1,018');
+    // Вне диапазона: показатели есть, отметки нет
+    const current = () => p.model('roots').plot?.marks.filter((m) => m.current).length;
+    expect(current()).toBe(3);
+    await letter(p, '30');
+    expect(row()).toEqual(['A = 30', ...(await table('30'))]);
+    expect(current()).toBe(0);
+
+    // Снимок — при своём A, и точка на его ветви меняет только его строку
+    await letter(p, '2');
+    p.view.run('curves.hold');
+    await letter(p, '1.018');
+    await p.live();
+    const before = row();
+    const own = row(1);
+    expect(own.slice(1)).toEqual(await table('2'));
+    aim(p, 7, 'pin-1');
+    expect(row()).toEqual(before);
+    expect(row(1)[0]).toMatch(/A = 7$/);
+    expect(row(1).slice(1)).toEqual(await table('7'));
+  });
+
+  it('годограф по K: показатели при K = 1, у точки — при её K', async () => {
+    const p = open(UC03, 'analysis');
+    await show(p, 'rootLocusK');
+    const caption = () => {
+      const it = read(p.view.indicators).sections[0]?.rows[0];
+      return it && richText(it.caption);
+    };
+    const before = panel(p);
+    expect(before.rightRoots).toBe('0');
+    expect(caption()).not.toContain('K =');
+    aim(p, 1000);
+    expect(caption()).toContain('K = 1000');
+    expect(panel(p).rightRoots).toBe('2');
+    aim(p, 1);
+    expect(panel(p)).toEqual(before);
+  });
+
+  it('корни при K = 1 и нынешнем A — залитые точки, и в легенде рисунка они названы (R-bug010-7)', async () => {
+    const p = open(UC03, 'analysis');
+    // W = 2·(0,5p + 1)·(0,2p + 1)/(p·(p + 1)·(2p + 1)): нули у объекта есть
+    p.session.run({ t: 'edit.type', position: 'W', type: 21 });
+    p.session.run({ t: 'edit.formula', position: 'W', text: 'A*(0.5*p+1)*(0.2*p+1)/(p*(p+1)*(2*p+1))' });
+    const names = () => p.view.tab.paperLegend.map(({ text, mark }) => [mark, richText(text)]);
+    const signs = (tab: 'roots' | 'analysis') => {
+      const marks = p.model(tab).plot?.marks ?? [];
+      return { filled: marks.filter((m) => m.current).map((m) => m.kind), zeros: marks.filter((m) => m.kind === 'zero') };
+    };
+    await letter(p, '1.5');
+    await show(p, 'rootLocusK');
+    expect(new Set(signs('analysis').filled)).toEqual(new Set(['root']));
+    expect(signs('analysis').zeros).toHaveLength(2);
+    expect(names()).toContainEqual(['zero', 'нули']);
+    expect(names()).toContainEqual(['current', 'корни при нынешних значениях']);
+    p.view.run('lang.en');
+    expect(names()).toContainEqual(['current', 'roots at the current values']);
+    p.view.run('lang.ru');
+    await show(p, 'rootLocus', { locusA: { from: '0', to: '3', step: '0.1' } });
+    expect(signs('roots').filled).toEqual(['root', 'root', 'root', 'root']);
+    expect(names()).toContainEqual(['current', 'корни при нынешних значениях']);
   });
 
   it('схему изменили, пока семейство считалось: снимки — от прежней схемы, и это названо', async () => {

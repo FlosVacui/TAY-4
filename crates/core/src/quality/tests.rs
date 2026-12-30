@@ -7,6 +7,7 @@ use crate::complex::Complex;
 use crate::dd::Dd;
 use crate::math::{cos, exp, exp10, sin};
 use crate::poly::{Bounded, Poly};
+use crate::roots::find;
 use crate::routh::{Degeneracy, NodePoly, RootCount, Stability};
 use crate::{Error, U};
 
@@ -1968,7 +1969,7 @@ fn m_k_113_errors_and_cancel() {
 /// Поиск по корням `core::roots`, как в программе.
 fn found(family: impl Fn(f64) -> Vec<f64> + Sync, values: &[f64]) -> Critical {
     let system = |x: f64| Ok::<_, Error>(Bounded::from(&Poly::new(family(x))?));
-    let node = |&x: &f64| LocusNode::new(x, &crate::roots::find(&system(x).unwrap(), &()).unwrap());
+    let node = |&x: &f64| LocusNode::new(x, &find(&system(x).unwrap(), &()).unwrap());
     let nodes: Vec<_> = values.iter().map(node).collect();
     critical(&nodes, |x| system(x).map(NodePoly::Poly), &()).unwrap()
 }
@@ -2332,4 +2333,320 @@ fn m_k_114_survey_marks_every_step_with_an_event() {
         }
     }
     assert_eq!(survey(&nodes_of(window, &grid), &Stop), Err(Error::Cancelled));
+}
+
+/// Пара, у которой Re — кривая `s(A)`, рядом с парой −0,3 ± j√5.
+fn beside(s: f64, omega: f64) -> Vec<f64> {
+    let (b, d, e, f) = (-2.0 * s, s * s + omega * omega, 0.6, 5.09);
+    vec![1.0, b + e, d + b * e + f, d * e + b * f, d * f]
+}
+
+/// Несимметричная вершина у оси: выше неё на 10^depth, корни в узлах — свои.
+fn narrow([depth, center, skew, slope, c]: [f64; 5]) -> Critical {
+    let system = move |a: f64| {
+        let x = a - center;
+        let s = exp10(depth) - x * x * (c + x * (skew + x * (skew * skew / c / 3.0 + 0.02)));
+        let all = beside(s, 2.0 + slope * (a - 2.5));
+        Ok::<_, Error>(NodePoly::Poly((&Poly::new(all)?).into()))
+    };
+    let node = |k: i32| {
+        let NodePoly::Poly(d) = system(f64::from(k)).unwrap() else { panic!() };
+        LocusNode::new(f64::from(k), &find(&d, &()).unwrap())
+    };
+    critical(&(0..6).map(node).collect::<Vec<_>>(), system, &()).unwrap()
+}
+
+/// Два пересечения внутри шага терялись молча: «критического A нет» без предупреждения.
+/// BUG-010.
+#[test]
+fn m_k_114_crossings_of_a_narrow_turn_are_not_lost() {
+    for x in [
+        // одно удачное предсказание параболы вдали от вершины
+        [
+            -4.430_477_698_257_298,
+            2.614_675_896_637_054,
+            0.144_109_475_655_671_25,
+            0.0,
+            0.024_355_181_923_423_19,
+        ],
+        [
+            -8.260_733_755_841_756,
+            2.620_005_034_806_519_4,
+            0.146_214_125_849_634_97,
+            -0.011_677_707_220_533_518,
+            0.027_240_865_934_353_525,
+        ],
+        [
+            -5.405_263_792_196_174,
+            2.630_729_563_391_404_3,
+            0.129_242_377_317_850_52,
+            0.005_624_862_773_341_288,
+            0.024_477_996_626_003_01,
+        ],
+        [
+            -8.395_662_963_005_151,
+            2.351_589_293_735_168,
+            -0.146_049_788_256_730_32,
+            -0.011_912_886_463_132_821,
+            0.032_619_516_138_880_47,
+        ],
+        // чужая пара ближе к прямой между узлами, чем своя
+        [
+            -4.392_076_931_339_912,
+            2.539_448_716_640_922,
+            -0.221_763_012_957_703_8,
+            0.311_917_263_008_293_37,
+            0.000_271_464_274_388_327_6,
+        ],
+        // за шаг корень прошёл от −15,7 до оси и обратно до −7,9
+        [
+            -2.053_820_223_006_274_8,
+            2.541_819_154_281_500_7,
+            -0.593_334_595_750_674_2,
+            -0.087_587_027_620_214_2,
+            0.000_645_707_339_971_197_3,
+        ],
+    ] {
+        let q = narrow(x);
+        assert_eq!((q.events.len(), q.unresolved.len()), (2, 0), "{x:?} {q:?}");
+        let [a, b] = q.events[..] else { panic!("{q:?}") };
+        assert_eq!((a.direction, b.direction), (Direction::Right, Direction::Left));
+        assert!(a.value < x[1] && x[1] < b.value, "{q:?}");
+        assert_eq!((a.after, b.after), (count(2, 0), count(0, 0)));
+    }
+}
+
+/// При A = 0 порядок ниже: один корень ушёл через бесконечность, и пары ему в шаге нет.
+/// Другой за тот же шаг прошёл через ноль. По местам корней этого не видно, и терялось
+/// молча даже на сетке от −10 до 10 с шагом 1. BUG-010.
+#[test]
+fn m_k_114_order_drops_at_a_node() {
+    fn plain(a: f64) -> Vec<f64> {
+        vec![0.05 * a, 0.05 - 0.4 * a, -0.4 - a]
+    }
+    // то же с интегратором
+    fn padded(a: f64) -> Vec<f64> {
+        [plain(a), vec![0.0]].concat()
+    }
+    // здесь корень идёт к нулю так медленно, что скорость его не выдаёт
+    fn slow(a: f64) -> Vec<f64> {
+        let (p, q) = ([0.0, 0.0182, 0.1482, 0.13], [0.003_783, 0.060_825, 0.239_55, 0.15]);
+        p.iter().zip(q).map(|(p, q)| p - a * q).collect()
+    }
+    for (family, step, want) in [
+        (plain as Family, 1.0, -0.4),
+        (padded, 1.0, -0.4),
+        (plain, 0.8, -0.4),
+        (slow, 2.0, 13.0 / 15.0),
+    ] {
+        // как в сборке схемы: старший коэффициент положителен, и при A < 0 знак меняет весь
+        // многочлен
+        let poly = |a: f64| -> Result<Bounded, Error> {
+            let c = family(a);
+            let c = &c[c.iter().position(|x| *x != 0.0).unwrap()..];
+            Ok((&Poly::new(c.iter().map(|x| x * c[0].signum()).collect())?).into())
+        };
+        let node = |k: i32| {
+            let a = step * f64::from(k);
+            LocusNode::new(a, &find(&poly(a).unwrap(), &()).unwrap())
+        };
+        let nodes: Vec<LocusNode> = (-5..=5).map(node).collect();
+        let q = critical(&nodes, |a| poly(a).map(NodePoly::Poly), &()).unwrap();
+        let mut zero = q.events.iter().filter(|e| (e.value - want).abs() < 1e-12);
+        let e = zero.next().unwrap_or_else(|| panic!("{step} {q:?}"));
+        assert_eq!((e.omega, e.is_critical()), (0.0, true), "{e:?}");
+        assert!(q.escapes.iter().any(|e| e.value.abs() < 1e-12), "{q:?}");
+        assert!(q.unresolved.is_empty(), "{q:?}");
+    }
+}
+
+/// Поиск на сетке `values` так, как его зовёт программа: корни ищет [`find`], старший
+/// коэффициент положителен.
+fn assembled(family: impl Fn(f64) -> Vec<f64> + Sync, values: &[f64]) -> Critical {
+    let poly = |a: f64| -> Result<Bounded, Error> {
+        let c = family(a);
+        let c = &c[c.iter().position(|x| *x != 0.0).unwrap()..];
+        Ok((&Poly::new(c.iter().map(|x| x * c[0].signum()).collect())?).into())
+    };
+    let node = |&a: &f64| LocusNode::new(a, &find(&poly(a).unwrap(), &()).unwrap());
+    let nodes: Vec<LocusNode> = values.iter().map(node).collect();
+    critical(&nodes, |a| poly(a).map(NodePoly::Poly), &()).unwrap()
+}
+
+/// W = K/p² со скоростной связью G = A/(Tp + 1): при A = 0 пара стоит на оси, и с неё
+/// сетка начинается. Ответ — «граница на краю», какой бы стороной пару ни округлило.
+/// BUG-014.
+#[test]
+fn m_k_114_a_pair_on_the_axis_at_the_edge() {
+    for (k, r, t) in [
+        (4.0, 2.48, 0.99),
+        (8.15, 0.28, 1.02),
+        (6.5, 1.8, 0.055),
+        (1.5, 1.99, 0.12),
+        (0.668, 2.15, 0.096),
+        (7.7, 0.269, 0.977),
+    ] {
+        for (from, to) in [(0.0, 2.0), (-2.0, 0.0)] {
+            for steps in [1, 10, 400] {
+                // демпфирование растёт от нуля внутрь сетки
+                let family = |a: f64| vec![t, 1.0 + r * a.abs(), r * k * t, r * k];
+                let at = |i: i32| from + (to - from) * f64::from(i) / f64::from(steps);
+                let values: Vec<f64> = (0..=steps).map(at).collect();
+                let q = assembled(family, &values);
+                let place = format!("{k} {r} {t} [{from}; {to}] {steps}: {q:?}");
+                assert_eq!(q.first(), Err(Missing::BoundaryAtEdge), "{place}");
+                let e = q.edge().unwrap();
+                assert!(e.value == 0.0 && (e.omega - (r * k).sqrt()).abs() < 1e-12, "{place}");
+                assert_eq!((q.events.len(), q.escapes.len()), (1, 0), "{place}");
+                assert_eq!((q.unresolved.len(), q.undamped.len()), (0, 0), "{place}");
+                // в узле пара на оси, внутри устойчива
+                let (edge, inside) =
+                    if from == 0.0 { (e.before, e.after) } else { (e.after, e.before) };
+                assert_eq!((edge, inside), (count(0, 2), count(0, 0)), "{place}");
+            }
+        }
+    }
+    // Настоящее пересечение дальше от края остаётся, а край — не Kкр: пара уходит вправо
+    // при A = 1, а при A = 0 стоит на оси
+    let both = |a: f64| vec![1.0, a * (1.0 - a), 4.0];
+    let q = assembled(both, &steps(0, 3));
+    let e = q.first().unwrap();
+    assert!((e.value - 1.0).abs() < 1e-12 && e.direction == Direction::Right, "{q:?}");
+    assert_eq!(q.events.len(), 2, "{q:?}");
+}
+
+/// То же во внутреннем узле: событие одно, и стоит оно в узле, а не рядом с ним.
+/// R-bug010-10.
+#[test]
+fn m_k_114_a_pair_on_the_axis_at_an_inner_node() {
+    let coefficients = [
+        (6.75, 2.8, 0.0809),
+        (4.0, 2.48, 0.99),
+        (8.15, 0.28, 1.02),
+        (6.5, 1.8, 0.055),
+        (0.668, 2.15, 0.096),
+    ];
+    let grids: [(i32, f64); 3] = [(5, 1.0), (100, 0.01), (1, 0.7)];
+    for (k, g, t) in coefficients {
+        for (half, step) in grids {
+            let values: Vec<f64> = (-half..=half).map(|i| f64::from(i) * step).collect();
+            // K/p² и R = A со скоростной связью: при A = 0 двойной нуль, корни сходятся к
+            // нему с вещественной оси и расходятся парой влево
+            let zero = |a: f64| vec![t, 1.0 + g * a, a * k * t, a * k];
+            // K/p² и связь A/(Tp + 1): пара ±jω проходит ось справа налево
+            let pair = |a: f64| vec![t, 1.0 + g * a, g * k * t, g * k];
+            // пара выходит на ось и возвращается
+            let touch = |a: f64| vec![t, 1.0 + g * a.abs(), g * k * t, g * k];
+            let check = |q: Critical, omega: f64, way, before, after| {
+                let [e] = q.events[..] else { panic!("{k} {g} {t} {half}: {q:?}") };
+                assert!(e.value == 0.0 && (e.omega - omega).abs() < 1e-12, "{k} {g} {t} {e:?}");
+                assert_eq!((e.direction, e.before, e.after), (way, before, after), "{k} {g} {t}");
+                assert_eq!((q.unresolved.len(), q.escapes.len()), (0, 0), "{q:?}");
+            };
+            let omega = (g * k).sqrt();
+            check(assembled(zero, &values), 0.0, Direction::Left, count(1, 0), count(0, 0));
+            check(assembled(pair, &values), omega, Direction::Left, count(2, 0), count(0, 0));
+            // на мелком шаге от касания не отличить два близких перехода: там решает общий
+            // поиск
+            if step > 0.1 {
+                check(assembled(touch, &values), omega, Direction::Touch, count(0, 0), count(0, 0));
+            }
+        }
+    }
+}
+
+/// Медленная пара рядом с узлом почти на оси, но пересечение не в нём. Место события —
+/// точное, к узлу его не притягивает.
+#[test]
+fn m_k_114_a_slow_pair_keeps_its_own_place() {
+    for shift in [3e-11, 4e-13, -2e-10] {
+        // Re = 0,01·(A − 2 − shift)
+        let at = 2.0 + shift;
+        let family = move |a: f64| {
+            let s = 0.01 * (a - at);
+            product(&[vec![1.0, -2.0 * s, s * s + 9.0], vec![1.0, 1.5]])
+        };
+        let q = assembled(family, &steps(0, 4));
+        let [e] = q.events[..] else { panic!("{shift}: {q:?}") };
+        assert!((e.value - at).abs() < 2e-14, "{shift}: {e:?}");
+        assert_eq!((e.before, e.after), (count(0, 0), count(2, 0)));
+    }
+}
+
+/// W = K/p² и постоянная времени A от нуля: при A = 0 пара стоит на оси, и там же растёт
+/// порядок — корень приходит из бесконечности. Граница всё равно на краю. R-bug010-3.
+#[test]
+fn m_k_114_a_pair_at_the_edge_where_the_order_grows() {
+    for family in [
+        (|a: f64| vec![a, 1.0, 0.0, 0.791]) as Family,
+        |a: f64| vec![a, 1.36, 7.62 * a, 7.62],
+        |a: f64| vec![a, 1.0, 0.0, 6.696],
+    ] {
+        for values in [steps(0, 5), (0..=100).map(|k| 0.05 * f64::from(k)).collect()] {
+            let q = assembled(family, &values);
+            assert_eq!(q.first(), Err(Missing::BoundaryAtEdge), "{q:?}");
+            assert_eq!((q.edge().unwrap().value, q.events.len()), (0.0, 1), "{q:?}");
+            assert_eq!((q.unresolved.len(), q.undamped.len()), (0, 0), "{q:?}");
+        }
+    }
+}
+
+/// При A = 0 порядок падает сразу на два: через бесконечность уходит пара. Место события —
+/// сам узел, и оно определено.
+#[test]
+fn m_k_114_the_order_drops_by_two() {
+    let q = assembled(|a| vec![-17.0 * a, a, 2.0 * a - 1.1], &steps(-3, 3));
+    let [e] = q.escapes[..] else { panic!("{q:?}") };
+    assert_eq!((e.value, e.before.right, e.after.right), (0.0, 1, 2));
+    let [e] = q.events[..] else { panic!("{q:?}") };
+    assert!((e.value - 0.55).abs() < 1e-15 && e.omega == 0.0, "{e:?}");
+    assert!(q.unresolved.is_empty(), "{q:?}");
+}
+
+/// Старший и свободный коэффициенты меняют знак в одном шаге, а набор знаков на краях
+/// сетки тот же: сборка меняет знак всего многочлена. R-bug010-2.
+#[test]
+fn m_k_114_escape_and_zero_in_one_step() {
+    let family = |a: f64| vec![30.0 * a - 16.0, -2.5 - 1.2 * a, 4.4 - 6.0 * a];
+    for values in [
+        (-5..=5).map(|k| 2.0 * f64::from(k)).collect::<Vec<_>>(),
+        (0..=5).map(|k| 2.0 * f64::from(k)).collect(),
+        (-10..=10).map(f64::from).collect(),
+    ] {
+        let q = assembled(family, &values);
+        let [e] = q.events[..] else { panic!("{values:?} {q:?}") };
+        assert!((e.value - 4.4 / 6.0).abs() < 1e-12 && e.omega == 0.0, "{e:?}");
+        let [e] = q.escapes[..] else { panic!("{values:?} {q:?}") };
+        assert!((e.value - 16.0 / 30.0).abs() < 1e-12, "{e:?}");
+        assert!(q.unresolved.is_empty(), "{q:?}");
+    }
+    // порядок 1: оба знака меняются вместе, и по знакам не видно ничего
+    let first = |a: f64| vec![a - 0.3, 0.7 - a];
+    let q = assembled(first, &steps(-2, 3));
+    assert_eq!((q.events.len(), q.escapes.len(), q.unresolved.len()), (1, 1, 0), "{q:?}");
+}
+
+/// Группа корней: скорости у неё нет, и судить приходится по форме поворота. Коэффициенты
+/// двоичные, поэтому пара кратности 2 — точно двойная.
+#[test]
+fn m_k_114_a_double_pair_turns_at_the_axis() {
+    let shape = |top: f64| {
+        move |a: f64| {
+            let s = top - 0.25 * (a - 2.5) * (a - 2.5);
+            let pair: Bounded = (&Poly::new(vec![1.0, -2.0 * s, s * s + 4.0])?).into();
+            Ok::<_, Error>(NodePoly::Poly(pair.mul(&pair)?))
+        }
+    };
+    let run = |top: f64| {
+        let system = shape(top);
+        let node = |k: i32| {
+            let NodePoly::Poly(d) = system(f64::from(k)).unwrap() else { panic!() };
+            LocusNode::new(f64::from(k), &find(&d, &()).unwrap())
+        };
+        critical(&(0..6).map(node).collect::<Vec<_>>(), system, &()).unwrap()
+    };
+    let q = run(0.000_976_562_5);
+    assert!(q.events.len() >= 2 || !q.unresolved.is_empty(), "{q:?}");
+    let q = run(-0.000_976_562_5);
+    assert_eq!((q.events.len(), q.unresolved.len()), (0, 0), "{q:?}");
 }

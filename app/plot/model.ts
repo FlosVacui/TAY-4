@@ -78,8 +78,11 @@ export interface PlotModel {
     /** Одной записью за всех: сколько их. Текста у такой нет. */
     count?: number;
   }[];
-  /** Отметки показателей — только у выбранной серии, сетка частот — у всех. */
-  marks: { series: string; kind: MarkKind; x: number; y: number; style: CurveStyle }[];
+  /**
+   * Отметки показателей — только у выбранной серии, сетка частот — у всех. `kind` — знак:
+   * корень самой системы на годографе (`current`) — та же залитая точка, что и корень.
+   */
+  marks: { series: string; kind: MarkKind; current?: boolean; x: number; y: number; style: CurveStyle }[];
   guides: { kind: GuideKind; line: Float32Array; closed: boolean }[];
   cursors: { series: string; x: number; y: number; text: string }[];
   /** Точек после прореживания. */

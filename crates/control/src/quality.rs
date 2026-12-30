@@ -14,7 +14,7 @@ use tay4_core::routh::{Degeneracy, NodePoly, routh};
 use tay4_core::{Bounded, Dd, EPS_ZERO, ETA, Error};
 
 use crate::error::BuildError;
-use crate::linear::{Channel, LinearModel, Opening};
+use crate::linear::{Channel, CharacteristicFamily, Opening};
 use crate::process::ProcessModel;
 use crate::response::Response;
 use crate::scheme::{BlockOrder, Position};
@@ -320,7 +320,8 @@ pub fn steady_state(
 ///
 /// # Errors
 /// [`QualityError::Build`] — система не собралась при значении A между узлами
-/// (кроме MSG-011: такой шаг — [`Critical::unresolved`]);
+/// (кроме MSG-011: при 1 + K = 0 корень уходит через бесконечность, это
+/// [`Critical::escapes`]);
 /// остальное — [`quality::critical`].
 pub fn critical_gain(
     variant: &Variant,
@@ -329,11 +330,12 @@ pub fn critical_gain(
     nodes: &[LocusNode],
     cancel: &dyn Cancel,
 ) -> Result<Critical, QualityError> {
+    let family = CharacteristicFamily::new(variant, pade);
     let system = |a: f64| {
         let letters = LetterValues { a: Scalar::try_from(a)?, ..*letters };
-        match LinearModel::build(variant, &letters, pade) {
-            Ok(m) => Ok(NodePoly::Poly(m.characteristic().clone())),
-            // 1 + K = 0 при этом A: корень уходит через бесконечность
+        match family.beyond(&letters) {
+            Ok(d) => Ok(NodePoly::Poly(d)),
+            // D ≡ 0 при этом A: корней нет ни у него, ни рядом в пределе
             Err(BuildError::DirectLoop(_)) => Ok(NodePoly::Degenerate(Degeneracy::Declared)),
             Err(e) => Err(e.into()),
         }

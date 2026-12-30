@@ -3,7 +3,7 @@
 
 use tay4_control::quality::{QualityError, critical_gain};
 use tay4_control::slider::shortest_text;
-use tay4_control::{Channel, CharacteristicFamily, Letter, LetterValues, Scalar};
+use tay4_control::{BuildError, Channel, CharacteristicFamily, Letter, LetterValues, Scalar};
 use tay4_core::grid::LOCUS_LAST;
 use tay4_core::math::{exp10, log10};
 use tay4_core::poly::{Bounded, Poly};
@@ -20,14 +20,14 @@ use super::plot::{Columns, complex_plane, curve, fitted, mark};
 use super::{Task, done, routh, subject};
 use crate::Envelope;
 use crate::diagram::{
-    Curve, CurveRole, DiagramKind, Guide, Join, Mark, MarkKind, MarkValue, Param, Quantity, Range,
-    Scale, Subject, Viewport,
+    Curve, CurveRole, Diagram, DiagramKind, Guide, Join, Mark, MarkKind, MarkValue, Param,
+    Quantity, Range, Scale, Subject, Viewport,
 };
-use crate::number::{Unit, Value};
+use crate::number::{NumberFormat, Unit, Value};
 use crate::problem::{MsgCode, Problem, ReasonCode, Severity, from_core};
 use crate::reply::{
     Cell, CellCode, Chunk, ChunkPoints, ColumnSpec, Indicator, IndicatorGroup, IndicatorId,
-    PlotPlace, Row, StudyResult, Table, TableKind,
+    NodeColumn, NodeIndicators, NodeNote, PlotPlace, Row, StudyResult, Table, TableKind,
 };
 use crate::request::{CalcMode, JobRequest, OpenAt, RootsOf, StepGrid};
 use crate::run::{Outcome, Sink};
@@ -102,12 +102,19 @@ pub(super) fn qualities(roots: &Roots) -> Option<RootQuality> {
     root_quality(&points).ok()
 }
 
-/// η, μ и ψ для панели. FR-QLT-005.
+/// Показатели по корням, порядок — как на панели.
+const QUALITY: [IndicatorId; 4] = [
+    IndicatorId::StabilityDegree,
+    IndicatorId::OscillationIndex,
+    IndicatorId::Damping,
+    IndicatorId::RightRoots,
+];
+
+/// η, μ, ψ и число корней справа для панели. FR-QLT-005.
 fn quality(roots: &Roots) -> Vec<Indicator> {
     use IndicatorId as I;
     let Some(q) = qualities(roots) else {
-        let all = [I::StabilityDegree, I::OscillationIndex, I::Damping];
-        return all.map(|id| missing(id, ReasonCode::RootsNotSeparated)).into();
+        return QUALITY.map(|id| missing(id, ReasonCode::RootsNotSeparated)).into();
     };
     let one = |id, found: Result<Estimate, Missing>, unit| match found {
         // «+ 0» убирает минус нуль; у корня с «?» — пометка к числу
@@ -121,6 +128,7 @@ fn quality(roots: &Roots) -> Vec<Indicator> {
         one(I::StabilityDegree, q.eta, Unit::PerS),
         one(I::OscillationIndex, q.mu, Unit::None),
         one(I::Damping, q.psi, Unit::None),
+        item(I::RightRoots, Value::fixed(q.counts.right as f64, Unit::None, 0)),
     ]
 }
 
@@ -423,6 +431,10 @@ struct Events {
     total: usize,
     /// Шаг по запаздыванию велик: часть пересечений могла остаться незамеченной.
     coarse: Option<Problem>,
+    /// Уходы корня, при которых вырождена прямая петля: 1 + R·G = 0.
+    loops: Vec<f64>,
+    /// При нуле параметра схема не собирается.
+    no_zero: bool,
 }
 
 /// События или причина, по которой их нет. М-K-113, М-K-114.
@@ -443,7 +455,7 @@ fn answer(
     along: Along<'_>,
     locus: &Locus,
     found: &Found,
-    extra: impl FnOnce(&Locus, &mut StudyResult),
+    extra: impl FnOnce(&Locus, &mut StudyResult, &mut Columns),
 ) -> Outcome {
     if locus.values().is_empty() {
         return Outcome::Cancelled(None);
@@ -494,7 +506,7 @@ fn answer(
         subject: along.subject,
         ..StudyResult::default()
     };
-    extra(locus, &mut meta);
+    extra(locus, &mut meta, &mut c);
     meta.notes.extend(task.pade_note());
     meta.complete = complete;
     let result = Envelope { meta, columns: c.0, blobs: Vec::new() };
@@ -519,9 +531,14 @@ fn order_of(node: &LocusNode) -> usize {
 }
 
 /// Цена поиска событий на шагах, мкс в одном потоке. Решений на шаг даёт осмотр
-/// корней ([`survey`]), цену решения — порядок ([`node_cost`]).
+/// корней ([`survey`]), цену решения — порядок ([`node_cost`]). Сборки стоят и на
+/// спокойном шаге ([`step_cost`]).
 fn search_cost<'a>(steps: impl Iterator<Item = (&'a LocusNode, &'a StepView)>) -> u64 {
-    steps.map(|(node, view)| view.solves as u64 * node_cost(order_of(node)) as u64).sum()
+    let one = |(node, view): (&LocusNode, &StepView)| {
+        let order = order_of(node);
+        view.solves as u64 * node_cost(order) as u64 + step_cost(order) as u64
+    };
+    steps.map(one).sum()
 }
 
 /// Узлы для поиска событий. Если полный поиск дороже [`SEARCH_BUDGET`], остаются
@@ -578,10 +595,19 @@ fn events(
         CalcMode::Compat11 => tay4_core::quality::compat::critical(&nodes).map_err(Into::into),
     };
     let nodes = nodes.iter().map(|n| n.value).collect();
-    found.map(|critical| Events { critical, nodes, total, coarse: None }).map_err(|e| match e {
-        QualityError::Build(e) => from_build(&e).severity(Severity::Info),
-        QualityError::Core(e) => from_core(e).severity(Severity::Info),
-    })
+    found
+        .map(|critical| Events {
+            critical,
+            nodes,
+            total,
+            coarse: None,
+            loops: Vec::new(),
+            no_zero: false,
+        })
+        .map_err(|e| match e {
+            QualityError::Build(e) => from_build(&e).severity(Severity::Info),
+            QualityError::Core(e) => from_core(e).severity(Severity::Info),
+        })
 }
 
 /// Запаздывания главной и местной петли при значении A.
@@ -645,6 +671,8 @@ fn critical_items(found: &Found, letter: bool) -> Vec<Indicator> {
     let gain = if letter { I::CriticalA } else { I::CriticalGain };
     let ids = [gain, I::CriticalFrequency];
     let coarse = found.as_ref().ok().and_then(|e| e.coarse.clone());
+    let loops = found.as_ref().map_or(&[][..], |e| &e.loops);
+    let (name, looped) = (if letter { "A" } else { "K" }, |x: f64| loops.contains(&x));
     let reason = match found.as_ref().map(|e| (&e.critical, e.critical.first())) {
         Err(problem) => problem.clone(),
         Ok((_, Ok(e))) => {
@@ -663,7 +691,7 @@ fn critical_items(found: &Found, letter: bool) -> Vec<Indicator> {
             // «Не пересекают» — не вся правда, если корень ушёл через бесконечность
             // или шаг велик
             if let (Missing::NoCrossing, Some(better)) =
-                (m, coarse.or_else(|| Some(escape_note(c.escapes.first()?, letter))))
+                (m, coarse.or_else(|| escape_notes(&c.escapes, name, looped).into_iter().next()))
             {
                 return ids.map(|id| absent(id, better.clone())).into();
             }
@@ -707,7 +735,7 @@ const EVENTS: usize = 6;
 /// События словами: значение, частота, направление и что дальше с системой.
 /// М-K-022, М-K-023, М-K-114.
 fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
-    let Events { critical, nodes, total, coarse } = events;
+    let Events { critical, nodes, total, coarse, loops, no_zero } = events;
     let name = if quantity == Quantity::LetterA { "A" } else { "K" };
     // Нулевой корень при нулевом значении — начало годографа любого интегратора
     let start = |e: &Crossing| e.value == 0.0 && e.omega == 0.0 && !e.is_critical();
@@ -734,8 +762,7 @@ fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
     if named.len() > EVENTS {
         notes.push(Problem::note(ReasonCode::MoreEvents).count("count", named.len() - EVENTS));
     }
-    let escapes = critical.escapes.iter().take(3);
-    notes.extend(escapes.map(|e| escape_note(e, quantity == Quantity::LetterA)));
+    notes.extend(escape_notes(&critical.escapes, name, |x| loops.contains(&x)));
     // Соседние нерешённые шаги — один участок
     for (steps, reason) in [
         (&critical.unresolved, ReasonCode::CriticalUnresolvedAt),
@@ -749,6 +776,10 @@ fn event_notes(events: &Events, quantity: Quantity) -> Vec<Problem> {
             }
         }
         notes.extend(parts.iter().take(3).map(|&(a, b)| {
+            // Мельче шаг не поможет: дело в самом нуле
+            if *no_zero && nodes[a] < 0.0 && nodes[b] > 0.0 && b == a + 1 {
+                return Problem::note(ReasonCode::ZeroNotAssembled).text("name", name);
+            }
             Problem::note(reason)
                 .text("name", name)
                 .text("from", plain(nodes[a]))
@@ -772,13 +803,23 @@ fn next(boundary: Option<Boundary>) -> &'static str {
     }
 }
 
+/// Уходы корня через бесконечность — не больше трёх; те же слова у годографа и у
+/// D-разбиения. `looped` — вырождена ли при этом значении прямая петля.
+pub(super) fn escape_notes(
+    escapes: &[Escape],
+    name: &str,
+    looped: impl Fn(f64) -> bool,
+) -> Vec<Problem> {
+    escapes.iter().take(3).map(|e| escape_note(e, name, looped(e.value))).collect()
+}
+
 /// Корень ушёл через бесконечность: на оси его нет, но устойчивость смениться могла.
 /// R-4.3c-22.
-fn escape_note(e: &Escape, letter: bool) -> Problem {
+fn escape_note(e: &Escape, name: &str, looped: bool) -> Problem {
     // Место найдено делением пополам: у нуля от него остаётся 10⁻³³
     let value = if e.value.abs() < 1e-15 { 0.0 } else { e.value };
-    Problem::note(ReasonCode::RootEscapes)
-        .text("name", if letter { "A" } else { "K" })
+    Problem::note(if looped { ReasonCode::LoopEscapes } else { ReasonCode::RootEscapes })
+        .text("name", name)
         .text("value", plain(value))
         .text("next", next(e.boundary()))
         .count("right", e.after.right)
@@ -796,6 +837,13 @@ fn node_cost(n: usize) -> usize {
     }
 }
 
+/// Цена сборок поиска событий на одном шаге порядка `n`, мкс: около пяти сборок, даже
+/// если на шаге ничего нет. Замер 30.12.2026, разность с годографом без них: порядок 3 —
+/// 19–26, 7 — 37–61, 10 — 95–126, 15 — 205, 20 — 244, 30 — 545, 40 — 900.
+fn step_cost(n: usize) -> usize {
+    7 * n + n * n / 3
+}
+
 /// Дольше 0,2 с в четырёх потоках быстрой очереди — в долгую. ADR-0003, раздел 3,
 /// п. 8.
 pub(crate) fn heavy_locus(request: &JobRequest, a: &StepGrid) -> bool {
@@ -811,7 +859,7 @@ pub(crate) fn heavy_locus(request: &JobRequest, a: &StepGrid) -> bool {
         Some(model.characteristic().reduce_degree().degree())
     };
     let order = order(0).max(order(grid.last())).unwrap_or(0);
-    (grid.last() + 1) * node_cost(order) > BUDGET
+    (grid.last() + 1) * (node_cost(order) + step_cost(order)) > BUDGET
 }
 
 /// Корневой годограф по A. FR-ROO-001…008. Буквы A в звеньях нет — один набор
@@ -859,36 +907,122 @@ pub(super) fn by_letter(task: &Task<'_>, a: &StepGrid, sink: &mut dyn Sink) -> O
     });
     if let (true, Ok(events)) = (has_a, &mut found) {
         events.coarse = too_coarse(task, &locus, &events.critical);
+        let fails = |a: f64| {
+            let a = Scalar::try_from(a).ok()?;
+            task.build(&LetterValues { a, ..task.values }).err()
+        };
+        let looped = |a: &f64| matches!(fails(*a), Some(BuildError::DirectLoop(_)));
+        events.loops = events.critical.escapes.iter().map(|e| e.value).filter(looped).collect();
+        events.no_zero = fails(0.0).is_some();
     }
     let critical = if has_a { critical_items(&found, true) } else { Vec::new() };
-    answer(task, along, &locus, &found, |locus, meta| {
-        meta.indicators = letter_groups(locus, has_a, &critical, &meta.subject);
+    // Показатели и отметка — при нынешнем A, даже если это не узел сетки: первый узел
+    // читался бы как показатели самой системы. FR-QLT-007
+    let now = family.at(&task.values).map_err(|e| from_build(&e).severity(Severity::Info));
+    let now = now.and_then(|d| task.roots(&d.reduce_degree()));
+    answer(task, along, &locus, &found, |locus, meta, c| {
+        let mut items = critical;
+        items.extend(match &now {
+            Ok(roots) => quality(roots),
+            Err(e) => QUALITY.map(|id| absent(id, e.clone())).into(),
+        });
+        meta.indicators = vec![IndicatorGroup { subject: task.subject(), cycle: None, items }];
+        if !has_a {
+            return;
+        }
+        meta.nodes = Some(node_indicators(locus, Quantity::LetterA, c));
+        if let Ok(roots) = &now {
+            let a = task.values.a.value();
+            let Diagram { curves, marks, .. } = &mut meta.diagrams[0];
+            let place = (&curves[..], &*c);
+            marks.extend(current_marks(
+                locus.values(),
+                place,
+                (a, roots),
+                Quantity::LetterA,
+                &task.subject(),
+            ));
+        }
     })
 }
 
-/// Панель годографа: Kкр, затем показатели по корням для первого и последнего A.
-/// FR-QLT-007.
-fn letter_groups(
-    locus: &Locus,
-    has_a: bool,
-    critical: &[Indicator],
-    base: &[Subject],
-) -> Vec<IndicatorGroup> {
-    let nodes = locus.values().iter().zip(locus.roots());
-    let last = locus.values().len() - 1;
-    nodes
-        .enumerate()
-        .filter(|(k, _)| *k == 0 || *k == last)
-        .map(|(_, (&a, roots))| {
-            let mut own = base.to_vec();
-            let mut items = critical.to_vec();
-            if has_a {
-                own.insert(0, subject(Letter::A, &shortest_text(a)));
+/// Показатели во всех узлах: их покажут у выбранной точки. FR-ROO-009.
+fn node_indicators(locus: &Locus, quantity: Quantity, c: &mut Columns) -> NodeIndicators {
+    let at = c.add(locus.values().to_vec());
+    let rows: Vec<Vec<Indicator>> = locus.roots().iter().map(quality).collect();
+    // узлов не меньше одного, показатели у всех одни
+    let count = rows.first().map_or(0, Vec::len);
+    let column = |n: usize| {
+        let mut notes: Vec<NodeNote> = Vec::new();
+        for (k, row) in rows.iter().enumerate() {
+            let Some(reason) = &row[n].reason else { continue };
+            // узлов не больше 10 001
+            let k = k as u32;
+            match notes.last_mut() {
+                Some(last) if last.to + 1 == k && last.reason == *reason => last.to = k,
+                _ => notes.push(NodeNote { from: k, to: k, reason: reason.clone() }),
             }
-            items.extend(quality(roots));
-            IndicatorGroup { subject: own, cycle: None, items }
-        })
-        .collect()
+        }
+        let sample = rows.iter().find_map(|row| row[n].value);
+        let sample = sample.unwrap_or_else(|| five(0.0, Unit::None));
+        let values = rows.iter().map(|row| row[n].value.map_or(f64::NAN, |v| v.n)).collect();
+        NodeColumn {
+            id: rows[0][n].id,
+            unit: sample.unit,
+            format: sample.format,
+            col: c.add(values),
+            notes,
+        }
+    };
+    NodeIndicators { quantity, at, items: (0..count).map(column).collect() }
+}
+
+/// Корни при нынешнем значении параметра на своих ветвях, верхний — с подписью. Ветвь
+/// находится по ближайшему узлу. Вне диапазона отметок нет. FR-ROO-009.
+fn current_marks(
+    values: &[f64],
+    (curves, columns): (&[Curve], &Columns),
+    (now, roots): (f64, &Roots),
+    quantity: Quantity,
+    own: &[Subject],
+) -> Vec<Mark> {
+    let (first, last) = (values[0], values[values.len() - 1]);
+    if now < first.min(last) || now > first.max(last) {
+        return Vec::new();
+    }
+    let far = |a: f64| (a - now).abs();
+    let near = values.iter().copied().fold(first, |a, b| if far(b) < far(a) { b } else { a });
+    // Пары «точка ветви, корень» от самых близких: корней не больше 60
+    let roots = roots.as_slice();
+    let mut pairs: Vec<(f64, (usize, usize), usize)> = Vec::new();
+    for (n, k) in curves.iter().enumerate() {
+        let Some(param) = &k.param else { continue };
+        let (x, y) = (columns.get(k.x), columns.get(k.y));
+        let at = columns.get(param.col).iter().enumerate().filter(|(_, a)| **a == near);
+        for (i, _) in at {
+            let z = Complex::new(x[i], y[i]);
+            pairs.extend(roots.iter().enumerate().map(|(m, r)| ((r.z - z).abs(), (n, i), m)));
+        }
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut owner: Vec<Option<usize>> = vec![None; roots.len()];
+    let mut taken: Vec<(usize, usize)> = Vec::new();
+    for (_, point, m) in pairs {
+        if owner[m].is_none() && !taken.contains(&point) {
+            owner[m] = Some(point.0);
+            taken.push(point);
+        }
+    }
+    let top = (0..roots.len()).max_by(|&a, &b| roots[a].z.im.total_cmp(&roots[b].z.im));
+    let value = Value { format: NumberFormat::Shortest {}, ..five(now, Unit::None) };
+    let one = |(m, r): (usize, &Root)| Mark {
+        // порядок в узле бывает ниже: такому корню ветви нет
+        curve: owner[m].map(|n| curves[n].id.clone()),
+        value: (Some(m) == top).then_some(MarkValue { quantity, value }),
+        subject: own.to_vec(),
+        ..mark(MarkKind::Current, r.z.re, r.z.im)
+    };
+    roots.iter().enumerate().map(one).collect()
 }
 
 /// Сетка K: 0, четыреста значений от 10⁻³ до 10³ и ровно 1. М-K-020.
@@ -943,8 +1077,10 @@ pub(super) fn by_gain(task: &Task<'_>, open: OpenAt, sink: &mut dyn Sink) -> Out
         };
         critical(nodes, system, task.cancel).map_err(|e: tay4_core::Error| e.into())
     });
-    answer(task, along, &locus, &found, |locus, meta| {
-        let marks = &mut meta.diagrams[0].marks;
+    answer(task, along, &locus, &found, |locus, meta, c| {
+        meta.nodes = Some(node_indicators(locus, Quantity::Gain, c));
+        let diagram = &mut meta.diagrams[0];
+        let marks = &mut diagram.marks;
         let mut put = |kind, roots: &[Root]| {
             marks.extend(roots.iter().map(|r| {
                 let Complex { re, im } = r.z;
@@ -956,7 +1092,9 @@ pub(super) fn by_gain(task: &Task<'_>, open: OpenAt, sink: &mut dyn Sink) -> Out
         put(MarkKind::Zero, zeros.as_slice());
         if let Some(now) = locus.values().iter().position(|&k| k == 1.0) {
             let roots = &locus.roots()[now];
-            put(MarkKind::Root, roots.as_slice());
+            let place = (&diagram.curves[..], &*c);
+            let own = current_marks(locus.values(), place, (1.0, roots), Quantity::Gain, &[]);
+            diagram.marks.extend(own);
             let mut items = critical_items(&found, false);
             items.extend(quality(roots));
             meta.indicators =
@@ -986,6 +1124,20 @@ mod tests {
         );
     }
 
+    /// Сборки входят в цену: замер 30.12.2026, с точностью до полутора раз. R-bug010-4,
+    /// R-bug010-11.
+    #[test]
+    fn quiet_steps_have_a_price() {
+        for (order, steps, seconds) in
+            [(5, 10_000, 0.45), (10, 10_000, 1.1), (20, 3000, 0.73), (40, 3000, 2.7)]
+        {
+            let quiet = vec![StepView { event: false, solves: 0 }; steps];
+            let nodes = far_nodes(steps + 1, order);
+            let cost = search_cost(nodes.iter().zip(&quiet)) as f64 / 1e6;
+            assert!((cost / seconds - 1.0).abs() < 0.5, "{order}: {cost}");
+        }
+    }
+
     fn far_nodes(n: usize, order: usize) -> Vec<LocusNode> {
         let root = RootPoint { multiplicity: order, ..RootPoint::simple(-1.0, 0.0, 0.0) };
         (0..n).map(|k| LocusNode { value: k as f64, roots: vec![root] }).collect()
@@ -1007,7 +1159,9 @@ mod tests {
         let kept = values(chosen(far_nodes(10_001, 60), &views(1, &[57, 58, 80])).unwrap());
         assert_eq!(kept.len(), 251 + 4);
         assert!([57.0, 58.0, 59.0, 80.0, 81.0].iter().all(|x| kept.contains(x)));
-        // Дешёвый поиск — по всем узлам, при любом порядке; скопления корней дороги
+        // Дешёвый поиск — по всем узлам, скопления корней дороги всегда. Одни сборки по
+        // карману и порядку 60 (R-bug010-11)
+        assert_eq!(chosen(far_nodes(10_001, 20), &views(0, &[])).unwrap().len(), 10_001);
         assert_eq!(chosen(far_nodes(10_001, 60), &views(0, &[])).unwrap().len(), 10_001);
         assert_eq!(chosen(far_nodes(10_001, 30), &views(1, &[])).unwrap().len(), 10_001);
         assert_eq!(chosen(far_nodes(10_001, 30), &views(20, &[])).unwrap().len(), 251);

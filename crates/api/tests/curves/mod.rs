@@ -267,9 +267,264 @@ fn uc03_root_table_and_locus() {
         ["name", "value", "omega", "direction", "next", "right"].map(text),
         ["A", "10.1849", "2.68014", "right", "unstable", "2"]
     );
-    // Показатели — для первого и последнего A
-    let subjects: Vec<_> = r.meta.indicators.iter().map(|g| g.subject[0].text.as_str()).collect();
-    assert_eq!(subjects, ["0", "12"]);
+}
+
+/// Столбец показателя по узлам годографа.
+fn along(r: &Envelope<StudyResult>, id: I) -> &[f64] {
+    let nodes = r.meta.nodes.as_ref().unwrap();
+    let column = nodes.items.iter().find(|c| c.id == id).unwrap();
+    &r.columns[column.col as usize]
+}
+
+/// Показатели годографа — при нынешнем A, даже если это не узел сетки или оно вне её; у
+/// выбранной точки — свои. Числа — те же, что у таблицы корней и у Рауса. FR-ROO-009,
+/// FR-QLT-007.
+#[test]
+fn locus_quality_is_of_the_current_letter() {
+    let quality = [I::StabilityDegree, I::OscillationIndex, I::Damping, I::RightRoots];
+    let of = |r: &Envelope<StudyResult>, id| {
+        let item = indicator(r, id);
+        (item.value, item.reason.as_ref().and_then(|p| p.reason))
+    };
+    let table = |a: &str| ask(uc03(a), Study::RootTable { of: RootsOf::Closed }).unwrap();
+    // 1,018 — между узлами, 2 — узел, 30 — вне сетки, 11 — неустойчива
+    for a in ["1.018", "2", "30", "11", "0"] {
+        let grid = Study::RootLocus { a: step("0", "12", "1") };
+        let r = ask(uc03(a), grid).unwrap();
+        let [group] = &r.meta.indicators[..] else { panic!("{a}: {:?}", r.meta.indicators) };
+        assert_eq!(group.subject.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), [a]);
+        let want = table(a);
+        for id in quality {
+            assert_eq!(of(&r, id), of(&want, id), "{a} {id:?}");
+        }
+        // Отметка — корни той же таблицы, каждый на своей ветви
+        let d = &r.meta.diagrams[0];
+        let now = marks(d, MarkKind::Current);
+        if a == "30" {
+            assert!(now.is_empty());
+            continue;
+        }
+        let den = &want.meta.tables[0];
+        let mut found: Vec<f64> = now.iter().map(|m| m.x).collect();
+        let mut roots = cells(den, 2);
+        found.sort_by(f64::total_cmp);
+        roots.sort_by(f64::total_cmp);
+        assert_eq!(found, roots, "{a}");
+        let mut owners: Vec<_> = now.iter().map(|m| m.curve.clone().unwrap()).collect();
+        owners.sort();
+        owners.dedup();
+        assert_eq!(owners.len(), 3, "{a}");
+        for m in &now {
+            // ветвь — та, что проходит рядом
+            let c = d.curves.iter().find(|c| Some(&c.id) == m.curve.as_ref()).unwrap();
+            let (x, y) = (&r.columns[c.x as usize], &r.columns[c.y as usize]);
+            let k = a.parse::<f64>().unwrap().round() as usize;
+            assert!(hypot(x[k] - m.x, y[k] - m.y) < 0.05, "{a} {m:?}");
+        }
+        let named: Vec<_> = now.iter().filter_map(|m| m.value).collect();
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].value.n, a.parse::<f64>().unwrap());
+    }
+    // Узлы: в каждом — числа таблицы корней при этом A, пустое — с причиной
+    let r = ask(uc03("1.018"), Study::RootLocus { a: step("0", "12", "1") }).unwrap();
+    let nodes = r.meta.nodes.as_ref().unwrap();
+    assert_eq!(r.columns[nodes.at as usize], (0..=12).map(f64::from).collect::<Vec<_>>());
+    for k in 0..=12_u32 {
+        let want = table(&k.to_string());
+        for id in quality {
+            let (value, reason) = of(&want, id);
+            let got = along(&r, id)[k as usize];
+            assert_eq!(value.map(|v| v.n), (!got.is_nan()).then_some(got), "{k} {id:?}");
+            let column = nodes.items.iter().find(|c| c.id == id).unwrap();
+            let note = column.notes.iter().find(|n| (n.from..=n.to).contains(&k));
+            assert_eq!(note.and_then(|n| n.reason.reason), reason, "{k} {id:?}");
+        }
+    }
+    assert_eq!(along(&r, I::RightRoots)[9..], [0.0, 0.0, 2.0, 2.0]);
+    // Раус при тех же A: столько же корней справа
+    let grid = |to: &str| step("0", to, "1");
+    let routh = ask(uc03("1"), Study::RouthGrid { a: Some(grid("12")), b: None }).unwrap();
+    let right = cells(&routh.meta.tables[0], 1);
+    assert_eq!(right, along(&r, I::RightRoots));
+    // Буквы A в звеньях нет: одни корни, узлов и отметки нет
+    let r = ask(formula("1/(p+1)^2"), Study::RootLocus { a: step("0", "3", "1") }).unwrap();
+    assert!(r.meta.nodes.is_none() && marks(&r.meta.diagrams[0], MarkKind::Current).is_empty());
+    assert_eq!(value(&r, I::RightRoots), 0.0);
+    // При нынешнем A = 0 звено 1/(Ap + 1) не собирается, а годограф есть: причина вместо
+    // чисел
+    let own = system(&[(Position::W, 3, &["1", "A"])], "0", "");
+    let r = ask(own, Study::RootLocus { a: step("1", "3", "1") }).unwrap();
+    assert!(quality.iter().all(|&id| indicator(&r, id).value.is_none()));
+    assert!(indicator(&r, I::StabilityDegree).reason.is_some());
+    assert!(marks(&r.meta.diagrams[0], MarkKind::Current).is_empty());
+}
+
+/// 1 + R·G = 0 при A = −4,7: корень уходит через бесконечность, и это сказано своими
+/// словами, а Kкр назван. Совет уменьшить шаг здесь не помог бы. R-bug010-3.
+#[test]
+fn degenerate_loop_does_not_hide_the_critical_value() {
+    for grid in [step("-20", "20", "2"), step("-20", "20", "0.13")] {
+        let own = system(
+            &[
+                (Position::W, 3, &["0.92", "1.17"]),
+                (Position::R, 1, &["A"]),
+                (Position::G, 11, &["4.7"]),
+            ],
+            "1",
+            "",
+        );
+        let r = ask(own, Study::RootLocus { a: grid }).unwrap();
+        near(value(&r, I::CriticalA), -1.0 / 0.92, 1e-12, "Kкр");
+        let note = named(&r, ReasonCode::LoopEscapes);
+        assert_eq!(note.args["value"], ArgValue::Text("-4.7".into()));
+        assert!(!r.meta.notes.iter().any(|n| {
+            matches!(n.reason, Some(ReasonCode::CriticalUnresolvedAt | ReasonCode::RootEscapes))
+        }));
+    }
+    // При A = 0 звено не собирается: мельче шаг не поможет, и совета нет
+    let own = system(&[(Position::W, 3, &["1", "A"])], "1", "");
+    let r = ask(own, Study::RootLocus { a: step("-1.5", "1.5", "1") }).unwrap();
+    named(&r, ReasonCode::ZeroNotAssembled);
+}
+
+/// D-разбиение и годограф отвечают одинаково: узел A = 0 стоит на границе, а в следующем
+/// шаге система теряет устойчивость. BUG-013.
+#[test]
+fn partition_agrees_with_the_locus() {
+    let own = || {
+        system(
+            &[
+                (Position::W, 4, &["A", "1.8", "0.86", "2.6", "0.94"]),
+                (Position::R, 1, &["1"]),
+                (Position::H, 3, &["1", "1.9"]),
+                (Position::G, 3, &["0.28", "4.3"]),
+            ],
+            "1",
+            "",
+        )
+    };
+    let locus = ask(own(), Study::RootLocus { a: step("0", "20", "1") }).unwrap();
+    let gain = value(&locus, I::CriticalA);
+    near(gain, 0.804517515405867, 1e-10, "Kкр");
+    for nodes in [20, 200] {
+        let range = NodeGrid { from: "0".into(), to: "20".into(), nodes };
+        let r = ask(own(), Study::DPartition1 { letter: Letter::A, range }).unwrap();
+        let at: Vec<f64> =
+            marks(&r.meta.diagrams[0], MarkKind::Critical).iter().map(|m| m.x).collect();
+        assert_eq!((at.len(), at[0]), (2, 0.0), "{nodes} {at:?}");
+        near(at[1], gain, 1e-10, "граница");
+    }
+}
+
+/// Граница возможна, но не определена: участок назван, и «корни не пересекают ось» не
+/// сказано. BUG-013.
+#[test]
+fn undecided_partition_is_said() {
+    let mut own = formula("(A-1.5)/((A-1.5)*p^2+p)");
+    own.letters.a = Some("1".into());
+    let range = NodeGrid { from: "0".into(), to: "4".into(), nodes: 5 };
+    let r = ask(own, Study::DPartition1 { letter: Letter::A, range }).unwrap();
+    let note = named(&r, ReasonCode::BoundaryUnresolvedAt);
+    let text = |k: &str| note.args[k].clone();
+    assert_eq!(
+        (text("from"), text("to")),
+        (ArgValue::Text("1".into()), ArgValue::Text("2".into()))
+    );
+    assert!(!r.meta.notes.iter().any(|n| n.reason == Some(ReasonCode::NoCriticalValue)));
+}
+
+/// W = K/p² со скоростной связью: при A = 0 система на границе, и это край сетки.
+/// BUG-014.
+#[test]
+fn boundary_at_the_first_node_is_named() {
+    for (k, r, t) in [("4", "2.48", "0.99"), ("8.15", "0.28", "1.02"), ("7.7", "0.269", "0.977")] {
+        for h in ["0.2", "0.005"] {
+            let own = system(
+                &[(Position::W, 13, &[k]), (Position::R, 1, &[r]), (Position::G, 3, &["A", t])],
+                "1",
+                "",
+            );
+            let r = ask(own, Study::RootLocus { a: step("0", "2", h) }).unwrap();
+            assert_eq!(absent(&r, I::CriticalA), ReasonCode::CriticalAtEdge, "{k} {h}");
+        }
+    }
+}
+
+/// 1 + R·G = 0 при A = 2: D-разбиение и годограф говорят одно и то же, и совета увеличить
+/// число узлов нет — он не помог бы. R-bug010-8.
+#[test]
+fn partition_names_a_degenerate_loop_like_the_locus() {
+    let own = || {
+        system(
+            &[
+                (Position::W, 3, &["0.92", "1.17"]),
+                (Position::R, 1, &["A"]),
+                (Position::G, 1, &["-0.5"]),
+            ],
+            "1",
+            "",
+        )
+    };
+    let locus = ask(own(), Study::RootLocus { a: step("0.1", "5.1", "1") }).unwrap();
+    let said = named(&locus, ReasonCode::LoopEscapes);
+    assert_eq!(said.args["next"], ArgValue::Text("unstable".into()));
+    // узла в точке нет; он в ней точно — там годограф отказывает целиком
+    for (from, to, nodes) in [("0.1", "5.1", 6), ("0", "5", 6), ("0.1", "5.1", 501)] {
+        let range = NodeGrid { from: from.into(), to: to.into(), nodes };
+        let r = ask(own(), Study::DPartition1 { letter: Letter::A, range }).unwrap();
+        assert_eq!(named(&r, ReasonCode::LoopEscapes), said, "{from} {nodes}");
+        let at = marks(&r.meta.diagrams[0], MarkKind::Critical);
+        assert_eq!(at.len(), 1, "{from} {nodes}");
+        near(at[0].x, 2.0, 1e-12, "граница");
+        assert!(!r.meta.notes.iter().any(|n| {
+            matches!(n.reason, Some(ReasonCode::BoundaryUnresolvedAt | ReasonCode::NoCriticalValue))
+        }));
+    }
+    // узлы, добавленные у самого ухода, теснее ошибки его места: лишнего «не определено» нет
+    let near_node = system(
+        &[
+            (Position::W, 3, &["-0.252", "4.68"]),
+            (Position::R, 1, &["A"]),
+            (Position::H, 1, &["-0.82"]),
+            (Position::G, 1, &["-0.28"]),
+        ],
+        "1",
+        "",
+    );
+    let range = NodeGrid { from: "0".into(), to: "5".into(), nodes: 200 };
+    let r = ask(near_node, Study::DPartition1 { letter: Letter::A, range }).unwrap();
+    named(&r, ReasonCode::LoopEscapes);
+    assert!(!r.meta.notes.iter().any(|n| n.reason == Some(ReasonCode::BoundaryUnresolvedAt)));
+    // по двум буквам клетки вдоль такой линии построены
+    let two = system(
+        &[(Position::W, 3, &["0.92", "B"]), (Position::R, 1, &["A"]), (Position::G, 1, &["-0.5"])],
+        "1",
+        "1",
+    );
+    let grid = |from: &str, to: &str| NodeGrid { from: from.into(), to: to.into(), nodes: 6 };
+    let study = Study::DPartition2 { a: grid("0.1", "5.1"), b: grid("1", "2") };
+    let r = ask(two, study).unwrap();
+    assert!(!r.meta.notes.iter().any(|n| n.reason == Some(ReasonCode::CellsUnresolved)));
+}
+
+/// Узел A = 0, в котором пара стоит на оси, — на самой границе, а не рядом. R-bug010-9.
+#[test]
+fn partition_puts_the_boundary_into_the_node() {
+    for (k, r, t) in [("0.93", "9.8", "0.464"), ("8.15", "0.28", "1.02"), ("7.7", "0.269", "0.977")]
+    {
+        for kind in [3, 14] {
+            let own = system(
+                &[(Position::W, 13, &[k]), (Position::R, 1, &[r]), (Position::G, kind, &["A", t])],
+                "1",
+                "",
+            );
+            let range = NodeGrid { from: "0".into(), to: "2".into(), nodes: 11 };
+            let r = ask(own, Study::DPartition1 { letter: Letter::A, range }).unwrap();
+            let at: Vec<f64> =
+                marks(&r.meta.diagrams[0], MarkKind::Critical).iter().map(|m| m.x).collect();
+            assert_eq!(at, [0.0], "{k} {kind}");
+        }
+    }
 }
 
 #[test]
@@ -566,7 +821,14 @@ fn maps_and_the_gain_locus() {
     let right = |k: usize| d.curves.iter().filter(|c| r.columns[c.x as usize][k] > 0.0).count();
     let after = k.partition_point(|&k| k <= 6.0);
     assert_eq!((right(after - 1), right(after)), (0, 2));
-    assert_eq!((marks(d, MarkKind::Pole).len(), marks(d, MarkKind::Root).len()), (3, 3));
+    assert_eq!((marks(d, MarkKind::Pole).len(), marks(d, MarkKind::Root).len()), (3, 0));
+    // K = 1 — нынешняя система: отметка на каждой ветви, подпись у одной
+    let now = marks(d, MarkKind::Current);
+    assert_eq!((now.len(), now.iter().filter(|m| m.value.is_some()).count()), (3, 1));
+    assert!(now.iter().all(|m| m.curve.is_some()));
+    let one = k.iter().position(|&k| k == 1.0).unwrap();
+    assert_eq!(along(&r, I::StabilityDegree)[one], value(&r, I::StabilityDegree));
+    assert_eq!(along(&r, I::RightRoots)[401], 2.0);
 }
 
 /// М-K-111, М-K-112: μ — по левым корням и у неустойчивой системы.
@@ -770,8 +1032,8 @@ fn root_quality_says_what_is_absent() {
     // На границе η — точный ноль, а не шум
     let r = ask(formula("8/(p+1)^3"), closed).unwrap();
     assert_eq!(value(&r, I::StabilityDegree), 0.0);
-    // Первый узел годографа UC-03: A = 0, корни вещественные
-    let r = ask(uc03("1"), Study::RootLocus { a: step("0", "10", "1") }).unwrap();
+    // Годограф UC-03 при A = 0: корни вещественные
+    let r = ask(uc03("0"), Study::RootLocus { a: step("0", "10", "1") }).unwrap();
     let psi = r.meta.indicators[0].items.iter().find(|i| i.id == I::Damping).unwrap();
     assert_eq!(psi.reason.as_ref().unwrap().reason, Some(ReasonCode::NoOscillation));
 }
@@ -1143,20 +1405,23 @@ fn cheap_locus_stays_in_the_fast_lane() {
         own.letters.a = Some("1".into());
         lane(&request(own, Study::RootLocus { a: step("0", nodes, "1") }).meta)
     };
-    for (order, nodes) in [(4, "10000"), (10, "10000"), (20, "3000"), (30, "900"), (60, "10")] {
+    let fast = [(4, "10000"), (6, "10000"), (10, "5000"), (20, "1000"), (30, "400"), (60, "10")];
+    for (order, nodes) in fast {
         assert_eq!(of(order, nodes), Lane::Fast, "{order}, {nodes}");
     }
-    for (order, nodes) in [(20, "10000"), (30, "1500"), (60, "100")] {
+    for (order, nodes) in [(7, "10000"), (10, "7000"), (20, "3000"), (30, "900"), (60, "100")] {
         assert_eq!(of(order, nodes), Lane::Long, "{order}, {nodes}");
     }
     // Порядок растёт вдоль A: у τ = 0 он 3, дальше — 7
-    let grid = || Study::RootLocus { a: step("0", "10", "0.001") };
-    assert_eq!(lane(&request(uc04("0"), grid()).meta), Lane::Fast);
+    let grid = |h| Study::RootLocus { a: step("0", "10", h) };
+    assert_eq!(lane(&request(uc04("0"), grid("0.01")).meta), Lane::Fast);
+    // Поиск пересечений собирает многочлен на каждом шаге (R-bug010-4)
+    assert_eq!(lane(&request(uc04("0"), grid("0.001")).meta), Lane::Long);
     // Цена — по наибольшему порядку: в нуле он 20, дальше — 32
     let mut grows = formula("1/((p+1)^20*(A*p+1)^12)");
     grows.letters.a = Some("1".into());
     let long = lane(&request(grows, Study::RootLocus { a: step("0", "2", "0.001") }).meta);
     assert_eq!(long, Lane::Long);
     // Система не собирается: отказ придёт сразу, ждать его незачем
-    assert_eq!(lane(&request(system(&[], "", ""), grid()).meta), Lane::Fast);
+    assert_eq!(lane(&request(system(&[], "", ""), grid("0.001")).meta), Lane::Fast);
 }

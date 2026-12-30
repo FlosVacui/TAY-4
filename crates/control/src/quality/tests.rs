@@ -3,6 +3,7 @@ use tay4_core::math::{cos, sin};
 use tay4_core::quality::{Band, Boundary, Curve, Direction, RootPoint, compat, step_quality};
 
 use super::*;
+use crate::linear::LinearModel;
 use crate::testing::{Cell, letters, linear, number, process, variant};
 use Position::{G, H, InF, InG, InV, InZ, N, R, W};
 
@@ -301,7 +302,9 @@ fn m_k_113_gain_by_letter() {
     let q = critical_gain(&algebraic, &l, PadeOrder::P4, &nodes, &()).unwrap();
     let [e] = q.events[..] else { panic!("{q:?}") };
     assert_eq!((e.value, e.omega, e.boundary()), (-2.0, 0.0, Some(Boundary::Destabilizes)));
-    assert_eq!(q.unresolved, [(1, 2)]);
+    assert!(q.unresolved.is_empty(), "{q:?}");
+    let [e] = q.escapes[..] else { panic!("{q:?}") };
+    assert!((e.value + 1.0).abs() < 1e-14 && e.boundary() == Some(Boundary::Stabilizes), "{e:?}");
     // W = 1/(Ap + 1): при A = 0 система не собирается, MSG-007. Нуля в сетке нет, и
     // весь поиск из-за него не отказывает; корень там уходит через бесконечность.
     let lag = variant(&[(W, 3, &["1", "A"])]);
@@ -311,6 +314,65 @@ fn m_k_113_gain_by_letter() {
     let bad = variant(&[(W, 12, &["1"])]);
     let e = critical_gain(&bad, &l, PadeOrder::P4, &nodes, &()).unwrap_err();
     assert!(matches!(e, QualityError::Build(e) if e.message() == "MSG-007"));
+}
+
+/// При 1 + R·G = 0 степень падает на три, и через бесконечность уходят сразу три корня.
+/// Это один уход, а не «не определено». Числа — точные дроби и корни в 60 знаков, сверка
+/// `s2.py` из RV-bug010-2. R-bug010-12.
+#[test]
+fn m_k_114_several_roots_leave_together() {
+    type Case<'a> = ([Cell<'a>; 4], (f64, f64, i32), f64, (usize, usize), Vec<f64>);
+    let cases: [Case<'_>; 3] = [
+        (
+            [
+                (W, 5, &["0.24", "0", "0.312", "0.319"]),
+                (R, 1, &["A"]),
+                (H, 10, &["0.12"]),
+                (G, 1, &["1"]),
+            ],
+            (-5.1, 0.25, 40),
+            -1.0,
+            (2, 1),
+            vec![-1.0245408393860649, -0.8064516129032258],
+        ),
+        (
+            [
+                (W, 15, &["-0.35", "0.133", "0.56"]),
+                (R, 1, &["A"]),
+                (H, 10, &["0.221"]),
+                (G, 1, &["0.637"]),
+            ],
+            (-5.0, 2.0, 5),
+            -1.0 / 0.637,
+            (1, 2),
+            vec![-3.484320557491289, -1.3710632339712754],
+        ),
+        (
+            [
+                (W, 15, &["4.6", "3.55", "0.18"]),
+                (R, 1, &["A"]),
+                (H, 10, &["0.05"]),
+                (G, 1, &["0.35"]),
+            ],
+            (-20.0, 5.0, 8),
+            -1.0 / 0.35,
+            (2, 1),
+            vec![-5.84882378574303, -0.20202020202020202],
+        ),
+    ];
+    for (cells, (from, step, count), at, (before, after), crossings) in cases {
+        let v = variant(&cells);
+        let grid: Vec<f64> = (0..=count).map(|k| from + step * f64::from(k)).collect();
+        let nodes = nodes(&v, &grid);
+        let q = critical_gain(&v, &LetterValues::default(), PadeOrder::P4, &nodes, &()).unwrap();
+        assert_eq!((q.unresolved.len(), q.undamped.len()), (0, 0), "{at}: {q:?}");
+        let [e] = q.escapes[..] else { panic!("{at}: {q:?}") };
+        assert!((e.value - at).abs() < 1e-13 * at.abs().max(1.0), "{at}: {e:?}");
+        assert_eq!((e.before.right, e.after.right), (before, after), "{at}");
+        let found: Vec<f64> = q.events.iter().map(|e| e.value).collect();
+        assert_eq!(found.len(), crossings.len(), "{at}: {found:?}");
+        assert!(found.iter().zip(&crossings).all(|(x, y)| (x - y).abs() < 1e-12), "{found:?}");
+    }
 }
 
 fn mark(

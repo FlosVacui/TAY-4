@@ -850,7 +850,7 @@ items: Array<Indicator>, };
 /**
  * Показатель качества.
  */
-export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "peakModulus" | "peakLevel" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "criticalA" | "criticalGain" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency" | "cycleMean" | "sensitivityPeak" | "sensitivityFrequency" | "sensitivityLevel" | "complementaryPeak" | "complementaryLevel" | "complementaryFrequency" | "gainMarginBound" | "phaseMarginBound" | "stepEnd" | "weightArea" | "weightPeak" | "weightPeakTime" | "portraitScale" | "cycleInput" | "cycleDistortion" | "gainPeak" | "gainPeakAmplitude" | "stepAtZero" | "stepDeviation" | "stepDeviationTime";
+export type IndicatorId = "gainCrossover" | "phaseAtCrossover" | "phaseMargin" | "phaseCrossover" | "gainMargin" | "zeroGain" | "peakModulus" | "peakLevel" | "resonancePeak" | "resonanceFrequency" | "bandwidth" | "steadyState" | "maximum" | "overshoot" | "peakTime" | "riseTime" | "settlingTime" | "oscillations" | "steadyError" | "integral1" | "integral2" | "stabilityDegree" | "oscillationIndex" | "damping" | "rightRoots" | "criticalA" | "criticalGain" | "criticalFrequency" | "cycleAmplitude" | "cycleFrequency" | "cycleMean" | "sensitivityPeak" | "sensitivityFrequency" | "sensitivityLevel" | "complementaryPeak" | "complementaryLevel" | "complementaryFrequency" | "gainMarginBound" | "phaseMarginBound" | "stepEnd" | "weightArea" | "weightPeak" | "weightPeakTime" | "portraitScale" | "cycleInput" | "cycleDistortion" | "gainPeak" | "gainPeakAmplitude" | "stepAtZero" | "stepDeviation" | "stepDeviationTime";
 
 /**
  * Откуда взято значение: опора y∞, источник интегралов.
@@ -1399,6 +1399,32 @@ node: MathNode, };
 export type NearAxis = "exact" | "noise" | "away" | "unresolved";
 
 /**
+ * Один показатель во всех узлах.
+ */
+export type NodeColumn = { 
+/**
+ * Какой.
+ */
+id: IndicatorId, 
+/**
+ * Единица и число знаков: само число — в столбце. Пусто (NaN) — причина в `notes`.
+ */
+unit: Unit, 
+/**
+ * Как писать число.
+ */
+format: NumberFormat, 
+/**
+ * Столбец значений.
+ */
+col: number, 
+/**
+ * Участки с причиной или пометкой, по возрастанию. У пустого числа причина есть
+ * всегда (NFR-ACC-004).
+ */
+notes?: Array<NodeNote>, };
+
+/**
  * Диапазон с числом узлов.
  */
 export type NodeGrid = { 
@@ -1414,6 +1440,41 @@ to: string,
  * Узлов.
  */
 nodes: number, };
+
+/**
+ * Показатели во всех узлах годографа, столбцами. Узел выбранной точки — тот, у
+ * которого значение параметра равно её параметру.
+ */
+export type NodeIndicators = { 
+/**
+ * Параметр: буква A или усиление K.
+ */
+quantity: Quantity, 
+/**
+ * Столбец значений параметра, по узлам.
+ */
+at: number, 
+/**
+ * Показатели, порядок — как на экране.
+ */
+items: Array<NodeColumn>, };
+
+/**
+ * Почему в узлах `from`…`to` числа нет или что о нём надо сказать.
+ */
+export type NodeNote = { 
+/**
+ * Первый узел участка.
+ */
+from: number, 
+/**
+ * Последний, включительно.
+ */
+to: number, 
+/**
+ * Причина.
+ */
+reason: Problem, };
 
 /**
  * Сколько цифр показывать. Выбирает ядро.
@@ -1622,7 +1683,7 @@ to: number, };
 /**
  * Уточнение к сообщению: почему отказ или почему значения нет.
  */
-export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "switchLimit" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "settlingRequired" | "searchStep" | "variantsCounted" | "searchStoppedAt" | "variantsSkipped" | "skipOnThreshold" | "skipNoRoots" | "skipOutOfRange" | "skipNonlinearLoop" | "skipDelayBelowStep" | "skipStepLimit" | "skipMemory" | "skipStepAccuracy" | "skipSwitches" | "skipEvent" | "skipSliding" | "skipUnstableStep" | "skipOverflow" | "skipOther" | "onlyAmongCounted" | "searchTryCompat" | "commonHorizon" | "longestHorizon" | "ownHorizons" | "bestAtEdge" | "bestIsClose" | "bestSensitive" | "bestUnchecked" | "variantSensitive" | "variantUnchecked" | "variantsStepUnchecked" | "variantsShortPulse" | "variantsRounding" | "curvesShown" | "noSuchVariant" | "variantShown" | "variantUnstable" | "variantUncounted" | "rootEscapes" | "stepTooCoarse" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "processOverflow" | "windowLimited" | "windowGuessed" | "stepUnchecked" | "shortPulse" | "curveSensitive" | "curveUnchecked" | "curveUnreliable" | "curveDraft" | "curveRounding" | "byWindow" | "tailUnsettled" | "tailDeviates" | "nearZeroSteady" | "levelNotReached" | "maximumAtEdge" | "zeroReference" | "noInputLimit" | "noCycle" | "cycleForced" | "cycleRepeats" | "cycleLasts" | "cycleJitters" | "cycleTooFew" | "cycleChanging" | "cycleLinear" | "cycleLossless" | "onBoundary" | "feedbackNotUnit" | "weightNonlinear" | "gainPeakAtEdge" | "harmonicNotIncluded" | "harmonicUndefined" | "harmonicShifted" | "harmonicOtherScheme" | "harmonicZeroInput" | "cyclesAbsent" | "cyclesUndetermined" | "cyclesPartly" | "cyclesChecked" | "cyclesTouch" | "cyclesAtThreshold" | "cyclesContinuum" | "cyclesBudget" | "cyclesMany" | "cycleUnstablePlant" | "cycleOtherMode" | "cycleNoChange" | "cycleNoCount" | "cycleCrowded" | "cycleApproximate" | "cycleMeasureUseless" | "pinLimit" | "pinRepeated" | "cycleProcessLong" | "cycleAroundZero" | "cycleMethodOnly" | "cycleCompared" | "cycleOnlyProcess" | "cycleUnresolved" | "cycleShiftedInput" | "cycleNotReached" | "regionLetterInLaw" | "regionNoLetter" | "regionGainPositive" | "regionLeast" | "regionLeastFound" | "regionLeastUnclear" | "regionUnstable" | "regionUnstableStart" | "regionAbsent" | "regionNotFound" | "regionUndetermined" | "regionLimits" | "regionZeroInput" | "stepNonlinear" | "stepDelay" | "stepImproper" | "stepClosePoles" | "stepApproximate" | "stepUnfit" | "stepUndetermined" | "pointsOnlyProcess" | "pointsNoError" | "portraitWindow" | "trackFailed" | "trackSensitive" | "trackUnchecked" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "bad_snapshots" | "bad_snapshot" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "loss_snapshots" | "loss_snapshots_large" | "loss_snapshots_bad" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "disk_silent" | "backup_failed" | "own_edit_kept" | "draft_not_kept" | "snapshots_not_kept" | "snapshots_not_fit" | "files_skipped" | "settings_elsewhere" | "pictureCopied" | "clipboardFailed" | "legendTooLong" | "saving" | "curvesSaved";
+export type ReasonCode = "overflow" | "coefficientRange" | "divisionByZero" | "notANumber" | "degreeTooHigh" | "padeOrder" | "badStep" | "axisTooNarrow" | "outOfDomain" | "unexpectedChar" | "incomplete" | "letterNotAllowed" | "notPositive" | "negative" | "notInteger" | "outOfRange" | "emptyRange" | "noGainCrossover" | "noPhaseCrossover" | "noResonance" | "notSettled" | "unstable" | "noOvershoot" | "noCriticalValue" | "notDefined" | "pole" | "zeroModulus" | "noConvergence" | "notAssembled" | "stepLimit" | "memoryLimit" | "stepAccuracy" | "tooManySwitches" | "switchLimit" | "slidingMode" | "unstableStep" | "padeUsed" | "interrupted" | "coreStopped" | "coreDisabled" | "startTimeout" | "contractMismatch" | "notReady" | "badRequest" | "fileError" | "locked" | "typeChanged" | "formulaEmpty" | "formulaTooLong" | "formulaBadCharacter" | "formulaExtraParenthesis" | "formulaUnclosedParenthesis" | "formulaMissingOperator" | "formulaMissingExpression" | "formulaUnknownName" | "formulaBadNumber" | "formulaBadExponent" | "formulaExponentTooLarge" | "formulaPowerOfPower" | "formulaExpWithoutParenthesis" | "formulaTooDeep" | "formulaDivisionByZero" | "formulaNumberTooLarge" | "formulaNumberTooSmall" | "formulaDegreeTooHigh" | "formulaIntermediateDegree" | "formulaPadeDegree" | "formulaBadExpArgument" | "formulaNestedExp" | "formulaNegativeDelay" | "formulaDelayMismatch" | "loopZeroCharacteristic" | "loopDegenerate" | "loopDegenerateLinks" | "loopNonlinear" | "axisUnresolved" | "nodesZeroCharacteristic" | "nodesDegenerateLoop" | "hurwitzRounding" | "etaUnavailable" | "partitionNodes" | "boundaryUnresolvedAt" | "cellsUnresolved" | "curvePole" | "curveZero" | "curveUndetermined" | "curveOverflow" | "phaseDoubtful" | "modulusDoubtful" | "moreRuns" | "curveCut" | "markSkipped" | "phaseTooFast" | "gridTooCoarse" | "phaseClipped" | "eventOutside" | "peakSearchLimited" | "unwrappedPhase" | "searchIncomplete" | "searchUntrusted" | "searchInterval" | "belowUnity" | "aboveUnity" | "onlyInJump" | "untrusted" | "zeroAtOrigin" | "poleAtOrigin" | "unbounded" | "peakAtEdge" | "noBandwidth" | "peakNotProven" | "rootsNotSeparated" | "rootsDoubtful" | "noRootsAtAll" | "mapPoles" | "mapZeros" | "mapRoots" | "noOscillation" | "noLeftRoots" | "rootDoubtful" | "systemStable" | "systemUnstable" | "systemOnBorder" | "axisCrossed" | "axisTouched" | "axisHeld" | "moreEvents" | "criticalAtEdge" | "criticalUnresolved" | "criticalUnresolvedAt" | "settlingRequired" | "searchStep" | "variantsCounted" | "searchStoppedAt" | "variantsSkipped" | "skipOnThreshold" | "skipNoRoots" | "skipOutOfRange" | "skipNonlinearLoop" | "skipDelayBelowStep" | "skipStepLimit" | "skipMemory" | "skipStepAccuracy" | "skipSwitches" | "skipEvent" | "skipSliding" | "skipUnstableStep" | "skipOverflow" | "skipOther" | "onlyAmongCounted" | "searchTryCompat" | "commonHorizon" | "longestHorizon" | "ownHorizons" | "bestAtEdge" | "bestIsClose" | "bestSensitive" | "bestUnchecked" | "variantSensitive" | "variantUnchecked" | "variantsStepUnchecked" | "variantsShortPulse" | "variantsRounding" | "curvesShown" | "noSuchVariant" | "variantShown" | "variantUnstable" | "variantUncounted" | "rootEscapes" | "loopEscapes" | "zeroNotAssembled" | "stepTooCoarse" | "searchThinned" | "searchTooCostly" | "undampedPair" | "undampedAt" | "processOverflow" | "windowLimited" | "windowGuessed" | "stepUnchecked" | "shortPulse" | "curveSensitive" | "curveUnchecked" | "curveUnreliable" | "curveDraft" | "curveRounding" | "byWindow" | "tailUnsettled" | "tailDeviates" | "nearZeroSteady" | "levelNotReached" | "maximumAtEdge" | "zeroReference" | "noInputLimit" | "noCycle" | "cycleForced" | "cycleRepeats" | "cycleLasts" | "cycleJitters" | "cycleTooFew" | "cycleChanging" | "cycleLinear" | "cycleLossless" | "onBoundary" | "feedbackNotUnit" | "weightNonlinear" | "gainPeakAtEdge" | "harmonicNotIncluded" | "harmonicUndefined" | "harmonicShifted" | "harmonicOtherScheme" | "harmonicZeroInput" | "cyclesAbsent" | "cyclesUndetermined" | "cyclesPartly" | "cyclesChecked" | "cyclesTouch" | "cyclesAtThreshold" | "cyclesContinuum" | "cyclesBudget" | "cyclesMany" | "cycleUnstablePlant" | "cycleOtherMode" | "cycleNoChange" | "cycleNoCount" | "cycleCrowded" | "cycleApproximate" | "cycleMeasureUseless" | "pinLimit" | "pinRepeated" | "cycleProcessLong" | "cycleAroundZero" | "cycleMethodOnly" | "cycleCompared" | "cycleOnlyProcess" | "cycleUnresolved" | "cycleShiftedInput" | "cycleNotReached" | "regionLetterInLaw" | "regionNoLetter" | "regionGainPositive" | "regionLeast" | "regionLeastFound" | "regionLeastUnclear" | "regionUnstable" | "regionUnstableStart" | "regionAbsent" | "regionNotFound" | "regionUndetermined" | "regionLimits" | "regionZeroInput" | "stepNonlinear" | "stepDelay" | "stepImproper" | "stepClosePoles" | "stepApproximate" | "stepUnfit" | "stepUndetermined" | "pointsOnlyProcess" | "pointsNoError" | "portraitWindow" | "trackFailed" | "trackSensitive" | "trackUnchecked" | "gainMeaning" | "too_large" | "not_json" | "too_deep" | "duplicate_key" | "not_variant" | "version_not_integer" | "version_newer" | "version_unsupported" | "bad_title" | "bad_order" | "bad_random_seed" | "bad_letters" | "unknown_letter" | "bad_letter_value" | "no_records" | "too_many_records" | "record_not_object" | "record_short" | "record_bad_name" | "record_bad_letter" | "record_type_not_number" | "record_type_not_integer" | "record_type_range" | "record_bad_sel" | "record_bad_selected" | "record_params_not_strings" | "record_too_many_params" | "record_param_long" | "record_param_not_number" | "record_formula_not_string" | "record_formula_long" | "record_formula_extra" | "not_selected" | "many_selected" | "unknown_too_large" | "bad_snapshots" | "bad_snapshot" | "several_selected" | "repeated_type" | "tail_ignored" | "lines_ignored" | "truncated" | "utf8_bom" | "fields_ignored" | "unknown_kept" | "more_warnings" | "loss_title" | "loss_order" | "loss_letters" | "loss_seed" | "loss_unknown" | "loss_snapshots" | "loss_snapshots_large" | "loss_snapshots_bad" | "note_new_type" | "note_many_records" | "io_error" | "file_read_only" | "file_no_access" | "file_no_space" | "file_busy" | "file_not_found" | "file_not_regular" | "file_name_too_long" | "folder_unavailable" | "disk_silent" | "backup_failed" | "own_edit_kept" | "draft_not_kept" | "snapshots_not_kept" | "snapshots_not_fit" | "files_skipped" | "settings_elsewhere" | "pictureCopied" | "clipboardFailed" | "legendTooLong" | "saving" | "curvesSaved";
 
 /**
  * По чему ищется область автоколебаний.
@@ -2006,6 +2067,11 @@ tables: Array<Table>,
  * Показатели.
  */
 indicators: Array<IndicatorGroup>, 
+/**
+ * Показатели во всех узлах годографа: у выбранной точки показывают их.
+ * FR-ROO-009.
+ */
+nodes?: NodeIndicators, 
 /**
  * Замечания: «запаздывание заменено дробью Паде».
  */

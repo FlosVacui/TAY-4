@@ -260,6 +260,8 @@ reasons! {
     EtaUnavailable = "etaUnavailable",
     /// Сколько узлов сетки и сколько из них устойчивых.
     PartitionNodes = "partitionNodes",
+    /// D-разбиение по одной букве: на участке граница возможна, но не определена.
+    BoundaryUnresolvedAt = "boundaryUnresolvedAt",
     /// Клетки, где граница есть, но не построена.
     CellsUnresolved = "cellsUnresolved",
     /// Линия рвётся: полюс на оси частот.
@@ -434,6 +436,11 @@ reasons! {
     VariantUncounted = "variantUncounted",
     /// Корень ушёл через бесконечность: старший коэффициент обратился в ноль.
     RootEscapes = "rootEscapes",
+    /// То же, потому что прямая петля вырождена: 1 + R·G = 0.
+    LoopEscapes = "loopEscapes",
+    /// Нулевое значение внутри шага: схема там не собирается, и что делают корни рядом,
+    /// не определено.
+    ZeroNotAssembled = "zeroNotAssembled",
     /// Шаг A велик для запаздывания: часть пересечений могла остаться незамеченной.
     StepTooCoarse = "stepTooCoarse",
     /// События искались не по всем узлам: по скольким из скольких.

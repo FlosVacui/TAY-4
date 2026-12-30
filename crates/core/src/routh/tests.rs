@@ -841,30 +841,39 @@ fn m_k_061_boundary_segment() {
     assert!(p.nodes.iter().all(|x| x.eta.map(f64::to_bits) == Some(0)));
 }
 
+/// Сколько раз деление пополам считает сторону на шаге от `from` до `to`.
+fn halvings(from: f64, to: f64, stable: impl Fn(f64) -> bool) -> usize {
+    let calls = AtomicUsize::new(0);
+    let side = |x: f64| if stable(x) { NodeKind::Stable } else { NodeKind::Unstable };
+    let count = |x: f64| {
+        calls.fetch_add(1, Ordering::Relaxed);
+        Ok::<_, Error>(side(x))
+    };
+    let found = partition::crossing((from, side(from)), (to, side(to)), count).unwrap();
+    assert!(found.is_some());
+    calls.load(Ordering::Relaxed)
+}
+
 /// Малые параметры: допуск — доля шага сетки (R-5.3-5).
 #[test]
 fn m_k_061_small_parameters() {
     for (to, at) in [("1e-12", 1e-13), ("1e-14", 3e-15), ("1e-200", 7e-201)] {
-        let calls = AtomicUsize::new(0);
         let node = |x: f64| {
-            calls.fetch_add(1, Ordering::Relaxed);
             Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, if x < at { 1.0 } else { -1.0 }])))
         };
         let p = partition_1d(&by_count("0", to, 2), node, no_eta, &()).unwrap();
         assert!((p.boundaries[0] / at - 1.0).abs() <= 2e-13, "{to} {:?}", p.boundaries);
-        assert_eq!(calls.load(Ordering::Relaxed), 2 + 47, "{to}");
+        assert_eq!(halvings(0.0, to.parse().unwrap(), |x| x < at), 47, "{to}");
     }
     // Граница в нуле: счёт не идёт до субнормальных чисел, и h — расстояние
     // между узлами, а не их размер.
     for from in ["0", "-1e-3"] {
-        let calls = AtomicUsize::new(0);
         let node = |x: f64| {
-            calls.fetch_add(1, Ordering::Relaxed);
             Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, if x > 0.0 { 1.0 } else { -1.0 }])))
         };
         let p = partition_1d(&by_count(from, "1e-3", 2), node, no_eta, &()).unwrap();
         assert!(p.boundaries[0] > 0.0 && p.boundaries[0] <= 2e-17);
-        assert!(calls.load(Ordering::Relaxed) <= 2 + 48);
+        assert!(halvings(from.parse().unwrap(), 1e-3, |x| x > 0.0) <= 48);
     }
     let node =
         |x: f64| Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, if x > 0.0 { 1.0 } else { -1.0 }])));
@@ -920,14 +929,9 @@ fn m_k_061_bisection_reaches_the_limits_of_f64() {
     let p = partition_1d(&g, jump(1e-3), no_eta, &()).unwrap();
     assert!((p.boundaries[0] - 1e-3).abs() <= 1e-14);
     // Допуск относительный: 2·10²⁰ делится до 10⁻¹⁴·2·10²⁰ за 47 шагов.
-    let calls = AtomicUsize::new(0);
-    let node = |x: f64| {
-        calls.fetch_add(1, Ordering::Relaxed);
-        jump(2.1e20)(x)
-    };
-    let p = partition_1d(&by_count("1e20", "3e20", 2), node, no_eta, &()).unwrap();
+    let p = partition_1d(&by_count("1e20", "3e20", 2), jump(2.1e20), no_eta, &()).unwrap();
     assert!((p.boundaries[0] / 2.1e20 - 1.0).abs() <= 1e-14);
-    assert_eq!(calls.load(Ordering::Relaxed), 2 + 47);
+    assert_eq!(halvings(1e20, 3e20, |x| x < 2.1e20), 47);
 }
 
 /// W = A/((p + 1)(Bp + 1)), R = 1/p: Bp³ + (B + 1)p² + p + A.
@@ -1057,15 +1061,25 @@ fn m_k_062_degenerate_corner_draws_nothing() {
     assert!(p.unresolved.is_empty());
     // Узел без стороны внутри ребра: клетка не разрешена, ложной точки нет.
     let node = |a: f64, _: f64| {
-        Ok::<_, Error>(NodePoly::Poly(if a == 0.0 {
-            bounded(&[0.0, 1.0])
+        Ok::<_, Error>(if a == 0.0 {
+            NodePoly::Degenerate(Degeneracy::ZeroPolynomial)
         } else {
-            bounded(&[1.0, a])
-        }))
+            NodePoly::Poly(bounded(&[1.0, a]))
+        })
     };
     let p =
         partition_2d(&by_count("-1", "1", 2), &by_count("0", "1", 3), node, no_eta, &()).unwrap();
     assert_eq!((p.segments.len(), p.unresolved.as_slice()), (0, &[(0, 0), (0, 1)][..]));
+    // При a = 0 уходит единственный корень: слева он справа, а справа — слева. Граница там
+    // и есть, хотя корней в самой точке нет (R-bug010-8).
+    let lead = |a: f64, _: f64| {
+        let sign = if a < 0.0 { -1.0 } else { 1.0 };
+        Ok::<_, Error>(NodePoly::Poly(bounded(&[a * sign, sign])))
+    };
+    let p =
+        partition_2d(&by_count("-1", "1", 2), &by_count("0", "1", 3), lead, no_eta, &()).unwrap();
+    assert_eq!((p.segments.len(), p.unresolved.len()), (2, 0));
+    assert!(p.segments.iter().flatten().all(|x| x.0.abs() < 1e-14), "{:?}", p.segments);
     // Граница только касается вершины: отрезка нулевой длины нет, узел отмечен.
     let p = partition_2d(
         &by_count("0", "1", 2),
@@ -1141,7 +1155,7 @@ fn ready_rows_make_up_the_answer() {
 
     let whole = partition_2d(&a, &b, servo, no_eta, &()).unwrap();
     let mut rows = Vec::new();
-    let p = partition_2d_in_rows(&a, &b, servo, no_eta, &(), |j, row| {
+    let p = partition_2d_in_rows(&a, &b, servo, servo, no_eta, &(), |j, row| {
         assert_eq!(j, rows.len());
         rows.push(row.to_vec());
     });
@@ -1151,7 +1165,7 @@ fn ready_rows_make_up_the_answer() {
     let g = by_count("0.21", "3", 23);
     let whole = partition_1d(&g, line, eta_by_routh, &()).unwrap();
     let mut nodes = Vec::new();
-    let p = partition_1d_in_portions(&g, line, eta_by_routh, &(), |start, part| {
+    let p = partition_1d_in_portions(&g, line, line, eta_by_routh, &(), |start, part| {
         assert_eq!(start, nodes.len());
         assert!(!part.is_empty());
         nodes.extend_from_slice(part);
@@ -1232,4 +1246,174 @@ fn m_d_002_threads_do_not_change_the_result() {
         if a > 1.0 { Err(Error::RangeLow) } else { Err::<NodePoly, _>(Error::RangeHigh) }
     };
     assert_eq!(routh_table(&a, &b, failing, away, &()), Err(Error::RangeHigh));
+}
+
+/// Обычная астатическая система: при A = 0 узел стоит на границе, а в следующем шаге она
+/// теряет устойчивость. Раньше показывалась только A = 0. BUG-013.
+#[test]
+fn m_k_061_boundary_next_to_a_boundary_node() {
+    // (p + 1)(p + 2)p + A: граница Гурвица A = 6
+    let node = |a: f64| Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, 3.0, 2.0, a])));
+    for (to, count) in [("20", 3), ("20", 20), ("100", 2)] {
+        let p = partition_1d(&by_count("0", to, count), node, no_eta, &()).unwrap();
+        let [zero, limit] = p.boundaries[..] else { panic!("{to} {:?}", p.boundaries) };
+        assert!(zero == 0.0 && (limit - 6.0).abs() < 1e-12, "{limit}");
+        assert!(p.unresolved.is_empty());
+    }
+}
+
+/// Две границы в одном шаге: между узлами с одной стороной система теряет устойчивость и
+/// возвращает. BUG-013.
+#[test]
+fn m_k_061_two_boundaries_in_one_step() {
+    // p + (A − 1,3)(A − 1,6): устойчива вне отрезка
+    let node = |a: f64| Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, (a - 1.3) * (a - 1.6)])));
+    let p = partition_1d(&by_count("0", "4", 5), node, no_eta, &()).unwrap();
+    assert_eq!(p.count(NodeKind::Stable), 5);
+    let [a, b] = p.boundaries[..] else { panic!("{:?}", p.boundaries) };
+    assert!((a - 1.3).abs() < 1e-12 && (b - 1.6).abs() < 1e-12, "{a} {b}");
+}
+
+/// Старший и свободный коэффициенты обращаются в ноль при одном A: развести события
+/// нельзя, и шаг назван, а не пропущен. BUG-013.
+#[test]
+fn m_k_061_undecided_step_is_named() {
+    let node = |a: f64| {
+        let c = [a - 1.5, 1.0, a - 1.5];
+        Ok::<_, Error>(NodePoly::Poly(bounded(&c.map(|x| x * (a - 1.5).signum()))))
+    };
+    let p = partition_1d(&by_count("0", "4", 5), node, no_eta, &()).unwrap();
+    assert_eq!(p.unresolved, [(1, 2)]);
+}
+
+/// По двум величинам граница, которой по углам не видно, — «не определено», а не
+/// «границы нет». BUG-013.
+#[test]
+fn m_k_062_unseen_boundary_is_unresolved() {
+    let g = by_count("0", "4", 5);
+    let cells = |f: fn(f64, f64) -> f64| {
+        let node = move |a: f64, b: f64| Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, f(a, b)])));
+        let p = partition_2d(&g, &g, node, no_eta, &()).unwrap();
+        (p.segments.len(), p.unresolved)
+    };
+    // петля через два ребра: круг радиуса 0,3 вокруг (2; 1,5)
+    let ring = |a: f64, b: f64| (a - 2.0) * (a - 2.0) + (b - 1.5) * (b - 1.5) - 0.09;
+    assert_eq!(cells(ring), (0, vec![(1, 1), (2, 1)]));
+    // петля внутри клетки: видна только в её центре
+    let inner = |a: f64, b: f64| (a - 2.5) * (a - 2.5) + (b - 1.5) * (b - 1.5) - 0.04;
+    assert_eq!(cells(inner), (0, vec![(2, 1)]));
+    // обычная граница строится, и лишних «не определено» нет
+    assert_eq!(cells(|a, b| a + b - 2.5).1, vec![]);
+    // (p + 1)(p + 2)p + A: столбец A = 0 на границе, а она же — в первой клетке
+    let servo = |a: f64, b: f64| {
+        Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, 3.0, 2.0, 12.0 * a * (1.0 + 0.0 * b)])))
+    };
+    let p = partition_2d(&g, &g, servo, no_eta, &()).unwrap();
+    assert_eq!(p.unresolved, (0..4).map(|j| (0, j)).collect::<Vec<_>>());
+}
+
+/// η по корням — так её считают окна.
+fn eta_by_roots(d: &Bounded) -> Option<f64> {
+    let roots = crate::roots::find(d, &()).ok()?;
+    let right = roots.groups().iter().map(|g| g.center.re).fold(f64::NEG_INFINITY, f64::max);
+    Some(-right)
+}
+
+/// K/p² со скоростной связью A/(Tp + 1): при A = 0 пара стоит на оси. Сторону такого узла
+/// решают корни: по Раусу она случайна, и граница выходила рядом с нулём. R-bug010-9.
+#[test]
+fn m_k_061_a_pair_on_the_axis_puts_the_node_on_the_boundary() {
+    for (k, r, t) in [
+        (4.0, 2.48, 0.99),
+        (8.15, 0.28, 1.02),
+        (6.5, 1.8, 0.055),
+        (1.5, 1.99, 0.12),
+        (0.668, 2.15, 0.096),
+        (7.7, 0.269, 0.977),
+    ] {
+        let node = move |a: f64| {
+            let d = bounded(&[t, 1.0 + r * a, r * k * t, r * k]);
+            Ok::<_, Error>(NodePoly::Poly(d))
+        };
+        // край, внутренний узел и последний узел сетки
+        for (from, to, nodes, own) in [("0", "2", 11, 0), ("-2", "2", 21, 10), ("-2", "0", 11, 10)]
+        {
+            let p = partition_1d(&by_count(from, to, nodes), node, eta_by_roots, &()).unwrap();
+            let place = format!("{k} {r} {t} {from}");
+            assert_eq!(p.boundaries, [0.0], "{place}");
+            let edge = EtaNode { kind: NodeKind::Boundary, eta: Some(0.0) };
+            assert_eq!((p.nodes[own], p.count(NodeKind::Boundary)), (edge, 1), "{place}");
+            assert!(p.unresolved.is_empty(), "{place}");
+        }
+        // и по двум величинам: клетки у столбца A = 0 построены
+        let g = by_count("1", "2", 5);
+        let plane = |a: f64, b: f64| node(a * b);
+        let p = partition_2d(&by_count("0", "2", 5), &g, plane, eta_by_roots, &()).unwrap();
+        assert_eq!((p.unresolved.len(), p.count(NodeKind::Boundary)), (0, 5), "{k} {r} {t}");
+    }
+}
+
+/// Системы при A = 2 нет, а многочлен есть (1 + R·G = 0): граница там найдена и названа
+/// уходом корня, стоит ли в этой точке узел или нет. R-bug010-8.
+#[test]
+fn m_k_061_the_boundary_at_a_degenerate_loop_is_found() {
+    let beyond = |a: f64| {
+        // (1 − A/2)(1,17p + 1) + 0,92A
+        let c = [1.17 * (1.0 - 0.5 * a), 1.0 - 0.5 * a + 0.92 * a];
+        let sign = if c[0] < 0.0 { -1.0 } else { 1.0 };
+        Ok::<_, Error>(NodePoly::Poly(bounded(&c.map(|x| x * sign))))
+    };
+    let node = |a: f64| {
+        if (a - 2.0).abs() < 1e-12 {
+            Ok(NodePoly::Degenerate(Degeneracy::Declared))
+        } else {
+            beyond(a)
+        }
+    };
+    for (from, to, nodes) in [("0", "5", 6), ("0.1", "5.1", 6), ("0.1", "5.1", 501)] {
+        let grid = by_count(from, to, nodes);
+        let p =
+            partition_1d_in_portions(&grid, node, beyond, eta_by_roots, &(), |_, _| {}).unwrap();
+        let [b] = p.boundaries[..] else { panic!("{from} {nodes} {:?}", p.boundaries) };
+        assert!((b - 2.0).abs() < 1e-12, "{b}");
+        let [e] = p.escapes[..] else { panic!("{:?}", p.escapes) };
+        assert!((e.value - b).abs() < 1e-12, "{e:?}");
+        assert_eq!((e.before.right, e.after.right), (0, 1));
+        assert!(p.unresolved.is_empty(), "{from} {nodes} {:?}", p.unresolved);
+    }
+}
+
+/// Деление пополам попало в значение, где корень лишь коснулся оси: граница не там, а
+/// дальше. Так бывает на любой сетке, у которой нуль — посередине шага.
+#[test]
+fn m_k_061_a_touch_in_the_middle_is_not_the_boundary() {
+    // корень A²·(0,3 − A): у нуля касается оси справа, при A = 0,3 уходит влево
+    let node = |a: f64| Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, a * a * (a - 0.3)])));
+    for (from, to) in [("-1", "1"), ("-5", "5")] {
+        let p = partition_1d(&by_count(from, to, 2), node, eta_by_roots, &()).unwrap();
+        let [b] = p.boundaries[..] else { panic!("{:?}", p.boundaries) };
+        assert!((b - 0.3).abs() < 1e-12, "{b}");
+        let g = by_count("0", "1", 2);
+        let p = partition_2d(&by_count(from, to, 2), &g, |a, _| node(a), eta_by_roots, &());
+        let p = p.unwrap();
+        assert_eq!((p.segments.len(), p.unresolved.len()), (1, 0));
+        assert!(p.segments[0].iter().all(|x| (x.0 - 0.3).abs() < 1e-12), "{:?}", p.segments);
+    }
+}
+
+/// Медленная пара в узле почти на оси, а граница — рядом: её место к узлу не притягивает.
+#[test]
+fn m_k_061_a_slow_pair_keeps_its_own_place() {
+    let at = 2.0 + 3e-11;
+    let node = |a: f64| {
+        let s = 0.01 * (a - at);
+        Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, -2.0 * s, s * s + 9.0])))
+    };
+    let p = partition_1d(&by_count("0", "4", 5), node, eta_by_roots, &()).unwrap();
+    let [b] = p.boundaries[..] else { panic!("{:?}", p.boundaries) };
+    assert!((b - at).abs() < 2e-14, "{b}");
+    // а нулевой корень в узле — точный, и граница стоит в узле
+    let zero = |a: f64| Ok::<_, Error>(NodePoly::Poly(bounded(&[1.0, 1.0, 5.0 - a])));
+    let p = partition_1d(&by_count("-5", "5", 50), zero, eta_by_roots, &()).unwrap();
+    assert_eq!(p.boundaries, [5.0]);
 }

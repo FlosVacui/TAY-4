@@ -114,14 +114,24 @@ impl<'a> CharacteristicFamily<'a> {
     /// # Errors
     /// Как у [`LinearModel::build`], причина та же.
     pub fn at(&self, letters: &LetterValues) -> Result<Bounded> {
-        match self.fast(letters) {
+        match self.fast(letters, false) {
             Some(d) => Ok(d),
             // отказ называет полная сборка: порядок проверок у неё
             None => LinearModel::build(self.variant, letters, self.pade).map(|m| m.d),
         }
     }
 
-    fn fast(&self, letters: &LetterValues) -> Option<Bounded> {
+    /// То же и там, где прямая петля вырождена: 1 + K = 0, старший коэффициент — ноль, и
+    /// корень ушёл через бесконечность. Системы при этом нет, а многочлен есть, и по
+    /// нему видно, что делают остальные корни. М-B-034, М-K-114.
+    ///
+    /// # Errors
+    /// Как у [`LinearModel::build`].
+    pub fn beyond(&self, letters: &LetterValues) -> Result<Bounded> {
+        self.fast(letters, true).map_or_else(|| self.at(letters), Ok)
+    }
+
+    fn fast(&self, letters: &LetterValues, any_loop: bool) -> Option<Bounded> {
         let mut own: [Option<Ready>; 4] = [const { None }; 4];
         for ((slot, link), p) in own.iter_mut().zip(&self.links).zip(Position::LINKS) {
             if let Link::Variable(formula) = link {
@@ -136,7 +146,7 @@ impl<'a> CharacteristicFamily<'a> {
         let all = [ready(W)?, ready(R)?, ready(H)?, ready(G)?];
         system_order(all.map(|r| r.parts.1.degree())).ok()?;
         let (_, k) = direct_loop(self.variant, all.map(|r| &r.tf)).ok()?;
-        if is_degenerate(k) {
+        if is_degenerate(k) && !any_loop {
             return None;
         }
         let product = |i: usize| {

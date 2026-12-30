@@ -1166,6 +1166,12 @@ history:
     what: "Ночной запуск: BUG-016, BUG-020 и три ошибки проверок"
     who: "Opus / high"
     link: "docs/reports/night-2026-12-30.md"
+  - date: 2026-12-30
+    item: "5.8"
+    what: "BUG-010, 013, 014: поиск без пропусков; показатели годографа при нынешнем A"
+    who: "Opus / high, ревью Opus / high"
+    rounds: 2
+    link: "docs/reviews/RV-bug010-2.md"
 
 reviews:
   - id: "R-0.2-1"

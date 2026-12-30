@@ -559,6 +559,15 @@ export class PlotController implements PlotInput {
     return this.#cursors.length > 0;
   }
 
+  /** Выбранная точка кривой с параметром: у годографа — чья она и при каком A или K. */
+  get pointed(): { series: string; at: number } | null {
+    const cursor = this.#cursors.at(-1);
+    const shown = cursor && this.#shown()[cursor.curve];
+    // Именно точка под курсором: после смены сетки он стоит на ближайшей к прежней
+    const at = cursor && shown?.param?.[cursor.index];
+    return shown && at !== undefined ? { series: shown.series, at } : null;
+  }
+
   clearCursor(): void {
     if (!this.hasCursor) return;
     this.#cursors = [];
@@ -762,7 +771,13 @@ export class PlotController implements PlotInput {
         ...holes.rest,
         ...(left > 0 ? [{ text: [], reason: 'thinned' as const, required: false, count: left }] : []),
       ],
-      marks: marks.map(({ mark, owner, x, y, style }) => ({ series: owner, kind: mark.kind, x, y, style })),
+      marks: marks.map(({ mark, owner, x, y, style }) => ({
+        series: owner,
+        ...(mark.kind === 'current' && LOCI.has(diagram.kind) ? { kind: 'root', current: true } : { kind: mark.kind }),
+        x,
+        y,
+        style,
+      })),
       guides: [...guides, ...placed.leaders],
       cursors: this.#cursorTexts(shown, maps),
       drawnPoints: curves.reduce(

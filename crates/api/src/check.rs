@@ -4,7 +4,7 @@
 
 use crate::Envelope;
 use crate::diagram::{Curve, Diagram, Guide, Range};
-use crate::reply::{Cell, Chunk, Row, StudyResult, Table};
+use crate::reply::{Cell, Chunk, NodeIndicators, Row, StudyResult, Table};
 
 /// Нарушение: что и где. Только для журнала и тестов.
 pub type Violation = String;
@@ -29,6 +29,22 @@ pub fn check(result: &Envelope<StudyResult>) -> Result<(), Violation> {
         if !ok || item.at.is_some_and(|p| !p.x.is_finite() || !p.y.is_finite()) {
             return Err(format!("показатель {:?}", item.id));
         }
+    }
+    r.nodes.as_ref().map_or(Ok(()), |n| nodes(n, &result.columns))
+}
+
+/// Показатели узлов: столбцы одной длины, у пустого числа есть причина.
+fn nodes(n: &NodeIndicators, columns: &[Vec<f64>]) -> Result<(), Violation> {
+    let col = |i: u32| columns.get(i as usize).ok_or_else(|| format!("узлы: нет столбца {i}"));
+    let at = col(n.at)?;
+    ensure(at.iter().all(|x| x.is_finite()), || "узлы: параметр".into())?;
+    for item in &n.items {
+        let values = col(item.col)?;
+        let named = |k: usize| item.notes.iter().any(|r| (r.from..=r.to).contains(&(k as u32)));
+        let whole =
+            values.iter().enumerate().all(|(k, v)| v.is_finite() || (v.is_nan() && named(k)));
+        let inside = item.notes.iter().all(|r| r.from <= r.to && (r.to as usize) < at.len());
+        ensure(values.len() == at.len() && whole && inside, || format!("узлы: {:?}", item.id))?;
     }
     Ok(())
 }

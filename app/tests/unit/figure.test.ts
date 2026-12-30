@@ -114,7 +114,8 @@ describe('рисунок показывает числа ответа', () => {
       const centers = (boxes: Box[]) => boxes.map((box) => [(box.left + box.right) / 2, (box.top + box.bottom) / 2]);
       const marks = centers(of(file, 'mark').map(({ box }) => box));
       // Корни годографа — среди маркеров своей ветви
-      const isRoot = ({ kind }: { kind: string }) => kind === 'root' && shown.diagram.kind !== 'poleZero';
+      const isRoot = ({ kind, current }: { kind: string; current?: boolean }) =>
+        kind === 'root' && !current && shown.diagram.kind !== 'poleZero';
       const [roots, others] = [window?.marks.filter(isRoot) ?? [], window?.marks.filter((m) => !isRoot(m)) ?? []];
       const spots = centers(of(file, 'marker').flatMap(({ lines }) => lines.map((l) => ({
         left: Math.min(...l.map(([x]) => x)),
@@ -477,7 +478,7 @@ describe('команды вывода', () => {
     const branches = p.model().plot?.curves.length ?? 0;
     expect(branches).toBeGreaterThan(5);
     expect(p.model().legend).toHaveLength(branches);
-    expect(of(await draw(), 'legend').map((s) => s.text)).toEqual(['ветви', 'выход на мнимую ось']);
+    expect(of(await draw(), 'legend').map((s) => s.text)).toEqual(['ветви', 'корни при нынешних значениях', 'выход на мнимую ось']);
     for (let i = 0; i < 8; i += 1) {
       p.view.run('curves.hold');
       p.session.run({ t: 'params.set', patch: { locusA: { from: '0', to: String(i + 2), step: '0.5' } } });
@@ -503,12 +504,14 @@ describe('команды вывода', () => {
     p.view.run('output.export');
     await p.live(800);
     const file = parse(got[0]?.files[0]?.bytes ?? new Uint8Array());
-    expect(of(file, 'legend').map((s) => s.text)).toEqual(['ветви', 'полюсы', 'нули', 'выход на мнимую ось']);
+    expect(of(file, 'legend').map((s) => s.text)).toEqual(['ветви', 'полюсы', 'нули', 'корни при нынешних значениях', 'выход на мнимую ось']);
     // Знак образца — тот же, что у отметок на поле: форма, размер, заливка
     const look = ({ box, attributes, lines }: { box: Box; attributes: Record<string, string>; lines: unknown[] }) =>
       [lines.length, (box.right - box.left).toFixed(1), attributes.fill].join();
-    const [, , pole, zero, critical] = of(file, 'sample').map(look);
-    expect(new Set(of(file, 'mark').map(look))).toEqual(new Set([pole, zero, critical]));
+    const [, , pole, zero, current, critical] = of(file, 'sample').map(look);
+    const signs = new Set([pole, zero, current, critical]);
+    expect(signs.size).toBe(4);
+    expect(new Set(of(file, 'mark').map(look))).toEqual(signs);
   });
 
   it('легенда не поместилась и на высокий лист — сказано о ней, а не о размерах', async () => {
@@ -550,7 +553,13 @@ describe('команды вывода', () => {
       const roots = shown.diagram.marks.filter((m) => m.kind === 'root').length;
       expect(markers.length, name).toBeGreaterThanOrEqual(Math.min(roots, 5));
       expect(Math.max(...markers), name).toBeCloseTo(wide(sign?.box), 2);
-      expect(request.marks.some((m) => m.kind === 'root'), name).toBe(false);
+      // Отдельной отметкой — только корни самой системы, по одной на ветвь
+      // (дальний корень бывает и за полем)
+      const now = shown.diagram.marks.filter((m) => m.kind === 'current').length;
+      const drawn = request.marks.filter((m) => m.kind === 'root').length;
+      expect(drawn > 0, name).toBe(now > 0);
+      expect(drawn, name).toBeLessThanOrEqual(now);
+      expect(request.marks.some((m) => m.kind === 'current'), name).toBe(false);
     }
   });
 
