@@ -114,6 +114,8 @@ pub struct Stats {
     pub shortened: u64,
     /// Принятые запасные шаги: обычный допуск был меньше округления времени.
     pub coarse: u64,
+    /// Принятые шаги, длину которых держал не допуск, а запаздывание или период.
+    pub capped: u64,
     /// Наибольшее число участков истории в памяти.
     pub history: usize,
 }
@@ -201,6 +203,9 @@ pub struct Dopri5<S: System> {
     coarse_at: Option<f64>,
     /// Наибольший шаг в текущем режиме: четверть периода.
     quarter: f64,
+    /// Доля наибольшего шага, которой хватит проверочному расчёту: см.
+    /// [`Dopri5::tighten`].
+    share: f64,
     surfaces: Vec<Surface>,
     /// Поверхность уже сработала, режим не изменился: до возврата молчит.
     muted: Vec<bool>,
@@ -335,6 +340,7 @@ impl<S: System> Dopri5<S> {
             coarse_spent: 0,
             coarse_at: None,
             quarter: f64::INFINITY,
+            share: 1.0,
             surfaces: Vec::new(),
             muted: Vec::new(),
             switches: 0,
@@ -414,6 +420,10 @@ impl<S: System> Dopri5<S> {
     /// Ужесточить допуски в `1/factor` раз и сменить пределы переключений и шагов:
     /// копия расчёта с более строгими допусками показывает его ошибку (М-F-016).
     /// `factor` — от нуля до единицы; иначе ничего не меняется.
+    ///
+    /// Шаг, который держат запаздывание или период, от допуска не зависит, и копия
+    /// повторила бы ту же ошибку. Поэтому наибольший шаг короче в 1/`factor`^⅕ раз:
+    /// порядок метода пятый, и ошибка убывает во столько же раз.
     pub fn tighten(&mut self, factor: f64, max_switches: u32, max_steps: u64) {
         if factor > 0.0 && factor <= 1.0 {
             self.options.max_steps = max_steps;
@@ -421,7 +431,15 @@ impl<S: System> Dopri5<S> {
             self.options.atol *= factor;
             self.units.iter_mut().for_each(|u| *u *= factor);
             self.options.max_switches = max_switches;
+            self.share *= math::exp(0.2 * math::ln(factor));
         }
+    }
+
+    /// Наибольший шаг: не длиннее запаздывания и четверти периода. М-F-013.
+    fn longest(&self) -> f64 {
+        let whole = self.tau_min.min(self.quarter);
+        // Короче разрешения времени шаг не бывает
+        (self.share * whole).max(whole.min(WIDE * resolution(self.t)))
     }
 
     /// Наибольшие с начала расчёта [`System::sizes`] по концам принятых шагов.
@@ -765,7 +783,8 @@ impl<S: System> Dopri5<S> {
     fn advance(&mut self, node: f64, cancel: &impl Cancel, out: &mut impl Sink) -> Result<()> {
         let t = self.t;
         let target = node.min(self.known()?).min(self.next_arrival());
-        let limit = self.h.min(self.tau_min).min(self.quarter);
+        let longest = self.longest();
+        let limit = self.h.min(longest);
         // Остаток короче наименьшего шага отдельно не считается.
         let mut t1 = if limit + resolution(t) >= target - t { target } else { t + limit };
         let mut rejects = 0;
@@ -863,6 +882,7 @@ impl<S: System> Dopri5<S> {
             for (top, x) in self.sizes.iter_mut().zip(self.system.sizes(&end)) {
                 *top = top.max(x);
             }
+            self.stats.capped += u64::from(h >= 0.999 * longest);
             self.accept(t1, h, error, rejects > 0);
             if let Some(hit) = hit.filter(|h| !h.cut) {
                 self.cross(hit.index, out)?;
