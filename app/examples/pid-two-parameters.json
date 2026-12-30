@@ -1,0 +1,81 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "Подбор ПИД по двум параметрам",
+  "order": "R",
+  "letters": {
+    "A": "1",
+    "B": "0"
+  },
+  "elements": [
+    {
+      "position": "W",
+      "type": 5,
+      "selected": true,
+      "params": [
+        "2",
+        "0",
+        "1",
+        "0.5"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 2,
+      "selected": true,
+      "params": [
+        "A",
+        "1.5",
+        "B",
+        "0.1"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 3,
+      "selected": true,
+      "params": [
+        "1",
+        "0.3"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

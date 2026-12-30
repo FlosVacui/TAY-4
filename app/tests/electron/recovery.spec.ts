@@ -315,6 +315,36 @@ test('последние варианты: меню и стартовый экр
   await expect(start()).toHaveCount(0);
 });
 
+test('примеры: со стартового экрана и из меню; правка — в черновик, «Сохранить как» — свой файл', async () => {
+  await launch();
+  await start().getByRole('button', { name: /^(ПИ-регулятор и ограничение привода|PI controller with actuator saturation)$/ }).dispatchEvent('click');
+  await expect(start()).toHaveCount(0);
+  await expect(status()).toContainText(/без имени|untitled|unnamed/i);
+  await expect(status()).toContainText(/ПИ-регулятор и ограничение привода|PI controller with actuator saturation/);
+  await expect(part(page, 'notices')).toContainText(/насыщение интегратора|integrator windup/);
+  const { pins, variant } = (await hello()).snapshot;
+  expect([pins.length, variant.letters.A]).toEqual([1, '4']);
+  // Имя не из списка и путь главный процесс не принимает
+  expect((await send({ t: 'file.example', id: '../../package' })).ok).toBe(false);
+  await setA('6');
+  await expect.poll(drafts, { timeout: 10_000 }).toHaveLength(1);
+  const path = join(profile, 'мой привод.json');
+  await program.evaluate(({ dialog }, chosen) => {
+    Object.assign(dialog, { showSaveDialog: () => Promise.resolve({ canceled: false, filePath: chosen }) });
+  }, path);
+  await page.keyboard.press('Control+S');
+  await expect(status()).toContainText('мой привод.json');
+  expect(readFileSync(path, 'utf8')).toMatch(/"A": "6"[^]*"snapshots"/);
+  await expect.poll(drafts, { timeout: 10_000 }).toEqual([]);
+  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).dispatchEvent('click');
+  await page.getByRole('menuitem', { name: /^(Сервопривод под нагрузкой|Servo drive under load)$/ }).dispatchEvent('click');
+  await expect(status()).toContainText(/без имени|untitled|unnamed/i);
+  expect(await letterA()).toBe('1');
+  await expect(start()).toHaveCount(0);
+  await expect(part(page, 'notices')).toContainText(/на 4-й секунде|at 4 s/);
+  await expect(part(page, 'notices')).not.toContainText(/насыщение интегратора|integrator windup/);
+});
+
 test('переносный режим: списка последних нет', async () => {
   await launch([example('uc-05.json', 'a.json')], { TAY4_PORTABLE: '1' });
   await expect(status()).toContainText('a.json');

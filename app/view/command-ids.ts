@@ -1,4 +1,5 @@
 import type { Position } from '../contract';
+import type { ExampleId } from '../session';
 import type { TabId } from './studies';
 
 /** Виды, у которых есть свой пункт меню (3.2, раздел 5). */
@@ -32,7 +33,7 @@ export type CommandId =
   | 'file.start'
   | 'file.recent'
   | `recent.${RecentSlot}`
-  | 'file.examples'
+  | `example.${ExampleId}`
   | 'file.save'
   | 'file.saveAs'
   | 'file.saveControl2'

@@ -1,0 +1,79 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "ПИД-регулятор и запаздывание",
+  "order": "R",
+  "letters": {
+    "A": "1.75"
+  },
+  "elements": [
+    {
+      "position": "W",
+      "type": 5,
+      "selected": true,
+      "params": [
+        "2",
+        "0.5",
+        "3",
+        "0.5"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 19,
+      "selected": true,
+      "params": [
+        "A",
+        "3.5",
+        "0.43",
+        "10"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ]
+}

@@ -8,7 +8,7 @@ import App from '../../ui/App.svelte';
 import type { CommandId } from '../../view';
 import { AppView, provideView } from '../../view';
 import type { Bridge } from '../bridge';
-import type { CoreNews, Hush, Notice, Question } from '../bridge';
+import type { CoreNews, Hush, Notice, Question, Shown } from '../bridge';
 import { CHANNELS } from '../bridge';
 import { follow } from './core-news';
 import { Latest } from './latest';
@@ -81,9 +81,10 @@ const news = new Latest<CoreNews>(({ n }) => n);
 window.tay4.onSnapshot(snapshots.offer);
 window.tay4.onCore(news.offer);
 window.tay4.onLists((lists: FileLists) => later((ready) => ready.setLists(lists)));
-window.tay4.onNotice((notice: Notice | Hush) =>
+window.tay4.onNotice((notice: Notice | Hush | Shown) =>
   later((ready) => {
     if ('hush' in notice) ready.hush(notice.hush);
+    else if ('example' in notice) ready.showExample(notice.example);
     else ready.notify(notice.problem, notice.kind, notice.actions, notice.topic);
   }),
 );

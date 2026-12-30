@@ -162,7 +162,14 @@ const status = () => part(page, 'status');
 const corePid = () =>
   program.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.name === 'tay4-core')?.pid ?? 0);
 
+/** Окно без файла начинает со стартового экрана: перейти к исследованию. */
+const fromStart = (page: Page) =>
+  page.getByRole('region', { name: /^(С чего начать|Where to start)$/ })
+    .getByRole('button', { name: /^(Новый вариант|New variant)$/ })
+    .dispatchEvent('click');
+
 test('окно, сеанс и ядро соединены; окно не показано', async () => {
+  await fromStart(page);
   await expect(part(page, 'tab')).toContainText(REFUSED);
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   const visible = await program.evaluate(({ BrowserWindow }) =>
@@ -1849,6 +1856,7 @@ test.describe('запуск', () => {
       program = await launch({ TAY4_NATIVE: slow });
       page = await program.firstWindow();
       await expect(status(), `задержка ${ms} мс`).toContainText(/Счёт: готово|Calculation: done/);
+      await fromStart(page);
       await expect(part(page, 'tab')).toContainText(REFUSED);
       await program.close();
     }

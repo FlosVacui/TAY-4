@@ -1,4 +1,6 @@
 export { AUTOSAVE, Autosave } from './autosave';
+export { EXAMPLE_IDS } from './examples';
+export type { ExampleId } from './examples';
 export { DirectClient, isOutside } from './client';
 export type { SessionClient, ShellNews } from './client';
 export type * from './commands';

@@ -13,7 +13,7 @@ import type { Key } from '../i18n';
 import { Dictionary, entry } from '../i18n';
 import type { CommandReply, Content, CoreState, FileCommand, FileLists, ShellCommand, Snapshot, SystemMenu } from '../session';
 import { DEFAULT_SETTINGS, SessionHost, isOutside, parseCommand, readSettings } from '../session';
-import type { CoreNews, Fault, Hello, Hush, Notice, Question } from './bridge';
+import type { CoreNews, Fault, Hello, Hush, Notice, Question, Shown } from './bridge';
 import { CHANNELS, ORIGIN } from './bridge';
 import { nodeClock } from './clock';
 import { CoreLink } from './core-link';
@@ -164,7 +164,7 @@ interface Opened {
   /** Страница поздоровалась: раньше порт отдавать некому. */
   greeted: boolean;
   /** Уведомления, которые пришли раньше страницы. */
-  late: (Notice | Hush)[];
+  late: (Notice | Hush | Shown)[];
   /** macOS: меню этого окна. */
   menu: SystemMenu;
   /** Страница не отвечает: ответа на вопрос от неё не дождаться. */
@@ -376,7 +376,7 @@ function createDocuments(core: WasmCore): Documents {
     },
     place.variants,
     undefined,
-    { drafts, recent, changed: tellLists, trash },
+    { drafts, recent, changed: tellLists, trash, shown: (id, example) => tell(id, { example }) },
   );
 }
 
@@ -407,7 +407,7 @@ function accepted(id: number, files: readonly unknown[]): string[] {
 }
 
 /** Уведомление окну; страница ещё не поздоровалась — подождёт. */
-function tell(id: number, notice: Notice | Hush): void {
+function tell(id: number, notice: Notice | Hush | Shown): void {
   const opened = openedOf(id);
   if (opened?.greeted) opened.window.webContents.send(CHANNELS.notice, notice);
   else opened?.late.push(notice);
@@ -580,8 +580,8 @@ function openWindow(id: number, how: Reopen | 'first' = 'first', start = false):
   windows.set(contentsId, opened);
   journal.write({ e: 'window', state: how === 'careful' ? 'careful' : 'open' });
   /** Окон бывает несколько: на панели задач их различает имя файла. */
-  const entitle = ({ file: { name, dirty } }: Snapshot) => {
-    const title = `${dirty ? '*' : ''}${name ?? words().t('status.unnamed')} — ${words().t('app.name')}`;
+  const entitle = ({ file: { name, dirty }, variant }: Snapshot) => {
+    const title = `${dirty ? '*' : ''}${words().variantName(name, variant.title)} — ${words().t('app.name')}`;
     if (title !== window.getTitle()) window.setTitle(title);
   };
   const off = host.subscribe(id, (snapshot) => {

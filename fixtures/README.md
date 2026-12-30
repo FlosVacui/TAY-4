@@ -11,6 +11,7 @@
 | `core/core01…10.json`, `core/niceaxis.json` | `golden.txt` CoreTests: 11 разделов, 1554 значения (1565 строк с заголовками) | `CONTROL_src/tests/golden.txt` (метка `v2-delphi-final`) |
 | `original/<id>.json` | Числа таблиц `Control.tab` оригинала ТАУ-3. **Отложено:** снять позже, когда оригинал можно будет запускать; папка пока пуста. До 5.9 эталон `Control.tab` — выгрузка строк таблиц из копии 1.1 (`v1.1-exact`) тем же кодом печати в ветке `oracle` (R-1.8-5, риск РС-14 в `docs/risks.md`) | `tools/fixtures_orig.py` (нужен локальный оригинал) |
 | `speed.json` | Случаи ЭС-1…ЭС-3 для замера скорости, их нормы и SHA-256 ответов | [SRS](../docs/requirements/SRS.md), раздел 5; хеши — `crates/control/examples/speed.rs` |
+| `examples.json` | Показатели примеров моделей (`app/examples`) с допусками: 60 чисел и шесть столбцов Рауса | `tools/examples_oracle.py`: оракул mpmath и свой точный счёт процесса |
 | `DISCREPANCIES.md` | Расхождения Delphi с оракулом и их причины; ответы на вопросы 1.5 | `tools/fixtures_check.py` |
 
 Материалы оригинала (exe, справка, снимки окон, текст таблиц) сюда не кладутся. В `original/` — только числа, без строки даты и без подписей таблиц.
