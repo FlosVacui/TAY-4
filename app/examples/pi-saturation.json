@@ -1,0 +1,171 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "ПИ-регулятор и ограничение привода",
+  "order": "R",
+  "letters": {
+    "A": "4"
+  },
+  "elements": [
+    {
+      "position": "W",
+      "type": 5,
+      "selected": true,
+      "params": [
+        "1",
+        "0",
+        "1",
+        "0.1"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 2,
+      "selected": true,
+      "params": [
+        "4",
+        "A"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 8,
+      "selected": true,
+      "params": [
+        "1",
+        "1.2"
+      ]
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ],
+  "snapshots": [
+    {
+      "slot": 1,
+      "order": "R",
+      "letters": {
+        "A": "4"
+      },
+      "params": {
+        "mode": "main",
+        "pade": 4,
+        "step": "0.01",
+        "openNyquist": "h",
+        "openBode": "h",
+        "openSystem": "h",
+        "timeTo": "10",
+        "locusA": {
+          "from": "0",
+          "to": "10",
+          "step": "1"
+        }
+      },
+      "elements": [
+        {
+          "position": "W",
+          "type": 5,
+          "selected": true,
+          "params": [
+            "1",
+            "0",
+            "1",
+            "0.1"
+          ]
+        },
+        {
+          "position": "R",
+          "type": 2,
+          "selected": true,
+          "params": [
+            "4",
+            "A"
+          ]
+        },
+        {
+          "position": "H",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "G",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "N",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "f",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "g",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "v",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "z",
+          "type": 1,
+          "selected": true,
+          "params": []
+        }
+      ]
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 По умолчанию собираются итоговая концепция (3.3-final) и витрина дизайн-системы (3.4-system).
 Макеты А, Б, В (classic, workspace, guided) заморожены на 3.3: их собирают, только назвав явно.
 
-Подстановки в шаблоне: /*CORE*/ — core.js; /*TOKENS*/ — tokens.css; /*COMPONENTS*/ — components.css;
+Подстановки в шаблоне: /*CORE*/ — core.js вместе с audit-screen.js; /*TOKENS*/ — tokens.css; /*COMPONENTS*/ — components.css;
 <!--ICONS--> — значки звеньев (папка 3.4-system/icons, их пишет icons.py); <!--REPORT:имя--> — рисунок для отчёта (report_fig.py).
 В core.js стили кривых (DASH, MARK) берутся из tokens.json (curve-style.0…8)."""
 import json
@@ -19,6 +19,7 @@ FOLDER = {'system': '3.4-system'}
 
 def core_js():
     core = (HERE / 'core.js').read_text(encoding='utf-8')
+    core = core.replace('/*AUDIT*/\n', (HERE / 'audit-screen.js').read_text(encoding='utf-8'))
     t = json.loads((TOKENS / 'tokens.json').read_text(encoding='utf-8'))
     cs = t['curve-style']
     n = sorted(int(k) for k in cs if not k.startswith('$'))

@@ -229,6 +229,8 @@ def hostile():
     for b in range(256):
         yield "x.vrt", bytes([42, b, 32, 49])                                       # каждый знак cp1251
     yield "", b""
+    # запуск 52708408101, зерно 2: байты метки UTF-8 посреди `.vrt` — три знака cp1251
+    yield "x", b"\r\xef\xbb\xbf\n \xef\xbb\xbf\n  \r\n\t\r\n\n\t\r\n"
     yield "x.json", (good + ', "x": ' + "[" * 31 + "]" * 31 + "}").encode()
     yield "x.json", (good + ', "x": ' + "[" * 32 + "]" * 32 + "}").encode()
     yield "x.json", (good + ', "x": [' + "1," * 2_000_000 + "1]}").encode()
@@ -289,17 +291,23 @@ def reference(name, data):
             "backup": [bool(data) and (got.source != t or got.partial) for t in ("v3", "c2", "vrt")], "beside": beside}
 
 
-def offset_of(data, line, column):
-    """Байт по строке и позиции; None — такого места нет."""
+def is_json(name, data):
+    """Файл читается как JSON, а не как `.vrt`: `variant-v3.md`, раздел 7."""
+    return name.lower().endswith(".json") or data.removeprefix(v3.codecs.BOM_UTF8).lstrip(b" \t\r\n").startswith(b"{")
+
+
+def offset_of(data, line, column, encoding):
+    """Байт по строке и позиции; None — такого места нет. Позиция — в знаках: у JSON это знаки UTF-8,
+    у `.vrt` — cp1251, где знак равен байту, даже если байты похожи на UTF-8."""
     data = data.removeprefix(v3.codecs.BOM_UTF8)
     lines = re.split(b"(\r\n|\r|\n)", data)
     if 2 * (line - 1) >= len(lines):
         return None
     before = b"".join(lines[:2 * (line - 1)])
-    chars = lines[2 * (line - 1)].decode("utf-8", "replace")
+    chars = lines[2 * (line - 1)].decode(encoding, "replace")
     if column > len(chars) + 1:
         return None
-    return len(before) + len(chars[:column - 1].encode("utf-8"))
+    return len(before) + len(chars[:column - 1].encode(encoding))
 
 
 def place_error(name, data, got):
@@ -308,12 +316,15 @@ def place_error(name, data, got):
     if place is None:
         return None if got["code"] in ("too_large", "no_records", "not_selected") else "нет места"
     line, column, path = place
+    if not is_json(name, data):
+        # latin-1 вместо cp1251: важно только, что знак — один байт
+        return "места нет в файле" if offset_of(data, line, column, "latin-1") is None else None
     try:
         data.decode("utf-8")
     except UnicodeDecodeError:
-        return None if got["code"] == "not_json" or name.endswith(".vrt") or line <= data.count(b"\r") + data.count(b"\n") + 1 \
+        return None if got["code"] == "not_json" or line <= data.count(b"\r") + data.count(b"\n") + 1 \
             else "места нет в файле"
-    at = offset_of(data, line, column)
+    at = offset_of(data, line, column, "utf-8")
     if at is None:
         return "места нет в файле"
     if not path or got["code"] == "duplicate_key" or "…" in path or "\ufffd" in path:

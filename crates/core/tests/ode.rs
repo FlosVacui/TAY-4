@@ -918,18 +918,31 @@ fn m_f_016_tightened_copy_is_the_strict_run() {
         max_steps: 900,
         ..Options::default()
     };
-    let system = || OpenDelay([Delay { signal: 0, tau: 0.035, direct: false }]);
-    let mut a = start(system(), &[0.0], ());
-    a.tighten(0.1, 7, 900);
-    let mut b = Dopri5::new(system(), 0.0, &[0.0], (), strict).unwrap();
-    assert_eq!(a.options(), b.options());
-    let (mut x, mut y) = (Trajectory::new(), Trajectory::new());
-    a.run(&grid(0.0, 1.0, 3), &(), &mut x).unwrap();
-    b.run(&grid(0.0, 1.0, 3), &(), &mut y).unwrap();
-    assert_eq!((x, a.stats()), (y, b.stats()));
-    // Ослабить допуски нельзя
-    a.tighten(10.0, 1, 1);
-    assert_eq!(a.options(), b.options());
+    let pair = |tau: f64, to: f64| {
+        let system = || OpenDelay([Delay { signal: 0, tau, direct: false }]);
+        let mut a = start(system(), &[0.0], ());
+        a.tighten(0.1, 7, 900);
+        let mut b = Dopri5::new(system(), 0.0, &[0.0], (), strict).unwrap();
+        assert_eq!(a.options(), b.options());
+        let (mut x, mut y) = (Trajectory::new(), Trajectory::new());
+        a.run(&grid(0.0, to, 3), &(), &mut x).unwrap();
+        b.run(&grid(0.0, to, 3), &(), &mut y).unwrap();
+        // Ослабить допуски нельзя
+        a.tighten(10.0, 1, 1);
+        assert_eq!(a.options(), b.options());
+        ((x, a.stats()), (y, b.stats()))
+    };
+    let (copy, own) = pair(0.9, 3.0);
+    assert_eq!(copy, own);
+    assert_eq!(own.1.capped, 0);
+    // Шаг держит запаздывание: у копии он в 10^(1/5) раз короче, и ошибка меньше
+    // вдесятеро. Иначе два расчёта разошлись бы только в допуске, который не действует
+    let (copy, own) = pair(0.02, 1.0);
+    let error = |x: &Trajectory| (x.row(3).unwrap()[0] - (1.0 - exp(-0.98))).abs();
+    let [few, many] = [&own, &copy].map(|r| r.1.capped);
+    assert!(few > 20 && (1.4..1.8).contains(&(many as f64 / few as f64)), "{few} {many}");
+    let ratio = error(&own.0) / error(&copy.0);
+    assert!((5.0..15.0).contains(&ratio), "{ratio}");
 }
 
 #[test]

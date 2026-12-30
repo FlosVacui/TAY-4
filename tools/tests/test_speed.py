@@ -16,11 +16,14 @@ NORMS = {row["id"]: row for row in CASES if "norm_ms" in row}
 ES1, ES2 = NORMS["es1"]["name"], NORMS["es2"]["name"]
 
 
-def report(**medians):
+ZEN5, ZEN4, ZEN3 = (f"AMD64 Family {name} Stepping 1, AuthenticAMD" for name in ("26 Model 2", "25 Model 17", "25 Model 1"))
+
+
+def report(cpu=ZEN5, work=4.92, **medians):
     """Вывод примера speed: у каждого случая 1 мс, если не сказано иное."""
     rows = [{**row, "threads": 1, "median_ms": medians.get(row["id"], 1.0), "min_ms": 0.5, "max_ms": 2.0, "reference_ms": 8.0,
-             "ratio": 0.125} for row in CASES]
-    return {"os": "windows", "cpu": "ЦП", "cores": 4, "runs": 20, "rows": rows}
+             "reference_min_ms": work, "ratio": 0.125} for row in CASES]
+    return {"os": "windows", "cpu": cpu, "cores": 4, "runs": 20, "rows": rows}
 
 
 def steps(*names, end="success"):
@@ -81,7 +84,7 @@ def test_twice_in_a_row(monkeypatch, tmp_path, capsys, past, code):
     assert output == {name: str(name == "es1").lower() for name in NORMS}
     assert asked == ["actions/workflows/speed.yml/runs?branch=main&per_page=30"]
     word = "::error::Норма превышена два запуска подряд" if code else "::warning::Норма превышена один раз"
-    assert f"{word}. {ES1}: 20,01 мс при норме 20" in text
+    assert f"{word}. {ES1}: приведённое 20,01 мс при норме 20, на этой машине 20,01" in text
     assert "**дольше нормы**" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
 
@@ -116,7 +119,7 @@ def test_unknown_past_is_said(monkeypatch, tmp_path, capsys, error):
     code, output, _ = run(monkeypatch, tmp_path, report(es2=10.5))
     text = capsys.readouterr().out
     assert code == 1 and output["es2"] == "true"
-    assert f"::error::Норма превышена, прошлый запуск узнать не удалось ({error}). {ES2}: 10,50 мс при норме 10" in text
+    assert f"::error::Норма превышена, прошлый запуск узнать не удалось ({error}). {ES2}: приведённое 10,50 мс при норме 10" in text
 
 
 def test_norm_is_kept(monkeypatch, tmp_path, capsys):
@@ -125,7 +128,7 @@ def test_norm_is_kept(monkeypatch, tmp_path, capsys):
     code, output, asked = run(monkeypatch, tmp_path, report(**exact, es1_rk4=999.0, es3_one=999.0), [(99, "push", SLOW)])
     text = capsys.readouterr().out
     assert code == 0 and set(output.values()) == {"false"} and not asked
-    assert "::" not in text and text.count("| в норме |") == 5 and text.count("| справочно |") == len(CASES) - 5
+    assert "Норма превышена" not in text and text.count("| в норме |") == 5 and text.count("| справочно |") == len(CASES) - 5
 
 
 def test_own_machine_has_no_past(monkeypatch, tmp_path, capsys):
@@ -135,6 +138,41 @@ def test_own_machine_has_no_past(monkeypatch, tmp_path, capsys):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(sys, "argv", ["speed.py", str(file)])
     assert speed.main() == 0 and "один раз" in capsys.readouterr().out
+
+
+# Первые пять запусков в main, счёт один и тот же: процессор, кривая и кривая «как в окне», мс
+RUNS = [(ZEN5, 11.04, 14.94), (ZEN4, 15.41, 19.39), (ZEN4, 14.26, 19.13), (ZEN3, 19.27, 25.55), (ZEN3, 19.09, 25.08)]
+
+
+@pytest.mark.parametrize("cpu, curve, window", RUNS)
+def test_machine_is_not_a_slowdown_and_a_slowdown_is_seen(monkeypatch, tmp_path, capsys, cpu, curve, window):
+    """52640242526 и 52702200162 краснели из-за процессора. Замедление кода видно на любом."""
+    past = [(99, "push", steps("Замер", speed.OVER + NORMS["es1_window"]["name"]))]
+    assert run(monkeypatch, tmp_path, report(cpu, es1=curve, es1_window=window), past)[0] == 0
+    assert "::" not in capsys.readouterr().out
+    # Норма: «как в окне» с запасом в треть
+    code, output, _ = run(monkeypatch, tmp_path, report(cpu, es1=curve, es1_window=1.4 * window), past)
+    assert (code, output["es1_window"], output["es1"]) == (1, "true", "false")
+    capsys.readouterr()
+    # До нормы далеко, но кривая стала медленнее в полтора раза
+    assert run(monkeypatch, tmp_path, report(cpu, es1=1.5 * curve, es1_window=window), past)[0] == 0
+    assert f"::warning::Замедление: {ES1} — в " in capsys.readouterr().out
+
+
+def test_unknown_processor_is_adjusted_by_work(monkeypatch, tmp_path, capsys):
+    """Эталонная работа на Zen 3 дольше в 1,34 раза, а счёт — в 1,7: поправка по ней не прячет, а придирается."""
+    new = "AMD64 Family 30 Model 1 Stepping 1, AuthenticAMD"
+    code, output, _ = run(monkeypatch, tmp_path, report(new, work=6.59, es1_window=25.08))
+    text = capsys.readouterr().out
+    assert code == 0 and output["es1_window"] == "false" and "::notice::Процессора нет в таблице" in text and new in text
+    assert run(monkeypatch, tmp_path, report(new, work=4.92, es1_window=20.5))[1]["es1_window"] == "true"
+
+
+def test_processor_table():
+    table = speed.PROCESSORS["slower"]
+    assert table[speed.PROCESSORS["sample"]["cpu"]] == 1 and min(table.values()) == 1
+    assert [speed.slower(report(cpu)) for cpu in (ZEN5, ZEN4, ZEN3)] == [(1, True), (1.3, True), (1.7, True)]
+    assert all(0 < row["sample_ms"] < row["norm_ms"] for row in NORMS.values())
 
 
 def test_norms_are_those_of_srs():

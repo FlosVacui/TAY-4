@@ -11,6 +11,7 @@ import type {
 } from '../contract';
 import type { MessageText, Rich } from '../i18n';
 import type { CurveStyle, LegendItem, PlotInput, PlotModel } from '../plot';
+import type { ExampleId } from '../session';
 import type { CommandId } from './command-ids';
 import type { TabId, ViewId } from './studies';
 
@@ -277,13 +278,14 @@ export interface StartModel {
   recent: { id: number; name: string; path: string; reason?: string; forget(): void }[];
   /** Почему списка последних нет: переносный режим. */
   noRecent: string | null;
-  examples: { id: string; title: string; note: string }[];
+  /** Примеры моделей: `note` — одна строка, на что смотреть. */
+  examples: { id: ExampleId; title: string; note: string }[];
   drafts: { id: string; name: string | null; time: string }[];
   /** MSG-070 над черновиками; `null` — их нет. */
   unsaved: MessageText | null;
   /** Прошлый запуск кончился аварией. */
   crashed: boolean;
-  open(what: { recent: number } | { example: string } | { draft: string }): void;
+  open(what: { recent: number } | { example: ExampleId } | { draft: string }): void;
   removeDraft(id: string): void;
 }
 
@@ -369,6 +371,15 @@ export interface LayoutModel {
   presentation: boolean;
   /** Новая ширина — когда границу отпустили. За пределы не выходит. */
   resize(column: 'left' | 'right', width: number): void;
+}
+
+/** Единственная строка уведомлений (А2): что в ней сейчас. */
+export interface NoticeLine {
+  notice: NoticeModel | null;
+  /** Сколько ещё незакрытых: они в `noticeLog`. */
+  others: number;
+  /** Строку читают: пока указатель или фокус на ней, время стоит. */
+  hold(by: 'pointer' | 'focus', on: boolean): void;
 }
 
 export interface NoticeModel {

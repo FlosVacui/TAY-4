@@ -359,10 +359,19 @@ impl Search {
     /// прореживании, и со слишком длинной кривой. Счёт занимает столько же, сколько
     /// этот вариант в переборе. М-G-010.
     ///
+    /// Второй в паре — до какого момента кривая гарантирована: как и лучшие варианты,
+    /// вариант с законом N проверяется вторым расчётом, если ещё не проверен. М-F-016.
+    ///
     /// # Errors
     /// [`CurveError`].
-    pub fn curve(&self, number: u64, cancel: &dyn Cancel) -> Result<Evaluated, CurveError> {
-        self.recount(number, false, cancel, &|_| {}).map(|v| v.0)
+    pub fn curve(
+        &self,
+        number: u64,
+        cancel: &dyn Cancel,
+    ) -> Result<(Evaluated, Option<Sensitivity>), CurveError> {
+        let known = self.state.checked.get(&number);
+        let (variant, marks) = self.recount(number, known.is_none(), cancel, &|_| {})?;
+        Ok((variant, known.copied().unwrap_or(marks.sensitivity)))
     }
 
     fn recount(
@@ -918,7 +927,7 @@ mod tests {
         assert_eq!(s.best_curves(), [None; 3]);
         assert!(s.run(&(), &()));
         let best = s.report().best[0].unwrap().number;
-        let want = s.curve(best, &()).unwrap().curve;
+        let want = s.curve(best, &()).unwrap().0.curve;
         assert!(best < 3 && want.is_some());
         assert_eq!(s.best_curves(), [want.as_ref(), want.as_ref(), None]);
         assert_eq!(s.curve(3, &()), Err(CurveError::NotReady));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { IndicatorId } from '../../contract';
+import type { IndicatorId, JobRequest } from '../../contract';
 import { createStand } from '../../dev/stand';
 import { STATES } from '../../dev/states';
 import type { Variant } from '../../session';
@@ -109,6 +109,80 @@ describe('процесс на настоящем ядре', () => {
     portrait.model().input.resize(560, 440);
     await portrait.live(400);
     expect(portrait.model().notes.filter((n) => n.includes('гарантирована до t = '))).toHaveLength(5);
+  });
+
+  it('ползунок: в жесте — черновик без проверки, отпустили — полный счёт с замечанием (R-bug007-10)', async () => {
+    const p = open(looped({ W: [3, ['A', '1']], G: [20, ['1', '0.1']], N: [7, ['0', '1.9']], f: [1, ['1']] }));
+    p.session.run({ t: 'letters.set', letter: 'A', text: '1' });
+    p.session.run({ t: 'params.set', patch: { timeTo: '10' } });
+    await p.live();
+    const notes = () => p.model().notes.join('\n');
+    const draft = () => (JSON.parse(p.view.tab.runner.answer?.key ?? '{}') as JobRequest).draft ?? false;
+    const reason = () => cell(p, 'integral1')?.reason;
+    expect(notes()).toContain('гарантирована до t = 4,');
+    p.session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    // Ползунок взяли, но не сдвинули: готовый ответ остаётся
+    await p.live();
+    expect([draft(), notes()]).toEqual([false, expect.stringContaining('гарантирована до t = 4,') as string]);
+    for (const text of ['1.1', '1.2', '1.3']) {
+      p.session.run({ t: 'slider.move', gesture: 1, text });
+      await p.live(200);
+      expect(draft()).toBe(true);
+      // Ни «проверено», ни чисел: сказано, что это черновик
+      expect(notes()).not.toContain('гарантирована');
+      expect(notes()).toContain('Черновик: кривая ещё не проверена');
+      expect(cell(p, 'integral1')?.text).toBeNull();
+      expect(reason()).toContain('Черновик');
+    }
+    p.session.run({ t: 'slider.end', gesture: 1 });
+    await p.live();
+    expect([p.model().status, draft()]).toEqual(['ready', false]);
+    expect(notes()).toContain('гарантирована до t = 4,');
+    expect(notes()).not.toContain('Черновик');
+    expect(reason()).toContain('гарантирована не до конца');
+  });
+
+  it('автопересчёт выключили посреди жеста: после отпускания — полный счёт (R-imp009-3)', async () => {
+    const p = open(UC07);
+    await p.live();
+    const answer = () => JSON.parse(p.view.tab.runner.answer?.key ?? '{}') as JobRequest;
+    p.session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+    p.session.run({ t: 'slider.move', gesture: 1, text: '2.2' });
+    await p.live(200);
+    p.session.run({ t: 'settings.set', patch: { autoRecalc: false } });
+    p.session.run({ t: 'slider.move', gesture: 1, text: '2.3' });
+    await p.live(200);
+    // В жесте выключенный автопересчёт уже действует: нового черновика нет
+    expect([answer().draft, answer().system.letters.A]).toEqual([true, '2.2']);
+    p.session.run({ t: 'slider.end', gesture: 1 });
+    await p.live();
+    expect([answer().draft, answer().system.letters.A, p.model().status]).toEqual([undefined, '2.3', 'ready']);
+    expect(p.model().notes.join('\n')).not.toContain('Черновик');
+    expect(cell(p, 'integral1')?.text).toMatch(/\d/);
+    // Дальше — как при выключенном: правка ждёт F9
+    p.session.run({ t: 'letters.set', letter: 'A', text: '2.4' });
+    await p.live();
+    expect([answer().system.letters.A, p.model().status]).toEqual(['2.3', 'stale']);
+  });
+
+  it('ползунок: верная кривая после отпускания получает числа, линейная их не теряет', async () => {
+    const slide = async (p: Opened, text: string) => {
+      p.session.run({ t: 'slider.start', gesture: 1, target: { by: 'letter', letter: 'A' } });
+      p.session.run({ t: 'slider.move', gesture: 1, text });
+      await p.live(200);
+      const inside = cell(p, 'integral1');
+      p.session.run({ t: 'slider.end', gesture: 1 });
+      await p.live();
+      return [inside?.text, cell(p, 'integral1')?.text];
+    };
+    const relay = open(UC07);
+    await relay.live();
+    expect(await slide(relay, '2.2')).toEqual([null, expect.stringMatching(/\d/) as string]);
+    const linear = open({ ...UC03, letters: { A: '2' } });
+    await linear.live();
+    const [inside, after] = await slide(linear, '2.1');
+    expect(inside).toMatch(/\d/);
+    expect(after).toBe(inside);
   });
 
   it('«Продолжить» сдвигает окно, «Повторить» начинает заново (UC-07)', async () => {

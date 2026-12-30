@@ -3,7 +3,7 @@
 // ответа. Договариваются одним файлом в её служебной папке: кто создал его первым, тот и
 // решил. Создала первая — просьба принята. Создала вторая — она ждать перестала, и первая
 // файлов не открывает. Electron здесь нет.
-import { lstat, mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readlink, stat, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import type { Clock } from '../contract';
@@ -49,12 +49,43 @@ export function filesFrom(argv: readonly string[], folder: string, app: string |
   return argv.slice(at < 0 ? argv.length : at + 1).filter((word) => word !== '' && !word.startsWith('-')).map((word) => resolve(folder, word));
 }
 
-/** Занять место: `lock` — попробовать замок, он же и передаёт просьбу; `handed` — ждать отклика. */
-export async function settle(lock: () => boolean, handed: () => Promise<boolean>): Promise<Standing> {
+/**
+ * Занять место: `lock` — попробовать замок, он же и передаёт просьбу; `handed` — ждать
+ * отклика; `free` — стоит ли пробовать замок снова.
+ */
+export async function settle(
+  lock: () => boolean,
+  handed: () => Promise<boolean>,
+  free: () => Promise<boolean> = () => Promise.resolve(true),
+): Promise<Standing> {
   if (lock()) return 'first';
   if (await handed()) return 'handed';
   // Первая могла не ответить, потому что как раз закончилась
-  return lock() ? 'first' : 'alone';
+  return (await free()) && lock() ? 'first' : 'alone';
+}
+
+/**
+ * macOS: свободен ли замок Chromium — ссылка `SingletonLock` на «имя ПК-номер процесса».
+ * Спрашивать сам замок, пока первая жива, там нельзя: Chromium при этом вынимает из очереди
+ * событие системы о запуске, и `ready` у нас не наступает никогда — программа остаётся без
+ * окна (BUG-017). Номер занят или диск молчит — работаем без замка, об этом сказано в окне.
+ */
+export function lockFree(folder: string, clock: Clock, alive: (pid: number) => boolean = runs): Promise<boolean> {
+  const path = join(folder, 'SingletonLock');
+  return patient(clock, (task) => ask(task, path, () => readlink(path))).then(
+    (target) => !alive(Number(/-(\d+)$/.exec(target)?.[1] ?? 0)),
+    (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT',
+  );
+}
+
+function runs(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // Процесс есть, но чужой
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 const answerIn = (folder: string, id: string): string => join(folder, `answer-${id}`);

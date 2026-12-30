@@ -10,6 +10,7 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { _electron as electron, expect, test } from '@playwright/test';
 import { requireShell } from '../../scripts/shell-ready.mjs';
 import { area, indicator, input, part } from '../e2e/tools';
+import { choose, mac } from './menu';
 
 // Без косой черты в конце: на Windows она экранировала бы кавычку пути с пробелом
 const app = fileURLToPath(new URL('../..', import.meta.url)).replace(/[\\/]$/, '');
@@ -161,7 +162,14 @@ const status = () => part(page, 'status');
 const corePid = () =>
   program.evaluate(({ app: a }) => a.getAppMetrics().find((m) => m.name === 'tay4-core')?.pid ?? 0);
 
+/** Окно без файла начинает со стартового экрана: перейти к исследованию. */
+const fromStart = (page: Page) =>
+  page.getByRole('region', { name: /^(С чего начать|Where to start)$/ })
+    .getByRole('button', { name: /^(Новый вариант|New variant)$/ })
+    .dispatchEvent('click');
+
 test('окно, сеанс и ядро соединены; окно не показано', async () => {
+  await fromStart(page);
   await expect(part(page, 'tab')).toContainText(REFUSED);
   await expect(status()).toContainText(/Счёт: готово|Calculation: done/);
   const visible = await program.evaluate(({ BrowserWindow }) =>
@@ -567,23 +575,8 @@ test('UC-01: ЛАЧХ, таблица частот, АЧХ звена и отм�
 });
 
 /** Пункт меню: на macOS его рисует система, а не окно. */
-const menu = async (section: RegExp, item: RegExp) => {
-  if (process.platform !== 'darwin' && process.env.TAY4_MAC !== '1') {
-    await page.getByRole('menuitem', { name: section }).click();
-    await page.getByRole('menuitem', { name: item }).click();
-    return;
-  }
-  const pressed = await program.evaluate(
-    ({ Menu }, [title, label]) => {
-      const own = Menu.getApplicationMenu()?.items.find((i) => new RegExp(title).test(i.label));
-      const found = own?.submenu?.items.find((i) => new RegExp(label).test(i.label));
-      found?.click();
-      return found?.enabled;
-    },
-    [section.source, item.source] as const,
-  );
-  expect(pressed).toBe(true);
-};
+const menu = (section: RegExp, item: RegExp) => choose(program, page, section, item);
+const FILE = /^(Файл|File)$/;
 
 test('UC-02: семейства по ξ — закреплением и одной командой', async () => {
   await openExample('uc-02.json');
@@ -797,8 +790,7 @@ test('вывод: рисунок трёх форматов, кривые и ка
 
   const csv = join(profile, 'кривые.csv');
   await pick('save', csv);
-  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
-  await page.getByRole('menuitem', { name: /CSV/ }).click();
+  await menu(FILE, /CSV/);
   await expect(notices).toContainText(/(Файл|File) кривые\.csv/);
   const lines = () => readFileSync(csv, 'utf8').trimEnd().split('\n');
   // Знак — от региона системы, пока его не сменили (FR-OUT-020): у русского — запятая и «;»
@@ -809,10 +801,8 @@ test('вывод: рисунок трёх форматов, кривые и ка
   // Обе серии: текущая и снимок
   expect(new Set(lines().slice(1).map((line) => line.split(russian ? ';' : ',')[0])).size).toBe(2);
   // Сменили командой меню — следующий файл уже с другим
-  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
-  await page.getByRole('menuitemcheckbox', { name: russian ? /^Точка/ : /^Comma/ }).click();
-  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).click();
-  await page.getByRole('menuitem', { name: /CSV/ }).click();
+  await menu(FILE, russian ? /^Точка/ : /^Comma/);
+  await menu(FILE, /CSV/);
   await expect.poll(() => lines()[0]).toMatch(russian ? /^\uFEFFсерия,кривая/ : /^\uFEFFseries;curve/);
 
   // Буфер обмена подставной: настоящий проверка не трогает
@@ -968,7 +958,7 @@ test('диск настроек ответил через три секунды:
 
 test('системное меню macOS: из реестра окна, пункт исполняет окно', async () => {
   // На Windows и Linux меню рисует окно, системе его не отдают
-  if (process.platform !== 'darwin') {
+  if (!mac) {
     expect(await send({ t: 'shell.menu', sections: [] })).toMatchObject({ ok: false });
     await close();
     program = await launch({ TAY4_MAC: '1' });
@@ -1866,6 +1856,7 @@ test.describe('запуск', () => {
       program = await launch({ TAY4_NATIVE: slow });
       page = await program.firstWindow();
       await expect(status(), `задержка ${ms} мс`).toContainText(/Счёт: готово|Calculation: done/);
+      await fromStart(page);
       await expect(part(page, 'tab')).toContainText(REFUSED);
       await program.close();
     }

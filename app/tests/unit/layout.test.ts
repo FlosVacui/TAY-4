@@ -357,8 +357,12 @@ describe('соседнее исследование', () => {
     p.view.selectTab('freq');
     p.view.selectView('freq', 'bode');
     await p.live(50);
+    const wishes: FocusWish[] = [];
+    p.view.onFocus((wish) => wishes.push(wish));
     p.model('freq').waiting?.stop?.();
     expect(p.model('freq').waiting).toBeUndefined();
+    // Кнопка исчезла вместе с ожиданием (R-esc-2)
+    expect(wishes).toMatchObject([{ areas: ['plot', 'table', 'tabs'], lost: true }]);
     await p.live(420);
     expect([p.model('freq').status, p.model('minimum').status]).toEqual(['ready', 'empty']);
   });
@@ -591,6 +595,39 @@ describe('Esc по фокусу (3.2, раздел 6)', () => {
     expect(wishes).toMatchObject([{ areas: ['values', 'plot', 'table', 'tabs'], lost: true }]);
     key(p, 'F4', 'plot');
     expect(wishes.at(-1)).toMatchObject({ areas: ['plot', 'table', 'tabs'], lost: true });
+  });
+
+  it('R-esc-1. В широком окне колонку открыли — фокус в неё, закрыли — на её кнопку', () => {
+    const p = sized();
+    const wishes: { right: string; wish: FocusWish }[] = [];
+    // Модель к этому времени уже новая
+    p.view.onFocus((wish) => wishes.push({ right: layout(p).right, wish }));
+    p.view.run('layout.right');
+    p.view.run('layout.right');
+    const [closed, open, ...more] = wishes;
+    expect(closed).toMatchObject({ right: 'closed', wish: { areas: ['plot', 'table', 'tabs'], lost: true, button: 'layout.right' } });
+    expect(open).toMatchObject({ right: 'open', wish: { areas: ['scheme', 'properties', 'values', 'indicators'], lost: true } });
+    // Прежнего места здесь не запоминали: искать его нечего
+    expect([closed?.wish.opener, open?.wish.opener, open?.wish.button, more]).toEqual([undefined, undefined, undefined, []]);
+    // Правка раскладки не касается — и просьбы нет
+    p.view.run('calc.auto');
+    expect(wishes).toHaveLength(2);
+  });
+
+  it('R-esc-2. «Стоп» прервал счёт и исчез — фокус в исследование', async () => {
+    const p = sized();
+    await p.live(300);
+    const wishes: { status: string; wish: FocusWish }[] = [];
+    p.view.onFocus((wish) => wishes.push({ status: p.model('freq').status, wish }));
+    for (const id of ['calc.stop', 'calc.stopAll'] as const) {
+      p.view.recalc();
+      expect(p.model('freq').status).toBe('computing');
+      p.view.run(id);
+      expect(p.model('freq').status).not.toBe('computing');
+      expect(wishes.splice(0), id).toMatchObject([
+        { status: p.model('freq').status, wish: { areas: ['plot', 'table', 'tabs'], stops: [{ tab: 'freq' }, { tab: 'freq' }, {}], lost: true } },
+      ]);
+    }
   });
 });
 

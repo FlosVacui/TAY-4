@@ -49,6 +49,16 @@ OMEGAS = (0.03, 0.7, 2.5, 31.0)
 # Точки с большим ωτ: там видна ошибка константы 2π (предел М-B-050 — 2⁵⁰)
 PHASES = (1e6, 1e9, 1e12, 1e15)
 LINKS = "WRHG"
+# Найденное ночью, проверяется всегда.
+# Запуск 52708408101, зерно 2, S2781: 0,24836·τ⁴ = 20·τ³·0,0086926, коэффициент p⁵ числителя H
+# вместе с дробью Паде — точный ноль в десятичных числах и −5·10⁻¹⁷ после их перевода в f64
+FOUND = [{"id": "NIGHT-S2781", "elements": {
+    "W": {"type": 15, "params": ["2.2", "2.0056", "2.37"]},
+    "R": {"type": 3, "params": ["2.6238", "2.694"]},
+    "H": {"type": 21, "params": [],
+          "formula": "1.774*(0.07p+1)^2/((1.4733p+1)^3*(p^2+2.213*p+0.43))*exp(-0.7*p)"},
+    "G": {"type": 1, "params": ["-2.1067"]},
+}, "letters": {"A": "2.712"}, "pade": 4, "openpt": 1}]
 
 
 def f64(h):
@@ -141,9 +151,20 @@ class Tally:
         self.bad += other.bad
 
 
-def majorants(model):
+def link_majorant(tf, pade):
+    """Мажоранты числителя и знаменателя звена. У звена с запаздыванием — произведение
+    модулей n(p) и дроби Паде (М-B-040, п. 6: формулы М-B-022 по модулям), а не модуль
+    произведения: в нём слагаемые могли сократиться, и допуск стал бы нулевым."""
+    n, d = ([abs(x) for x in tf[c]] for c in ("num", "den"))
+    if tf["tau"] != 0:
+        q = [abs(x) for x in fc.pade_poly(pade, tf["tau"])]
+        n, d = fc.pmul(n, q), fc.pmul(d, q)
+    return [F(0)] * (len(d) - len(n)) + n, d
+
+
+def majorants(model, pade):
     """Мажоранты М-B-040 точно: сборка по модулям."""
-    ab = {k: tuple([abs(x) for x in c] for c in model["padded"][k]) for k in LINKS}
+    ab = {k: link_majorant(model["links"][k], pade) for k in LINKS}
     mul = fc.pmul
     (rn, rd), (wn, wd), (hn, hd), (gn, gd) = (ab[k] for k in "RWHG")
     p0, pg = mul(mul(mul(rd, wd), hd), gd), mul(mul(mul(rn, gn), hd), wd)
@@ -151,8 +172,8 @@ def majorants(model):
     return p0, pg, ph, pf
 
 
-def poly_tolerance(model, openpt):
-    p0, pg, ph, pf = majorants(model)
+def poly_tolerance(model, openpt, pade):
+    p0, pg, ph, pf = majorants(model, pade)
     d = fc.padd(fc.padd(p0, pg), ph)
     if openpt == 1:
         return {"P13DC": ph, "P14B0": fc.padd(p0, pg), "P1584": d, "P1658": pf}
@@ -163,7 +184,7 @@ def check_polys(tally, v, row):
     model = fc.build_model(on_f64(without_cd(v)))
     n = model["order"]
     tally.add("порядок", abs(row["order"] - n), 0, v["id"])
-    m = poly_tolerance(model, v["openpt"])
+    m = poly_tolerance(model, v["openpt"], v["pade"])
     cn = 8 * (n + 1)
     for q in NAMES:
         for i, (g, x) in enumerate(zip(row[q], model[q], strict=True)):
@@ -207,7 +228,7 @@ def check_delphi(tally, v, row):
     values = fc.vals(fx)
     model = fc.build_model(v)
     theirs = delphi_model(v)
-    n, m = model["order"], poly_tolerance(model, v["openpt"])
+    n, m = model["order"], poly_tolerance(model, v["openpt"], v["pade"])
     pairs = [[fc.build_model(w) for w in pair] for pair in shifted(v)]
     for q in NAMES:
         delphi = values[("scheme", q)]
@@ -278,7 +299,7 @@ def channels(model, w, pade):
 
 def far_omegas(v):
     """Частоты, при которых ωτ наибольшей задержки равно PHASES."""
-    model = fc.build_model(on_f64(without_cd(v))) if v["id"][0] == "S" else None
+    model = fc.build_model(on_f64(without_cd(v))) if v["id"][0] in "SN" else None
     tau = max((model["links"][k]["tau"] for k in LINKS), default=0) if model else 0
     return tuple(x / float(tau) for x in PHASES) if tau else ()
 
@@ -377,7 +398,7 @@ def main():
     a = ap.parse_args()
     fixtures = json.loads((ROOT / "fixtures/variants.json").read_text(encoding="utf-8"))["variants"]
     r = random.Random(a.seed)
-    variants = fixtures + [random_variant(r, i) for i in range(a.random)]
+    variants = fixtures + FOUND + [random_variant(r, i) for i in range(a.random)]
     for v in variants:
         v["omega"] = OMEGAS + far_omegas(v)
     out = ROOT / "target" / "scheme_check"

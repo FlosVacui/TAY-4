@@ -1,7 +1,7 @@
 import type { Key, Rich } from '../i18n';
 import { richText } from '../i18n';
 import type { Settings } from '../session';
-import { POSITIONS } from '../session';
+import { EXAMPLE_IDS, POSITIONS } from '../session';
 import type { AppView, ViewDeps } from './app-view';
 import type { CommandId } from './command-ids';
 import { ANALYSIS_VIEWS, FREQ_VIEWS, RECENT_SLOTS } from './command-ids';
@@ -112,7 +112,11 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
         },
       };
     }),
-    soon('file.examples', 'cmd.examples'),
+    ...EXAMPLE_IDS.map((id): CommandSpec => ({
+      id: `example.${id}`,
+      label: `example.${id}`,
+      run: () => view.send({ t: 'file.example', id }),
+    })),
     { id: 'file.save', label: 'cmd.save', keys: ['Mod+KeyS'], run: file('file.save') },
     { id: 'file.saveAs', label: 'cmd.saveAs', keys: ['Mod+Shift+KeyS'], run: file('file.saveAs') },
     { id: 'file.saveControl2', label: 'cmd.saveControl2', run: file('file.saveControl2') },
@@ -331,7 +335,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       keys: ['Escape'],
       areas: ['plot', 'table', 'settings'],
       why: () => (view.tab.busy ? null : 'why.idle'),
-      run: () => view.tab.stop(),
+      run: () => view.stop(),
     },
     { id: 'calc.stopAll', label: 'cmd.stopAll', keys: ['Shift+Escape'], run: () => view.stopAll() },
     {

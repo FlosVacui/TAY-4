@@ -68,7 +68,8 @@ proptest! {
         }
     }
 
-    /// Квантование против точных дробей: n = ⌊|x|/q + 1/2⌋.
+    /// Квантование против точных дробей: n = ⌊|x|/q + 1/2⌋. Вход, равный порогу в f64,
+    /// стоит на пороге.
     #[test]
     fn quantizer_is_exact(k in 0_u32..4000, q in 1_u32..500, scale in 1_u32..1000) {
         let (x, q) = (f64::from(k) / 200.0, f64::from(q) / f64::from(scale));
@@ -76,7 +77,8 @@ proptest! {
         let exact = |x: f64| RBig::try_from(x).unwrap();
         let half = RBig::from(1) / RBig::from(2);
         let index = (exact(x) / exact(q) + half).floor();
-        let want = RBig::from(index).to_f64().value() * q;
+        let index = RBig::from(index).to_f64().value();
+        let want = if x == (index + 0.5) * q { index + 1.0 } else { index } * q;
         prop_assert_eq!(n.output(x, &n.initial_memory()), want);
         prop_assert_eq!(n.output(-x, &n.initial_memory()), -want);
     }

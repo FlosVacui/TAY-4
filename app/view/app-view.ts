@@ -14,8 +14,8 @@ import type {
 import { problem } from '../contract';
 import type { Key, MessageText } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { AnyCommand, CoreState, FileLists, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
-import { COLUMN, DEFAULT_SETTINGS, PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
+import type { AnyCommand, CoreState, ExampleId, FileLists, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
+import { COLUMN, DEFAULT_SETTINGS, EXAMPLE_IDS, PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
 import { commandSpecs } from './command-specs';
 import type { CommandId } from './command-ids';
 import { calcForm, familyForm, limitsForm } from './forms';
@@ -27,6 +27,7 @@ import type {
   CommandsModel,
   LayoutModel,
   MenuModel,
+  NoticeLine,
   NoticeModel,
   ProblemModel,
   PropertiesModel,
@@ -37,6 +38,7 @@ import type {
   StatusModel,
   ValuesModel,
 } from './models';
+import { Line, WEIGHT } from './notice-line';
 import type { PanelContext } from './panels';
 import { propertiesModel, schemeModel, valuesModel } from './panels';
 import { Outputs } from './outputs';
@@ -68,8 +70,7 @@ export interface ViewDeps {
   careful?: boolean;
   /** Списки файлов есть только у оболочки. */
   lists?: FileLists;
-  examples?: StartModel['examples'];
-  /** Окно открыли без файла: показать стартовый экран, если в нём что-то есть. */
+  /** Окно открыли без файла: показать стартовый экран. */
   start?: boolean;
 }
 
@@ -113,6 +114,7 @@ export interface FocusWish {
    * `button`, а нет и её — по `stops`.
    */
   opener?: 'keep' | 'back';
+  /** Сначала — кнопка этой команды, если она на экране. Бывает и без `opener`. */
   button?: CommandId;
 }
 
@@ -140,7 +142,6 @@ const backTo = (area: Area): Area[] => [
 
 /** Уведомлений на экране и в списке: сверх этого уходит наименее важное. */
 export const NOTICES = { shown: 5, listed: 100 } as const;
-const WEIGHT: Record<NoticeModel['kind'], number> = { ok: 0, info: 1, warn: 2, error: 3 };
 
 /**
  * Добавить уведомление, оставив не больше `limit`. Новое видно всегда. Из прежних сначала
@@ -177,6 +178,8 @@ export class AppView {
   readonly notices: Readable<NoticeModel[]>;
   /** Все, пока их не закрыли: и вытесненные, и ушедшие по времени. */
   readonly noticeLog: Readable<NoticeModel[]>;
+  /** Одно уведомление для строки А2: новое — 8 секунд, затем самое важное. */
+  readonly noticeLine: Readable<NoticeLine>;
   /** Колонки, соседнее исследование, презентация. */
   readonly layout: Readable<LayoutModel>;
   readonly start: Readable<StartModel | null>;
@@ -208,14 +211,14 @@ export class AppView {
   readonly #questions: (() => void)[] = [];
   readonly #notices = new Store<NoticeModel[]>([]);
   readonly #noticeLog = new Store<NoticeModel[]>([]);
+  readonly #line: Line;
   readonly #layout = new Layout();
   /** Фокус — в теле соседнего исследования. */
   #aside = false;
   /** Откуда раскрыли колонку поверх поля: туда вернётся фокус. */
   #coveredFrom: Area = 'other';
   readonly #start: Store<StartModel | null>;
-  /** `auto` — показать, если есть что; `asked` — попросили, показать всегда. */
-  #starting: 'no' | 'auto' | 'asked';
+  #starting: boolean;
   #lists: FileLists;
   readonly #dropping = new Store<string | null>(null);
   #words: Words;
@@ -285,7 +288,12 @@ export class AppView {
       jobOf: (id) => {
         for (const tab of this.#tabs.values()) {
           const job = tab.jobOf(id);
-          if (job) return job;
+          if (!job) continue;
+          const stop = () => {
+            job.stop();
+            this.#vanished();
+          };
+          return { ...job, stop };
         }
         return null;
       },
@@ -310,7 +318,7 @@ export class AppView {
     this.#registry = new Registry(commandSpecs(this, deps), deps.mac, (why) =>
       typeof why === 'string' ? this.#tell({ title: this.t(why), text: '', todo: '' }, 'info') : this.notify(why, 'info'),
     );
-    this.#starting = deps.start ? 'auto' : 'no';
+    this.#starting = deps.start === true;
     this.#lists = deps.lists ?? { recent: [], drafts: [], crashed: false };
     this.#start = new Store<StartModel | null>(this.#startModel());
     const context = this.#context();
@@ -340,6 +348,9 @@ export class AppView {
     this.dialog = this.#dialog;
     this.notices = this.#notices;
     this.noticeLog = this.#noticeLog;
+    this.#line = new Line(clock);
+    this.noticeLine = this.#line.model;
+    this.#dialog.subscribe((dialog) => this.#line.hold('dialog', dialog !== null));
     this.layout = stores.layout;
     this.start = this.#start;
     this.dropping = this.#dropping;
@@ -428,7 +439,7 @@ export class AppView {
       this.uncover(area);
       return;
     }
-    if (BODY.includes(area) && this.tab.busy) return this.tab.stop();
+    if (BODY.includes(area) && this.tab.busy) return this.stop();
     // Здесь поля ввода: Esc в них — о тексте, прежнее число уже вернул компонент
     if (area === 'values' || area === 'properties' || area === 'settings') return;
     if (this.tab.plot.hasCursor) this.tab.plot.clearCursor();
@@ -665,6 +676,11 @@ export class AppView {
     this.#tell(this.#words.problem(reason), kind, actions, topic);
   }
 
+  /** Пример открыт: его название и на что смотреть. Уйдёт вместе с примером. */
+  showExample(id: ExampleId): void {
+    this.#tell({ title: this.t(`example.${id}`), text: this.t(`exampleNote.${id}`), todo: '' }, 'info', [], 'example');
+  }
+
   /** Сказанное об этом больше не верно. */
   hush(topic: string): void {
     this.#noticeLog.value.find((n) => n.topic === topic)?.close();
@@ -673,11 +689,16 @@ export class AppView {
   #tell(text: MessageText, kind: NoticeModel['kind'], actions: CommandId[] = [], topic?: string): void {
     const id = ++this.#noticeId;
     const drop = (from: Store<NoticeModel[]>) => from.update((all) => all.filter((n) => n.id !== id));
-    const hide = () => drop(this.#notices);
+    const hide = () => {
+      drop(this.#notices);
+      this.#line.leave(id);
+    };
     const close = () => {
       drop(this.#noticeLog);
-      hide();
+      drop(this.#notices);
+      this.#line.follow(this.#noticeLog.value);
       this.#publish();
+      this.#vanished();
     };
     const repeats = (n: NoticeModel) => n.text.title === text.title && n.text.text === text.text;
     const known = this.#noticeLog.value.find(repeats);
@@ -687,8 +708,12 @@ export class AppView {
     const others = (all: NoticeModel[]) => all.filter((n) => !repeats(n) && (topic === undefined || n.topic !== topic));
     this.#noticeLog.update((all) => add(others(all), notice, NOTICES.listed));
     this.#notices.update((all) => add(others(all), notice, NOTICES.shown));
+    const read = this.#line.read;
+    this.#line.follow(this.#noticeLog.value, id);
     // Идёт обмен — команды обновит он
     if (!this.#busy) this.#publish();
+    // Фокус был на кнопке прежнего: её сменило новое
+    if (read !== null) this.#vanished();
   }
 
   /** Есть незакрытые уведомления. */
@@ -700,7 +725,9 @@ export class AppView {
   closeNotices(): void {
     this.#notices.set([]);
     this.#noticeLog.set([]);
+    this.#line.follow([]);
     this.#publish();
+    this.#vanished();
   }
 
   /**
@@ -784,13 +811,13 @@ export class AppView {
   }
 
   openStart(): void {
-    this.#starting = 'asked';
+    this.#starting = true;
     this.#start.set(this.#startModel());
   }
 
   /** Стартовый экран закрывают кнопкой, правкой, выбором исследования и другим вариантом. */
   closeStart(): void {
-    this.#starting = 'no';
+    this.#starting = false;
     if (this.#start.value) this.#start.set(null);
   }
 
@@ -801,6 +828,7 @@ export class AppView {
 
   dispose(): void {
     this.#off();
+    this.#line.dispose();
     this.#deps.client.stopAll();
   }
 
@@ -891,8 +919,23 @@ export class AppView {
     this.#sync(true);
   }
 
+  /** Прервать счёт исследования. */
+  stop(): void {
+    this.tab.stop();
+    this.#vanished();
+  }
+
   stopAll(): void {
     for (const tab of this.#tabs.values()) if (tab.busy) tab.stop();
+    this.#vanished();
+  }
+
+  /**
+   * Кнопки больше нет: счёт прерван (R-esc-2), уведомление закрыто (R-a11y-5). Если фокус был
+   * на ней, он уходит в исследование.
+   */
+  #vanished(): void {
+    this.#wish(this.#stops(['plot', 'table', 'tabs']), true);
   }
 
   turnTab(step: 1 | -1): void {
@@ -909,6 +952,7 @@ export class AppView {
 
   #receive(snapshot: Snapshot): void {
     const before = this.#snapshot;
+    const { right } = this.arrangement;
     this.#snapshot = snapshot;
     this.#follow(before);
     if (snapshot.settings.lang !== this.#words.lang) {
@@ -931,6 +975,20 @@ export class AppView {
       }
     }
     this.#sync();
+    this.#sideMoved(right);
+    // О чём говорило пояснение примера, того в окне больше нет
+    if (snapshot.opened !== before.opened) this.hush('example');
+  }
+
+  /**
+   * Правую колонку открыли или закрыли в широком окне. Кнопка, на которой был фокус, исчезла
+   * вместе с закрытой колонкой, поле — вместе с открытой (R-esc-1).
+   */
+  #sideMoved(before: LayoutModel['right']): void {
+    const { right } = this.arrangement;
+    if (right === before || this.#dialog.value) return;
+    if (right === 'open') this.#wish(this.#stops(SIDE), true);
+    else if (before === 'open') this.#wish(this.#stops(backTo('other')), true, undefined, { button: 'layout.right' });
   }
 
   /** Посчитать видимое и обновить модели. Повторный вход откладывается. */
@@ -1164,7 +1222,7 @@ export class AppView {
     const why = file.problem && this.#fileProblem(file.problem);
     return {
       file: {
-        name: file.name ?? this.t('status.unnamed'),
+        name: this.#words.dict.variantName(file.name, this.#snapshot.variant.title),
         ...(file.path !== undefined && { path: file.path }),
         dirty: file.dirty,
         ...(why && { problem: why }),
@@ -1196,9 +1254,7 @@ export class AppView {
 
   #startModel(): StartModel | null {
     const { recent, drafts, crashed } = this.#lists;
-    const examples = this.#deps.examples ?? [];
-    const any = (recent?.length ?? 0) + drafts.length + examples.length > 0;
-    if (this.#starting === 'no' || (this.#starting === 'auto' && !any)) return null;
+    if (!this.#starting) return null;
     const when = new Intl.DateTimeFormat(this.#words.lang, { dateStyle: 'short', timeStyle: 'short' });
     return {
       recent: (recent ?? []).map(({ id, name, path, problem: why }) => ({
@@ -1209,7 +1265,7 @@ export class AppView {
         forget: () => this.send({ t: 'file.forget', id }),
       })),
       noRecent: recent ? null : this.t('why.portable'),
-      examples,
+      examples: EXAMPLE_IDS.map((id) => ({ id, title: this.t(`example.${id}`), note: this.t(`exampleNote.${id}`) })),
       drafts: drafts.map(({ id, name, at }) => ({ id, name, time: when.format(at) })),
       unsaved: drafts.length > 0 ? this.message(problem('MSG-070')) : null,
       crashed,

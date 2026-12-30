@@ -191,6 +191,13 @@ pub fn doubtful_track(start: f64, s: &Sensitivity) -> Problem {
     note.text("value", number_text(start, 2))
 }
 
+/// То же о варианте поиска минимума, выбранном по номеру.
+#[must_use]
+pub fn doubtful_variant(number: u32, s: &Sensitivity) -> Problem {
+    let note = doubted(s, ReasonCode::VariantSensitive, ReasonCode::VariantUnchecked);
+    note.count("number", number as usize)
+}
+
 /// То же о лучших вариантах поиска минимума. Один вариант, лучший по всем критериям,
 /// назван один раз.
 #[must_use]

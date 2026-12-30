@@ -2167,6 +2167,39 @@ fn m_k_114_narrow_window_among_other_branches() {
     }
 }
 
+/// Пара −0,3 ± j√5 и ветвь с Re = top − x²·(c + skew·x + steep·x²), x = A − center, ω = 2.
+fn shoulder(top: f64, center: f64, skew: f64, c: f64, a: f64) -> Vec<f64> {
+    let (x, steep) = (a - center, skew * skew / c / 3.0 + 0.02);
+    let s = top - x * x * (c + x * (skew + x * steep));
+    product(&[vec![1.0, -2.0 * s, s * s + 4.0], vec![1.0, 0.6, 5.09]])
+}
+
+#[test]
+fn m_k_114_shoulder_beside_a_narrow_window() {
+    // BUG-020: рядом с вершиной у Re пологое плечо, и две параболы подряд принимали его
+    // за вершину. Первая строка — запуск main 346c891, задание 163234359172
+    for (depth, center, skew, c) in [
+        (-8.439849777547439, 2.641832753166695, 0.10050285163944184, 0.022315652383314278),
+        (-6.029408025374405, 2.375075787089192, -0.1294745980435991, 0.0255744221975938),
+        (-6.790429447109719, 2.6288575945325796, 0.08660550783503601, 0.02054864373872692),
+        (-7.204961741971815, 2.6260661941148253, 0.11537834236945602, 0.020439249320720547),
+        (-6.572776583067314, 2.6271707620697637, 0.12368652179412407, 0.02104708358618717),
+        (-3.824157339761414, 2.5817686137141056, 0.0559706000605078, 0.031461622207267156),
+    ] {
+        let top = exp10(depth);
+        let q = found(|a| shoulder(top, center, skew, c, a), &steps(0, 5));
+        let [a, b] = q.events[..] else { panic!("{depth} {center} {q:?}") };
+        assert!(a.value < center && b.value > center, "{q:?}");
+        // окно: x²·c ≈ top
+        let width = 2.0 * (top / c).sqrt();
+        assert!(((b.value - a.value) / width - 1.0).abs() < 0.2, "{width} {q:?}");
+        assert_eq!((a.after, b.after), (count(2, 0), count(0, 0)));
+        // та же ветвь, не дошедшая до оси, пересечением не объявлена
+        let q = found(|a| shoulder(-top, center, skew, c, a), &steps(0, 5));
+        assert!(q.events.is_empty() && q.first() == Err(Missing::NoCrossing), "{q:?}");
+    }
+}
+
 #[test]
 fn m_k_114_edge_needs_stability_on_one_side() {
     // граница на краю — смена «на оси» ↔ «не на оси» всей системы

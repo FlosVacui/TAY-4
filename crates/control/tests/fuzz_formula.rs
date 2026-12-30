@@ -54,10 +54,28 @@ struct Exact {
     /// У нуля: сколько p было бы в числителе и отказ, если знаменателя нет.
     zeros: usize,
     late: Option<Why>,
+    /// Какую ошибку вправе накопить ядро в числителе и знаменателе: сумма модулей
+    /// по коэффициентам, в единицах [`UNIT`].
+    error: [f64; 2],
 }
 
+/// Округление одного действия над многочленами в double-double, в долях суммы
+/// модулей слагаемых: у свёртки до 241 слагаемого по 2⁻¹⁰⁵.
+const UNIT: i32 = -97;
+
 fn ratio(n: Vec<RBig>, d: Vec<RBig>, tau: RBig) -> Exact {
-    Exact { n, d, tau, zeros: 0, late: None }
+    Exact { n, d, tau, zeros: 0, late: None, error: [0.0; 2] }
+}
+
+/// Сумма модулей коэффициентов.
+fn size(c: &[RBig]) -> f64 {
+    c.iter().map(|x| x.to_f64().value().abs()).sum()
+}
+
+/// Ошибка произведения: ошибки множителей и своё округление.
+fn mul_error((a, ea): (&[RBig], f64), (b, eb): (&[RBig], f64)) -> f64 {
+    let (x, y) = (size(a), size(b));
+    ea * y + eb * x + ea * eb * ldexp(1.0, UNIT) + x * y
 }
 
 fn low(c: &[RBig]) -> usize {
@@ -116,7 +134,13 @@ impl Exact {
             if d.last().is_some_and(|x| *x < RBig::ZERO) {
                 d.iter_mut().for_each(|x| *x = -x.clone());
             }
-            return Ok(Self { zeros: self.zeros - k, ..ratio(vec![RBig::ZERO], d, self.tau) });
+            // ноль — решение, а не остаток счёта: он точный
+            let error = [0.0, self.error[1]];
+            return Ok(Self {
+                zeros: self.zeros - k,
+                error,
+                ..ratio(vec![RBig::ZERO], d, self.tau)
+            });
         }
         while n[0] == RBig::ZERO && d[0] == RBig::ZERO {
             n.remove(0);
@@ -128,12 +152,20 @@ impl Exact {
         if d.last().is_some_and(|x| *x < RBig::ZERO) {
             n.iter_mut().chain(d.iter_mut()).for_each(|x| *x = -x.clone());
         }
-        Ok(ratio(n, d, self.tau))
+        Ok(Self { error: self.error, ..ratio(n, d, self.tau) })
     }
 
     fn negate(mut self) -> Self {
         self.n.iter_mut().for_each(|x| *x = -x.clone());
         self
+    }
+
+    fn num(&self) -> (&[RBig], f64) {
+        (&self.n, self.error[0])
+    }
+
+    fn den(&self) -> (&[RBig], f64) {
+        (&self.d, self.error[1])
     }
 
     fn order(&self) -> usize {
@@ -144,6 +176,7 @@ impl Exact {
         Self {
             zeros: self.order() + b.order(),
             late: self.late.or(b.late),
+            error: [mul_error(self.num(), b.num()), mul_error(self.den(), b.den())],
             ..ratio(mul(&self.n, &b.n), mul(&self.d, &b.d), &self.tau + &b.tau)
         }
         .normal()
@@ -156,6 +189,7 @@ impl Exact {
         Self {
             zeros: self.order() + low(&b.d),
             late: self.late,
+            error: [mul_error(self.num(), b.den()), mul_error(self.den(), b.num())],
             ..ratio(mul(&self.n, &b.d), mul(&self.d, &b.n), &self.tau - &b.tau)
         }
         .normal()
@@ -175,10 +209,18 @@ impl Exact {
             (self.order() + low(&b.d)).min(b.order() + low(&self.d))
         };
         let late = self.late.or(b.late);
+        // Слагаемые могут почти сократиться: ошибка суммы — в долях слагаемых, а не её самой
+        let error = if self.d == b.d {
+            [self.error[0] + b.error[0] + size(&self.n) + size(&b.n), self.error[1]]
+        } else {
+            let (x, y) = (mul_error(self.num(), b.den()), mul_error(b.num(), self.den()));
+            let terms = size(&self.n) * size(&b.d) + size(&b.n) * size(&self.d);
+            [x + y + terms, mul_error(self.den(), b.den())]
+        };
         if both {
             let d = if self.d == b.d { self.d } else { mul(&self.d, &b.d) };
             let tau = if self.tau == RBig::ZERO { b.tau } else { self.tau };
-            return Self { zeros, late, ..ratio(vec![RBig::ZERO], d, tau) }.normal();
+            return Self { zeros, late, error, ..ratio(vec![RBig::ZERO], d, tau) }.normal();
         }
         // «равны» — в пределах 10⁻¹²(1 + |τ₁| + |τ₂|)
         let limit = eps() * (RBig::ONE + abs(&self.tau) + abs(&b.tau));
@@ -202,7 +244,7 @@ impl Exact {
         } else {
             (add(mul(&self.n, &b.d), mul(&b.n, &self.d)), mul(&self.d, &b.d))
         };
-        Self { zeros, ..ratio(n, d, self.tau) }.normal()
+        Self { zeros, error, ..ratio(n, d, self.tau) }.normal()
     }
 
     fn exp(&self) -> Result<Self, Why> {
@@ -300,17 +342,17 @@ fn descending(c: &[RBig]) -> Vec<RBig> {
     c.iter().rev().cloned().collect()
 }
 
-/// Коэффициенты совпали с точностью double-double относительно наибольшего.
-fn same(got: &Poly<Dd>, want: &[RBig]) -> bool {
+/// Коэффициенты совпали с точностью счёта в double-double: `error` копится по
+/// действиям, как в [`Exact::error`].
+fn same(got: &Poly<Dd>, (want, error): (&[RBig], f64)) -> bool {
     let want = descending(want);
     let got = got.to_exact();
-    let top = want.iter().map(|x| x.to_f64().value().abs()).fold(0.0, f64::max);
     got.coeffs().len() == want.len()
         && got
             .coeffs()
             .iter()
             .zip(&want)
-            .all(|(x, y)| (x - y).to_f64().value().abs() <= ldexp(top, -90))
+            .all(|(x, y)| (x - y).to_f64().value().abs() <= ldexp(error, UNIT))
 }
 
 #[test]
@@ -343,7 +385,7 @@ fn formula_matches_exact_evaluation() {
                 range += 1;
             }
             (Ok(v), Ok(x)) => {
-                assert!(same(&v.num, &x.n) && same(&v.den, &x.d), "{text}: {v:?}");
+                assert!(same(&v.num, x.num()) && same(&v.den, x.den()), "{text}: {v:?}");
                 // Точное запаздывание: либо то же число, либо честное «нет»
                 match exact {
                     Some(tau) => assert_eq!(tau, x.tau, "{text}"),

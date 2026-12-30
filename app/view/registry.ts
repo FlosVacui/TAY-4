@@ -1,7 +1,7 @@
 import type { Problem } from '../contract';
 import type { Key } from '../i18n';
 import { richText } from '../i18n';
-import { POSITIONS } from '../session';
+import { EXAMPLE_IDS, POSITIONS } from '../session';
 import type { SystemItem, SystemMenu } from '../session';
 import type { CommandId } from './command-ids';
 import { ANALYSIS_VIEWS, FREQ_VIEWS, RECENT_SLOTS } from './command-ids';
@@ -90,6 +90,7 @@ const chordOf = ({ code, mod, ctrl, shift, alt }: KeyPress): string =>
 type Entry = CommandId | { title: Key; items: CommandId[] };
 
 const RECENT: Entry = { title: 'cmd.recent', items: ['file.recent', ...RECENT_SLOTS.map((slot): CommandId => `recent.${slot}`)] };
+const EXAMPLES: Entry = { title: 'cmd.examples', items: EXAMPLE_IDS.map((id): CommandId => `example.${id}`) };
 /** Есть только у прежнего вида: в А2 «Держать на виду» нет (3.2, решение 24.12.2026). */
 const FORMER: Entry = 'show.keep';
 
@@ -98,7 +99,7 @@ const MENU: [Key, Entry[][]][] = [
   [
     'menu.file',
     [
-      ['file.new', 'file.open', 'file.openWindow', 'window.new', RECENT, 'file.examples', 'file.start'],
+      ['file.new', 'file.open', 'file.openWindow', 'window.new', RECENT, EXAMPLES, 'file.start'],
       ['file.save', 'file.saveAs'],
       ['file.saveControl2', 'output.csv', { title: 'menu.csvSign', items: ['csv.comma', 'csv.dot'] }, 'output.table'],
       ['output.picture', 'output.export', 'output.screenshot', 'output.windowshot', 'output.print'],
