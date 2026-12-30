@@ -166,7 +166,8 @@ async function tour(page: Page) {
 }
 
 test('R-3.6-6. Tab обходит окно по порядку и нигде не застревает', async ({ page }) => {
-  test.setTimeout(120_000);
+  // Обычно 16 с. На GitHub в Windows рядом с аудитом раз не хватило 120 с (62e378b), причина не выяснена
+  test.setTimeout(360_000);
   const ids = await openStates(page);
   const asked = ['system-ready', 'roots-ready', 'freq-ready', 'process-ready', 'minimum-ready', 'analysis-ready'];
   const special = ['special-notices-five', 'special-start', 'special-slider', 'special-held', 'special-stress'];
