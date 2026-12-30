@@ -10,6 +10,7 @@ use tay4_core::poly::RBig;
 use crate::error::BadElement;
 use crate::process::ProcessModel;
 use crate::process::drive::Drive;
+use crate::process::flow::Gain;
 use crate::process::net::{NO_RATES, Net, Past, Wires};
 use crate::process::run::Quantity;
 use crate::random::{MAX_STEPS, TooManySteps};
@@ -76,6 +77,9 @@ pub(crate) struct Grid11 {
     /// Места входов G, H, W в списке запаздываний.
     slots: [Option<usize>; 3],
     outputs: Vec<Quantity>,
+    /// Вес сигналов во входе N, если от состояний он не зависит: такой вход ставят на
+    /// порог только числа схемы. М-F-009.
+    xi: Option<Gain>,
 }
 
 impl Grid11 {
@@ -112,8 +116,12 @@ impl Grid11 {
                 }
             }
         }
+        let net = Net::new(model)?;
+        let xi = Gain::of(net.dim(), delays.len(), |u| {
+            net.wires(&u.states, u.inputs, &past(slots, &u.delayed), |_| 0.0).xi
+        });
         Ok(Ok(Self {
-            net: Net::new(model)?,
+            net,
             law: *model.nonlinearity(),
             line,
             drives,
@@ -125,6 +133,7 @@ impl Grid11 {
             delays,
             slots,
             outputs,
+            xi: Some(xi).filter(|xi| xi.states.iter().all(|c| *c == 0.0)),
         }))
     }
 
@@ -181,12 +190,23 @@ impl Grid11 {
     }
 
     fn wires(&self, at: &Node<'_, Memory>) -> (Wires, Past) {
-        let read = |slot: Option<usize>| slot.map(|i| at.delayed[i]);
-        let [g, h, w] = self.slots;
-        let past = Past { g: read(g), h: read(h), w: read(w) };
-        let law = |x: f64| self.law.output_sampled(x, at.memory);
+        let past = past(self.slots, at.delayed);
+        let law = |x: f64| self.law.output_sampled(self.input_of_n(x, at), at.memory);
         (self.net.wires(at.y, self.inputs(at), &past, law), past)
     }
+
+    /// Вход N: неотличимый от порога стоит на пороге, как в основном режиме. М-F-009.
+    fn input_of_n(&self, x: f64, at: &Node<'_, Memory>) -> f64 {
+        let Some(gain) = &self.xi else { return x };
+        let noise = gain.rounding(at.y, at.delayed, self.inputs(at).map(f64::abs));
+        self.law.at_threshold(x, noise, at.memory)
+    }
+}
+
+/// Запаздывающие входы G, H, W.
+fn past([g, h, w]: [Option<usize>; 3], delayed: &[f64]) -> Past {
+    let read = |slot: Option<usize>| slot.map(|i| delayed[i]);
+    Past { g: read(g), h: read(h), w: read(w) }
 }
 
 /// Знак с порогом: зона, положительная или отрицательная ветвь.
@@ -215,8 +235,9 @@ impl Sampled for Grid11 {
             return false;
         }
         let (w, _) = self.wires(at);
-        let y = self.law.output_sampled(w.xi, at.memory);
-        *next = self.law.remember(w.xi, y, at.memory);
+        let xi = self.input_of_n(w.xi, at);
+        let y = self.law.output_sampled(xi, at.memory);
+        *next = self.law.remember(xi, y, at.memory);
         match self.law.kind() {
             // Люфт меняет выход в каждом узле: это не переключение.
             11 => false,

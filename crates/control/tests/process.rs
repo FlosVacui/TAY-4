@@ -1246,17 +1246,94 @@ fn m_f_016_nudge_and_a_relay_at_its_threshold() {
     // без них покой остаётся покоем: порог 0,5 — половина кванта, 0,1001 = a + δ
     let rest = |law: Cell<'_>, f: &str, g: Cell<'_>| {
         let m = model_nr(&[LAG, OPEN, g, law, (InF, 1, &[f])]);
-        ok(&m, &grid("0", "10", 100), &main_mode()).process.sensitivity()
+        let r = ok(&m, &grid("0", "10", 100), &main_mode());
+        assert!(r.process.sensitivity().is_none(), "{f}");
+        r.last(U)
     };
     let none = (G, 1, &["0"][..]);
-    assert_eq!(rest((N, 10, &["1"]), "0.5", none), None);
-    assert_eq!(rest((N, 3, &["1", "0.1"]), "0.1001", none), None);
+    assert_eq!(rest((N, 10, &["1"]), "0.5", none), 1.0);
+    assert_eq!(rest((N, 3, &["-1", "0.1"]), "0.1001", none), -1.0);
     // Запаздывающий ноль сдвигать нечем
-    assert_eq!(rest((N, 3, &["1", "0.6"]), "0.6001", (G, 20, &["1", "0.1"])), None);
-    // А здесь на пороге держит сам запаздывающий сигнал: 1 − 0,5·u = 0,5. Последний
-    // разряд решает, ноль или единица, и об этом сказано
-    let found = rest((N, 10, &["1"]), "1", (G, 20, &["0.5", "0.1"]));
-    assert!(found.unwrap().error.unwrap() > 0.01);
+    assert_eq!(rest((N, 3, &["-1", "0.6"]), "0.6001", (G, 20, &["0", "0.1"])), -1.0);
+    // Здесь на пороге держит сам запаздывающий сигнал: 1 − 0,5·u = 0,5. Сдвиг меньше
+    // погрешности записи, поэтому оба расчёта видят один и тот же порог (BUG-012)
+    assert_eq!(rest((N, 10, &["1"]), "1", (G, 20, &["0.5", "0.1"])), 1.0);
+}
+
+/// BUG-012: вход квантователя встал на половину ступени 0,1. Ответ даёт закон — половина
+/// от нуля, — а не двоичная запись 0,15 или 0,1 + 0,25.
+#[test]
+fn m_f_009_input_stands_at_half_a_quantum() {
+    let u = |r: &str, inputs: &[Cell<'_>], s: &Settings| {
+        let mut cells = vec![LAG, OPEN, (R, 1, std::slice::from_ref(&r)), (N, 10, &["0.1"])];
+        cells.extend(inputs);
+        ok(&model(&cells), &grid("0", "5", 50), s).last(U)
+    };
+    for s in [main_mode(), compat()] {
+        for (f, want) in [("0.15", 0.2), ("0.25", 0.3), ("0.35", 0.4), ("-0.15", -0.2)] {
+            near(u("1", &[(InF, 1, &[f])], &s), want, 1e-15);
+        }
+        near(u("0.7", &[(InF, 1, &["0.5"])], &s), 0.4, 1e-15);
+        // Слагаемые гасят друг друга: погрешность — от них, а не от разности
+        near(u("1", &[(InF, 1, &["100.35"]), (InV, 1, &["-100"])], &s), 0.4, 1e-15);
+        // Ступень приходит на порог посреди окна
+        near(u("1", &[(InF, 1, &["0.45"]), (InV, 6, &["-0.3", "1"])], &s), 0.2, 1e-15);
+    }
+    // Вход дошёл до порога сам и встал на нём: два линейных воздействия
+    let ramps = [(InF, 7, &["0.1", "0"][..]), (InV, 7, &["-0.1", "1.5"])];
+    near(u("1", &ramps, &main_mode()), 0.2, 1e-15);
+    // С порога вход уходит обратно: ступень снимается сразу
+    let m = model(&[LAG, OPEN, (N, 10, &["0.1"]), (InF, 1, &["0.15"]), (InV, 1, &["0", "-0.01"])]);
+    let r = ok(&m, &grid("0", "5", 50), &main_mode());
+    assert_eq!((r.at(0, U), r.at(1, U)), (0.2, 0.1));
+    // К порогу 0,25 вход только стремится: лишней ступени нет
+    let m = model(&[LAG, OPEN, (R, 3, &["1", "1"]), (N, 10, &["0.1"]), (InF, 1, &["0.25"])]);
+    near(ok(&m, &grid("0", "60", 60), &main_mode()).last(U), 0.2, 1e-15);
+}
+
+/// R-imp009-1: вход реле с памятью стоял на пороге, и в память он уходит порогом, а не
+/// числом рядом с ним. Иначе следующий скачок переключил бы реле не туда.
+#[test]
+fn m_f_009_input_remembered_at_the_threshold() {
+    let lag = (W, 21, &["1/(0.5p+1)"][..]);
+    let fed = (G, 20, &["1", "0.7"][..]);
+    // Тип 4, a − δ = 0,1998, a + δ = 0,2: вход 0,2 — ещё полоса. В 0,7 с он уходит
+    // внутрь, и снаружи до этого не был: u остаётся 0,3
+    let m = model(&[lag, OPEN, fed, (N, 4, &["0.3", "0.1999"]), (InF, 1, &["0.2"])]);
+    for s in [main_mode(), compat()] {
+        let r = ok(&m, &grid("0", "6", 600), &s);
+        assert!(r.out.column(U).all(|u| (u - 0.3).abs() < 1e-15));
+        near(r.last(Y), 0.3, 2e-6);
+    }
+    // Тип 6, b + δ = 0,4: прежний вход −0,4 стоит в полосе, а не за ней
+    let m = model_nr(&[
+        lag,
+        OPEN,
+        fed,
+        (N, 6, &["0.2", "0.2999", "0.3999"]),
+        (InF, 1, &["-0.4"]),
+        (InV, 6, &["-0.03", "3.7"]),
+    ]);
+    let [own, old] = [main_mode(), compat()].map(|s| ok(&m, &grid("0", "6", 600), &s));
+    for (a, b) in own.out.column(U).zip(old.out.column(U)).skip(1) {
+        near(a, b, 1e-12);
+    }
+    // Тип 4 стоял на внутреннем пороге 0,2999 и сразу пошёл внутрь: снаружи он был, и
+    // выход меняет знак — какой бы стороной ни легла запись суммы
+    for k in 1..=8 {
+        let (start, until) = (format!("{:.4}", 0.2999 + 0.1 * f64::from(k)), k.to_string());
+        let m = model(&[
+            lag,
+            OPEN,
+            (N, 4, &["1", "0.3"]),
+            (InF, 4, &[&until, "0.5"]),
+            (InV, 1, &[&start, "-0.1"]),
+        ]);
+        let r = ok(&m, &grid("0", "10", 1000), &main_mode());
+        let at = |t: i32| r.at((100 * t) as usize, U);
+        assert_eq!((r.at(100 * k as usize - 1, U), r.at(100 * k as usize + 1, U)), (1.0, -1.0));
+        assert!((k + 1..=10).all(|t| at(t) == -1.0), "{k}");
+    }
 }
 
 #[test]
@@ -1423,11 +1500,14 @@ fn m_f_016_fast_bounded_answer_is_not_an_overflow() {
 fn m_f_016_switch_limit_has_its_own_reason() {
     // Обычное реле, а не квантователь: переключений больше полумиллиона. R-bug007-7
     let m = model(&[(W, 21, &["100/(p+1)"]), (N, 3, &["1", "0.001"]), (InF, 1, &["0"])]);
-    let r = run(&m, &grid("0", "50", 10), &unchecked());
+    // Узел один, в нуле, а кривая посчитана до отказа: «не проверена» сказано и о ней
+    let r = run(&m, &grid("0", "50", 1), &main_mode());
     let Err(ProcessError::Halted { halt: Halt::Switches, at }) = r.end else {
         panic!("{:?}", r.end)
     };
     near(at, 11.0, 0.5);
+    let found = r.process.sensitivity().unwrap();
+    assert!(found.error.is_none() && found.from < 0.1, "{found:?}");
 }
 
 #[test]
@@ -1550,11 +1630,103 @@ fn m_f_016_late_growth_does_not_hide_an_early_error() {
 }
 
 #[test]
+fn m_f_016_last_node_before_infinity_is_compared() {
+    // Полином пятой степени, уход в бесконечность в 0,930014 с. Последний равномерный
+    // момент сравнения — 0,926 с, а в узле 0,93 с y неверен уже в пятой цифре: 92 E_тр.
+    // Прежде об этом молчали (R-bug007-12, poly_2#188)
+    let m = model_nr(&[
+        (W, 21, &["0.149/(0.875p+1)"]),
+        (R, 21, &["-0.104/(0.505521p^2+1)"]),
+        (H, 21, &["-2.79/(5.8564p^2+1.21p+1)"]),
+        (G, 21, &["0.282/(2.6244p^2+1)"]),
+        (N, 7, &["0", "0", "-0.324", "0", "-0.394"]),
+        (InF, 8, &["14.6", "0.7521"]),
+        (InZ, 7, &["2.55", "0.8492"]),
+    ]);
+    let r = run(&m, &grid("0", "1.5", 50), &main_mode());
+    assert_eq!(halted(&r.end), Some(Halt::Overflow));
+    assert_eq!(r.out.times().last(), Some(&0.93));
+    let found = r.process.sensitivity().unwrap();
+    let y = r.last(Y).abs();
+    assert_eq!(found.from, 0.93);
+    assert!((5e-6..1e-4).contains(&(found.error.unwrap() / y)), "{found:?} {y:e}");
+    // Проверку прервали на полпути: сравнение то же
+    let mut parts = Process::new(&m, &grid("0", "1.5", 50), &main_mode()).unwrap();
+    let mut stops = 0;
+    let end = loop {
+        stops += 1;
+        let end = parts.run(&Every(stops, AtomicUsize::new(0)), &mut ());
+        if end != Err(ProcessError::Cancelled) {
+            break end;
+        }
+    };
+    assert_eq!((end, parts.sensitivity()), (r.end, Some(found)));
+    assert!(stops > 10, "{stops}");
+    // Готовая часть кончается раньше — и говорить не о чем
+    let r = run(&m, &grid("0", "1.5", 15), &main_mode());
+    assert_eq!((r.out.times().last(), r.process.sensitivity()), (Some(&0.9), None));
+}
+
+#[test]
+fn m_f_016_check_is_finer_where_a_delay_holds_the_step() {
+    // Шаг держит запаздывание 0,014 с, а не допуск. С тем же наибольшим шагом второй
+    // расчёт повторял ту же ошибку и разности не видел: 1,4·10⁻⁵ размаха молча. Ответ —
+    // тот же расчёт с допусками в 10⁴ раз строже
+    let law = [
+        "-337100000",
+        "-376100000",
+        "-134800000",
+        "73970000",
+        "-0.9512",
+        "0",
+        "0.9512",
+        "0",
+        "134800000",
+        "-70090000",
+        "337100000",
+        "363500000",
+    ];
+    let m = model_nr(&[
+        (W, 21, &["8.846/(p^2+0.5908p)"]),
+        (H, 20, &["1", "0.014"]),
+        (N, 12, &law),
+        (InV, 3, &["101100000", "3.431", "0"]),
+        (InF, 1, &["0"]),
+    ]);
+    let g = grid("0", "30", 40);
+    let r = ok(&m, &g, &main_mode());
+    let options = Options { rtol: 1e-13, atol: 1e-16, ..Options::default() };
+    let want = ok(&m, &g, &Settings { options, ..unchecked() });
+    let apart = r.out.column(Y).zip(want.out.column(Y)).map(|(a, b)| (a - b).abs());
+    let error = apart.fold(0.0, f64::max);
+    let found = r.process.sensitivity().unwrap().error.unwrap();
+    assert!(error > 3000.0 && (found / error - 1.0).abs() < 0.3, "{found:e} {error:e}");
+    assert!(r.process.stats().unwrap().capped > 1000);
+}
+
+#[test]
+fn m_f_016_invisible_difference_is_not_mentioned() {
+    // Автоколебания около порога, 988 переключений: расчёты расходятся на 1,9·10⁻⁷ при
+    // |y| порядка единицы. В пяти цифрах этого не видно (R-bug007-8, C_1#31)
+    let m = model(&[
+        (W, 21, &["11.187/(p^2-0.222p)"]),
+        (R, 21, &["(0.587p+1)/(0.096p+1)"]),
+        (N, 6, &["1.234", "0.07", "0.856"]),
+        (InF, 3, &["-0.819", "2.187", "0"]),
+    ]);
+    let r = ok(&m, &grid("0", "20", 40), &main_mode());
+    assert_eq!(r.process.sensitivity(), None);
+    // Из допуска кривая вышла: таблицы посчитают её заново
+    assert!(r.process.finer().is_some());
+    assert!(r.out.events.iter().filter(|e| e.counted).count() > 900);
+}
+
+#[test]
 fn m_f_016_finer_tolerance_is_useless_when_a_delay_holds_the_step() {
     // Запаздывание 0,5 мс держит шаг: ошибка — от округления, и меньший допуск даёт тот
     // же расчёт. Замечание остаётся, второго счёта нет
     let m = oscillator(true, &["-1", "0", "1"], (InF, 1, &["0"]));
-    let r = ok(&m, &grid("0", "44", 44), &main_mode());
+    let r = ok(&m, &grid("0", "70", 70), &main_mode());
     assert!(r.process.sensitivity().unwrap().error.is_some());
     assert_eq!(r.process.finer(), None);
 }

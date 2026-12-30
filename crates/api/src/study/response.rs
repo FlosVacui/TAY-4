@@ -2,7 +2,7 @@
 //! фазовый портрет (FR-ANL-007). Публикуется только полный результат (М-F-019).
 
 use tay4_control::process::study::{INTERVALS, PhaseTrack, portrait, step_response};
-use tay4_control::process::{Curve as Track, ProcessError, Sensitivity, curve::JumpNode as Node};
+use tay4_control::process::{Curve as Track, ProcessError, curve::JumpNode as Node};
 use tay4_core::quality::Missing;
 
 use super::Task;
@@ -94,14 +94,16 @@ pub(super) fn weight(task: &Task<'_>) -> Answer {
         let at = y.map(|y| PlotPlace { diagram: DiagramKind::Weight, x: found.w_max_at, y });
         Indicator { at, ..item(id, value) }
     };
-    let trusted = is_trusted(found.sensitivity, &found.curve);
     let items = vec![
         item(I::StepEnd, five(found.h_end, Unit::None)),
         item(I::WeightArea, five(found.area, Unit::None)),
         peak(I::WeightPeak, five(found.w_max, Unit::PerS)),
         peak(I::WeightPeakTime, five(found.w_max_at, Unit::S)),
     ];
-    let items = if trusted { items } else { items.into_iter().map(unreliable).collect() };
+    let items = match unreliable(found.sensitivity.is_some(), setup.draft) {
+        Some(why) => items.into_iter().map(|i| absent(i.id, why.clone())).collect(),
+        None => items,
+    };
     let mut notes = setup.notes;
     notes.extend(found.sensitivity.map(|s| doubt(&s)));
     if found.nonlinear {
@@ -110,15 +112,10 @@ pub(super) fn weight(task: &Task<'_>) -> Answer {
     Ok(answer(task, diagram, c, items, notes))
 }
 
-/// Гарантирована ли кривая настолько, что числа с неё верны во всех показанных цифрах.
-fn is_trusted(s: Option<Sensitivity>, track: &Track) -> bool {
-    let top = track.column(0).iter().fold(0.0, |a: f64, y| a.max(y.abs()));
-    s.is_none_or(|s| !s.is_visible(top))
-}
-
-/// Показатель без числа: кривая, с которой он взят, не гарантирована.
-fn unreliable(i: Indicator) -> Indicator {
-    absent(i.id, Problem::note(ReasonCode::CurveUnreliable))
+/// Почему у показателя нет числа: кривая, с которой он взят, не гарантирована.
+fn unreliable(sensitive: bool, draft: bool) -> Option<Problem> {
+    let why = if sensitive { ReasonCode::CurveUnreliable } else { ReasonCode::CurveDraft };
+    (sensitive || draft).then(|| Problem::note(why))
 }
 
 /// Имя траектории портрета: по нему подпись — «x₁(0) = −u».
@@ -172,8 +169,11 @@ pub(super) fn phase_portrait(task: &Task<'_>) -> Answer {
         absent(IndicatorId::PortraitScale, Problem::note(why(Missing::NotFinite)))
     };
     // Масштаб — конец траектории из нуля
-    let trusted = found.tracks.first().is_none_or(|t| is_trusted(t.sensitivity, &t.curve));
-    let scale = if trusted { scale } else { unreliable(scale) };
+    let sensitive = found.tracks.first().is_some_and(|t| t.sensitivity.is_some());
+    let scale = match unreliable(sensitive, setup.draft) {
+        Some(why) => absent(scale.id, why),
+        None => scale,
+    };
     let mut notes = setup.notes;
     let doubtful = found.tracks.iter().filter_map(|t| Some((t.s, t.sensitivity?)));
     notes.extend(doubtful.map(|(s, doubt)| doubtful_track(s, &doubt)));

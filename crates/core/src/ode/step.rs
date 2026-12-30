@@ -49,14 +49,23 @@ impl<'a> Step<'a> {
     #[must_use]
     pub fn combine(&self, first: usize, weights: &[f64]) -> Quartic {
         let n = self.dense.y0.len();
-        let sum = |row: &[f64]| {
-            let own = row.get(first..).unwrap_or(&[]);
-            weights.iter().zip(own).fold(0.0, |a, (w, x)| a + w * x)
-        };
+        let sum = |row: &[f64]| weighted(row, first, weights);
         let part = |i: usize| sum(&self.dense.r[i * n..(i + 1) * n]);
         let r = [sum(self.dense.y0), part(0), part(1), part(2), part(3)];
         Quartic { start: self.dense.t, end: self.dense.t1, r }
     }
+
+    /// Та же сумма в конце шага: многочлен для неё не нужен.
+    #[must_use]
+    pub fn combine_end(&self, first: usize, weights: &[f64]) -> f64 {
+        weighted(self.dense.y1, first, weights)
+    }
+}
+
+/// Σ wⱼ·row_{first + j}; координат за концом строки в сумме нет.
+fn weighted(row: &[f64], first: usize, weights: &[f64]) -> f64 {
+    let own = row.get(first..).unwrap_or(&[]);
+    weights.iter().zip(own).fold(0.0, |a, (w, x)| a + w * x)
 }
 
 impl Quartic {
