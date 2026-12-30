@@ -70,6 +70,9 @@ def test_schema_limits_match_code():
     p, element = SCHEMA['properties'], SCHEMA['$defs']['element']['properties']
     assert p['format'] == {'const': v3.FORMAT} and p['version'] == {'const': v3.VERSION}
     assert tuple(p) == v3.TOP_KEYS and tuple(element) == v3.ELEMENT_KEYS
+    own = SCHEMA['$defs']['snapshot']['properties']
+    assert tuple(own) == v3.SNAPSHOT_KEYS and own['slot']['maximum'] == p['snapshots']['maxItems'] == v3.MAX_SNAPSHOTS
+    assert SCHEMA['$defs']['shortText']['maxLength'] == v3.MAX_SNAPSHOT_TEXT
     assert (p['title']['maxLength'], p['randomSeed']['maximum']) == (v3.MAX_TITLE, v3.MAX_SEED)
     assert p['elements']['maxItems'] == v3.MAX_RECORDS and element['params']['maxItems'] == v3.MAX_PARAMS
     assert SCHEMA['$defs']['value']['maxLength'] == v3.MAX_VALUE and element['formula']['maxLength'] == v3.MAX_FORMULA
@@ -77,6 +80,7 @@ def test_schema_limits_match_code():
 
 def test_bad_cases_file_is_up_to_date():
     assert bad.OUT.read_bytes().replace(b'\r\n', b'\n') == bad.dumps()
+    assert bad.SKIPPED.read_bytes().replace(b'\r\n', b'\n') == bad.dumps_skipped()
 
 
 @pytest.mark.parametrize('case', CASES, ids=lambda c: c['name'].encode('ascii', 'backslashreplace').decode())
@@ -86,6 +90,20 @@ def test_bad_case(case):
     assert (err.code, err.reason) == (case['code'], case['reason'])
     if case['schema'] is not None:
         assert is_valid(json.loads(data), SCHEMA) is not case['schema']
+
+
+@pytest.mark.parametrize('case', bad.skipped(), ids=lambda c: c['name'].encode('ascii', 'backslashreplace').decode())
+def test_skipped_snapshot(case, tmp_path):
+    """Негодный снимок файлу не помеха: вариант открыт, снимок назван, перед записью нужна копия."""
+    data = case['text'].encode('utf-8')
+    got = v3.read_bytes(data)
+    assert got.warnings == case['warnings'] and len(got.doc.get('snapshots', [])) == case['kept'] and got.partial
+    assert {k: v for k, v in got.doc.items() if k != 'snapshots'} == load(bad.base()).doc
+    (tmp_path / 'x.json').write_bytes(data)
+    assert v3.needs_backup(tmp_path / 'x.json', 'v3')
+    again = v3.read_bytes(v3.dumps_v3(got.doc))
+    assert again.doc == got.doc and not again.partial and not again.warnings
+    assert is_valid(json.loads(data), SCHEMA) is not case['schema']
 
 
 def test_bad_case_bases_are_good():
@@ -146,7 +164,9 @@ def test_mutations_reader_agrees_with_schema():
                                                                             'bad_letter_value'), (err.reason, doc)
             continue
         accepted += 1
-        assert valid, doc
+        # Файл с негодным снимком открывается, но схему не проходит — и только он
+        assert valid or got.partial, doc
+        assert not (valid and got.partial) or '1e400' in json.dumps(doc), doc
         data = v3.dumps_v3(got.doc)
         assert v3.dumps_v3(v3.read_bytes(data).doc) == data
         assert is_valid(json.loads(data), SCHEMA)
@@ -459,6 +479,40 @@ def test_unknown_fields_limit_and_largest_file_can_be_written():
     assert failure(json.dumps(doc, ensure_ascii=False).encode()).reason == 'неизвестные поля больше 256 КиБ'
     flat = json.dumps(bad.base())[:-1] + ', "x": [' + '1,' * 1_000_000 + '1]}'
     assert failure(flat.encode()).code == 'unknown_too_large'
+
+
+def test_snapshots_come_back_and_old_program_keeps_them():
+    data = (ROOT / 'schemas/examples/snapshots.json').read_bytes().replace(b'\r\n', b'\n')
+    doc = json.loads(data)
+    doc['snapshots'][1]['note'] = {'x': 1}
+    doc['snapshots'][1]['elements'][0]['mine'] = [1]
+    got = load(doc)
+    assert got.warnings == ['неизвестные поля сохранены без изменений: note, mine']
+    assert json.loads(v3.dumps_v3(got.doc)) == doc
+    # Программа до 6.1 снимков не знает: поле для неё незнакомое, как здесь — с чужим именем
+    strange = data.replace(b'"snapshots"', b'"snapshotz"')
+    old = v3.read_bytes(strange)
+    assert old.warnings == ['неизвестные поля сохранены без изменений: snapshotz']
+    assert v3.dumps_v3(old.doc) == strange
+    for write in (v3.to_vrt, v3.to_c2):
+        assert 'снимки: 3' in write(v3.read_bytes(data).doc).losses
+
+
+def test_snapshots_over_the_limit_are_read_but_not_written(tmp_path):
+    """Прежняя программа не открыла бы файл, где незнакомого больше 256 КиБ: столько эта и пишет. Читает — всё."""
+    doc = bad.base()
+    many = [{**doc['elements'][0], 'selected': False, 'type': 12, 'params': ['1.2345678901234'] * 20}] * 60
+    doc['snapshots'] = [{**bad._snapshot(), 'elements': doc['elements'] + many}] * 4
+    size = len(v3.dumps_v3(load(doc).doc)) - len(v3.dumps_v3(bad.base()))
+    doc['x'] = 'y' * (v3.MAX_UNKNOWN - size - len(',\n  "x": ""'))
+    assert len(load(v3.dumps_v3(load(doc).doc)).doc['snapshots']) == 4
+    doc['x'] += 'y'
+    got = load(doc)
+    assert len(got.doc['snapshots']) == 4 and not got.partial
+    assert len(load(v3.dumps_v3(got.doc)).doc['snapshots']) == 3
+    for name, data, copy_ in (('a', json.dumps(doc).encode(), True), ('b', v3.dumps_v3(got.doc), False)):
+        (tmp_path / name).write_bytes(data)
+        assert v3.needs_backup(tmp_path / name, 'v3') is copy_
 
 
 def test_random_bytes_never_crash():

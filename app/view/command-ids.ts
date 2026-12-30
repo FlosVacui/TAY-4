@@ -20,12 +20,18 @@ export const ANALYSIS_VIEWS = [
   'stepFormula',
 ] as const;
 
+/** Места в подменю «Последние варианты». */
+export const RECENT_SLOTS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+type RecentSlot = (typeof RECENT_SLOTS)[number];
+
 /** Имена команд. Меню, панель, клавиши и меню macOS строятся по ним. */
 export type CommandId =
   | 'file.new'
   | 'file.open'
   | 'file.openWindow'
+  | 'file.start'
   | 'file.recent'
+  | `recent.${RecentSlot}`
   | 'file.examples'
   | 'file.save'
   | 'file.saveAs'
@@ -35,12 +41,15 @@ export type CommandId =
   | 'output.export'
   | 'output.print'
   | 'output.csv'
+  | 'csv.comma'
+  | 'csv.dot'
   | 'output.table'
   | 'output.screenshot'
   | 'output.windowshot'
   | 'edit.undo'
   | 'edit.redo'
   | 'edit.copy'
+  | 'edit.copyPicture'
   | 'edit.copyText'
   | 'edit.copyLatex'
   | 'edit.copyMathcad'
@@ -87,6 +96,7 @@ export type CommandId =
   | 'layout.pair'
   | `pair.${TabId}`
   | 'layout.presentation'
+  | 'window.new'
   | 'window.detach'
   | 'window.restore'
   | 'scale.in'

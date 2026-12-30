@@ -11,12 +11,15 @@ const CELLS: f64 = 256.0;
 /// На сколько за край поля ещё смотрим: больше любого отступа.
 const RIM: f64 = 32.0;
 
+/// Маркер ближе этого к якорю — в той же точке: просвета до него не требуется.
+const SAME: f64 = 3.0;
+
 /// Чья линия.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineKind {
-    /// Кривая с данными.
+    /// Кривая с данными и единичная окружность.
     Data,
-    /// Опорная: единичная окружность, уровень, полоса. Весит как сетка.
+    /// Ось и опорная: уровень, полоса. Весит больше сетки.
     Guide,
 }
 
@@ -156,11 +159,15 @@ fn passes(hits: &mut [u32]) -> u32 {
     count
 }
 
-/// Насколько место чистое: чем меньше, тем лучше. Сначала линии данных, затем
-/// оси и сетка (`labels.md`, «Геометрия», шаг 2).
+/// Насколько место чистое: чем меньше, тем лучше. Сначала закрытые линии данных,
+/// затем те, что ближе просвета, затем оси и сетка (`labels.md`, «Геометрия», шаг 2).
+/// Просвет нужен до чужой линии, а чья она, здесь неизвестно: своя к подписи
+/// максимума подходит вплотную. Поэтому это предпочтение, а не запрет.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Crossed {
     pub(crate) data: u32,
+    pub(crate) near: u32,
+    pub(crate) axes: u32,
     pub(crate) grid: u32,
 }
 
@@ -171,7 +178,7 @@ pub(crate) struct Clear {
     pub(crate) data: f64,
     /// Ближе этого выноска идёт вдоль линии.
     pub(crate) along: f64,
-    /// Ближе этого к чужому маркеру линию данных не пересекать.
+    /// Ближе этого к своей точке и к чужому маркеру линию данных не пересекать.
     pub(crate) node: f64,
 }
 
@@ -246,11 +253,12 @@ impl Scene {
         }
     }
 
-    /// Есть ли ближе `gap` чужой маркер. Свой — тот, что стоит в самом якоре.
+    /// Есть ли ближе `gap` чужой маркер. Свой — тот, что стоит в самом якоре или
+    /// лежит на нём: иначе мелкая метка кривой у края разрыва не пускала бы подпись.
     fn marked(&mut self, near: &Rect, gap: f64, own: Point, far2: impl Fn(Point) -> f64) -> bool {
         let radii = &self.radii;
         self.markers.any(&near.grow(gap + self.widest), |i, s| {
-            let mine = Segment { a: own, b: own }.far2(s.a) <= 1.0;
+            let mine = Segment { a: own, b: own }.far2(s.a) <= SAME * SAME;
             let clear = radii[i] + gap;
             !mine && far2(s.a) < clear * clear
         })
@@ -263,23 +271,44 @@ impl Scene {
 
     /// Что пересекает подпись.
     pub(crate) fn under(&mut self, rect: &Rect) -> Crossed {
-        let data = self.data.passes(&rect.grow(self.clear.data), &mut self.found);
+        let data = self.data.passes(rect, &mut self.found);
+        let near = self.data.passes(&rect.grow(self.clear.data), &mut self.found);
+        let axes = self.guides.passes(rect, &mut self.found);
+        Crossed { data, near, axes, grid: self.ruled(rect) }
+    }
+
+    /// Закрывает ли прямоугольник линию данных.
+    pub(crate) fn covers(&mut self, rect: &Rect) -> bool {
+        self.data.any(rect, |_, s| rect.cut_by(s))
+    }
+
+    /// Сколько линий сетки проходит через рамку.
+    fn ruled(&self, frame: &Rect) -> u32 {
         let on = |list: &[f64], from: f64, to: f64| {
             list.iter().filter(|v| from < **v && **v < to).count() as u32
         };
-        let grid = on(&self.grid_x, rect.x, rect.right()) + on(&self.grid_y, rect.y, rect.bottom());
-        Crossed { data, grid: grid + self.guides.passes(rect, &mut self.found) }
+        on(&self.grid_x, frame.x, frame.right()) + on(&self.grid_y, frame.y, frame.bottom())
     }
 
-    /// Сколько линий данных пересекает выноска. `None` — так вести нельзя: чужой
-    /// маркер, путь вдоль линии или пересечение вкось. Опорные линии пересекать
-    /// можно, но не вдоль: штрих у них похож.
-    pub(crate) fn across(&mut self, path: &[Segment], own: Point, zone: f64) -> Option<u32> {
+    /// Что пересекает выноска. `None` — так вести нельзя: чужой маркер, путь вдоль
+    /// линии, пересечение данных вкось или рядом с отметкой. Опорные линии
+    /// пересекать можно, но не вдоль: штрих у них похож. `last` — подписи иначе не
+    /// показать: линии можно пересечь где угодно, вдоль опорной — пройти, мимо маркеров —
+    /// без просвета. Вести вдоль кривой нельзя и тогда.
+    pub(crate) fn across(
+        &mut self,
+        path: &[Segment],
+        own: Point,
+        zone: f64,
+        last: bool,
+    ) -> Option<Crossed> {
         let Clear { data: gap, along, node } = self.clear;
+        let gap = if last { 0.0 } else { gap };
         let mut hits = std::mem::take(&mut self.found);
         hits.clear();
         let mut good = true;
         let mut points = Vec::new();
+        let (mut axes, mut grid) = (0, 0);
         for leg in path {
             if !good || self.marked(&leg.frame(), gap, own, |p| leg.far2(p)) {
                 good = false;
@@ -287,8 +316,10 @@ impl Scene {
             }
             let mut found = Vec::new();
             let near = leg.frame().grow(along);
-            // Идёт ли выноска вдоль линии. У самого якоря своя линия рядом всегда
-            let hugs = |s: &Segment, met: bool| {
+            // Идёт ли выноска вдоль линии. У самого якоря своя кривая рядом всегда:
+            // ближе `zone` она не в счёт. Опорной это не прощается — на оси выноска
+            // пропала бы
+            let hugs = |s: &Segment, met: bool, zone: f64| {
                 let far = || {
                     let there = [s.a, s.b].map(|p| leg.far2(p));
                     let back = [leg.a, leg.b].map(|p| s.far2(p));
@@ -298,23 +329,35 @@ impl Scene {
             };
             self.data.visit(&near, |i, s| {
                 let met = leg.meet(s);
-                good &= !hugs(s, met.is_some());
+                good &= !hugs(s, met.is_some(), zone) || (last && met.is_some());
                 if let Some(p) = met {
                     points.push(p);
                     found.push(i);
                 }
             });
-            good = good && !self.guides.any(&near, |_, s| hugs(s, leg.meet(s).is_some()));
+            let mut along_guide = false;
+            self.guides.visit(&near, |_, s| {
+                let met = leg.meet(s).is_some();
+                along_guide |= hugs(s, met, 0.0);
+                axes += u32::from(met);
+            });
+            axes += u32::from(along_guide);
+            good &= last || !along_guide;
+            grid += self.ruled(&leg.frame());
             let order = &self.data.order;
             hits.extend(found.into_iter().filter_map(|i| order.get(i)));
         }
-        for p in points {
+        for p in points.into_iter().filter(|_| !last) {
             let spot = Rect { x: p.x, y: p.y, width: 0.0, height: 0.0 };
-            good = good && !self.marked(&spot, node, own, |m| spot.far2(m));
+            good = good && spot.far2(own) >= node * node;
+            // До самой точки, а не до края её знака
+            let there = spot.grow(node);
+            let close = |_, s: &Segment| spot.far2(s.a) < node * node;
+            good = good && !self.markers.any(&there, close);
         }
-        let count = passes(&mut hits);
+        let data = passes(&mut hits);
         self.found = hits;
-        good.then_some(count)
+        good.then_some(Crossed { data, near: 0, axes, grid })
     }
 }
 
@@ -341,23 +384,30 @@ mod tests {
         // Волна из мелких отрезков проходит насквозь: один проход, а не сорок
         let wave: Vec<f64> =
             (0..=200).flat_map(|i| [f64::from(i), 48.0 + f64::from(i % 3)]).collect();
-        assert_eq!(scene(&[&wave], &[]).under(&BOX), Crossed { data: 1, grid: 1 });
+        assert_eq!(
+            scene(&[&wave], &[]).under(&BOX),
+            Crossed { data: 1, near: 1, axes: 0, grid: 1 }
+        );
         // Туда и обратно — два; разрыв внутри — тоже два куска
         let twice = [0.0, 44.0, 100.0, 44.0, 100.0, 52.0, 0.0, 52.0];
         assert_eq!(scene(&[&twice], &[]).under(&BOX).data, 2);
         let torn = [0.0, 48.0, 55.0, 48.0, f64::NAN, f64::NAN, 60.0, 48.0, 90.0, 48.0];
         assert_eq!(scene(&[&torn], &[]).under(&BOX).data, 2);
         assert_eq!(scene(&[&twice, &wave], &[]).under(&BOX).data, 3);
-        // Просвет до линии — 4 точки
-        assert_eq!(scene(&[&[0.0, 36.0, 200.0, 36.0]], &[]).under(&BOX).data, 0);
-        assert_eq!(scene(&[&[0.0, 36.5, 200.0, 36.5]], &[]).under(&BOX).data, 1);
+        // Просвет до линии — 4 точки: ближе — хуже, но не закрыто
+        let near = |y| {
+            let found = scene(&[&[0.0, y, 200.0, y]], &[]).under(&BOX);
+            (found.data, found.near)
+        };
+        assert_eq!([36.0, 36.5, 40.0, 40.5].map(near), [(0, 0), (0, 1), (0, 1), (1, 1)]);
     }
 
     #[test]
     fn foreign_markers_are_kept_clear() {
         let mut one = scene(&[], &[(86.0, 48.0)]);
         assert!(one.hides(&BOX, AWAY));
-        assert!(!one.hides(&BOX, Point { x: 86.5, y: 48.0 }), "свой маркер");
+        assert!(!one.hides(&BOX, Point { x: 89.0, y: 48.0 }), "свой маркер");
+        assert!(one.hides(&BOX, Point { x: 89.5, y: 48.0 }));
         assert!(!scene(&[], &[(88.0, 48.0)]).hides(&BOX, AWAY));
         // Отметка за краем поля всё ещё видна наполовину
         let edge = Rect { x: 2.0, ..BOX };
@@ -372,18 +422,36 @@ mod tests {
     fn a_leader_crosses_only_straight() {
         let curve = [0.0, 50.0, 200.0, 50.0];
         let own = Point { x: 60.0, y: 20.0 };
+        let data = |one: &mut Scene, path: &[Segment], own| {
+            one.across(path, own, 18.0, false).map(|c| c.data)
+        };
         let mut one = scene(&[&curve], &[]);
-        assert_eq!(one.across(&leg(60.0, 26.0, 60.0, 80.0), own, 18.0), Some(1));
-        assert_eq!(one.across(&leg(60.0, 26.0, 160.0, 60.0), own, 18.0), None, "вкось");
-        assert_eq!(one.across(&leg(60.0, 48.0, 160.0, 48.0), own, 18.0), None, "вдоль");
-        assert_eq!(one.across(&leg(60.0, 46.0, 160.0, 46.0), own, 18.0), Some(0));
+        assert_eq!(data(&mut one, &leg(60.0, 26.0, 60.0, 80.0), own), Some(1));
+        assert_eq!(data(&mut one, &leg(60.0, 26.0, 160.0, 60.0), own), None, "вкось");
+        assert_eq!(data(&mut one, &leg(60.0, 48.0, 160.0, 48.0), own), None, "вдоль");
+        assert_eq!(data(&mut one, &leg(60.0, 46.0, 160.0, 46.0), own), Some(0));
         let mut near = scene(&[&curve], &[(70.0, 50.0)]);
-        assert_eq!(near.across(&leg(60.0, 26.0, 60.0, 80.0), own, 18.0), None, "рядом узел");
-        // Опорную линию пересекать можно даром, вести вдоль неё — нельзя
+        assert_eq!(data(&mut near, &leg(60.0, 26.0, 60.0, 80.0), own), None, "рядом узел");
+        for (y, want) in [(39.0, None), (38.0, Some(1))] {
+            let own = Point { x: 60.0, y };
+            assert_eq!(data(&mut one, &leg(60.0, 45.0, 60.0, 80.0), own), want, "своя точка: {y}");
+        }
+        // Последнее средство: вкось и рядом с узлом — можно, сквозь маркер и вдоль — нет
+        let mut last = |path: &[Segment]| near.across(path, own, 18.0, true).map(|c| c.data);
+        assert_eq!(last(&leg(60.0, 26.0, 160.0, 60.0)), Some(1));
+        assert_eq!(last(&leg(60.0, 26.0, 60.0, 80.0)), Some(1));
+        assert_eq!(last(&leg(68.0, 26.0, 68.0, 80.0)), None);
+        assert_eq!(last(&leg(100.0, 48.0, 160.0, 48.0)), None);
+        // Опорную линию пересекать можно, вести вдоль неё — нельзя
         let lines = [Line { kind: LineKind::Guide, points: &curve }];
-        let mut circle = Scene::new(FIELD, &lines, &[], (&[], &[]), CLEAR);
-        assert_eq!(circle.across(&leg(60.0, 26.0, 60.0, 80.0), own, 18.0), Some(0));
-        assert_eq!(circle.across(&leg(60.0, 48.0, 160.0, 48.0), own, 18.0), None);
+        let mut axis = Scene::new(FIELD, &lines, &[], (&[80.0], &[30.0]), CLEAR);
+        let free = Some(Crossed { data: 0, near: 0, axes: 1, grid: 1 });
+        assert_eq!(axis.across(&leg(60.0, 26.0, 60.0, 80.0), own, 18.0, false), free);
+        assert_eq!(axis.across(&leg(60.0, 48.0, 160.0, 48.0), own, 18.0, false), None);
+        let along = Some(Crossed { data: 0, near: 0, axes: 1, grid: 0 });
+        assert_eq!(axis.across(&leg(60.0, 48.0, 78.0, 48.0), own, 18.0, true), along);
+        let on = Point { x: 60.0, y: 50.0 };
+        assert_eq!(axis.across(&leg(66.0, 50.0, 90.0, 50.0), on, 18.0, false), None, "по оси");
     }
 
     /// Точка за краем поля и поле больше сетки клеток — не паника.

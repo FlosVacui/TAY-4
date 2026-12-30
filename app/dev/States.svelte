@@ -14,6 +14,14 @@
   const spec = $derived(STATES.find((s) => s.id === id) ?? STATES[0]);
   const groups = [...new Set(STATES.map((s) => s.group))];
 
+  /** Сменить состояние без перезагрузки: так аудит успевает пройти всю витрину. */
+  Object.assign(window, {
+    showState(next: string, words: Lang) {
+      id = next;
+      lang = words;
+    },
+  });
+
   $effect(() => {
     const latency = query.get('latency');
     if (!bare) history.replaceState(null, '', `?${new URLSearchParams({ id, lang, theme, ...(latency && { latency }) })}`);

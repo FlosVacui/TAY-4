@@ -248,11 +248,12 @@
   .heads { overflow-wrap: anywhere; }
   .heads span:first-child, .name, .note, .group button { text-align: left; }
   .row { font-size: var(--font-size-sm); gap: 0; border-bottom: var(--border-hairline) solid var(--color-border-subtle); }
-  .sr { position: absolute; clip-path: inset(50%); overflow: hidden; width: var(--border-hairline); white-space: nowrap; }
+  .sr { position: absolute; inset-inline-start: 0; clip-path: inset(50%); white-space: nowrap; }
   .row:hover:not(.selected) { background: var(--color-surface-hover); }
   .selected { background: var(--color-row-current); }
   .child.selected .label { text-decoration: underline; }
   .choose {
+    position: relative;
     flex: 1;
     border: 0;
     border-inline-start: var(--border-status) solid transparent;
@@ -296,6 +297,11 @@
     }
     .selected button.choose[aria-pressed='true']:enabled { border-inline-start-color: var(--color-on-accent); }
     .selected :global(canvas) { background: var(--plot-bg); }
-    .selected button:focus-visible { outline-color: var(--color-on-accent); }
+    .selected .value { color: inherit; }
+    .selected button:focus-visible {
+      box-shadow: none;
+      outline-color: var(--color-on-accent);
+      outline-offset: calc(-1 * var(--border-focus-ring));
+    }
   }
 </style>

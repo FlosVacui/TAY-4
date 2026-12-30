@@ -65,7 +65,8 @@ const apart = (a: FieldRect, b: FieldRect) =>
 
 // Узел 1,671 — это срез 1,6714: он подписан один раз
 const GRID = ['0,2786', '0,5571', '0,8357', '1,114', '1,393'].map((n) => `ω = ${n}`);
-const CUTS = ['1,3186', '1,6714'].map((n) => `ω = ${n}`);
+/** Обязательные: срез, ω180 и критическая точка. */
+const CUTS = [...['1,3186', '1,6714'].map((n) => `ω = ${n}`), '\u22121'];
 
 describe('Найквист UC-04, пять кривых по шесть отметок', () => {
   // Поле вкладки при 1280×640 и при 1920×1080
@@ -123,6 +124,13 @@ describe('Найквист UC-04, пять кривых по шесть отме
   });
 });
 
+const answer = (id: string, kind: string) => {
+  const found = scenario(id).answers.find((a) => a.study.kind === kind && a.result)?.result;
+  const own = found && plotted(found);
+  if (!own) throw new Error(`нет образца ${id} ${kind}`);
+  return own;
+};
+
 describe('запрос к ядру', () => {
   it('отказ ядра — подписи названы невошедшими, а не забыты', () => {
     const [current] = family('0.702');
@@ -134,8 +142,15 @@ describe('запрос к ядру', () => {
     plot.resize(622, 285);
     plot.show(current ?? null);
     expect(plot.model()?.labels).toEqual([]);
-    expect(plot.model()?.missed).toHaveLength(7);
+    expect(plot.model()?.missed).toHaveLength(8);
     expect(plot.model()?.missed?.every((m) => m.reason === 'failed')).toBe(true);
+    // У разрывов названа своя кривая
+    const own = answer('special', 'bode');
+    plot.show(own);
+    const words = (plot.model()?.missed ?? []).filter((m) => !richText(m.text).startsWith('ω'));
+    expect(words.length).toBeGreaterThan(0);
+    const series = (plot.model()?.curves ?? []).map((c) => c.series);
+    for (const m of words) expect(series).toContain(m.series);
   });
 
   it('поле без размера и участок без значения', () => {
@@ -152,12 +167,6 @@ describe('запрос к ядру', () => {
 });
 
 describe('что уходит в ядро', () => {
-  const answer = (id: string, kind: string) => {
-    const found = scenario(id).answers.find((a) => a.study.kind === kind && a.result)?.result;
-    const own = found && plotted(found);
-    if (!own) throw new Error(`нет образца ${id} ${kind}`);
-    return own;
-  };
   const drawn = (own: Plotted, options = {}, fontSize = 12) => {
     const plot = new PlotController(core, texts, () => undefined);
     plot.setOptions({ marginArc: false, indicatorMarks: true, ...options });
@@ -194,13 +203,71 @@ describe('что уходит в ядро', () => {
     expect(band?.slice(8, 10)).toEqual(band?.slice(0, 2) ?? 'нет полосы');
   });
 
-  it('выноска в широком окне длиннее', () => {
+  it('выноска в широком поле длиннее; решает поле, а не кегль и не окно (R-uib-34)', () => {
+    const plot = five(622, 285);
+    const reach = () => {
+      plot.model();
+      return last.request.gaps.reach;
+    };
+    plot.metrics({ markerStep: 90, fontSize: 16 });
+    expect(reach()).toBe(96);
+    plot.resize(999, 700);
+    expect(reach()).toBe(96);
+    plot.resize(1000, 700);
+    expect(reach()).toBe(160);
+  });
+
+  it('индекс на экране — три четверти кегля, но не мельче 12 точек; границу задаёт профиль', () => {
+    const [own] = family('0.702');
+    if (!own) throw new Error();
+    const script = (size: number) => {
+      drawn(own, {}, size);
+      return last.request.font.script;
+    };
+    expect([10, 12, 13, 16, 20].map(script)).toEqual([10, 12, 12, 12, 15]);
+    const plot = five(622, 285);
+    plot.metrics({ markerStep: 90, fontSize: 12, leastScript: 0 });
+    plot.model();
+    expect(last.request.font.script).toBe(9);
+  });
+
+  it('единичная окружность и дуга запаса — линии данных, оси — нет', () => {
     const [own] = family('0.702');
     if (!own) throw new Error();
     drawn(own);
-    expect(last.request.gaps.reach).toBe(96);
-    drawn(own, {}, 16);
-    expect(last.request.gaps.reach).toBe(160);
+    const lines = (kind: 'data' | 'guide') => last.request.lines.filter((l) => l.kind === kind).length;
+    const before = [lines('data'), lines('guide')];
+    drawn(own, { marginArc: true });
+    expect([lines('data'), lines('guide')]).toEqual([(before[0] ?? 0) + 2, before[1]]);
+    // Re = 0 и Im = 0: окно их пока не рисует, но подписи обходят, как и в файле
+    expect(before[1]).toBe(2);
+  });
+
+  it('«−1» подписана, пока критическая точка видна, и места не теряет (R-uib-33)', () => {
+    const plot = five(622, 285);
+    const critical = () => last.request.labels.find((l) => l.id === 'critical');
+    plot.model();
+    expect(critical()).toMatchObject({ priority: 1, radius: 4.5, text: [{ text: '\u22121' }] });
+    for (const [width, height] of [[622, 285], [380, 370], [1262, 750], [300, 200]] as const) {
+      plot.resize(width, height);
+      expect(names(plot), `${width}×${height}`).toContain('\u22121');
+    }
+    plot.limits({ x: { from: 0, to: 4 }, y: [{ from: -2, to: 2 }] });
+    plot.resize(400, 400);
+    expect(names(plot)).not.toContain('\u22121');
+    // И потерянной не названа: её нет на рисунке
+    expect((plot.model()?.missed ?? []).map((m) => richText(m.text))).not.toContain('\u22121');
+    // На других диаграммах такой точки нет
+    drawn(answer('uc-05', 'bode'));
+    expect(critical()).toBeUndefined();
+  });
+
+  it('невошедшая подпись называет свою серию', () => {
+    const plot = five(120, 90);
+    const missed = plot.model()?.missed ?? [];
+    const own = missed.filter((m) => richText(m.text).startsWith('ω'));
+    expect(own.length).toBeGreaterThan(0);
+    for (const m of own) expect(['current', 'held-1', 'held-2', 'held-3', 'held-4']).toContain(m.series);
   });
 
   it('участков без значения больше четырёх — остальные названы', () => {
@@ -214,6 +281,8 @@ describe('что уходит в ядро', () => {
     expect(last.request.labels).toHaveLength(4);
     expect(model?.missed?.filter((m) => m.required && m.reason === 'noRoom').length).toBeGreaterThanOrEqual(2);
     expect((model?.labels.length ?? 0) + (model?.missed?.length ?? 0)).toBe(6);
+    const series = (model?.curves ?? []).map((c) => c.series);
+    for (const m of model?.missed ?? []) expect(series).toContain(m.series);
   });
 });
 

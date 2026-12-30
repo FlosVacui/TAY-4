@@ -242,12 +242,30 @@
     border: 0;
     background: transparent;
   }
+  .compact .left :global([data-area='values'] .slider) {
+    align-self: flex-start;
+  }
   .compact .left :global([data-area='values']:focus-within) {
     max-height: var(--layout-values-max-h);
     flex-wrap: wrap;
   }
   .compact .left :global([data-area='values'] h2) { display: none; }
   .compact .center { min-height: 0; }
+  /* Оставляем видимым элемент, к которому перешли с клавиатуры. */
+  .window:has(aside:focus-within) + :global([data-part='notices']) {
+    inset-inline: 0 auto;
+  }
+  .window:has(:global([data-area='settings']:focus-within)) + :global([data-part='notices']) {
+    max-height: 50%;
+  }
+  .window:has(.compact .left:focus-within) + :global([data-part='notices']) {
+    bottom: calc(var(--layout-status) + var(--layout-setbar));
+  }
+  .window:has(.compact :global([data-area='plot']:focus-visible)) + :global([data-part='notices']) {
+    top: 0;
+    bottom: auto;
+    max-height: calc(var(--layout-toolbar) + var(--layout-menu) + var(--layout-tabbar));
+  }
   .window:has(.compact) :global([data-part='status']) {
     gap: var(--space-4);
     overflow-x: auto;

@@ -71,6 +71,10 @@
   --size-palette-field: 280px;
   --size-palette-field-min: 150px;
   --size-progress: 6px;
+  --layout-head: 52px;
+  --layout-head-wide: 60px;
+  --layout-foot: 30px;
+  --layout-foot-wide: 36px;
   --layout-menu: 24px;
   --layout-toolbar: 36px;
   --layout-status: 24px;
@@ -79,18 +83,11 @@
   --layout-cursorbar: 24px;
   --layout-legend: 24px;
   --layout-left: 320px;
-  --layout-left-wide: 380px;
   --layout-indicators: 260px;
-  --layout-indicators-wide: 440px;
-  --layout-strip: 32px;
   --layout-task: 260px;
-  --layout-task-wide: 320px;
-  --layout-view-min-w: 480px;
   --layout-values-max-h: 160px;
   --layout-view-min-h: 200px;
   --layout-tabs-min: 560px;
-  --layout-bp-narrow: 1280px;
-  --layout-bp-wide: 1600px;
   --layer-field-error: 1;
   --layer-notices: 20;
   --notice-timeout: 8000ms;
@@ -206,6 +203,7 @@
   --plot-unit: #6A7380;
   --plot-crit: #C81E1E;
   --plot-cursor: #0F7A55;
+  --plot-family-line: #9C4400;
   --plot-accent: #B0186A;
   --curve-0: #1F5FD1;
   --curve-1: #7E8904;
@@ -258,6 +256,7 @@
   --plot-unit: #8A93A0;
   --plot-crit: #FF6B6B;
   --plot-cursor: #4FD1A1;
+  --plot-family-line: #FFB259;
   --plot-accent: #F472B6;
   --curve-0: #6D96EC;
   --curve-1: #BBCA09;
@@ -310,6 +309,7 @@
   --plot-unit: #BDBDBD;
   --plot-crit: #FF6B6B;
   --plot-cursor: #00FFFF;
+  --plot-family-line: #FFD18A;
   --plot-accent: #FF80FF;
   --curve-0: #FFE500;
   --curve-1: #FFFFFF;
@@ -363,6 +363,7 @@
   --plot-unit: #8A93A0;
   --plot-crit: #FF6B6B;
   --plot-cursor: #4FD1A1;
+  --plot-family-line: #FFB259;
   --plot-accent: #F472B6;
   --curve-0: #6D96EC;
   --curve-1: #BBCA09;
@@ -417,6 +418,7 @@
   --plot-unit: #BDBDBD;
   --plot-crit: #FF6B6B;
   --plot-cursor: #00FFFF;
+  --plot-family-line: #FFD18A;
   --plot-accent: #FF80FF;
   --curve-0: #FFE500;
   --curve-1: #FFFFFF;
@@ -470,6 +472,7 @@
   --plot-unit: CanvasText;
   --plot-crit: CanvasText;
   --plot-cursor: LinkText;
+  --plot-family-line: CanvasText;
   --plot-accent: LinkText;
   --curve-0: Highlight;
   --curve-1: CanvasText;
@@ -1389,13 +1392,22 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-lang
 window.addEventListener('load', () => { const f = P.get('focus'); if (f) { const e = document.querySelector(f); if (e) e.focus({ focusVisible: true }); } });
 // Рамка фокуса на диаграмме — внутри поля, чтобы её не обрезал overflow.
 document.head.insertAdjacentHTML('beforeend', '<style>svg[tabindex]:focus-visible{outline:3px solid var(--color-focus, var(--focus));outline-offset:-3px;border-radius:4px}</style>');
-// ?audit=1 — проверка по отрисованному экрану (WCAG 2.2: 1.4.3, 1.4.11, 2.5.8). Итог — в <pre id="audit"> (читает audit.py).
+// Проверка по отрисованному экрану (WCAG 2.2: 1.4.3, 1.4.11, 2.5.8), правила — 3.4, раздел 12. Экземпляр один: в макеты его
+// вставляет build.py, на страницах программы запускает app/tests/e2e/audit.spec.ts. Внешнего здесь ничего нет.
+// `where` — чем страница отличается от макетов: `skip` — чего не смотреть, `bordered` — у чего обязана быть рамка,
+// `contrast: false` — без цвета и рамок: он от размера окна не зависит. `app` — ещё и обрезанный текст, и кнопки с полями без имени: макеты этого не обещали. В `found` у каждого нарушения —
+// место: по нему сверяют список исключений.
 // С 3.4 (R-3.3-22): фон под текстом берётся из стопки элементов под точкой (document.elementsFromPoint), с заливками фигур SVG,
 // прозрачностью цвета и opacity элемента и предков; невидимый текст (перекрыт, обрезан, opacity 0) не считается;
 // выключенные элементы (WCAG их не нормирует) считаются отдельно. Нетекстовые элементы: рамки полей и кнопок, дорожка
 // и ползунок переключателя, отметка выбранной вкладки и сегмента, значки без текста, рамка фокуса каждого элемента,
 // кривые, маркеры, оси, курсор и линии схемы (data-nt) — не меньше 3 : 1 к соседнему цвету.
-function auditScreen() {
+function auditScreen({
+  skip = '#audit',
+  bordered = 'input:not([type=hidden]):not(.palette input), select, textarea, .tsel, .pill, .seg, .btn, .info, .num, .pal',
+  contrast = true,
+  app = false,
+} = {}) {
   const rgb = c => {
     const m = (c || '').match(/-?[\d.]+(e-?\d+)?/g); if (!m || c === 'transparent' || c === 'none') return [0, 0, 0, 0];
     const v = m.map(Number);
@@ -1407,15 +1419,26 @@ function auditScreen() {
   const mix = (f, b) => { const a = f[3] === undefined ? 1 : f[3]; return [0, 1, 2].map(i => f[i] * a + b[i] * (1 - a)); };
   const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const cs = e => getComputedStyle(e);
-  const opac = e => { let o = 1; for (let n = e; n && n.nodeType === 1; n = n.parentElement) o *= parseFloat(cs(n).opacity); return o; };
+  // Плавная смена темы не должна попасть в замер на полпути
+  for (const a of document.getAnimations()) try { a.finish(); } catch (_) { a.cancel(); }   // у бесконечной конца нет
+  const seenOpacity = new Map();
+  const opac = e => {
+    if (!e || e.nodeType !== 1) return 1;
+    let o = seenOpacity.get(e);
+    if (o === undefined) { o = parseFloat(cs(e).opacity) * opac(e.parentElement); seenOpacity.set(e, o); }
+    return o;
+  };
   const isSvgShape = e => e instanceof SVGGeometryElement;
   // Цвет, которым слой закрашивает точку (x, y), или null.
+  let fills = new Map();
   function paint(e, x, y) {
-    const st = cs(e), o = opac(e);
     if (!(e instanceof SVGElement) || e.tagName.toLowerCase() === 'svg' || e instanceof SVGForeignObjectElement) {
-      const c = rgb(st.backgroundColor); return c[3] > 0 ? [c[0], c[1], c[2], c[3] * o] : null;
+      let own = fills.get(e);   // заливка HTML от точки не зависит
+      if (own === undefined) { const c = rgb(cs(e).backgroundColor); own = c[3] > 0 ? [c[0], c[1], c[2], c[3] * opac(e)] : null; fills.set(e, own); }
+      return own;
     }
     if (!isSvgShape(e)) return null;
+    const st = cs(e), o = opac(e);
     let pt; try { const m = e.getScreenCTM().inverse(); pt = new DOMPoint(x, y).matrixTransform(m); } catch (_) { return null; }
     if (st.fill !== 'none' && !st.fill.startsWith('url') && e.isPointInFill(pt)) { const c = rgb(st.fill); return [c[0], c[1], c[2], c[3] * parseFloat(st.fillOpacity) * o]; }
     // Тонкие линии (кривые, сетка) — не фон: текст поверх линии читается по полю вокруг неё.
@@ -1426,6 +1449,8 @@ function auditScreen() {
     for (const n of [document.documentElement, document.body]) { const c = rgb(cs(n).backgroundColor); if (c[3] > 0) return c.slice(0, 3); }
     return matchMedia('(prefers-color-scheme: dark)').matches ? [18, 18, 18] : [255, 255, 255];
   }
+  // Чужой — не предок, не потомок и не сосед по тому же рисунку
+  const alien = (l, self) => !self.contains(l) && !l.contains(self) && !(self.ownerSVGElement && self.ownerSVGElement === l.ownerSVGElement);
   // Фон под точкой без самого элемента `self` (и без всего, что над ним); includeSelf — с заливкой самого элемента.
   function bgAt(x, y, self, includeSelf) {
     const stack = document.elementsFromPoint(x, y);
@@ -1433,20 +1458,31 @@ function auditScreen() {
     if (self && i < 0 && self instanceof SVGElement && self.ownerSVGElement && !(self instanceof SVGGeometryElement || self instanceof SVGTextContentElement)) {
       i = stack.indexOf(self.ownerSVGElement); includeSelf = true;   // <g> в стопку не попадает: берём его <svg>
     }
-    if (self && i < 0) return null;                          // элемента в точке не видно: перекрыт или обрезан
+    if (self && i < 0) return null;                          // элемента в точке не видно: обрезан или под диалогом
+    if (self && stack.slice(0, i).some(l => alien(l, self) && (paint(l, x, y)?.[3] ?? 0) > 0.95)) return null;   // закрыт чужим слоем
     const below = stack.slice(i < 0 ? 0 : includeSelf ? i : i + 1).reverse();
     let bg = canvasColor();
     for (const l of below) { const c = paint(l, x, y); if (c && c[3] > 0) bg = mix(c, bg); }
     return bg;
   }
-  const keep = document.createElement('style'); keep.textContent = '*{pointer-events:auto!important}'; document.head.appendChild(keep);
-  const res = { text: 0, textFail: [], hidden: 0, disabled: 0, nonText: 0, nonTextFail: [], focus: 0, focusFail: [], targets: 0, small: [], smallText: [] };
+  const keep = new CSSStyleSheet(); keep.replaceSync('*{pointer-events:auto!important}'); document.adoptedStyleSheets.push(keep);
+  const res = { text: 0, textFail: [], hidden: 0, disabled: 0, nonText: 0, nonTextFail: [], focus: 0, focusFail: [], targets: 0, small: [], smallText: [], found: [] };
+  const skipped = e => !!e.closest(skip);
+  // Место: область или часть окна и сам элемент. Классы Svelte с хешем не годятся: они меняются.
+  const placeOf = e => {
+    const zone = e.closest('[data-area]')?.dataset.area ?? e.closest('[data-part]')?.dataset.part ?? 'page';
+    if (e.closest('.katex')) return `${zone} katex`;
+    const own = [...e.classList].find(c => !c.startsWith('svelte-'));
+    return `${zone} ${e.getAttribute('role') ?? e.tagName.toLowerCase()}${own ? '.' + own : ''}`;
+  };
+  const bad = (rule, e, text) => { res[rule].push(text); res.found.push({ rule, place: placeOf(e), text }); };
   const MIN_FONT = 12;   // 3.4: наименьший кегль на экране — --font-size-sm (R-3.4-1)
   const isLarge = st => { const size = parseFloat(st.fontSize), bold = parseInt(st.fontWeight, 10) >= 700; return size >= 24 || (bold && size >= 18.66); };
   // Проверка одного «текста» по точкам: fg — цвет текста, e — элемент, includeSelf — фон самого элемента под текстом.
   function textCheck(label, fg, e, rects, includeSelf, st, scale = 1) {
     let worst = Infinity, seen = false;
-    for (const r of rects) for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5]]) {
+    // Одному знаку хватает центра: до краёв от него несколько точек
+    for (const r of rects) for (const [fx, fy] of r.width < 16 ? [[0.5, 0.5]] : [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5]]) {
       const x = r.left + r.width * fx, y = r.top + r.height * fy;
       if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
       const bg = bgAt(x, y, e, includeSelf); if (!bg) continue;
@@ -1455,15 +1491,25 @@ function auditScreen() {
     if (!seen) { res.hidden++; return; }
     if (disabled(e)) { res.disabled++; return; }
     res.text++;
-    if (worst < (isLarge(st) ? 3 : 4.5)) res.textFail.push(`${label.slice(0, 30)} ${worst.toFixed(2)}`);
+    if (worst < (isLarge(st) ? 3 : 4.5)) bad('textFail', e, `${label.slice(0, 30)} ${worst.toFixed(2)}`);
     const px = parseFloat(st.fontSize) * scale;
-    if (px < MIN_FONT - 0.05) res.smallText.push(`${label.slice(0, 24)} ${px.toFixed(1)}px`);
+    if (px < MIN_FONT - 0.05) bad('smallText', e, `${label.slice(0, 24)} ${px.toFixed(1)}px`);
   }
   const disabled = e => !!e.closest(':disabled, [aria-disabled=true]');
+  const center = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r]; };
+  const visible = e => { const [x, y, r] = center(e); return !skipped(e) && r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && cs(e).visibility !== 'hidden'; };
+  function nt(e, what, c, against) {
+    if (!against) return; res.nonText++;
+    const k = ratio(mix(c, against), against);
+    if (k < 3) bad('nonTextFail', e, `${what} «${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}» ${k.toFixed(2)}`);
+  }
+  const outerBg = e => { const [x, y] = center(e); return bgAt(x, y, e, false); };
+  const ownBg = e => { const [x, y] = center(e); return bgAt(x, y, e, true); };
+  if (contrast) {
   // --- 1.4.3: текст ---
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const e = n.parentElement; if (!e || !n.textContent.trim() || e.closest('#audit, script, style, title')) continue;
+    const e = n.parentElement; if (!e || !n.textContent.trim() || e.closest('script, style, title') || skipped(e)) continue;
     const st = cs(e); if (st.visibility === 'hidden' || st.display === 'none') continue;
     const o = opac(e); if (o === 0) { res.hidden++; continue; }
     const svgText = e instanceof SVGElement;
@@ -1477,15 +1523,21 @@ function auditScreen() {
   }
   // Значения полей ввода — не текстовые узлы, но это главные числа экрана (R-3.4-3)
   for (const e of document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea')) {
-    const v = (e.value || e.placeholder || '').trim(); if (!v) continue;
+    const v = (e.value || e.placeholder || '').trim(); if (!v || e.type === 'range' || skipped(e)) continue;
     const st = cs(e); if (st.visibility === 'hidden' || st.display === 'none') continue;
     const fg = rgb(e.value ? st.color : getComputedStyle(e, '::placeholder').color); fg[3] = (fg[3] === undefined ? 1 : fg[3]) * opac(e);
     const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
     textCheck('[поле] ' + v, fg, e, [r], true, st);
   }
+  // Выбранное в списке — тоже не текстовый узел
+  for (const e of document.querySelectorAll('select')) {
+    if (skipped(e) || !e.selectedOptions[0]) continue;
+    const st = cs(e), fg = rgb(st.color); fg[3] *= opac(e);
+    const r = e.getBoundingClientRect(); if (r.width && r.height) textCheck('[список] ' + e.selectedOptions[0].text, fg, e, [r], true, st);
+  }
   // Текст из content: у ::before и ::after (знак «!» ошибки поля и т. п.)
-  for (const e of document.body.querySelectorAll('*')) {
-    if (e.closest('#audit, script, style')) continue;
+  for (const e of document.body.querySelectorAll('*:not(.katex *, script, style)')) {
+    if (skipped(e)) continue;
     for (const pe of ['::before', '::after']) {
       const ps = getComputedStyle(e, pe), c = ps.content;
       if (!c || c === 'none' || c === 'normal' || !/^["'].*\S.*["']$/.test(c)) continue;
@@ -1498,38 +1550,44 @@ function auditScreen() {
       if (own[3] > 0) bg = mix(own, bg);
       if (disabled(e)) { res.disabled++; continue; }
       res.text++; const k = ratio(mix(fg, bg), bg);
-      if (k < (isLarge(ps) ? 3 : 4.5)) res.textFail.push(`[${pe} ${c.slice(1, -1)}] ${k.toFixed(2)}`);
-      if (parseFloat(ps.fontSize) < MIN_FONT - 0.05) res.smallText.push(`[${pe}] ${parseFloat(ps.fontSize).toFixed(1)}px`);
+      if (k < (isLarge(ps) ? 3 : 4.5)) bad('textFail', e, `[${pe} ${c.slice(1, -1)}] ${k.toFixed(2)}`);
+      if (parseFloat(ps.fontSize) < MIN_FONT - 0.05) bad('smallText', e, `[${pe}] ${parseFloat(ps.fontSize).toFixed(1)}px`);
     }
   }
   // --- 1.4.11: нетекстовые элементы ---
-  const center = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r]; };
-  const visible = e => { const [x, y, r] = center(e); return r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x < innerWidth && y < innerHeight && cs(e).visibility !== 'hidden'; };
-  function nt(e, what, c, against) {
-    if (!against) return; res.nonText++;
-    const k = ratio(mix(c, against), against);
-    if (k < 3) res.nonTextFail.push(`${what} «${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}» ${k.toFixed(2)}`);
-  }
-  const outerBg = e => { const [x, y] = center(e); return bgAt(x, y, e, false); };
-  const ownBg = e => { const [x, y] = center(e); return bgAt(x, y, e, true); };
   // рамка обязательна: поля, списки, кнопки с рамкой, сегменты, «i»
-  for (const e of document.querySelectorAll('input:not([type=hidden]):not(.palette input), select, textarea, .tsel, .pill, .seg, .btn, .info, .num, .pal')) {
+  for (const e of document.querySelectorAll(bordered)) {
     if (!visible(e) || disabled(e)) continue;
     const st = cs(e), bw = parseFloat(st.borderTopWidth) || parseFloat(st.borderLeftWidth), bc = rgb(st.borderTopColor || st.borderLeftColor);
     const out = outerBg(e); if (!out) continue;
     const own = ownBg(e), byBorder = bw >= 1 && ratio(mix(bc, out), out) >= 3, byFill = own && ratio(own, out) >= 3;
-    res.nonText++; if (!byBorder && !byFill) res.nonTextFail.push(`рамка ${e.className || e.tagName} ${bw ? ratio(mix(bc, out), out).toFixed(2) : 'нет'}`);
+    res.nonText++; if (!byBorder && !byFill) bad('nonTextFail', e, `рамка ${e.className || e.tagName} ${bw ? ratio(mix(bc, out), out).toFixed(2) : 'нет'}`);
   }
   // переключатель: дорожка к фону и ползунок к дорожке
   for (const e of document.querySelectorAll('[role=switch]')) {
+    if (e.matches('input')) {   // в программе дорожка и ползунок — псевдоэлементы самого поля
+      const out = visible(e) && !disabled(e) && outerBg(e); if (!out) continue;
+      const [trc, knob] = ['::before', '::after'].map(pe => rgb(getComputedStyle(e, pe).backgroundColor));
+      nt(e, 'дорожка', trc, out); nt(e, 'ползунок', knob, mix(trc, out)); continue;
+    }
     const tr = e.querySelector('.sw2'); if (!tr || !visible(tr) || disabled(e)) continue;
     const [x, y] = center(tr), out = bgAt(x, y, tr, false), trc = rgb(cs(tr).backgroundColor);
     const bs = cs(tr).boxShadow, inset = bs.includes('inset') ? bs.match(/rgba?\([^)]*\)|color\([^)]*\)/) : null;
     nt(e, 'дорожка', inset ? rgb(inset[0]) : trc, out);   // у полой дорожки (контрастная тема) граница — кольцо box-shadow
     const th = rgb(getComputedStyle(tr, '::after').backgroundColor); nt(e, 'ползунок', th, mix(trc, out || [255, 255, 255]));
   }
+  // ползунок и ход счёта: цвет заполнения. Не задан — рисует браузер, и прочитать его нельзя
+  for (const e of document.querySelectorAll('input[type=range], progress')) {
+    const c = rgb(cs(e).accentColor); if (!/^(rgb|color)/.test(cs(e).accentColor) || !visible(e) || disabled(e)) continue;
+    c[3] *= opac(e); nt(e, e.matches('progress') ? 'ход счёта' : 'ползунок', c, outerBg(e));
+  }
   // выбранная вкладка — подчёркивание; нажатый сегмент — заливка к соседнему фону
-  for (const e of document.querySelectorAll('[role=tab][aria-selected=true]')) if (visible(e)) nt(e, 'вкладка', rgb(cs(e).borderBottomColor), outerBg(e));
+  for (const e of document.querySelectorAll('[role=tab][aria-selected=true]')) {
+    if (!visible(e)) continue;
+    // Отметка — подчёркивание или заливка: берётся та, что заметнее
+    const out = outerBg(e), line = rgb(cs(e).borderBottomColor), own = ownBg(e);
+    nt(e, 'вкладка', out && own && ratio(own, out) > ratio(mix(line, out), out) ? own : line, out);
+  }
   for (const e of document.querySelectorAll('.seg [aria-pressed=true]')) if (visible(e)) { const o = outerBg(e.parentElement); const sib = [...e.parentElement.children].find(b => b !== e && b.getAttribute('aria-pressed') !== 'true'); nt(e, 'сегмент', ownBg(e), sib ? ownBg(sib) : o); }
   // значки без текста
   for (const e of document.querySelectorAll('button, [role=button]')) {
@@ -1553,11 +1611,16 @@ function auditScreen() {
     const c = paints.reduce((best, p) => ratio(mix(p, against), against) > ratio(mix(best, against), against) ? p : best);
     nt(e, e.dataset.nt, c, against);
   }
+  }
   // рамка фокуса: каждый элемент в порядке Tab получает фокус с клавиатуры
   const was = document.activeElement;
-  for (const e of document.querySelectorAll('button, input, select, a[href], [tabindex="0"], [role=tab][tabindex="0"]')) {
+  for (const e of document.querySelectorAll('button, input, select, textarea, a[href], [tabindex="0"]')) {
     if (!visible(e) || disabled(e)) continue;
-    e.focus({ focusVisible: true, preventScroll: true }); if (document.activeElement !== e) continue;
+    // Прокрутка к элементу — как у человека: иначе за краем списка рамку сравнить не с чем
+    e.focus({ focusVisible: true }); if (document.activeElement !== e) continue;
+    fills = new Map();
+    // Закрыт или обрезан: у макетов под открытой палитрой это обычное дело, в программе — нарушение
+    if (!ownBg(e)) { if (app) bad('focusFail', e, `не видно: ${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)}`); continue; }
     const st = cs(e); res.focus++;
     const ow = parseFloat(st.outlineWidth), oc = rgb(st.outlineColor), on = st.outlineStyle !== 'none' && ow >= 2;
     let adj = ownBg(e); const ring = st.boxShadow.match(/(rgba?\([^)]*\)|color\([^)]*\)) 0px 0px 0px [3-9]px inset|inset 0px 0px 0px [3-9]px (rgba?\([^)]*\))/);
@@ -1570,28 +1633,84 @@ function auditScreen() {
     if (e instanceof SVGElement && e.querySelector && e.querySelector('rect.hit')) {   // блок схемы: рамка — обводка невидимого прямоугольника
       const h = e.querySelector('rect.hit'); const hs = cs(h); k = hs.stroke !== 'none' ? ratio(rgb(hs.stroke), outerBg(e) || [255, 255, 255]) : 0;
     }
-    if (k < 3) res.focusFail.push(`${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)} ${k.toFixed(2)}`);
+    if (k < 3) bad('focusFail', e, `${(e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20)} ${k.toFixed(2)}`);
   }
   if (was && was.focus) was.focus(); else document.activeElement && document.activeElement.blur();
-  keep.remove();
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== keep);
   // --- 2.5.8: мишени ---
-  for (const e of document.querySelectorAll('button, input, select, a[href], [role=switch], [role=tab], [tabindex="0"]')) {
-    const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue; res.targets++;
-    if (r.width < 24 || r.height < 24) res.small.push(`${(e.textContent || e.value || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 24)} ${Math.round(r.width)}×${Math.round(r.height)}`);
+  for (const e of document.querySelectorAll('button, input, select, textarea, a[href], [role=switch], [role=tab], [tabindex="0"]')) {
+    const r = e.getBoundingClientRect(); if (!r.width || !r.height || skipped(e)) continue; res.targets++;
+    if (r.width < 24 || r.height < 24) bad('small', e, `${(e.textContent || e.value || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 24)} ${Math.round(r.width)}×${Math.round(r.height)}`);
   }
   // Обрезка содержимого полос (3.2: полоса — одна строка, лишнее — в «⋯»; подписи не обрезаются)
   res.overflow = [];
   for (const e of document.querySelectorAll('.setbar, .cbar, .legend, .tabs, .toolbar, .cmdbar')) {
-    if (e.offsetParent && e.scrollWidth > e.clientWidth + 1) res.overflow.push(`${e.className.split(' ')[0]} ${e.scrollWidth}/${e.clientWidth}`);
+    if (e.offsetParent && e.scrollWidth > e.clientWidth + 1) bad('overflow', e, `${e.className.split(' ')[0]} ${e.scrollWidth}/${e.clientWidth}`);
+  }
+  // Обрезанный текст: виден не весь, и прокруткой не достать. Полный текст в подсказке обрезку извиняет.
+  res.cut = [];
+  if (app) {
+    const clips = v => v === 'hidden' || v === 'clip', scrolls = v => v === 'auto' || v === 'scroll';
+    // Закрыта ли часть прямоугольника предками, начиная с `from`
+    const lost = (box, from, spare) => {
+      let [x, y] = [true, true];
+      for (let a = from; a && (x || y); a = a.parentElement) {
+        const as = cs(a), root = a === document.documentElement;
+        const b = root ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : a.getBoundingClientRect();
+        // Прокрутка достаёт всё, кроме того, что левее и выше её начала
+        if (x && !root && scrolls(as.overflowX)) { x = false; if (box.left + a.scrollLeft < b.left - 2) return true; }
+        if (y && !root && scrolls(as.overflowY)) { y = false; if (box.top + a.scrollTop < b.top - spare) return true; }
+        if (x && (root || clips(as.overflowX)) && (box.right > b.right + 2 || box.left < b.left - 2)) return true;
+        if (y && (root || clips(as.overflowY)) && (box.bottom > b.bottom + spare || box.top < b.top - spare)) return true;
+        if (as.position === 'fixed') a = document.body;   // выше — только само окно
+      }
+      return false;
+    };
+    const unseen = e => { const st = cs(e); return st.visibility === 'hidden' || st.display === 'none' || opac(e) === 0; };
+    const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = words.nextNode(); n; n = words.nextNode()) {
+      const e = n.parentElement, text = n.textContent.trim();
+      if (!e || !text || skipped(e) || e.closest('script, style, title, option, .katex-mathml') || unseen(e)) continue;
+      const range = document.createRange(); range.selectNodeContents(n);
+      const box = range.getBoundingClientRect(); if (!box.width || !box.height) continue;
+      // Строка выше букв: по вертикали прощается треть
+      if (lost(box, e, Math.max(2, box.height * 0.35)) && !(e.closest('[title]')?.title ?? '').includes(text)) bad('cut', e, text.slice(0, 40));
+    }
+    // Сама прокручиваемая область ушла за край — вместе с ней и всё, что до неё не дотянулось
+    for (const e of document.body.querySelectorAll('*:not(.katex *, .formula)')) {
+      const st = cs(e); if (!scrolls(st.overflowX) && !scrolls(st.overflowY) || skipped(e) || unseen(e)) continue;
+      const box = e.getBoundingClientRect(); if (!box.width || !box.height || !e.textContent.trim()) continue;
+      if (lost(box, e.parentElement, 2)) bad('cut', e, `область ${Math.round(box.width)}×${Math.round(box.height)}`);
+    }
+  }
+  // Имя — слово или число: одного знака мало
+  res.nameFail = [];
+  if (app) {
+    const words = e => {
+      if (e.nodeType === 3) return e.data;
+      if (e.nodeType !== 1 || e.getAttribute('aria-hidden') === 'true') return '';
+      return e.getAttribute('aria-label') ?? [...e.childNodes].map(words).join(' ');
+    };
+    const nameOf = e => (e.getAttribute('aria-labelledby') ?? '').split(/\s+/).map(id => id && document.getElementById(id)).filter(Boolean).map(words).join(' ')
+      || e.getAttribute('aria-label') || [...(e.labels ?? [])].map(words).join(' ') || (e.matches('input, select, textarea') ? '' : words(e)) || e.title;
+    for (const e of document.querySelectorAll('button, input:not([type=hidden]), select, textarea, a[href], dialog, [role=tab], [role=menuitem], [role=dialog], [tabindex="0"]')) {
+      const r = e.getBoundingClientRect(); if (!r.width || !r.height || skipped(e) || cs(e).visibility === 'hidden') continue;
+      res.named = (res.named ?? 0) + 1;
+      if (!/[\p{L}\p{N}]/u.test(nameOf(e))) bad('nameFail', e, (nameOf(e) || e.outerHTML).slice(0, 80));
+    }
   }
   res.layout = {};
   for (const sel of ['.menubar', '.cmdbar', '.toolbar', '.top', '.status', '.panel', '.left', '.rail', '.task', '.ind', '.right', '.tabs', '.setbar', '.cbar', '.legend', 'svg.scheme']) {
     const e = document.querySelector(sel); if (e) { const r = e.getBoundingClientRect(); res.layout[sel] = Math.round(r.width) + '×' + Math.round(r.height); }
   }
   res.forced = matchMedia('(forced-colors: active)').matches;
-  const pre = document.createElement('pre'); pre.id = 'audit'; pre.hidden = true; pre.textContent = JSON.stringify(res); document.body.appendChild(pre);
+  return res;
 }
-window.addEventListener('load', () => { if (P.get('audit') === '1') setTimeout(auditScreen, 50); });
+// ?audit=1 — итог проверки экрана в <pre id="audit">: его читает audit.py.
+function showAudit() {
+  const pre = document.createElement('pre'); pre.id = 'audit'; pre.hidden = true; pre.textContent = JSON.stringify(auditScreen()); document.body.appendChild(pre);
+}
+window.addEventListener('load', () => { if (P.get('audit') === '1') setTimeout(showAudit, 50); });
 // ===== конец общей части =====
 
 // ---------- витрина дизайн-системы 3.4 ----------

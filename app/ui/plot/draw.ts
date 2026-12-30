@@ -33,7 +33,8 @@ export function labelSize(style: PlotStyle, width: number) {
 function writer(c: Pen, style: PlotStyle, width: number) {
   const size = labelSize(style, width);
   const family = style.value('--font-family-figure');
-  const sub = size * style.number('--plot-sub-scale');
+  // Тот же размер для измерения и вывода, что в запросе placeLabels.
+  const sub = Math.min(size, Math.max(style.number('--plot-sub-min'), size * style.number('--plot-sub-scale')));
   const down = size * style.number('--plot-sub-down');
   const up = size * style.number('--plot-sup-up');
   function font(part: Rich[number]) {
@@ -126,8 +127,11 @@ export type Sample = 'line' | 'poles' | 'points';
 
 export function sampleKind(plot: PlotModel | undefined, id: string): Sample {
   if (!plot || plot.curves.some((curve) => curve.series === id && !curve.quiet && curve.lines.length)) return 'line';
+  const dots = plot.curves.filter((curve) => curve.series === id && curve.dots && !curve.quiet);
   const marks = plot.marks.filter((mark) => mark.series === id);
-  if (marks.some(({ kind }) => kind === 'pole' || kind === 'zero')) return 'poles';
+  if (dots.some(({ mark }) => mark === 'pole' || mark === 'zero') ||
+      marks.some(({ kind }) => kind === 'pole' || kind === 'zero')) return 'poles';
+  if (dots.length) return 'points';
   return marks.length || plot.curves.some((curve) => curve.series === id && curve.markers.length) ? 'points' : 'line';
 }
 
@@ -333,7 +337,7 @@ export function draw(c: Pen, model: PlotModel, style: PlotStyle, options: DrawOp
   // Выделяем готовое нулевое деление годографа даже при выключенной сетке.
   // Не интерполируем пропущенные деления и не переводим текст в число.
   const locus = model.curves.some((curve) => curve.style.role === 'branch');
-  const zero = locus && model.yTicks[0]?.find((tick) => tick.label === '0');
+  const zero = locus && !model.guides.some((g) => g.kind === 'axis') && model.yTicks[0]?.find((tick) => tick.label === '0');
   if (zero) {
     c.strokeStyle = style.value('--plot-unit');
     c.lineWidth = style.number('--plot-lw-axis');
@@ -344,12 +348,13 @@ export function draw(c: Pen, model: PlotModel, style: PlotStyle, options: DrawOp
   }
   for (const {kind, line, closed} of model.guides) {
     if (kind === 'criticalPoint' || kind === 'leader') continue;
+    const axis = kind === 'axis';
     const arc = kind === 'marginArc';
     const boundary = locus && kind === 'vertical';
-    c.globalAlpha = kind === 'unitCircle' || boundary ? 1 : faded;
-    c.strokeStyle = style.value(arc ? '--plot-accent' : boundary ? '--plot-axis' : '--plot-unit');
+    c.globalAlpha = kind === 'unitCircle' || boundary || axis ? 1 : faded;
+    c.strokeStyle = style.value(arc ? '--plot-accent' : boundary || axis ? '--plot-axis' : '--plot-unit');
     c.lineWidth = style.number(arc ? '--plot-lw-annotation' : boundary ? '--plot-lw-stability' : '--plot-lw-axis');
-    c.setLineDash(arc || boundary ? [] : dashOf(style.value('--plot-unit-dash')));
+    c.setLineDash(arc || boundary || axis ? [] : dashOf(style.value('--plot-unit-dash')));
     c.beginPath();
     trace(c, line, closed);
     if (kind === 'band') {

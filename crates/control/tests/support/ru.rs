@@ -105,6 +105,12 @@ pub(crate) fn warning(w: &Warning) -> String {
         ),
         Warning::Utf8Bom => "снята метка UTF-8 в начале файла".into(),
         Warning::FieldsIgnored(fields) => format!("поля не читаются: {}", list(fields, named)),
+        Warning::SnapshotSkipped { number, .. } => {
+            format!("снимок {number} не прочитан: данные неверны")
+        }
+        Warning::SnapshotsSkipped { .. } => {
+            "снимки прочитаны не все: snapshots не список до 19 снимков".into()
+        }
         Warning::UnknownKept(fields) => {
             format!("неизвестные поля сохранены без изменений: {}", list(fields, named))
         }
@@ -122,6 +128,7 @@ pub(crate) fn loss(l: &Loss, v: &Variant) -> String {
             format!("значения букв: {}", one.join(", "))
         }
         Loss::RandomSeed(s) => format!("зерно случайного воздействия {s}"),
+        Loss::Snapshots(count) => format!("снимки: {count}"),
         Loss::Unknown(fields) => {
             let named = |f: &FieldName| match f.record {
                 Some(n) => {

@@ -1,0 +1,97 @@
+# Скорость программы на эталонных случаях ЭС-1…ЭС-3 (NFR-PRF-001). Отдельный запуск: слияние он
+# не держит и обязательную проверку не удлиняет. Норма превышена один раз — предупреждение, два
+# запуска подряд — красный. Что меряется — SRS, раздел 5; правила — docs/architecture/ci.md, раздел 10.
+name: скорость
+
+on:
+  schedule:
+    - cron: '47 0 * * *'
+  push:
+    branches: [main]
+    paths:
+      - crates/core/**
+      - crates/control/**
+      - fixtures/speed.json
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - tools/ci/speed.py
+      - .github/workflows/speed.yml
+  pull_request:
+    paths:
+      - crates/core/**
+      - crates/control/**
+      - fixtures/speed.json
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - tools/ci/speed.py
+      - .github/workflows/speed.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Запуски одной ветки идут по очереди: каждый сравнивается с прошлым
+concurrency:
+  group: speed-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  PYTHONIOENCODING: utf-8
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  speed:
+    name: скорость (windows-latest)
+    # Эталонная машина. Другую не ставить: норма засчитывается только здесь
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Сборка
+        run: cargo build --locked --release -p tay4-control --features parallel --example speed
+      # По имени этого шага следующий запуск узнаёт, что замер был
+      - name: Замер
+        run: cargo run --locked --release -p tay4-control --features parallel --example speed -- speed.json
+      - name: Норма
+        id: norm
+        run: python tools/ci/speed.py speed.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Чей это запрос: ветка с тем же именем бывает и в другой копии репозитория
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      # Память для следующего запуска: выполненный шаг — норма превышена. Имена — из fixtures/speed.json
+      - name: 'Норма превышена: ЭС-1, процесс: готовая кривая'
+        if: ${{ !cancelled() && steps.norm.outputs.es1 == 'true' }}
+        run: echo "отметка для следующего запуска"
+      - name: 'Норма превышена: ЭС-1, проверка вторым расчётом'
+        if: ${{ !cancelled() && steps.norm.outputs.es1_check == 'true' }}
+        run: echo "отметка для следующего запуска"
+      - name: 'Норма превышена: ЭС-1, кривая с показателями, как в окне'
+        if: ${{ !cancelled() && steps.norm.outputs.es1_window == 'true' }}
+        run: echo "отметка для следующего запуска"
+      - name: 'Норма превышена: ЭС-2, ЛАЧХ и ЛФЧХ'
+        if: ${{ !cancelled() && steps.norm.outputs.es2 == 'true' }}
+        run: echo "отметка для следующего запуска"
+      - name: 'Норма превышена: ЭС-3, годограф в потоках'
+        if: ${{ !cancelled() && steps.norm.outputs.es3 == 'true' }}
+        run: echo "отметка для следующего запуска"
+      # После отметок: сбой выгрузки не должен их потерять
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: speed
+          path: speed.json
+          if-no-files-found: error
+          retention-days: 90

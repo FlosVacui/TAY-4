@@ -44,12 +44,17 @@ SETUP = yaml.load((ROOT / ".github/actions/setup/action.yml").read_text(encoding
 OURS = {name: flow for name, flow in FLOWS.items() if not name.startswith("spike-")}
 TWO = '["windows-latest", "ubuntu-latest"]'
 MAIN = {"branches": ["main"]}
+# Скорость меряют, когда меняется то, от чего она зависит. Обязательная проверка отбора по путям не знает
+SPEED = {"paths": ["crates/core/**", "crates/control/**", "fixtures/speed.json", "Cargo.toml", "Cargo.lock",
+                   "rust-toolchain.toml", "tools/ci/speed.py", ".github/workflows/speed.yml"]}
 # Когда что запускается: файл — события. Новое событие вписывают сюда осознанно
 EVENTS = {
     "check.yml": {"push": MAIN, "pull_request": None, "workflow_dispatch": None},
     "macos.yml": {"push": MAIN, "pull_request": None, "schedule": [{"cron": "17 */4 * * *"}], "workflow_dispatch": None},
     "nightly.yml": {"schedule": [{"cron": "23 1 * * *"}], "workflow_dispatch": None},
     "mutants.yml": {"schedule": [{"cron": "23 3 * * 6"}], "workflow_dispatch": ...},
+    "speed.yml": {"schedule": [{"cron": "47 0 * * *"}], "push": {**MAIN, **SPEED}, "pull_request": SPEED,
+                  "workflow_dispatch": None},
     "core.yml": {"workflow_call": ...}, "app.yml": {"workflow_call": ...}, "tools.yml": {"workflow_call": None},
     "core-once.yml": {"workflow_call": None}, "app-once.yml": {"workflow_call": None},
     "spike-core.yml": {"workflow_dispatch": None}, "spike-ui.yml": {"workflow_dispatch": None},
@@ -66,6 +71,7 @@ CONDITIONS = {
     "steps.compare.outputs.lost != ''", "github.event_name == 'schedule'", "needs.due.outputs.due == 'true'",
     "always() && needs.due.outputs.due == 'true'", "always() && needs.verdict.outputs.kind != 'no-machine'",
     "always() && needs.due.outputs.due == 'true' && needs.verdict.outputs.kind != 'no-machine'",
+    *("${{ !cancelled() && steps.norm.outputs.%s == 'true' }}" % case for case in ("es1", "es1_check", "es1_window", "es2", "es3")),
     "inputs.rust == 'true'", "inputs.packages == 'true'", "inputs.node == 'true' || inputs.packages == 'true'",
 }
 # Где «|| …» не прячет сбой сверки
@@ -171,6 +177,9 @@ REQUIRED = {
         python crates/core/scripts/ulp_check.py --jobs 4
         python tools/ci/verdict.py spare --need ядро
         test "$ANSWER" = 'ok success'""",
+    "speed.yml": """
+        cargo run --locked --release -p tay4-control --features parallel --example speed -- speed.json
+        python tools/ci/speed.py speed.json""",
 }
 # Объёмы, заданные через env
 AMOUNTS = {
@@ -250,7 +259,7 @@ def test_main_is_never_cancelled():
         group = FLOWS[name]["concurrency"]
         assert group["cancel-in-progress"] is True
         assert group["group"].endswith("-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}"), name
-    for name in ("nightly.yml", "mutants.yml"):
+    for name in ("nightly.yml", "mutants.yml", "speed.yml"):
         assert FLOWS[name]["concurrency"]["cancel-in-progress"] is False
     assert "${{ inputs.part }}" in FLOWS["mutants.yml"]["concurrency"]["group"]
 
@@ -688,7 +697,7 @@ def test_scripts_answer_by_exit_code(tmp_path):
     assert code("check_links.py", tmp_path) == 0
     (tmp_path / "a.md").write_text("[нет](нет.md)", encoding="utf-8")
     assert code("check_links.py", tmp_path) == 1
-    for script in ("ci/verdict.py", "ci/bits.py", "ci/wheel.py", "ci/crates.py", "check.py", "check_links.py"):
+    for script in ("ci/verdict.py", "ci/bits.py", "ci/wheel.py", "ci/crates.py", "ci/speed.py", "check.py", "check_links.py"):
         assert (ROOT / "tools" / script).read_text(encoding="utf-8").endswith("    sys.exit(main())\n"), script
 
 

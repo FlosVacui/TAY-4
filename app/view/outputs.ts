@@ -1,27 +1,56 @@
-import type { FigureFormat, FigureLabel, Problem, Study, Unit } from '../contract';
+import type { Curve, Diagram, DiagramKind, FigureFormat, Problem, Study } from '../contract';
+import { problem } from '../contract';
 import { richText } from '../i18n';
+import { defaultSize, figureRequest } from '../plot';
 import type { ViewDeps } from './app-view';
 import type { Tab } from './tab';
 import { jobRequest } from './tab';
 import type { Words } from './words';
 
-/** Готовые файлы: имя главному процессу не диктуется, он выбирает его сам. */
+/** Готовый файл. */
 export interface OutputFile {
-  kind: 'figure' | 'csv' | 'table';
   format: string;
   bytes: Uint8Array;
 }
 
+/** Куда уходит готовое. Папку и имя выбирает пользователь в главном процессе: `name` — подсказка. */
+export type Output =
+  | { to: 'file'; kind: 'figure' | 'curves' | 'table'; name: string; files: OutputFile[] }
+  | { to: 'clipboard'; text: string }
+  | { to: 'clipboard'; png: Uint8Array };
+
+/** Короткие имена видов: у первых пяти — те же, что в CONTROL 2 (FR-OUT-019). */
+const NAMES: Record<DiagramKind, string> = {
+  rootLocus: 'god',
+  magnitude: 'ach',
+  process: 'cls',
+  bode: 'lah',
+  nyquist: 'nyq',
+  minimumError: 'min',
+  poleZero: 'zeros',
+  rootLocusK: 'godk',
+  nichols: 'nichols',
+  describingFunction: 'na',
+  harmonic: 'harmonic',
+  phasePortrait: 'portrait',
+  dPartition2: 'dpart2',
+  dPartition1: 'dpart1',
+  closedBode: 'lahz',
+  sensitivity: 'sens',
+  weight: 'weight',
+  stepByRoots: 'step',
+};
+
 /**
- * Рисунки, кривые и таблицы в файл: байты делает ядро задачей `queue`, пишет
- * главный процесс. До `tay4-figure` ядро отвечает `notReady`.
+ * Рисунки, кривые и таблицы: байты делает ядро задачей `queue`, пишет главный
+ * процесс.
  */
 export class Outputs {
   readonly #deps: ViewDeps;
   readonly #words: () => Words;
   readonly #refused: (reason: Problem) => void;
   /** Куда отдать готовое: назначает владелец окна. */
-  deliver: (file: OutputFile) => void = () => undefined;
+  deliver: (output: Output) => void = () => undefined;
 
   constructor(deps: ViewDeps, words: () => Words, refused: (reason: Problem) => void) {
     this.#deps = deps;
@@ -29,7 +58,15 @@ export class Outputs {
     this.#refused = refused;
   }
 
-  #run(tab: Tab, kind: OutputFile['kind'], formats: string[], study: Study, columns: Float64Array[]): void {
+  /** Почему выводить нечего: кривые ещё считаются, устарели или их нет. */
+  refusal(tab: Tab): Problem | null {
+    const old = tab.status === 'stale' || tab.status === 'error' || tab.status === 'computing';
+    // Прежняя кривая снимка — ещё о другом вопросе, а на бумаге пометки об этом нет
+    const waits = tab.plot.sources.some(({ stale }) => stale);
+    return old || waits || tab.busy || !tab.plot.chosen ? problem('MSG-033', undefined, { severity: 'info' }) : null;
+  }
+
+  #run(tab: Tab, kind: string, study: Study, columns: Float64Array[], done: (blobs: Uint8Array[]) => void): void {
     const { client } = this.#deps;
     const request = { ...jobRequest(tab.subject, study), columns };
     client.start({
@@ -39,59 +76,88 @@ export class Outputs {
       request,
       on: (event) => {
         if (event.t === 'failed') this.#refused(event.problem);
-        if (event.t !== 'done') return;
-        event.result.blobs.forEach((bytes, i) => {
-          this.deliver({ kind, format: formats[i] ?? '', bytes });
-        });
+        if (event.t === 'done') done(event.result.blobs);
       },
     });
   }
 
-  /**
-   * F7: рисунок выбранной серии. Размер по умолчанию — 3.4, раздел 10. Остальные серии
-   * (`held`) ядро примет вместе с самим выводом, 6.x.
-   */
-  figure(tab: Tab, formats: FigureFormat[] = ['png', 'svg']): void {
-    const words = this.#words();
-    const { chosen: source, viewport } = tab.plot;
-    if (!source || !viewport) return;
-    const { diagram, columns } = source;
-    const label = (key: string, text: string, unit: Unit = 'none'): FigureLabel => ({ key, text, unit });
-    const labels = [
-      label('x', richText(words.quantity(diagram.x.quantity)), diagram.x.unit),
-      ...diagram.y.map((a, i) => label(`y${i}`, richText(words.quantity(a.quantity)), a.unit)),
-      ...diagram.curves.map((c) => label(`curve:${c.id}`, richText(words.curve(diagram, c)))),
-    ];
-    const square = diagram.frame === 'equal';
-    this.#run(
-      tab,
-      'figure',
-      formats,
-      {
+  /** Рисунок того, что на поле: текущая кривая, снимки и семейство; показатели — выбранной серии. */
+  #figure(tab: Tab, formats: FigureFormat[], done: (blobs: Uint8Array[], kind: DiagramKind) => void): void {
+    const { core, session } = this.#deps;
+    const { plot } = tab;
+    const diagram = plot.source?.diagram;
+    if (!diagram || this.refusal(tab)) return;
+    const legend = tab.paperLegend;
+    const size = defaultSize(core, diagram.frame === 'equal', legend);
+    const { grid } = session.snapshot.settings;
+    const made = figureRequest(core, plot, size, { formats, grid, legend });
+    if (!made) return;
+    if ('severity' in made) {
+      // Размер здесь не заданный, а свой: виновата может быть только легенда
+      this.#refused(made.msg === 'MSG-023' ? { reason: 'legendTooLong', args: {}, severity: 'warning' } : made);
+      return;
+    }
+    const [figure, columns] = made;
+    this.#run(tab, 'figure', { kind: 'figure', ...figure }, columns, (blobs) => done(blobs, diagram.kind));
+  }
+
+  /** Рисунок в файл: первый формат предложит диалог, остальные — на выбор там же. */
+  figure(tab: Tab, formats: FigureFormat[]): void {
+    this.#figure(tab, formats, (blobs, kind) =>
+      this.deliver({
+        to: 'file',
         kind: 'figure',
-        diagram,
-        held: [],
-        view: viewport,
-        widthMm: square ? 120 : 165,
-        heightMm: square ? 120 : 100,
-        formats,
-        lang: words.lang,
-        labels,
-      },
-      columns,
+        name: NAMES[kind],
+        files: blobs.map((bytes, i) => ({ format: formats[i] ?? '', bytes })),
+      }),
     );
   }
 
+  /** Рисунок в буфер обмена (FR-OUT-018). */
+  copy(tab: Tab): void {
+    this.#figure(tab, ['png'], ([png]) => png && this.deliver({ to: 'clipboard', png }));
+  }
+
+  /** Точки кривых всех серий на поле (FR-OUT-020): серия — в первой колонке. */
   csv(tab: Tab): void {
-    const { chosen: source } = tab.plot;
-    if (!source) return;
-    const decimal = this.#deps.session.snapshot.settings.csvSign;
-    this.#run(tab, 'csv', ['csv'], { kind: 'curvesCsv', diagrams: [source.diagram], decimal }, source.columns);
+    const { sources } = tab.plot;
+    const [first] = sources;
+    if (!first || this.refusal(tab)) return;
+    const words = this.#words();
+    const columns = sources.flatMap((source) => source.columns);
+    let from = 0;
+    const diagrams = sources.map(({ diagram, columns: own }): Diagram => {
+      const at = from;
+      from += own.length;
+      const shifted = ({ param, x, y, ...curve }: Curve): Curve => ({
+        ...curve,
+        x: x + at,
+        y: y + at,
+        ...(param && { param: { ...param, col: param.col + at } }),
+      });
+      return { ...diagram, curves: diagram.curves.map(shifted) };
+    });
+    const study: Study = {
+      kind: 'curvesCsv',
+      diagrams,
+      series: sources.map(({ series }) => tab.nameOf(series)),
+      names: sources.map(({ diagram }) => diagram.curves.map((curve) => richText(words.curve(diagram, curve)))),
+      header: [words.t('csv.series'), words.t('csv.curve'), words.t('csv.param'), 'x', 'y', words.t('csv.code')],
+      decimal: this.#deps.session.snapshot.settings.csvSign,
+    };
+    this.#run(tab, 'csv', study, columns, ([bytes]) => {
+      if (!bytes) return;
+      const files = [{ format: 'csv', bytes }];
+      this.deliver({ to: 'file', kind: 'curves', name: NAMES[first.diagram.kind], files });
+    });
   }
 
   table(tab: Tab): void {
     const table = tab.chosen?.meta.tables[0];
     if (!table) return;
-    this.#run(tab, 'table', ['tab'], { kind: 'tableText', table, lang: this.#words().lang }, []);
+    const study: Study = { kind: 'tableText', table, lang: this.#words().lang };
+    this.#run(tab, 'table', study, [], ([bytes]) => {
+      if (bytes) this.deliver({ to: 'file', kind: 'table', name: 'Control', files: [{ format: 'tab', bytes }] });
+    });
   }
 }

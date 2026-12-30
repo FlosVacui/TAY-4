@@ -4,7 +4,7 @@ import { richText } from '../i18n';
 import { POSITIONS } from '../session';
 import type { SystemItem, SystemMenu } from '../session';
 import type { CommandId } from './command-ids';
-import { ANALYSIS_VIEWS, FREQ_VIEWS } from './command-ids';
+import { ANALYSIS_VIEWS, FREQ_VIEWS, RECENT_SLOTS } from './command-ids';
 import type { CommandModel, CommandsModel, MenuModel, SubmenuModel } from './models';
 import { TAB_IDS } from './studies';
 import type { Words } from './words';
@@ -53,6 +53,8 @@ export interface CommandSpec {
   /** В программе этого ещё нет: команда стоит в меню, но не работает и в списке клавиш её нет. */
   soon?: true;
   checked?: () => boolean;
+  /** Пункта сейчас нет и в меню: место в списке последних пусто. */
+  gone?: () => boolean;
   /** Команда есть только у вида, который умеет её выполнить: иначе её клавиша свободна. */
   offered?: () => boolean;
   /** `area` — область, где нажали клавишу; из меню и кнопкой — `other`. */
@@ -87,13 +89,18 @@ const chordOf = ({ code, mod, ctrl, shift, alt }: KeyPress): string =>
 
 type Entry = CommandId | { title: Key; items: CommandId[] };
 
+const RECENT: Entry = { title: 'cmd.recent', items: ['file.recent', ...RECENT_SLOTS.map((slot): CommandId => `recent.${slot}`)] };
+/** Есть только у прежнего вида: в А2 «Держать на виду» нет (3.2, решение 24.12.2026). */
+const FORMER: Entry = 'show.keep';
+
 /** Меню 3.2, раздел 5: имена команд по разделам. */
 const MENU: [Key, Entry[][]][] = [
   [
     'menu.file',
     [
-      ['file.new', 'file.open', 'file.openWindow', 'file.recent', 'file.examples', 'file.save', 'file.saveAs'],
-      ['file.saveControl2', 'output.csv', 'output.table'],
+      ['file.new', 'file.open', 'file.openWindow', 'window.new', RECENT, 'file.examples', 'file.start'],
+      ['file.save', 'file.saveAs'],
+      ['file.saveControl2', 'output.csv', { title: 'menu.csvSign', items: ['csv.comma', 'csv.dot'] }, 'output.table'],
       ['output.picture', 'output.export', 'output.screenshot', 'output.windowshot', 'output.print'],
       ['file.quit'],
     ],
@@ -102,7 +109,7 @@ const MENU: [Key, Entry[][]][] = [
     'menu.edit',
     [
       ['edit.undo', 'edit.redo'],
-      ['edit.copy', { title: 'menu.copyFormulas', items: ['edit.copyText', 'edit.copyLatex', 'edit.copyMathcad'] }],
+      ['edit.copy', 'edit.copyPicture', { title: 'menu.copyFormulas', items: ['edit.copyText', 'edit.copyLatex', 'edit.copyMathcad'] }],
       ['curves.hold', 'curves.clear'],
     ],
   ],
@@ -220,16 +227,17 @@ export class Registry {
   }
 
   menu(words: Words, all: CommandsModel, main: CommandId): MenuModel {
+    const here = (id: CommandId) => !this.#all.get(id)?.gone?.();
     const shown = (id: CommandId) => {
       const { soon, offered } = this.#all.get(id) as CommandSpec;
-      return !soon && (offered?.() ?? true);
+      return !soon && (offered?.() ?? true) && here(id);
     };
     const entry = (item: Entry): CommandModel | SubmenuModel =>
-      typeof item === 'string' ? all[item] : { title: words.t(item.title), items: item.items.map((id) => all[id]) };
+      typeof item === 'string' ? all[item] : { title: words.t(item.title), items: item.items.filter(here).map((id) => all[id]) };
     return {
       sections: MENU.map(([title, groups]) => ({
         title: words.t(title),
-        items: groups.map((group) => group.map(entry)),
+        items: groups.map((group) => group.filter((item) => item !== FORMER).map(entry)),
         groups: groups
           .map((group) => group.flatMap((item) => (typeof item === 'string' ? item : item.items)))
           .map((group) => group.filter(shown).map((id) => all[id]))

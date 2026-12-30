@@ -58,6 +58,7 @@
     input.metrics({
       markerStep: style.number('--plot-marker-step'),
       fontSize: labelSize(style, field.width),
+      leastScript: style.number('--plot-sub-min'),
     });
     input.resize(field.width, field.height);
   });

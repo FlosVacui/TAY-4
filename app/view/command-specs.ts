@@ -4,7 +4,7 @@ import type { Settings } from '../session';
 import { POSITIONS } from '../session';
 import type { AppView, ViewDeps } from './app-view';
 import type { CommandId } from './command-ids';
-import { ANALYSIS_VIEWS, FREQ_VIEWS } from './command-ids';
+import { ANALYSIS_VIEWS, FREQ_VIEWS, RECENT_SLOTS } from './command-ids';
 import type { Area, CommandSpec } from './registry';
 import { TABS } from './studies';
 
@@ -38,6 +38,8 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
   const setting = (patch: Partial<Settings>) => () => view.send({ t: 'settings.set', patch });
   const noPlot = () => (view.tab.plot.source === null ? 'why.noPlot' : null);
   const locked = () => (params().locked ? 'why.locked' : null);
+  /** Рисунок и кривые: пока диаграмма считается — недоступны с причиной. */
+  const noOutput = () => (view.tab.view.show === 'plot' ? view.outputs.refusal(view.tab) : 'why.noPlot');
   const formulas = () => view.tab.model.value.formulas;
   const noFormulas = () => (formulas() ? null : 'why.noFormulas');
   const file = (t: 'file.new' | 'file.save' | 'file.saveAs' | 'file.saveControl2') => () => view.send({ t });
@@ -47,6 +49,12 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     label,
     checked: () => settings().theme === id,
     run: setting({ theme: id }),
+  });
+  const csv = (id: Settings['csvSign'], label: Key): CommandSpec => ({
+    id: `csv.${id}`,
+    label,
+    checked: () => settings().csvSign === id,
+    run: setting({ csvSign: id }),
   });
   const lang = (id: Settings['lang'], label: Key): CommandSpec => ({
     id: `lang.${id}`,
@@ -65,8 +73,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     run: () => setting({ [name]: !settings()[name] })(),
   });
   /** Текст формул отдаёт владелец буфера обмена. */
-  const copy = (text: string) =>
-    view.outputs.deliver({ kind: 'table', format: 'clipboard', bytes: new TextEncoder().encode(text) });
+  const copy = (text: string) => view.outputs.deliver({ to: 'clipboard', text });
   const copyFormulas = (style: 'text' | 'latex') => () =>
     copy((formulas() ?? []).map((f) => `${nameOf(f.name, style)} = ${f[style]}`).join('\n'));
 
@@ -83,7 +90,28 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.openWindow',
       run: () => view.send({ t: 'file.open', window: 'new' }),
     },
-    soon('file.recent', 'cmd.recent'),
+    { id: 'window.new', label: 'cmd.windowNew', run: () => view.send({ t: 'shell.window' }) },
+    { id: 'file.start', label: 'cmd.start', run: () => view.openStart() },
+    {
+      id: 'file.recent',
+      label: 'start.noRecent',
+      gone: () => (view.lists.recent?.length ?? 0) > 0,
+      why: () => (view.lists.recent ? 'why.noRecent' : 'why.portable'),
+    },
+    ...RECENT_SLOTS.map((slot): CommandSpec => {
+      const file = () => view.lists.recent?.[slot - 1];
+      return {
+        id: `recent.${slot}`,
+        label: 'cmd.recentFile',
+        args: () => ({ name: file()?.name ?? '' }),
+        tail: () => view.why(file()?.problem),
+        gone: () => !file(),
+        run: () => {
+          const { id } = file() ?? {};
+          if (id !== undefined) view.send({ t: 'file.recent', id });
+        },
+      };
+    }),
     soon('file.examples', 'cmd.examples'),
     { id: 'file.save', label: 'cmd.save', keys: ['Mod+KeyS'], run: file('file.save') },
     { id: 'file.saveAs', label: 'cmd.saveAs', keys: ['Mod+Shift+KeyS'], run: file('file.saveAs') },
@@ -94,12 +122,25 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       keys: mac ? ['Mod+KeyQ', 'F10'] : ['F10'],
       run: () => view.send({ t: 'shell.quit' }),
     },
-    // Байты рисунка и таблицы ядро ещё не отдаёт. `Outputs` готов: останется назвать здесь
-    // его методы вместо `soon`
-    soon('output.picture', 'cmd.picture', 'F7'),
-    soon('output.export', 'cmd.export', 'Shift+F7'),
+    {
+      id: 'output.picture',
+      label: 'cmd.picture',
+      keys: ['F7'],
+      why: noOutput,
+      run: () => view.outputs.figure(view.tab, ['png', 'svg', 'pdf']),
+    },
+    {
+      id: 'output.export',
+      label: 'cmd.export',
+      keys: ['Shift+F7'],
+      why: noOutput,
+      run: () => view.outputs.figure(view.tab, ['svg', 'pdf', 'png']),
+    },
     soon('output.print', 'cmd.print', 'Mod+KeyP'),
-    soon('output.csv', 'cmd.csv'),
+    { id: 'output.csv', label: 'cmd.csv', why: noOutput, run: () => view.outputs.csv(view.tab) },
+    csv('comma', 'cmd.csvComma'),
+    csv('dot', 'cmd.csvDot'),
+    // Байты таблицы ядро ещё не отдаёт. `Outputs` готов: останется назвать здесь его метод
     soon('output.table', 'cmd.tableOut'),
     soon('output.screenshot', 'cmd.screenshot', 'F5'),
     soon('output.windowshot', 'cmd.windowshot', 'F6'),
@@ -128,6 +169,14 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       why: () => (view.copyText ? null : 'why.noIndicators'),
       run: () => copy(view.copyText),
     }),
+    {
+      id: 'edit.copyPicture',
+      label: 'cmd.copyPicture',
+      keys: ['Mod+KeyC'],
+      areas: ['plot'],
+      why: noOutput,
+      run: () => view.outputs.copy(view.tab),
+    },
     { id: 'edit.copyText', label: 'cmd.copyText', why: noFormulas, run: copyFormulas('text') },
     { id: 'edit.copyLatex', label: 'cmd.copyLatex', why: noFormulas, run: copyFormulas('latex') },
     soon('edit.copyMathcad', 'cmd.copyMathcad'),
@@ -278,8 +327,11 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     {
       id: 'calc.stop',
       label: 'cmd.stop',
+      // Для меню и списка F2: порядок проверок у Esc — в `AppView.escape`
+      keys: ['Escape'],
+      areas: ['plot', 'table', 'settings'],
       why: () => (view.tab.busy ? null : 'why.idle'),
-      run: () => view.tab.stop(),
+      run: () => view.stop(),
     },
     { id: 'calc.stopAll', label: 'cmd.stopAll', keys: ['Shift+Escape'], run: () => view.stopAll() },
     {
@@ -350,7 +402,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.rightColumn',
       checked: () => view.arrangement.right !== 'closed',
       run: (area) => {
-        if (view.arrangement.right === 'overlay') view.cover(false);
+        if (view.arrangement.right === 'overlay') view.uncover(area);
         else if (view.folded) view.reveal(area);
         else setting({ rightColumn: settings().rightColumn === 'open' ? 'closed' : 'open' })();
       },
@@ -377,7 +429,7 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.presentation',
       keys: ['F4'],
       checked: () => view.arrangement.presentation,
-      run: () => view.present(!view.arrangement.presentation),
+      run: (area) => view.present(!view.arrangement.presentation, area),
     }),
     soon('window.detach', 'cmd.detach'),
     soon('window.restore', 'cmd.restoreWindows'),

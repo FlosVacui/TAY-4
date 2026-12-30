@@ -119,18 +119,27 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
     mac: false,
     version: '0.1.0',
     ...(options.start && {
-      start: {
-        recent: SCENARIOS.slice(0, 3).map((s, id) => ({ id, name: `${s.id}.json`, path: `samples/${s.id}.json` })),
-        examples: SCENARIOS.filter((s) => s.id.startsWith('uc-')).map((s) => ({
+      start: true,
+      lists: {
+        recent: SCENARIOS.slice(0, 3).map((s, id) => ({
+          id,
+          name: `${s.id}.json`,
+          path: `samples/${s.id}.json`,
+          ...(id === 2 && { problem: { reason: 'file_not_found', args: {}, severity: 'info' } as const }),
+        })),
+        drafts: [{ id: 'd1', name: null, at: new Date(2026, 11, 28, 18, 40).getTime() }],
+        crashed: true,
+      },
+      examples: SCENARIOS.filter((s) => s.id.startsWith('uc-')).map((s) => ({
           id: s.id,
           title: words.t(`example.${s.id}` as Key),
           note: s.id.toUpperCase(),
         })),
-        drafts: [{ id: 'd1', name: null, time: '18:40' }],
-      },
     }),
   });
   if (options.tab) view.selectTab(options.tab);
+  // Выбор исследования экран закрывает
+  if (options.start) view.openStart();
   connect();
   view.setCore({ t: 'ready' });
 

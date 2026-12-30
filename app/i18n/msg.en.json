@@ -121,7 +121,7 @@
       "todo": ""
     },
     "MSG-025": {
-      "title": "Picture was not saved",
+      "title": "The file was not saved",
       "text": "File {name}.",
       "todo": "Choose another folder."
     },
@@ -138,7 +138,7 @@
     "MSG-028": {
       "title": "File not found",
       "text": "{name}",
-      "todo": "The entry was removed from the recent list."
+      "todo": "The entry stays in the list: the file may come back. You can remove it on the start screen."
     },
     "MSG-029": {
       "title": "Variant saved as JSON",
@@ -342,13 +342,13 @@
     },
     "MSG-069": {
       "title": "Window restored",
-      "text": "Held curves are lost; the variant and undo history are intact.",
+      "text": "The variant, its snapshots and the undo history are intact.",
       "todo": ""
     },
     "MSG-070": {
       "title": "Unsaved work found",
       "text": "Each draft opens in its own window.",
-      "todo": "Open it and save under a name."
+      "todo": "Open it from the start screen (File menu) and save it under a name."
     },
     "MSG-071": {
       "title": "This file is open in another window",
@@ -364,6 +364,11 @@
       "title": "The disk is not responding",
       "text": "{name}: the change is only in this window for now. It will be saved when the disk responds.",
       "todo": "Wait, or save the variant to another disk."
+    },
+    "MSG-074": {
+      "title": "Delete the draft for good?",
+      "text": "{name}. There is no recycle bin here: it cannot be restored.",
+      "todo": ""
     }
   },
   "reasons": {
@@ -567,8 +572,8 @@
     "onBoundary": "The system is on the stability boundary: it has no exact limit.",
     "feedbackNotUnit": "The feedback is not unity: this is the difference between y and f, not the control error.",
     "weightNonlinear": "Nonlinearity N is on: w(t) is the derivative of this response, not an impulse response.",
-    "pinLimit": "{limit} variants are held, which is the limit. Release one of them.",
-    "pinRepeated": "This variant is already held.",
+    "pinLimit": "{limit} snapshots are pinned, which is the limit. Unpin one of them.",
+    "pinRepeated": "This variant is already pinned.",
     "cycleProcessLong": "No comparison: the process has too many switchings. Compute it on the “Process” tab.",
     "cycleAroundZero": "The method looks for oscillations around zero.",
     "gainPeakAtEdge": "There is no maximum inside: N(a) is largest at the smallest or the largest amplitudes.",
@@ -661,6 +666,8 @@
     "not_selected": "Block {position} is not selected.",
     "many_selected": "Several blocks {position} are selected.",
     "unknown_too_large": "Unknown fields are larger than 256 KiB.",
+    "bad_snapshots": "Not all snapshots were read: there are more than 19, or it is not a list.",
+    "bad_snapshot": "Snapshot {snapshot} was not read: invalid data.",
     "several_selected": "{position}: {count} records are selected; the last one is kept.",
     "repeated_type": "{position}: type {type} is written {count} times; the selected record is used, or the first one.",
     "tail_ignored": "Record {record}: characters after position 164 are not read.",
@@ -675,6 +682,9 @@
     "loss_letters": "letter values: {values}",
     "loss_seed": "random signal seed {seed}",
     "loss_unknown": "unknown fields: {names}{more, plural, =0 {} other { and # more}}",
+    "loss_snapshots": "snapshots: {count}",
+    "loss_snapshots_large": "snapshots that did not fit: {count}",
+    "loss_snapshots_bad": "invalid snapshots: {count}",
     "note_new_type": "CONTROL 1.1 cannot read the file: it has no type {type} for {position}.",
     "note_many_records": "CONTROL 1.1 cannot read the file: it has {count} records, and the limit is 75.",
     "io_error": "System error {code}.",
@@ -688,6 +698,16 @@
     "folder_unavailable": "The disk or network folder is not available.",
     "disk_silent": "The disk is not responding.",
     "backup_failed": "The .bak copy of the previous file failed, so the file was not written: {code}.",
-    "own_edit_kept": "Your edit is saved next to the file: {name}."
+    "pictureCopied": "The picture is copied to the clipboard.",
+    "clipboardFailed": "Could not copy: another program is using the clipboard.",
+    "legendTooLong": "The picture was not made: the legend does not fit on the sheet. Remove some of the snapshots.",
+    "saving": "Saving {name}…",
+    "curvesSaved": "The curves are saved. File {name}.",
+    "own_edit_kept": "Your edit is saved next to the file: {name}.",
+    "draft_not_kept": "The draft cannot be written: {why} The work is only in the window for now.",
+    "snapshots_not_kept": "Snapshots missing from the file: {count}. The old format does not store them; save the variant as .json.",
+    "snapshots_not_fit": "Not all snapshots fit into the file, left out: {count}. Remove some of them.",
+    "files_skipped": "Files not opened: {count}. At most eight open at once, and only files from a disk.",
+    "settings_elsewhere": "Another running copy of the program holds them and does not respond. The settings stay in effect until exit."
   }
 }

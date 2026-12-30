@@ -101,8 +101,10 @@
           {#if missed.length}
             <strong>{t('plot.missed')}</strong>
             {#each missed as m, i (i)}
+              {const owner = $derived($tab.series.find((item) => item.id === m.series))}
               <p>
                 {#if m.required}<strong title={t('plot.required')}>!</strong>{/if}
+                {#if owner}<RichText value={owner.title} /> · {/if}
                 <RichText value={m.text} /> {m.count ?? ''} — {t(`plot.${m.reason}`)}
               </p>
             {/each}
@@ -191,13 +193,15 @@
     background: var(--color-warning-subtle);
     font-weight: var(--font-weight-semibold);
   }
+  .state.strong button { border-color: var(--color-text-muted); }
   .body {
     flex: 1;
     min-height: var(--layout-view-min-h);
     overflow: auto;
   }
   @media (width < 60em), (height < 30.9375em) {
-    .body { min-height: 0; }
+    .body { min-height: var(--size-target-min); }
+    .tab > :global([role='alert']) { min-height: 0; overflow-y: auto; }
     .views, .settings { padding-block: 0; row-gap: var(--space-1); }
     .views { flex-wrap: nowrap; overflow-x: auto; flex: none; scrollbar-width: thin; }
     .settings { max-height: 36vh; }
@@ -206,8 +210,8 @@
     .tab .readout { min-height: var(--layout-cursorbar); }
     .tab .cursor, .tab .numbers { font: var(--typo-label); gap: var(--space-4); scrollbar-width: thin; }
   }
-  .faded :global(table),
-  .faded dl {
+  .faded dl { color: var(--color-text-muted); }
+  .faded :global(table) {
     opacity: 0.6;
   }
   .readout {
@@ -248,6 +252,8 @@
   }
   .missed button { float: right; }
   .missed p { margin-block: var(--space-2); }
+  /* У степеней в формулах KaTeX кегль равен 70 % кегля строки. */
+  dd :global(.formula .katex-display > .katex) { font-size: var(--font-size-xl); }
   dl {
     margin: 0;
     padding: var(--space-6);

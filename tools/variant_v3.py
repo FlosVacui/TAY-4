@@ -49,11 +49,15 @@ MAX_FORMULA = 400
 MAX_TITLE = 200
 MAX_SEED = 2**32 - 1
 MAX_FILE = 4 * 1024 * 1024
-MAX_UNKNOWN = 256 * 1024
+MAX_UNKNOWN = 256 * 1024                                                # при записи — вместе со снимками
+MAX_SNAPSHOTS = 19
+MAX_SNAPSHOT_TEXT = 64
 MAX_DEPTH = 32
 MAX_NAMES = 20                                                          # имён полей в одном предупреждении
 
-TOP_KEYS = ('format', 'version', 'title', 'order', 'randomSeed', 'letters', 'elements')
+TOP_KEYS = ('format', 'version', 'title', 'order', 'randomSeed', 'letters', 'elements', 'snapshots')
+SNAPSHOT_KEYS = ('slot', 'family', 'order', 'randomSeed', 'letters', 'params', 'resume', 'elements')
+RANGE_KEYS = ('from', 'to', 'step')
 ELEMENT_KEYS = ('position', 'type', 'selected', 'params', 'formula')
 
 BLANK = ''.join(map(chr, range(33)))                                   # пробельные знаки Delphi: код ≤ 32
@@ -229,12 +233,17 @@ def _raw_items(text, i):
             i = WS.match(text, i + 1).end()
 
 
-def _keep_raw(text, root):
-    """Неизвестные поля корня и записей заменяет на Raw. text — верный JSON без повторов ключей."""
-    start = WS.match(text).end()
+def _keep_raw(text, root, start=None, known=None):
+    """Неизвестные поля корня, снимков и записей заменяет на Raw. text — верный JSON без повторов ключей."""
+    if start is None:
+        start, known = WS.match(text).end(), TOP_KEYS
     for key, i, end in _raw_items(text, start):
-        if key not in TOP_KEYS:
+        if key not in known:
             root[key] = Raw(text[i:end])
+        elif key == 'snapshots' and isinstance(root[key], list):
+            for own, (_, a, _) in zip(root[key], _raw_items(text, i), strict=True):
+                if isinstance(own, dict):
+                    _keep_raw(text, own, a, SNAPSHOT_KEYS)
         elif key == 'elements' and isinstance(root[key], list):
             for rec, (_, a, _) in zip(root[key], _raw_items(text, i), strict=True):
                 if isinstance(rec, dict) and _split(rec, ELEMENT_KEYS):
@@ -384,6 +393,21 @@ def check_v3(root):
             raise VariantError('bad_title', f'title не строка до {MAX_TITLE} знаков')
         if title:
             doc['title'] = title
+    _check_system(root, doc, unknown := [('', k) for k in _split(root, TOP_KEYS)])
+    warnings = _duplicate_warnings(doc['elements'])
+    if _unknown_size(doc := {**doc, **_split(root, TOP_KEYS)}, TOP_KEYS) > MAX_UNKNOWN:
+        raise VariantError('unknown_too_large', f'неизвестные поля больше {MAX_UNKNOWN // 1024} КиБ')
+    if 'snapshots' in root:
+        snapshots = _read_snapshots(root['snapshots'], unknown, warnings)
+        if snapshots:
+            doc = {**{k: doc[k] for k in TOP_KEYS if k in doc}, 'snapshots': snapshots, **_split(doc, TOP_KEYS)}
+    if unknown:
+        warnings.append('неизвестные поля сохранены без изменений: ' + names(unknown))
+    return doc, warnings
+
+
+def _check_system(root, doc, unknown):
+    """Порядок, зерно, буквы и записи: они есть у корня и у снимка. Проверенное кладёт в doc."""
     if 'order' in root:
         if root['order'] not in ('R', 'N'):
             raise VariantError('bad_order', 'order не "R" и не "N"')
@@ -410,7 +434,6 @@ def check_v3(root):
     if not isinstance(records, list) or not records:
         raise VariantError('no_records', 'нет записей')
     doc['elements'] = elements = []
-    unknown = [('', k) for k in _split(root, TOP_KEYS)]
     for n, rec in enumerate(records, 1):
         if n > MAX_RECORDS:
             raise rec_error('too_many_records', n, f'больше {MAX_RECORDS} записей')
@@ -436,14 +459,94 @@ def check_v3(root):
         elements.append({**e, **extra})
     _check_elements(elements, many_is_error=True)
 
-    warnings = _duplicate_warnings(elements)
-    if unknown:
-        known_only = {**doc, 'elements': [{k: e[k] for k in ELEMENT_KEYS if k in e} for e in elements]}
-        doc.update(_split(root, TOP_KEYS))
-        if len(dumps(doc).encode('utf-8')) - len(dumps(known_only).encode('utf-8')) > MAX_UNKNOWN:
-            raise VariantError('unknown_too_large', f'неизвестные поля больше {MAX_UNKNOWN // 1024} КиБ')
-        warnings.append('неизвестные поля сохранены без изменений: ' + names(unknown))
-    return doc, warnings
+
+def _unknown_size(doc, known):
+    """Сколько байт неизвестные поля объекта и его записей добавляют к файлу."""
+    bare = {k: v for k, v in doc.items() if k in known}
+    bare['elements'] = [{k: e[k] for k in ELEMENT_KEYS if k in e} for e in doc['elements']]
+    return len(dumps(doc).encode('utf-8')) - len(dumps(bare).encode('utf-8'))
+
+
+def _read_snapshots(value, unknown, warnings):
+    """Годные снимки (раздел 3.1). Негодный файлу не помеха: он назван в предупреждении и пропущен. Место неверного поля
+    называет программа, здесь его нет."""
+    skipped = f'снимки прочитаны не все: snapshots не список до {MAX_SNAPSHOTS} снимков'
+    if not isinstance(value, list):
+        warnings.append(skipped)
+        return []
+    out = []
+    for n, own in enumerate(value, 1):
+        if n > MAX_SNAPSHOTS:
+            warnings.append(skipped)
+            break
+        extra = []
+        try:
+            good = _snapshot(own, extra)
+        except VariantError:
+            good = None
+        if good is not None and _unknown_size(good, SNAPSHOT_KEYS) > MAX_UNKNOWN:
+            good = None
+        if good is None:
+            warnings.append(f'снимок {n} не прочитан: данные неверны')
+            continue
+        out.append(good)
+        unknown += [('', k) for _, k in extra]
+    return out
+
+
+def _snapshot(own, unknown):
+    """Снимок в каноническом виде; None — негодный."""
+    def positive(s):
+        return isinstance(s, str) and len(s) <= MAX_VALUE and is_number(s) and float(s) > 0
+
+    def number(s):
+        return isinstance(s, str) and len(s) <= MAX_VALUE and is_number(s)
+
+    def text(s):
+        return isinstance(s, str) and len(s) <= MAX_SNAPSHOT_TEXT and not CONTROL_CHARS.search(s)
+
+    def whole(v, most=MAX_SEED):
+        return as_int(v) is not None and 0 <= as_int(v) <= most
+
+    def shaped(v, **checks):
+        return isinstance(v, dict) and v.keys() == checks.keys() and all(check(v[k]) for k, check in checks.items())
+
+    def opening(v):
+        return v in ('h', 'x')
+
+    if not isinstance(own, dict):
+        return None
+    unknown += [('', k) for k in _split(own, SNAPSHOT_KEYS)]
+    doc = {}
+    _check_system(own, doc, unknown)
+    params = own.get('params')
+    good = (whole(own.get('slot'), MAX_SNAPSHOTS) and as_int(own['slot']) >= 1
+            and shaped(params, mode=lambda v: v in ('main', 'compat11'), pade=lambda v: as_int(v) in (2, 4, 6, 8, 10),
+                       step=positive, openNyquist=opening, openBode=opening, openSystem=opening,
+                       timeTo=lambda v: v == '' or positive(v),
+                       locusA=lambda v: shaped(v, **{'from': number, 'to': number, 'step': positive}))
+            and (params['mode'] == 'main' or as_int(params['pade']) <= 4)
+            and ('family' not in own or shaped(own['family'], **dict.fromkeys(RANGE_KEYS, text),
+                                               last=lambda v: v == '' or number(v)))
+            and ('resume' not in own or shaped(own['resume'], **{'from': text, 'to': text}, shifts=whole, nodes=whole)))
+    if not good:
+        return None
+    out = {'slot': as_int(own['slot'])}
+    if 'family' in own:
+        out['family'] = {k: own['family'][k] for k in (*RANGE_KEYS, 'last')}
+    out |= {k: doc[k] for k in ('order', 'randomSeed', 'letters') if k in doc}
+    out['params'] = {k: params[k] for k in ('mode', 'pade', 'step', 'openNyquist', 'openBode', 'openSystem', 'timeTo')}
+    out['params']['pade'] = as_int(params['pade'])
+    out['params']['locusA'] = {k: params['locusA'][k] for k in RANGE_KEYS}
+    if 'resume' in own:
+        out['resume'] = {k: own['resume'][k] for k in ('from', 'to')}
+        out['resume'] |= {k: as_int(own['resume'][k]) for k in ('shifts', 'nodes')}
+    out['elements'] = doc['elements']
+    return {**out, **_split(own, SNAPSHOT_KEYS)}
+
+
+def _kept_snapshot(own):
+    return {**own, 'elements': [e for e in own['elements'] if is_kept(e)]}
 
 
 def is_kept(e):
@@ -455,7 +558,21 @@ def dumps_v3(doc):
     """doc → байты файла v3. Недопустимый doc не записывается (VariantError)."""
     doc, _ = check_v3(doc)
     doc['elements'] = [e for e in doc['elements'] if is_kept(e)]
+    if 'snapshots' in doc:
+        doc['snapshots'] = [_kept_snapshot(s) for s in doc['snapshots']]
+        _drop_extra(doc)
     return dumps(doc).encode('utf-8')
+
+
+def _drop_extra(doc):
+    """Снимки сверх общего с неизвестными полями предела не пишутся: с конца, семейство — целиком."""
+    known = tuple(k for k in TOP_KEYS if k != 'snapshots')
+    while doc.get('snapshots') and _unknown_size(doc, known) > MAX_UNKNOWN:
+        family = doc['snapshots'].pop().get('family')
+        if family:
+            doc['snapshots'] = [s for s in doc['snapshots'] if s.get('family') != family]
+    if not doc['snapshots']:
+        del doc['snapshots']
 
 
 # --- Чтение старых форматов ------------------------------------------------------------------------------------------
@@ -563,7 +680,7 @@ def read_bytes(data, name='x.json'):
         return read_c2(root)
     _keep_raw(text, root)
     doc, warnings = check_v3(root)
-    return Loaded(doc, warnings, 'v3')
+    return Loaded(doc, warnings, 'v3', partial=any(w.startswith(('снимок ', 'снимки ')) for w in warnings))
 
 
 def read_file(path):
@@ -588,6 +705,8 @@ def _losses(doc):
         out.append('значения букв: ' + ', '.join(f'{c} = {v}' for c, v in doc['letters'].items()))
     if doc.get('randomSeed'):
         out.append(f"зерно случайного воздействия {doc['randomSeed']}")
+    if doc.get('snapshots'):
+        out.append(f"снимки: {len(doc['snapshots'])}")
     unknown = [('', k) for k in _split(doc, TOP_KEYS)]
     unknown += [(f"{e['position']}, тип {e['type']}: ", k) for e in doc['elements'] for k in _split(e, ELEMENT_KEYS)]
     if unknown:
@@ -719,7 +838,9 @@ def needs_backup(path, target):
         got = read_file(path)
     except VariantError:
         return True
-    return got.source != target or got.partial
+    kept = dict(got.doc, snapshots=[_kept_snapshot(s) for s in got.doc.get('snapshots', [])])
+    _drop_extra(kept)                                                   # снимки сверх предела запись выбросит
+    return got.source != target or got.partial or len(kept.get('snapshots', [])) < len(got.doc.get('snapshots', []))
 
 
 def save(path, data, target, copies):

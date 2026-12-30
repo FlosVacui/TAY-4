@@ -1,12 +1,13 @@
-"""Таблица размеров знаков Noto Sans для расстановки подписей (`tay4-figure`).
+"""Таблица размеров знаков Noto Sans и их контуры (`tay4-figure`).
 
-    python crates/figure/scripts/font_table.py [--fonts ПАПКА]          записать table.rs
+    python crates/figure/scripts/font_table.py [--fonts ПАПКА]          записать table.rs и outlines.bin
     python crates/figure/scripts/font_table.py [--fonts ПАПКА] --check  сверить
 
 ПАПКА — та, где лежат `notosans` и `notosansmath`; по умолчанию `app/ui/fonts`.
 Ядро файлов не читает (ADR-0002, правило 4), а весь шрифт весит 0,8 МБ, поэтому
-в сборку идут только числа нужных знаков: ширина, низ и верх рисунка. Своих
-зависимостей у скрипта нет: файл TrueType разбирается здесь же.
+в сборку идут только нужные знаки: в table.rs — ширина, низ и верх рисунка, в
+outlines.bin — контуры для рисунка в файл. Чужих библиотек скрипту не нужно:
+файл TrueType разбирается здесь же.
 
 Знак берётся из первого шрифта, где он есть, — в том же порядке, что в токене
 `font.family.figure`. Курсив — из NotoSans-Italic.
@@ -19,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 TABLE = ROOT / 'crates' / 'figure' / 'src' / 'font' / 'table.rs'
+OUTLINES = TABLE.with_name('outlines.bin')
 FONTS = ROOT / 'app' / 'ui' / 'fonts'
 REGULAR = 'notosans/NotoSans-Regular.ttf'
 ITALIC = 'notosans/NotoSans-Italic.ttf'
@@ -91,19 +93,121 @@ class Font:
             raise SystemExit('нет таблицы знаков формата 4 или 12')
         return {code: glyph for code, glyph in out.items() if glyph}
 
+    def place(self, n: int) -> int | None:
+        """Где в `glyf` рисунок с этим номером; `None` — рисунка нет."""
+        if self.long:
+            start, end = self.read('loca', 4 * n, 'I'), self.read('loca', 4 * n + 4, 'I')
+        else:
+            start, end = 2 * self.read('loca', 2 * n, 'H'), 2 * self.read('loca', 2 * n + 2, 'H')
+        return None if start == end else start
+
     def glyph(self, code: int) -> tuple[int, int, int] | None:
         """Ширина, низ и верх; у пробела рисунка нет — нули."""
         n = self.glyphs.get(code)
         if n is None:
             return None
         width = self.read('hmtx', 4 * min(n, self.widths - 1), 'H')
-        if self.long:
-            start, end = self.read('loca', 4 * n, 'I'), self.read('loca', 4 * n + 4, 'I')
-        else:
-            start, end = 2 * self.read('loca', 2 * n, 'H'), 2 * self.read('loca', 2 * n + 2, 'H')
-        if start == end:
+        start = self.place(n)
+        if start is None:
             return width, 0, 0
         return width, self.read('glyf', start + 4, 'h'), self.read('glyf', start + 8, 'h')
+
+    def contours(self, n: int) -> list[list[tuple[int, int, bool]]]:
+        """Контуры рисунка: точки (x, y, на кривой ли)."""
+        start = self.place(n)
+        if start is None:
+            return []
+        count = self.read('glyf', start, 'h')
+        return self.composite(start + 10) if count < 0 else self.simple(start + 10, count)
+
+    def simple(self, at: int, count: int) -> list[list[tuple[int, int, bool]]]:
+        ends = [self.read('glyf', at + 2 * i, 'H') for i in range(count)]
+        at += 2 * count
+        at += 2 + self.read('glyf', at, 'H')  # хинты
+        total = ends[-1] + 1
+        flags = []
+        while len(flags) < total:
+            flag, again = self.read('glyf', at, 'B'), 1
+            at += 1
+            if flag & 8:
+                again += self.read('glyf', at, 'B')
+                at += 1
+            flags += [flag] * again
+        axes = []
+        for short, same in ((2, 16), (4, 32)):
+            value, values = 0, []
+            for flag in flags:
+                if flag & short:
+                    step = self.read('glyf', at, 'B')
+                    value += step if flag & same else -step
+                    at += 1
+                elif not flag & same:
+                    value += self.read('glyf', at, 'h')
+                    at += 2
+                values.append(value)
+            axes.append(values)
+        points = [(x, y, bool(flag & 1)) for x, y, flag in zip(*axes, flags)]
+        return [points[first:last + 1] for first, last in zip([0] + [end + 1 for end in ends], ends)]
+
+    def composite(self, at: int) -> list[list[tuple[int, int, bool]]]:
+        out = []
+        while True:
+            flags, n = self.read('glyf', at, 'H'), self.read('glyf', at + 2, 'H')
+            at += 4
+            if not flags & 2:
+                raise SystemExit(f'составной рисунок {n}: части совмещены по точкам')
+            kind, size = ('h', 2) if flags & 1 else ('b', 1)
+            dx, dy = self.read('glyf', at, kind), self.read('glyf', at + size, kind)
+            at += 2 * size
+            many = 1 if flags & 8 else 2 if flags & 0x40 else 4 if flags & 0x80 else 0
+            k = [self.read('glyf', at + 2 * i, 'h') / 16384 for i in range(many)]
+            at += 2 * many
+            a, b, c, d = {0: (1, 0, 0, 1), 1: (*k, 0, 0, *k), 2: (*k[:1], 0, 0, *k[1:]), 4: tuple(k)}[many]
+            out += [[(round(a * x + c * y + dx), round(b * x + d * y + dy), on) for x, y, on in part]
+                    for part in self.contours(n)]
+            if not flags & 0x20:
+                return out
+
+
+def packed(contours: list[list[tuple[int, int, bool]]]) -> bytes:
+    """Рисунок байтами: число контуров, у каждого число точек и шаги от прежней точки."""
+    out = bytearray()
+
+    def put(value: int) -> None:
+        while value > 127:
+            out.append(value & 127 | 128)
+            value >>= 7
+        out.append(value)
+
+    def signed(value: int) -> int:
+        return 2 * value if value >= 0 else -2 * value - 1
+
+    put(len(contours))
+    x = y = 0
+    for part in contours:
+        put(len(part))
+        for px, py, on in part:
+            put(2 * signed(px - x) + on)
+            put(signed(py - y))
+            x, y = px, py
+    return bytes(out)
+
+
+def outlines(folder: Path) -> bytes:
+    """Контуры всех знаков таблицы подряд, прямые и курсив. Впереди — где кончается каждый."""
+    regular, italic, math = (Font(folder / name) for name in (REGULAR, ITALIC, MATH))
+    bodies = []
+    for fonts in ([regular, math], [italic, regular, math]):
+        for first, last in BLOCKS:
+            for code in range(first, last + 1):
+                font = next((f for f in fonts if code in f.glyphs), None)
+                if font:
+                    bodies.append(packed(font.contours(font.glyphs[code])))
+    ends, at = [], 0
+    for body in bodies:
+        at += len(body)
+        ends.append(at)
+    return struct.pack(f'<{len(ends)}I', *ends) + b''.join(bodies)
 
 
 def runs(fonts: list[Font]) -> list[tuple[int, list[tuple[int, int, int]]]]:
@@ -157,14 +261,15 @@ def main() -> None:
     options = parser.parse_args()
     if not (options.fonts / REGULAR).exists():
         raise SystemExit(f'нет {options.fonts / REGULAR}: укажите папку шрифтов в --fonts')
-    fresh = text(options.fonts)
-    if options.check:
-        if TABLE.read_text(encoding='utf-8') != fresh:
-            raise SystemExit('table.rs создан не из этих файлов шрифта: запустите без --check')
-        print('table.rs совпадает с файлами шрифта')
-        return
-    TABLE.write_text(fresh, encoding='utf-8', newline='\n')
-    print(f'записан {TABLE.relative_to(ROOT)}')
+    fresh = {TABLE: text(options.fonts).encode(), OUTLINES: outlines(options.fonts)}
+    for path, data in fresh.items():
+        if not options.check:
+            path.write_bytes(data)
+            print(f'записан {path.relative_to(ROOT)}')
+        elif path.read_bytes().replace(b'\r\n', b'\n' if path == TABLE else b'\r\n') != data:
+            raise SystemExit(f'{path.name} создан не из этих файлов шрифта: запустите без --check')
+        else:
+            print(f'{path.name} совпадает с файлами шрифта')
 
 
 if __name__ == '__main__':

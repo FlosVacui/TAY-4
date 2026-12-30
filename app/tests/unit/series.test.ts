@@ -414,7 +414,7 @@ describe('предел, семейство, «Сделать текущим»', 
     expect(p.session.run({ t: 'pins.family', texts: ['1', '2'], range: RANGE })).toMatchObject({ ok: false });
   });
 
-  it('закрепить и снять — с отменой, но файла они не меняют', async () => {
+  it('закрепить и снять — с отменой, и файл они меняют', async () => {
     const p = open(UC03, 'freq');
     p.view.run('curves.hold');
     await letter(p, '2');
@@ -432,7 +432,12 @@ describe('предел, семейство, «Сделать текущим»', 
     expect(p.session.snapshot.pins.map((pin) => [pin.id, pin.slot])).toEqual([['pin-1', 1], ['pin-2', 2]]);
     p.view.run('edit.undo');
     expect(ids()).toEqual(['pin-1']);
-    expect(p.session.snapshot.file.dirty).toBe(false);
+    expect(p.session.snapshot.file.dirty).toBe(true);
+    // Сменились одни снимки: отмена — тоже правка файла
+    p.session.setFile({ dirty: false });
+    p.view.run('edit.redo');
+    expect(p.session.snapshot.file.dirty).toBe(true);
+    p.view.run('edit.undo');
     p.view.run('edit.undo');
     expect(p.session.snapshot).toMatchObject({ variant: { letters: { A: '1' } }, file: { dirty: true } });
     await p.live();
@@ -542,7 +547,7 @@ describe('чьи данные', () => {
 });
 
 describe('клавиши', () => {
-  it('Esc в поле ввода счёта не останавливает; команда с клавиши фокус не двигает', async () => {
+  it('Esc в «Значениях» и «Свойствах» счёта не останавливает; команда с клавиши фокус не двигает', async () => {
     const p = timed(UC03, 200);
     const wishes: unknown[] = [];
     p.view.onFocus((wish) => wishes.push(wish));
@@ -553,7 +558,7 @@ describe('клавиши', () => {
     await p.live(50);
     const press = (code: string, area: 'values' | 'settings' | 'properties' | 'plot', mod = false, shift = false) =>
       p.view.press({ code, mod, shift, alt: false, repeat: false }, area);
-    for (const area of ['values', 'properties', 'settings'] as const) press('Escape', area);
+    for (const area of ['values', 'properties'] as const) press('Escape', area);
     expect(p.view.tab.busy).toBe(true);
     // И курсор остаётся: он не этого поля
     expect(p.model('freq').plot?.cursors).toHaveLength(1);
@@ -931,6 +936,7 @@ describe('доработка по RV-6.0a-1', () => {
   it('R-6.0a-5: сменился только режим — файл не изменён', async () => {
     const p = open(example('uc-04.json'), 'freq');
     await hold(p);
+    p.session.setFile({ dirty: false });
     p.session.run({ t: 'params.set', patch: { mode: 'compat11' } });
     get(p, 'pin-1').restore?.();
     expect([params(p).mode, p.session.snapshot.file.dirty]).toEqual(['main', false]);
@@ -999,7 +1005,7 @@ describe('доработка по RV-6.0a-1', () => {
     expect(get(p, 'pin-1', 'analysis')).toMatchObject({ same: true, differences: [] });
   });
 
-  it('R-6.0a-8: таблица, кривые и рисунок в файл — выбранной серии', async () => {
+  it('R-6.0a-8: таблица и рисунок в файл — выбранной серии, кривые — всех (R-4.6-8)', async () => {
     const p = timed(example('uc-04.json'), 0);
     p.session.run({ t: 'letters.set', letter: 'A', text: '0.1755' });
     p.view.selectView('freq', 'nyquist');
@@ -1013,13 +1019,13 @@ describe('доработка по RV-6.0a-1', () => {
     };
     const own = p.view.tab.runner.answer?.data.meta.diagrams[0];
     p.view.outputs.csv(p.view.tab);
-    expect(await last()).toMatchObject({ system: { letters: { A: '0.5' } }, study: { kind: 'curvesCsv', diagrams: [own] } });
+    const csv = await last();
+    expect(csv?.system.letters.A).toBe('0.5');
+    expect(csv?.study).toMatchObject({ kind: 'curvesCsv', diagrams: [own, { kind: 'nyquist' }] });
     p.view.selectSeries('freq', 'pin-1');
     p.view.outputs.csv(p.view.tab);
-    const csv = await last();
-    expect(csv?.system.letters.A).toBe('0.1755');
-    expect(csv?.study).not.toMatchObject({ diagrams: [own] });
-    p.view.outputs.figure(p.view.tab);
+    expect((await last())?.study).toEqual(csv?.study);
+    p.view.outputs.figure(p.view.tab, ['svg']);
     expect(await last()).toMatchObject({ system: { letters: { A: '0.1755' } }, study: { kind: 'figure' } });
     p.view.selectView('freq', 'freqTable');
     await p.live(100);
@@ -1156,6 +1162,7 @@ describe('доработка по RV-6.0a-2', () => {
     const p = open(example('uc-04.json'), 'process');
     await show(p, 'process', 'process', { timeTo: '10' });
     await hold(p);
+    p.session.setFile({ dirty: false });
     await press(p, 'calc.continue');
     get(p, 'pin-1', 'process').restore?.();
     await p.live();
@@ -1322,6 +1329,37 @@ describe('стенд: группа «Сравнение»', () => {
     const pending = await state('special-series-pending', 'process');
     expect(pending.model.status).toBe('ready');
     expect(pending.model.series.map((s) => s.pending)).toEqual([false, true, true, true]);
+  });
+});
+
+describe('снятие выбранного снимка (3.2, «Сделать текущим»)', () => {
+  it('отмена возвращает и выбор, если с тех пор не выбирали и не правили', async () => {
+    const p = open(example('uc-04.json'), 'freq');
+    for (const text of ['0.1', '0.2', '0.3']) {
+      await letter(p, text);
+      await hold(p);
+    }
+    const selected = () => p.model().selected;
+    p.view.selectSeries('freq', 'pin-2');
+    get(p, 'pin-2').remove?.();
+    expect(selected()).toBe(CURRENT);
+    p.view.run('edit.undo');
+    expect([selected(), p.model().series.map((s) => s.id)]).toEqual(['pin-2', [CURRENT, 'pin-1', 'pin-2', 'pin-3']]);
+    // Сняли всё — то же
+    p.view.run('curves.clear');
+    p.view.run('edit.undo');
+    expect(selected()).toBe('pin-2');
+    // Успели выбрать другое — остаётся оно
+    get(p, 'pin-2').remove?.();
+    p.view.selectSeries('freq', 'pin-1');
+    p.view.run('edit.undo');
+    expect(selected()).toBe('pin-1');
+    // Правка возвращает выбор на текущую, и отмена обеих его не вернёт
+    get(p, 'pin-1').remove?.();
+    await letter(p, '0.4');
+    p.view.run('edit.undo');
+    p.view.run('edit.undo');
+    expect([selected(), p.model().series.length]).toEqual([CURRENT, 4]);
   });
 });
 

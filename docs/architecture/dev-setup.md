@@ -29,10 +29,14 @@ Rust и Electron для вида не нужны: собранное ядро б
 | `npm run lint` | Слои (arc42, 5.2) и границу вида: ui-boundary, раздел 3. Там же — чего линтер не ловит |
 | `npm run types` | TypeScript и Svelte |
 | `npm test` | Модули: диспетчер, сеанс, модели вкладок, словари, слои |
-| `npm run test:e2e` | Витрина и клавиатура в безоконном Chromium, с политикой CSP программы |
+| `npm run test:e2e` | Витрина, клавиатура и доступность в безоконном Chromium, с политикой CSP программы. Около трёх минут, на четырёх ядрах — дольше |
 | `npm run test:visual` | Снимки. Первый прогон: `npm run test:visual -- --update-snapshots` |
 
 Перед первым прогоном Chromium: `npx playwright install chromium-headless-shell`. Уже установленный браузер другой версии годится для `test:e2e`, но не для снимков: путь к нему — в `TAY4_CHROMIUM`.
+
+**Порт.** Стенд для тестов — на 5175. Занят другим прогоном — задайте свой: `TAY4_PORT=5187 npm run test:e2e`, в PowerShell — `$env:TAY4_PORT = '5187'`. То же для `test:visual`.
+
+**Доступность.** Она идёт после остальных тестов. Только она: `npm run test:e2e -- --project audit --no-deps`. Проверяется вся витрина: темы, языки, 100 и 200 %. Нарушение исправляют на месте. Известные, которые ждут вида, — в `app/tests/e2e/audit-known.ts`: список только сокращается. Правила и просьбы — ui-boundary, раздел 7.12. Макеты проверяет `python docs/design/mockups/src/audit.py`, правила у них те же.
 
 Снимки кладутся в `app/tests/visual/shots/<ОС>`: у каждой ОС свои шрифты. Эталонов пока нет, их заводит Astra 6.3.
 
@@ -77,11 +81,13 @@ cd app && npm run core:wasm && npm run core:probe
 
 **Числа образцов.** Ответы подключённых исследований считает само ядро (`recorded`), и тест сверяет их с эталоном до записи. Остальные собраны из эталона (`staged`). Источники — `fixtures/delphi` и `crates/api/tests/staged/oracle.json`. Второй файл считает оракул mpmath: системы use-cases.md, которых в `fixtures` нет или которые там другие (UC-02 с H = 1, UC-06, UC-07), и показатели процесса с опорой на точный предел. Пересоздать: `python crates/api/scripts/staged_oracle.py`, проверить — с `--check`. Тест `samples` пересчитывает показатели каждого образца из его же кривых. В файле у точек девять значащих цифр, а «ЛАЧХ замкнутой», S и T, Николс хранятся по одному на сценарий; сверяются все и до округления.
 
-**Размеры знаков.** Ядро файлов не читает, поэтому числа Noto Sans лежат таблицей в `crates/figure/src/font/table.rs`. Сменились файлы шрифта — `python crates/figure/scripts/font_table.py`, проверить — с `--check`. Папка шрифтов — `app/ui/fonts`, другая задаётся ключом `--fonts`.
+**Размеры знаков.** Ядро файлов не читает, поэтому числа Noto Sans лежат таблицей в `crates/figure/src/font/table.rs`, а контуры знаков для рисунка в файл — в `outlines.bin` рядом. Лицензии лежат рядом с самими шрифтами, в `app/ui/fonts`, список изменений — в `crates/figure/fonts`. Сменились файлы шрифта — `python crates/figure/scripts/font_table.py`, проверить — с `--check`. Папка шрифтов — `app/ui/fonts`, другая задаётся ключом `--fonts`.
 
 **Образец подписей** `contract/samples/labels/place.json` — запрос и ответ `placeLabels` с координатами: по нему сверяются окно, файл SVG и ядро без WASM. Пересоздать после `npm run core:wasm`: `TAY4_WRITE=1 npx --no-install vitest run tests/unit/labels.test.ts` в папке `app`.
 
-**Руками не правятся:** `contract/generated.ts`, `contract/hash.ts`, `contract/tay4.wasm`, `contract/samples/**/*.json`, `crates/figure/src/font/table.rs`.
+**Рисунки глазами.** `TAY4_FIGURES=<папка> npx --no-install vitest run tests/unit/figure-look.test.ts` в папке `app` пишет SVG, PDF и PNG каждого вида каждого образца.
+
+**Руками не правятся:** `contract/generated.ts`, `contract/hash.ts`, `contract/tay4.wasm`, `contract/samples/**/*.json`, `crates/figure/src/font/table.rs`, `crates/figure/src/font/outlines.bin`.
 
 ## 5. Что где лежит
 
@@ -108,3 +114,15 @@ cd app && npm run core:wasm && npm run core:probe
 | `python tools/check.py --list` | Какие команды будут запущены |
 
 Нужны Rust, Node, `npm ci` в `app` и пакеты из `tools/requirements.txt`. Чтобы на Windows видеть ошибки сборки под Linux и macOS, один раз: `rustup target add x86_64-unknown-linux-gnu aarch64-apple-darwin`. Без них эти два шага названы непроверенными, а код возврата прежний, 0; строгий режим — ключ `--strict`. Чего нет — то названо непроверенным, остальное идёт дальше. Код 0 — всё прошло, 1 — есть ошибки, 2 — ошибок нет, но проверено не всё. Полный вывод команд — в `.scratch/check`. Окон набор не открывает; `contract/tay4.wasm` собирает заново и возвращает прежний.
+
+## 7. Скорость на своём ПК
+
+```bash
+cargo run --release -p tay4-control --features parallel --example speed
+```
+
+10–20 секунд после сборки. Печатает случаи ЭС-1…ЭС-3: медиана, наименьшее и наибольшее время 20 прогонов, эталонная работа и отношение к ней. «Отношение» — медиана по парам «прогон и работа», «по мин» — отношение наименьших времён. Таблица с нормами, как в CI: добавить к команде `-- target/speed.json`, затем `python tools/ci/speed.py target/speed.json`.
+
+- Нормы засчитываются только на `windows-latest` ([ci.md](ci.md), раздел 10). Свой ПК нужен, чтобы сравнить «до и после».
+- Машина занята — верить отношению «по мин», а не времени.
+- «Ответ не тот, что в fixtures/speed.json» — счёт изменился. Если так задумано, вписать названный хеш.

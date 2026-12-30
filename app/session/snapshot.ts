@@ -193,6 +193,36 @@ export interface FileState {
   readonly dirty: boolean;
   /** Почему запись не идёт. */
   readonly problem?: Problem;
+  /** Записано не всё: снимков в файле нет или часть их не поместилась. */
+  readonly partial?: Problem;
+}
+
+/** Списки файлов программы: одни на все окна. */
+export interface FileLists {
+  /** Последние варианты, новый — первым; `null` — в переносном режиме списка нет (FR-FIL-011). */
+  readonly recent: readonly RecentFile[] | null;
+  /** Работа прошлых запусков, которой нет ни в одном файле (MSG-070). */
+  readonly drafts: readonly DraftFile[];
+  /** Прошлый запуск кончился аварией. */
+  readonly crashed: boolean;
+}
+
+export interface RecentFile {
+  /** Имя для команд: за запуск не повторяется. */
+  readonly id: number;
+  readonly name: string;
+  /** Полный путь — только для показа. */
+  readonly path: string;
+  /** Почему файл сейчас не открыть; нет — он на месте или ещё не проверен. */
+  readonly problem?: Problem;
+}
+
+export interface DraftFile {
+  readonly id: string;
+  /** Имя файла, из которого работа; `null` — «без имени». */
+  readonly name: string | null;
+  /** Когда записан, мс с 1970 года. */
+  readonly at: number;
 }
 
 /** Состояние расчётного ядра. */
@@ -212,7 +242,7 @@ export interface Snapshot {
   readonly params: SessionParams;
   readonly settings: Settings;
   readonly file: FileState;
-  /** Снимки в порядке закрепления. В файл не пишутся. */
+  /** Снимки в порядке закрепления. Лежат в файле вместе с вариантом (variant-v3, 3.1). */
   readonly pins: readonly Pin[];
   readonly undo: HistoryLabel | null;
   readonly redo: HistoryLabel | null;

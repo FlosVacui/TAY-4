@@ -203,23 +203,26 @@ test.describe('При 200 %', () => {
   });
 });
 
-test('Английские команды Pin и Unpin, источник Snapshot', async ({ page }) => {
+test('Команда Pin variant, короткая подпись Pin и источник Snapshot', async ({ page }) => {
   await openState(page, 'special-series-selected', 'en');
   const list = part(page, 'comparison');
-  await expect(page.getByRole('toolbar').getByRole('button', { name: 'Pin', exact: true })).toBeVisible();
+  await expect(page.getByRole('toolbar').getByRole('button', { name: 'Pin variant', exact: true })).toBeVisible();
   await expect(list.getByRole('button', { name: 'Pin', exact: true })).toBeVisible();
   await expect(part(page, 'source')).toContainText('Snapshot');
   await list.locator('[data-more]').first().click();
   await expect(list.getByRole('button', { name: 'Unpin', exact: true })).toBeVisible();
 });
 
-test('Кегль подписей меняется на границе ширины поля 999/1000', async ({ page }) => {
+test('Кегль подписей меняется на границе 999/1000, индекс остаётся 12 px', async ({ page }) => {
   await page.addInitScript(() => {
     const proto = CanvasRenderingContext2D.prototype;
     const write = proto.fillText;
     proto.fillText = function (text, x, y, ...rest) {
       // Названия вертикальных осей рисуются выше поля. Запоминаем реальный шрифт Canvas.
-      if (y < 0 && this.canvas.closest('[data-area=plot]')) this.canvas.dataset.axisFont = this.font;
+      if (this.canvas.closest('[data-area=plot]')) {
+        if (y < 0) this.canvas.dataset.axisFont = this.font;
+        if (text === 'max') this.canvas.dataset.indexFont = this.font;
+      }
       write.call(this, text, x, y, ...rest);
     };
   });
@@ -234,5 +237,13 @@ test('Кегль подписей меняется на границе шири�
     });
     await page.setViewportSize({ width: width + outside, height: 1080 });
     await expect(canvas).toHaveAttribute('data-axis-font', new RegExp('(^| )' + font + 'px '));
+  }
+  // У процесса есть подпись y с индексом max. Проверяем размер при каждой отрисовке.
+  await openState(page, 'process-ready');
+  for (const [width, font] of [[1280, 13], [1920, 16]] as const) {
+    await canvas.evaluate((el) => el.removeAttribute('data-index-font'));
+    await page.setViewportSize({ width, height: 900 });
+    await expect(canvas).toHaveAttribute('data-axis-font', new RegExp('(^| )' + font + 'px '));
+    await expect(canvas).toHaveAttribute('data-index-font', /^12px /);
   }
 });

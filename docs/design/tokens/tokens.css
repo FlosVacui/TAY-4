@@ -64,6 +64,10 @@
   --size-palette-field: 280px;
   --size-palette-field-min: 150px;
   --size-progress: 6px;
+  --layout-head: 52px;
+  --layout-head-wide: 60px;
+  --layout-foot: 30px;
+  --layout-foot-wide: 36px;
   --layout-menu: 24px;
   --layout-toolbar: 36px;
   --layout-status: 24px;
@@ -72,7 +76,6 @@
   --layout-cursorbar: 24px;
   --layout-legend: 24px;
   --layout-left: 320px;
-  --layout-left-wide: 380px;
   --layout-indicators: 260px;
   --layout-compare: 328px;
   --layout-compare-wide: 380px;
@@ -80,13 +83,9 @@
   --layout-indicators-wide: 440px;
   --layout-strip: 32px;
   --layout-task: 260px;
-  --layout-task-wide: 320px;
-  --layout-view-min-w: 480px;
   --layout-values-max-h: 160px;
   --layout-view-min-h: 200px;
   --layout-tabs-min: 560px;
-  --layout-bp-narrow: 1280px;
-  --layout-bp-wide: 1600px;
   --layer-field-error: 1;
   --layer-column: 4;
   --layer-notices: 20;
@@ -112,6 +111,7 @@
   --plot-wide-field: 1000;
   --plot-tick-font: 13;
   --plot-sub-scale: 0.75;
+  --plot-sub-min: 12;
   --plot-sub-down: 0.25;
   --plot-sup-up: 0.35;
   --plot-tick-gap: 6;
@@ -125,8 +125,8 @@
   --plot-lw-selected: 3.2;
   --plot-lw-quiet: 1;
   --plot-lw-mark: 1.5;
-  --plot-lw-halo: 3.1;
-  --plot-lw-leader: 1.1;
+  --plot-lw-halo: 3;
+  --plot-lw-leader: 1;
   --plot-lw-selected-secondary: 2.45;
   --plot-lw-stability: 1.8;
   --plot-lw-secondary: 1.15;

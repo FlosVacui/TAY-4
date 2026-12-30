@@ -50,6 +50,7 @@
   .scroll {
     height: 100%;
     overflow: auto;
+    scroll-padding-block-start: var(--size-control);
   }
   table {
     border-collapse: collapse;

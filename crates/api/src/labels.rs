@@ -73,7 +73,7 @@ pub struct LabelGaps {
     pub leader: f64,
     /// Горизонтальное плечо выноски.
     pub shoulder: f64,
-    /// Предпочтительная длина выноски вместе с плечом.
+    /// Наибольшая длина выноски вместе с плечом.
     pub reach: f64,
 }
 
@@ -82,9 +82,9 @@ pub struct LabelGaps {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum LabelLineKind {
-    /// Кривая с данными.
+    /// Кривая с данными и единичная окружность: подпись их не закрывает.
     Data,
-    /// Опорная: единичная окружность, уровень, полоса.
+    /// Ось и опорная: уровень, полоса. Весит больше сетки.
     Guide,
 }
 
@@ -366,7 +366,19 @@ impl From<figure::Reason> for LabelReason {
     }
 }
 
-fn part(LabelPart { text, style }: &LabelPart) -> figure::Part {
+impl From<figure::Part> for LabelPart {
+    fn from(figure::Part { text, style }: figure::Part) -> Self {
+        let style = match style {
+            figure::Style::Normal => LabelStyle::Normal,
+            figure::Style::Sub => LabelStyle::Sub,
+            figure::Style::Sup => LabelStyle::Sup,
+            figure::Style::Italic => LabelStyle::Italic,
+        };
+        Self { text, style }
+    }
+}
+
+pub(crate) fn part(LabelPart { text, style }: &LabelPart) -> figure::Part {
     let style = match style {
         LabelStyle::Normal => figure::Style::Normal,
         LabelStyle::Sub => figure::Style::Sub,

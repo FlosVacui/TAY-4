@@ -25,6 +25,7 @@ use tay4_core::cancel::Cancel;
 mod analysis;
 mod curves;
 mod minimum;
+mod output;
 mod process;
 
 const POSITIONS: [Position; 9] = [
@@ -551,23 +552,17 @@ fn partition_refusals() {
 
 #[test]
 fn what_is_not_connected_says_so() {
-    let studies = [
-        Study::CurvesCsv { diagrams: Vec::new(), decimal: DecimalSign::Comma },
-        Study::TableText {
-            table: Box::new(Table {
-                kind: TableKind::Roots,
-                columns: Vec::new(),
-                rows: Vec::new(),
-                preamble: Vec::new(),
-            }),
-            lang: Lang::Ru,
-        },
-    ];
-    for study in studies {
-        // И у системы, которая не собирается: причина одна
-        let p = ask(system(&[], "", ""), study.clone()).unwrap_err();
-        assert_eq!(p, Problem::not_ready(), "{study:?}");
-    }
+    let study = Study::TableText {
+        table: Box::new(Table {
+            kind: TableKind::Roots,
+            columns: Vec::new(),
+            rows: Vec::new(),
+            preamble: Vec::new(),
+        }),
+        lang: Lang::Ru,
+    };
+    // И у системы, которая не собирается: причина одна
+    assert_eq!(ask(system(&[], "", ""), study).unwrap_err(), Problem::not_ready());
 }
 
 #[test]
