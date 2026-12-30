@@ -336,8 +336,7 @@ test('примеры: со стартового экрана и из меню; �
   await expect(status()).toContainText('мой привод.json');
   expect(readFileSync(path, 'utf8')).toMatch(/"A": "6"[^]*"snapshots"/);
   await expect.poll(drafts, { timeout: 10_000 }).toEqual([]);
-  await page.getByRole('menuitem', { name: /^(Файл|File)$/ }).dispatchEvent('click');
-  await page.getByRole('menuitem', { name: /^(Сервопривод под нагрузкой|Servo drive under load)$/ }).dispatchEvent('click');
+  await choose(program, page, /^(Файл|File)$/, /^(Сервопривод под нагрузкой|Servo drive under load)$/);
   await expect(status()).toContainText(/без имени|untitled|unnamed/i);
   expect(await letterA()).toBe('1');
   await expect(start()).toHaveCount(0);
