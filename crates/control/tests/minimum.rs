@@ -594,7 +594,7 @@ fn m_g_010_best_curves_are_always_there() {
             }
             // И любого другого — пересчётом
             for v in &all {
-                assert_eq!(s.curve(v.number, &()).as_ref(), Ok(v));
+                assert_eq!(s.curve(v.number, &()).map(|x| x.0).as_ref(), Ok(v));
             }
         }
         let s = c.search();
@@ -623,7 +623,7 @@ fn m_g_010_best_curves_of_a_stopped_search() {
         for (curve, best) in s.best_curves().into_iter().zip(r.best) {
             assert_eq!(curve.is_some(), best.is_some());
             if let Some(best) = best {
-                let again = s.curve(best.number, &()).unwrap();
+                let again = s.curve(best.number, &()).unwrap().0;
                 assert_eq!(curve, again.curve.as_ref());
                 seen += 1;
             }

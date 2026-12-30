@@ -118,7 +118,7 @@ fn missing(reason: Missing) -> &'static str {
         Missing::Unresolved => "пересечение не определено, нужен меньший шаг",
         Missing::UndampedPair => "пара корней не сходит с мнимой оси",
         Missing::NotOnCurve => "точка не лежит на кривой",
-        Missing::Unreliable => "кривая к этому времени не гарантирована",
+        Missing::Unreliable => "кривая гарантирована не до конца окна",
     }
 }
 
@@ -166,10 +166,6 @@ impl Section {
             Ok(v) => self.line(&format!("{name} = {v}")),
             Err(why) => self.line(&format!("{name}: {why}")),
         }
-    }
-
-    fn indicator(&mut self, name: &str, value: Indicator, unit: &str) {
-        self.put(name, value.map(|x| show(x) + unit).map_err(missing));
     }
 
     /// Ответ поиска; `values` — строки найденного.
@@ -249,20 +245,29 @@ fn step_section(q: &Quality, band: f64) -> Section {
         Ok(r) => r,
     };
     let k = &r.quality;
-    s.indicator("Установившееся значение y∞", k.y_inf, "");
+    // Момент — здесь же: строка с причиной может стоять отдельно от замечаний
+    let until = r.sensitivity.map_or(String::new(), |s| {
+        let from = significant(s.from, 3).unwrap_or_default();
+        format!("{}, а до t = {from} с", missing(Missing::Unreliable))
+    });
+    let why = |m| if m == Missing::Unreliable { until.as_str() } else { missing(m) };
+    let indicator = |s: &mut Section, name: &str, value: Indicator, unit: &str| {
+        s.put(name, value.map(|x| show(x) + unit).map_err(why));
+    };
+    indicator(&mut s, "Установившееся значение y∞", k.y_inf, "");
     if k.basis == Some(Basis::Tail) {
         s.line("  y∞ — среднее последних 5 % узлов: точного предела нет");
     }
-    s.indicator("Установившаяся ошибка ε", r.error, " %");
-    s.indicator("Максимальное значение yмакс", k.y_max, "");
-    s.indicator("Перерегулирование σ", k.overshoot, " %");
+    indicator(&mut s, "Установившаяся ошибка ε", r.error, " %");
+    indicator(&mut s, "Максимальное значение yмакс", k.y_max, "");
+    indicator(&mut s, "Перерегулирование σ", k.overshoot, " %");
     if k.by_window {
         s.line("  σ и yмакс — по окну: процесс не установился");
     }
-    s.indicator("Время первого максимума tм", k.peak_time, "");
-    s.indicator("Время нарастания tн (10–90 %)", k.rise_time, "");
-    s.indicator(&format!("Время регулирования tр (±{} %)", show(band)), k.settling_time, "");
-    s.put("Число колебаний N", k.oscillations.map(|n| n.to_string()).map_err(missing));
+    indicator(&mut s, "Время первого максимума tм", k.peak_time, "");
+    indicator(&mut s, "Время нарастания tн (10–90 %)", k.rise_time, "");
+    indicator(&mut s, &format!("Время регулирования tр (±{} %)", show(band)), k.settling_time, "");
+    s.put("Число колебаний N", k.oscillations.map(|n| n.to_string()).map_err(why));
     s
 }
 
@@ -356,6 +361,7 @@ fn request(session: &Session) -> JobRequest {
                 Opening::X => OpenAt::X,
             },
         },
+        draft: false,
     }
 }
 
