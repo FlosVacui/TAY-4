@@ -311,6 +311,18 @@ pub enum Warning {
     Utf8Bom,
     /// Поля JSON CONTROL 2 не читаются: CONTROL 2 таких не писал.
     FieldsIgnored(FieldList),
+    /// Снимок v3 негоден и не прочитан: вариант открывается без него.
+    SnapshotSkipped {
+        /// Номер снимка, с единицы.
+        number: usize,
+        /// Какое поле неверно.
+        place: Option<Place>,
+    },
+    /// `snapshots` не список или снимков больше 19: лишние не прочитаны.
+    SnapshotsSkipped {
+        /// Поле или первый лишний снимок.
+        place: Option<Place>,
+    },
     /// Неизвестные поля v3 сохранены и вернутся в файл без изменений.
     UnknownKept(FieldList),
 }
@@ -324,6 +336,8 @@ impl Warning {
             Self::TailIgnored { .. }
             | Self::LinesIgnored { .. }
             | Self::Truncated { .. }
+            | Self::SnapshotSkipped { .. }
+            | Self::SnapshotsSkipped { .. }
             | Self::FieldsIgnored(_) => true,
             Self::SeveralSelected { .. }
             | Self::RepeatedType { .. }

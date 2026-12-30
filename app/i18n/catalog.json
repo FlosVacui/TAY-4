@@ -213,10 +213,8 @@
     ]
   },
   "MSG-028": {
-    "kind": "window",
-    "buttons": [
-      "dlg.ok"
-    ],
+    "kind": "notice",
+    "buttons": [],
     "help": "msg-028",
     "args": [
       "name"
@@ -549,6 +547,17 @@
       "dlg.saveAs"
     ],
     "help": "msg-073",
+    "args": [
+      "name"
+    ]
+  },
+  "MSG-074": {
+    "kind": "window",
+    "buttons": [
+      "dlg.cancel",
+      "start.removeDraft"
+    ],
+    "help": "msg-074",
     "args": [
       "name"
     ]

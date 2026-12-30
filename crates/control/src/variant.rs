@@ -7,6 +7,7 @@
 
 use crate::formula::{Formula, MAX_FORMULA_LEN};
 use crate::scheme::{BlockOrder, FORMULA_TYPE, Position};
+use crate::snapshot::Snapshot;
 use crate::value::{Letter, NumberText, Scalar, Value};
 
 /// Наибольшее число записей звеньев. FR-SCH-020.
@@ -274,6 +275,8 @@ pub struct Variant {
     /// Значения букв.
     pub letters: Letters,
     records: Vec<Record>,
+    /// Снимки: закреплённые варианты. На расчёт не влияют.
+    pub snapshots: Vec<Snapshot>,
     /// Незнакомые поля корня файла.
     pub unknown: Vec<UnknownField>,
 }
@@ -299,6 +302,7 @@ impl Default for Variant {
             random_seed: None,
             letters: Letters::default(),
             records: Position::ALL.map(record).into(),
+            snapshots: Vec::new(),
             unknown: Vec::new(),
         }
     }

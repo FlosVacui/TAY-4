@@ -4,7 +4,7 @@ import type { Settings } from '../session';
 import { POSITIONS } from '../session';
 import type { AppView, ViewDeps } from './app-view';
 import type { CommandId } from './command-ids';
-import { ANALYSIS_VIEWS, FREQ_VIEWS } from './command-ids';
+import { ANALYSIS_VIEWS, FREQ_VIEWS, RECENT_SLOTS } from './command-ids';
 import type { Area, CommandSpec } from './registry';
 import { TABS } from './studies';
 
@@ -50,6 +50,12 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     checked: () => settings().theme === id,
     run: setting({ theme: id }),
   });
+  const csv = (id: Settings['csvSign'], label: Key): CommandSpec => ({
+    id: `csv.${id}`,
+    label,
+    checked: () => settings().csvSign === id,
+    run: setting({ csvSign: id }),
+  });
   const lang = (id: Settings['lang'], label: Key): CommandSpec => ({
     id: `lang.${id}`,
     label,
@@ -84,7 +90,28 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
       label: 'cmd.openWindow',
       run: () => view.send({ t: 'file.open', window: 'new' }),
     },
-    soon('file.recent', 'cmd.recent'),
+    { id: 'window.new', label: 'cmd.windowNew', run: () => view.send({ t: 'shell.window' }) },
+    { id: 'file.start', label: 'cmd.start', run: () => view.openStart() },
+    {
+      id: 'file.recent',
+      label: 'start.noRecent',
+      gone: () => (view.lists.recent?.length ?? 0) > 0,
+      why: () => (view.lists.recent ? 'why.noRecent' : 'why.portable'),
+    },
+    ...RECENT_SLOTS.map((slot): CommandSpec => {
+      const file = () => view.lists.recent?.[slot - 1];
+      return {
+        id: `recent.${slot}`,
+        label: 'cmd.recentFile',
+        args: () => ({ name: file()?.name ?? '' }),
+        tail: () => view.why(file()?.problem),
+        gone: () => !file(),
+        run: () => {
+          const { id } = file() ?? {};
+          if (id !== undefined) view.send({ t: 'file.recent', id });
+        },
+      };
+    }),
     soon('file.examples', 'cmd.examples'),
     { id: 'file.save', label: 'cmd.save', keys: ['Mod+KeyS'], run: file('file.save') },
     { id: 'file.saveAs', label: 'cmd.saveAs', keys: ['Mod+Shift+KeyS'], run: file('file.saveAs') },
@@ -111,6 +138,8 @@ export function commandSpecs(view: AppView, { mac }: ViewDeps): CommandSpec[] {
     },
     soon('output.print', 'cmd.print', 'Mod+KeyP'),
     { id: 'output.csv', label: 'cmd.csv', why: noOutput, run: () => view.outputs.csv(view.tab) },
+    csv('comma', 'cmd.csvComma'),
+    csv('dot', 'cmd.csvDot'),
     // Байты таблицы ядро ещё не отдаёт. `Outputs` готов: останется назвать здесь его метод
     soon('output.table', 'cmd.tableOut'),
     soon('output.screenshot', 'cmd.screenshot', 'F5'),

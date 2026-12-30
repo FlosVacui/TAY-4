@@ -314,7 +314,7 @@ describe.each([
       disk.hang(NET, after);
       await p.stall();
       p.answers.push('dlg.dontSave');
-      expect(await p.now(p.documents.leave(p.session.id)), step).toBe(p.session.snapshot.variant);
+      expect(await p.now(p.documents.leave(p.session.id)), step).toBe(p.session.content);
       expect(p.asked, step).toMatchObject([{ msg: 'MSG-062', reason: 'disk_silent' }]);
       p.documents.detach(p.session.id);
       p.host.close(p.session.id);
@@ -566,7 +566,7 @@ describe('всё остальное, пока диск молчит', () => {
     p.edit('3.5');
     await p.live();
     disk.hang(NET);
-    expect(await p.waits(p.documents.leave(p.session.id))).toBe(p.session.snapshot.variant);
+    expect(await p.waits(p.documents.leave(p.session.id))).toBe(p.session.content);
     expect(p.asked).toEqual([]);
   });
 
@@ -711,7 +711,7 @@ it('две записи ждали диск и обе увидели чужую 
   expect(letterIn(NET, 'a.json')).toBe('3.8');
   // Проверять только после записи: без неё закрытие крутилось бы без конца
   p.edit('3.9');
-  expect(await p.now(p.documents.leave(p.session.id))).toBe(p.session.snapshot.variant);
+  expect(await p.now(p.documents.leave(p.session.id))).toBe(p.session.content);
   expect(letterIn(NET, 'a.json')).toBe('3.9');
 });
 

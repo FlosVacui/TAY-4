@@ -1,6 +1,7 @@
 import type {
   Clock,
   CoreClient,
+  DecimalSign,
   Lang,
   Position,
   Priority,
@@ -13,7 +14,7 @@ import type {
 import { problem } from '../contract';
 import type { Key, MessageText } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { AnyCommand, CoreState, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
+import type { AnyCommand, CoreState, FileLists, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
 import { COLUMN, DEFAULT_SETTINGS, PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
 import { commandSpecs } from './command-specs';
 import type { CommandId } from './command-ids';
@@ -67,8 +68,11 @@ export interface ViewDeps {
   version: string;
   /** Окно падало: само ничего не считает, только по F9 (ADR-0003, раздел 7). */
   careful?: boolean;
-  /** Стартовый экран показывает владелец: списки файлов есть только у него. */
-  start?: Omit<StartModel, 'open' | 'removeDraft'>;
+  /** Списки файлов есть только у оболочки. */
+  lists?: FileLists;
+  examples?: StartModel['examples'];
+  /** Окно открыли без файла: показать стартовый экран, если в нём что-то есть. */
+  start?: boolean;
 }
 
 export type Theme = Settings['theme'];
@@ -83,6 +87,8 @@ export interface OptionsModel {
   theme: Theme;
   grid: boolean;
   thickLines: boolean;
+  /** Десятичный знак CSV; при запятой столбцы разделяет «;», при точке — «,». */
+  csvSign: DecimalSign;
 }
 
 /** Область и, если она из тела исследования, — чьего: их на экране бывает два. */
@@ -178,6 +184,8 @@ export class AppView {
   /** Колонки, соседнее исследование, презентация. */
   readonly layout: Readable<LayoutModel>;
   readonly start: Readable<StartModel | null>;
+  /** Над окном держат файл: что будет, если отпустить. */
+  readonly dropping: Readable<string | null>;
 
   readonly #deps: ViewDeps;
   readonly #tabs: Map<TabId, Tab>;
@@ -211,6 +219,10 @@ export class AppView {
   /** Откуда раскрыли колонку поверх поля: туда вернётся фокус. */
   #coveredFrom: Area = 'other';
   readonly #start: Store<StartModel | null>;
+  /** `auto` — показать, если есть что; `asked` — попросили, показать всегда. */
+  #starting: 'no' | 'auto' | 'asked';
+  #lists: FileLists;
+  readonly #dropping = new Store<string | null>(null);
   #words: Words;
   #snapshot: Snapshot;
   #active: TabId = 'freq';
@@ -308,6 +320,8 @@ export class AppView {
     this.#registry = new Registry(commandSpecs(this, deps), deps.mac, (why) =>
       typeof why === 'string' ? this.#tell({ title: this.t(why), text: '', todo: '' }, 'info') : this.notify(why, 'info'),
     );
+    this.#starting = deps.start ? 'auto' : 'no';
+    this.#lists = deps.lists ?? { recent: [], drafts: [], crashed: false };
     this.#start = new Store<StartModel | null>(this.#startModel());
     const context = this.#context();
     this.#stores = {
@@ -341,6 +355,7 @@ export class AppView {
     this.#dialog.subscribe((dialog) => this.#line.hold('dialog', dialog !== null));
     this.layout = stores.layout;
     this.start = this.#start;
+    this.dropping = this.#dropping;
     this.#off = session.subscribe((snapshot) => this.#receive(snapshot));
   }
 
@@ -361,6 +376,7 @@ export class AppView {
 
   /** Открыть исследование. Соседнее меняется местами с текущим: на экране остаются оба. */
   selectTab(id: TabId): void {
+    this.closeStart();
     if (id === this.#layout.neighbour) this.#layout.neighbour = this.#active;
     this.#active = id;
     this.#aside = false;
@@ -775,9 +791,36 @@ export class AppView {
     if (dialog === null) this.#questions.shift()?.();
   }
 
-  /** Готов ли владелец закрыть стартовый экран. */
+  /** Списки файлов сменились: сообщает оболочка. */
+  setLists(lists: FileLists): void {
+    this.#lists = lists;
+    this.#start.set(this.#startModel());
+    this.#publish();
+  }
+
+  get lists(): FileLists {
+    return this.#lists;
+  }
+
+  /** Причина одной строкой; нет её — пусто. */
+  why(reason: Problem | undefined): string {
+    return reason ? this.#words.why(reason) : '';
+  }
+
+  openStart(): void {
+    this.#starting = 'asked';
+    this.#start.set(this.#startModel());
+  }
+
+  /** Стартовый экран закрывают кнопкой, правкой, выбором исследования и другим вариантом. */
   closeStart(): void {
-    this.#start.set(null);
+    this.#starting = 'no';
+    if (this.#start.value) this.#start.set(null);
+  }
+
+  setDropping(on: boolean): void {
+    const text = on ? this.t('file.drop') : null;
+    if (text !== this.#dropping.value) this.#dropping.set(text);
   }
 
   dispose(): void {
@@ -912,8 +955,9 @@ export class AppView {
     if (snapshot.settings.lang !== this.#words.lang) {
       this.#words = new Words(new Dictionary(snapshot.settings.lang), this.#deps.core);
       for (const tab of this.#tabs.values()) tab.relabel();
-      this.#start.set(this.#start.value && this.#startModel());
+      this.#start.set(this.#startModel());
     }
+    if (snapshot.opened !== before.opened || snapshot.variant !== before.variant) this.closeStart();
     // Другой вариант: закрепления и область от прежнего не нужны
     if (snapshot.opened !== before.opened) {
       for (const tab of this.#tabs.values()) tab.reset();
@@ -1146,8 +1190,8 @@ export class AppView {
   }
 
   #optionsModel(): OptionsModel {
-    const { lang, theme, grid, thickLines } = this.#snapshot.settings;
-    return { lang, theme, grid, thickLines };
+    const { lang, theme, grid, thickLines, csvSign } = this.#snapshot.settings;
+    return { lang, theme, grid, thickLines, csvSign };
   }
 
   #statusModel(): StatusModel {
@@ -1177,6 +1221,7 @@ export class AppView {
         ...(file.path !== undefined && { path: file.path }),
         dirty: file.dirty,
         ...(why && { problem: why }),
+        ...(file.partial && { partial: this.why(file.partial) }),
       },
       stability: summary && {
         state,
@@ -1203,15 +1248,29 @@ export class AppView {
   }
 
   #startModel(): StartModel | null {
-    const { start } = this.#deps;
-    if (!start) return null;
+    const { recent, drafts, crashed } = this.#lists;
+    const examples = this.#deps.examples ?? [];
+    const any = (recent?.length ?? 0) + drafts.length + examples.length > 0;
+    if (this.#starting === 'no' || (this.#starting === 'auto' && !any)) return null;
+    const when = new Intl.DateTimeFormat(this.#words.lang, { dateStyle: 'short', timeStyle: 'short' });
     return {
-      ...start,
+      recent: (recent ?? []).map(({ id, name, path, problem: why }) => ({
+        id,
+        name,
+        path,
+        ...(why && { reason: this.why(why) }),
+        forget: () => this.send({ t: 'file.forget', id }),
+      })),
+      noRecent: recent ? null : this.t('why.portable'),
+      examples,
+      drafts: drafts.map(({ id, name, at }) => ({ id, name, time: when.format(at) })),
+      unsaved: drafts.length > 0 ? this.message(problem('MSG-070')) : null,
+      crashed,
+      // Файл мог и не открыться: экран закроет сам другой вариант
       open: (what) => {
         if ('recent' in what) this.send({ t: 'file.recent', id: what.recent });
         else if ('example' in what) this.send({ t: 'file.example', id: what.example });
         else this.send({ t: 'file.draft', id: what.draft, action: 'open' });
-        this.closeStart();
       },
       removeDraft: (id) => this.send({ t: 'file.draft', id, action: 'remove' }),
     };

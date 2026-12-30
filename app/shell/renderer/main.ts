@@ -3,7 +3,7 @@ import { mount } from 'svelte';
 import type { PortLike, ToCore, ToWindow } from '../../contract';
 import { CoreClient, WasmCore, problem } from '../../contract';
 import wasmUrl from '../../contract/tay4.wasm?url';
-import type { CommandReply, ExportFile, SessionClient, Snapshot } from '../../session';
+import type { CommandReply, ExportFile, FileLists, SessionClient, Snapshot } from '../../session';
 import App from '../../ui/App.svelte';
 import type { CommandId } from '../../view';
 import { AppView, provideView } from '../../view';
@@ -80,6 +80,7 @@ const snapshots = new Latest<Snapshot>((snapshot) => snapshot.version);
 const news = new Latest<CoreNews>(({ n }) => n);
 window.tay4.onSnapshot(snapshots.offer);
 window.tay4.onCore(news.offer);
+window.tay4.onLists((lists: FileLists) => later((ready) => ready.setLists(lists)));
 window.tay4.onNotice((notice: Notice | Hush) =>
   later((ready) => {
     if ('hush' in notice) ready.hush(notice.hush);
@@ -98,6 +99,27 @@ window.addEventListener('message', (event) => {
   if (event.source === window && event.data === CHANNELS.port && port) client.connect(wrap(port));
 });
 
+/** Файл, брошенный в окно, открывается (FR-FIL-010). Остальное, что тащат, — не наше. */
+function takeDrops(opened: AppView): void {
+  const files = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+  window.addEventListener('dragover', (event) => {
+    if (!files(event) || !event.dataTransfer) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    opened.setDropping(true);
+  });
+  window.addEventListener('dragleave', (event) => {
+    // Ушли с окна, а не с одного элемента на другой
+    if (event.relatedTarget === null) opened.setDropping(false);
+  });
+  window.addEventListener('drop', (event) => {
+    opened.setDropping(false);
+    if (!files(event)) return;
+    event.preventDefault();
+    window.tay4.drop([...(event.dataTransfer?.files ?? [])]);
+  });
+}
+
 async function start(): Promise<void> {
   const [hello, wasm] = await Promise.all([
     window.tay4.hello(),
@@ -115,6 +137,8 @@ async function start(): Promise<void> {
     mac: hello.mac,
     version: hello.version,
     careful: hello.careful,
+    lists: hello.lists,
+    start: hello.start,
   });
   news.offer(hello.core);
   news.listen(({ state }) => follow(state, client, opened));
@@ -147,6 +171,7 @@ async function start(): Promise<void> {
       sent = text;
     });
   }
+  takeDrops(opened);
   mount(App, { target: document.getElementById('app') as HTMLElement, props: { menu: !hello.mac } });
   view = opened;
   for (const run of early.splice(0)) run(view);

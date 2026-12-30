@@ -237,6 +237,14 @@
           "maxContains": 1
         }
       ]
+    },
+    "snapshots": {
+      "description": "Снимки: закреплённые варианты в порядке закрепления (раздел 3.1). Чисел варианта не меняют. Нет — снимков нет. Негодный снимок схема отвергает, а программа открывает файл без него.",
+      "type": "array",
+      "maxItems": 19,
+      "items": {
+        "$ref": "#/$defs/snapshot"
+      }
     }
   },
   "$defs": {
@@ -364,6 +372,224 @@
           }
         }
       ]
+    },
+    "number": {
+      "description": "Число текстом, не пусто.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/letterValue"
+        },
+        {
+          "pattern": "."
+        }
+      ]
+    },
+    "positive": {
+      "description": "Число больше нуля текстом.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/number"
+        },
+        {
+          "pattern": "^[0-9.]*[1-9]"
+        }
+      ]
+    },
+    "shortText": {
+      "type": "string",
+      "maxLength": 64,
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "required": [
+        "slot",
+        "params",
+        "elements"
+      ],
+      "properties": {
+        "slot": {
+          "description": "Номер стиля кривой.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 19
+        },
+        "family": {
+          "type": "object",
+          "required": [
+            "from",
+            "to",
+            "step",
+            "last"
+          ],
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/shortText"
+            },
+            "to": {
+              "$ref": "#/$defs/shortText"
+            },
+            "step": {
+              "$ref": "#/$defs/shortText"
+            },
+            "last": {
+              "$ref": "#/$defs/letterValue"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Семейство по A: что ввели и значение последней кривой. Нет — снимок закреплён вручную."
+        },
+        "order": {
+          "$ref": "#/properties/order"
+        },
+        "randomSeed": {
+          "$ref": "#/properties/randomSeed"
+        },
+        "letters": {
+          "$ref": "#/properties/letters"
+        },
+        "params": {
+          "type": "object",
+          "required": [
+            "mode",
+            "pade",
+            "step",
+            "openNyquist",
+            "openBode",
+            "openSystem",
+            "timeTo",
+            "locusA"
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "main",
+                "compat11"
+              ]
+            },
+            "pade": {
+              "description": "Порядок дроби Паде.",
+              "type": "integer",
+              "enum": [
+                2,
+                4,
+                6,
+                8,
+                10
+              ]
+            },
+            "step": {
+              "$ref": "#/$defs/positive"
+            },
+            "openNyquist": {
+              "enum": [
+                "h",
+                "x"
+              ]
+            },
+            "openBode": {
+              "enum": [
+                "h",
+                "x"
+              ]
+            },
+            "openSystem": {
+              "enum": [
+                "h",
+                "x"
+              ]
+            },
+            "timeTo": {
+              "description": "Длительность процесса; пусто — подбирает программа.",
+              "allOf": [
+                {
+                  "$ref": "#/$defs/letterValue"
+                },
+                {
+                  "pattern": "^$|^[0-9.]*[1-9]"
+                }
+              ]
+            },
+            "locusA": {
+              "type": "object",
+              "required": [
+                "from",
+                "to",
+                "step"
+              ],
+              "properties": {
+                "from": {
+                  "$ref": "#/$defs/number"
+                },
+                "to": {
+                  "$ref": "#/$defs/number"
+                },
+                "step": {
+                  "$ref": "#/$defs/positive"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "mode"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "compat11"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "pade": {
+                    "maximum": 4
+                  }
+                }
+              }
+            }
+          ],
+          "description": "Параметры счёта, от которых зависит кривая."
+        },
+        "resume": {
+          "type": "object",
+          "required": [
+            "from",
+            "to",
+            "shifts",
+            "nodes"
+          ],
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/shortText"
+            },
+            "to": {
+              "$ref": "#/$defs/shortText"
+            },
+            "shifts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            "nodes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "additionalProperties": false,
+          "description": "Окно процесса, сдвинутое «Продолжить». Нет — начальное."
+        },
+        "elements": {
+          "$ref": "#/properties/elements"
+        }
+      }
     }
   }
 }

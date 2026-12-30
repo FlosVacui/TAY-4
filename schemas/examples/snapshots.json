@@ -1,0 +1,360 @@
+{
+  "format": "TAU-4 CONTROL variant",
+  "version": 3,
+  "title": "Снимки: ручной и семейство по A",
+  "order": "R",
+  "letters": {
+    "A": "3"
+  },
+  "elements": [
+    {
+      "position": "W",
+      "type": 5,
+      "selected": true,
+      "params": [
+        "A",
+        "0",
+        "0.73",
+        "0.37"
+      ]
+    },
+    {
+      "position": "R",
+      "type": 10,
+      "selected": true,
+      "params": [
+        "1.17"
+      ]
+    },
+    {
+      "position": "H",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "G",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "N",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "f",
+      "type": 1,
+      "selected": true,
+      "params": [
+        "1"
+      ]
+    },
+    {
+      "position": "g",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "v",
+      "type": 1,
+      "selected": true,
+      "params": []
+    },
+    {
+      "position": "z",
+      "type": 1,
+      "selected": true,
+      "params": []
+    }
+  ],
+  "snapshots": [
+    {
+      "slot": 1,
+      "order": "R",
+      "letters": {
+        "A": "2.037"
+      },
+      "params": {
+        "mode": "compat11",
+        "pade": 2,
+        "step": "0.01",
+        "openNyquist": "h",
+        "openBode": "x",
+        "openSystem": "h",
+        "timeTo": "",
+        "locusA": {
+          "from": "0",
+          "to": "10",
+          "step": "1"
+        }
+      },
+      "resume": {
+        "from": "0",
+        "to": "10",
+        "shifts": 1,
+        "nodes": 1001
+      },
+      "elements": [
+        {
+          "position": "W",
+          "type": 5,
+          "selected": true,
+          "params": [
+            "A",
+            "0",
+            "0.73",
+            "0.37"
+          ]
+        },
+        {
+          "position": "R",
+          "type": 10,
+          "selected": true,
+          "params": [
+            "1.17"
+          ]
+        },
+        {
+          "position": "H",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "G",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "N",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "f",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "g",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "v",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "z",
+          "type": 1,
+          "selected": true,
+          "params": []
+        }
+      ]
+    },
+    {
+      "slot": 1,
+      "family": {
+        "from": "1",
+        "to": "3",
+        "step": "1",
+        "last": "3"
+      },
+      "order": "R",
+      "letters": {
+        "A": "1"
+      },
+      "params": {
+        "mode": "main",
+        "pade": 4,
+        "step": "0.01",
+        "openNyquist": "h",
+        "openBode": "x",
+        "openSystem": "h",
+        "timeTo": "",
+        "locusA": {
+          "from": "0",
+          "to": "10",
+          "step": "1"
+        }
+      },
+      "elements": [
+        {
+          "position": "W",
+          "type": 5,
+          "selected": true,
+          "params": [
+            "A",
+            "0",
+            "0.73",
+            "0.37"
+          ]
+        },
+        {
+          "position": "R",
+          "type": 10,
+          "selected": true,
+          "params": [
+            "1.17"
+          ]
+        },
+        {
+          "position": "H",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "G",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "N",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "f",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "g",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "v",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "z",
+          "type": 1,
+          "selected": true,
+          "params": []
+        }
+      ]
+    },
+    {
+      "slot": 2,
+      "family": {
+        "from": "1",
+        "to": "3",
+        "step": "1",
+        "last": "3"
+      },
+      "order": "R",
+      "letters": {
+        "A": "2"
+      },
+      "params": {
+        "mode": "main",
+        "pade": 4,
+        "step": "0.01",
+        "openNyquist": "h",
+        "openBode": "x",
+        "openSystem": "h",
+        "timeTo": "",
+        "locusA": {
+          "from": "0",
+          "to": "10",
+          "step": "1"
+        }
+      },
+      "elements": [
+        {
+          "position": "W",
+          "type": 5,
+          "selected": true,
+          "params": [
+            "A",
+            "0",
+            "0.73",
+            "0.37"
+          ]
+        },
+        {
+          "position": "R",
+          "type": 10,
+          "selected": true,
+          "params": [
+            "1.17"
+          ]
+        },
+        {
+          "position": "H",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "G",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "N",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "f",
+          "type": 1,
+          "selected": true,
+          "params": [
+            "1"
+          ]
+        },
+        {
+          "position": "g",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "v",
+          "type": 1,
+          "selected": true,
+          "params": []
+        },
+        {
+          "position": "z",
+          "type": 1,
+          "selected": true,
+          "params": []
+        }
+      ]
+    }
+  ]
+}
