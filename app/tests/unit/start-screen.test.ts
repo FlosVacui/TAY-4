@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { CoreClient } from '../../contract';
 import { richText } from '../../i18n';
 import type { AnyCommand, FileLists } from '../../session';
-import { DirectClient, Session } from '../../session';
+import { DirectClient, EXAMPLE_IDS, Session } from '../../session';
 import { AppView } from '../../view';
 import type { SubmenuModel } from '../../view/models';
 import type { Readable } from '../../view/store';
@@ -36,13 +36,13 @@ function windowFor(lists: FileLists, start = true) {
   const view = new AppView({
     session: new DirectClient(session, outside), core, client: new CoreClient(), clock: new FakeClock(), mac: false, version: '', lists, start,
   });
-  const recent = () =>
-    read(view.menu).sections[0]?.items.flat().find((item): item is SubmenuModel => 'items' in item)?.items ?? [];
-  return { view, session, sent, recent, start: () => read(view.start) };
+  const submenu = (title: string) =>
+    read(view.menu).sections[0]?.items.flat().find((item): item is SubmenuModel => 'items' in item && item.title === title)?.items ?? [];
+  return { view, session, sent, submenu, recent: () => submenu('Последние варианты'), start: () => read(view.start) };
 }
 
-it('есть что показать — экран сам; пусто — нет, но список пришёл позже — появился', () => {
-  expect(windowFor(EMPTY).start()).toBeNull();
+it('окно без файла показывает экран само: примеры есть всегда; списки приходят и позже', () => {
+  expect(windowFor(EMPTY).start()).toMatchObject({ recent: [], drafts: [], unsaved: null });
   const p = windowFor(EMPTY);
   p.view.setLists(FULL);
   expect(p.start()).toMatchObject({ crashed: true, noRecent: null, unsaved: { title: 'Найдена несохранённая работа' } });
@@ -71,6 +71,20 @@ it('закрывают его правка, выбор исследования,
     p.view.setLists({ ...FULL });
     expect(p.start()).toBeNull();
   }
+});
+
+it('примеры: на экране и в меню одни и те же, на языке окна; открывает команда с именем из списка', () => {
+  const p = windowFor(EMPTY);
+  expect(p.start()?.examples.map(({ id }) => id)).toEqual([...EXAMPLE_IDS]);
+  expect(p.start()?.examples[1]).toMatchObject({ title: 'ПИД-регулятор и запаздывание', note: expect.stringMatching(/запасы/) });
+  const items = p.submenu('Примеры');
+  expect(items.map(({ label }) => richText(label))).toEqual(p.start()?.examples.map(({ title }) => title));
+  p.start()?.open({ example: 'pid-delay' });
+  items[4]?.run();
+  expect(p.sent).toEqual([{ t: 'file.example', id: 'pid-delay' }, { t: 'file.example', id: 'relay-delay' }]);
+  p.session.run({ t: 'settings.set', patch: { lang: 'en' } });
+  expect(p.start()?.examples[1]?.title).toBe('PID controller with a delay');
+  expect(richText(p.submenu('Examples')[4]?.label ?? [])).toBe('On-off temperature controller');
 });
 
 it('последние: причина рядом, открыть и убрать — командами; файл не открылся — экран на месте', () => {

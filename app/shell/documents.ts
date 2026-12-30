@@ -6,7 +6,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import type { Clock, FileFormat, Problem, SyncCore } from '../contract';
 import { problem } from '../contract';
 import type { Dictionary, Key } from '../i18n';
-import type { CommandReply, Content, FileCommand, Session, SessionHost, Snapshot } from '../session';
+import type { CommandReply, Content, ExampleId, FileCommand, Session, SessionHost, Snapshot } from '../session';
 import { AUTOSAVE, Autosave } from '../session';
 import type { Notice } from './bridge';
 import type { Hooks, Task } from './disk';
@@ -14,6 +14,7 @@ import { DiskError, MAX_FILE, ask, diskProblem, readBytes, realPath, removeStale
 import type { Late, ReadFile, Saved } from './document';
 import { Document, fileProblem, numbered, readVariant } from './document';
 import type { Draft, Drafts } from './drafts';
+import { EXAMPLE_FILES } from './examples';
 import { Names } from './names';
 import { Pulse, patient } from './pulse';
 import type { Recent } from './recent';
@@ -263,9 +264,9 @@ export class Documents {
       case 'file.draft':
         await this.#alone(id, () => (command.action === 'open' ? this.#openDraft(id, command.id) : this.#removeDraft(id, command.id)));
         break;
-      default:
-        // Примеры моделей — 6.7
-        return refusedNow;
+      case 'file.example':
+        await this.#alone(id, () => this.#openExample(id, command.id));
+        break;
     }
     return { ok: true, version: this.#host.get(id)?.snapshot.version ?? 0 };
   }
@@ -810,6 +811,30 @@ export class Documents {
     this.#watch(session.id);
     this.#screen.open(session.id);
     this.#warn(session.id, file.warnings);
+  }
+
+  /**
+   * Пример — вариант «без имени»: его правка идёт в черновик, а в файл — после «Сохранить
+   * как» (FR-HLP-006). Название — на языке окна: его же предложит диалог.
+   */
+  async #openExample(id: number, example: ExampleId): Promise<void> {
+    const data = new TextEncoder().encode(EXAMPLE_FILES[example]);
+    const file = await readVariant(this.#core, `${example}.json`, () => Promise.resolve(data));
+    if ('problem' in file) return this.#unread(id, file.problem);
+    for (;;) {
+      const left = await this.leave(id);
+      const [session, held] = [this.#host.get(id), this.#held.get(id)];
+      if (left === null || !session || !held) return;
+      // Пока спрашивали, прежний вариант могли поправить
+      if (!this.settled(id, left)) continue;
+      this.#host.release(id);
+      held.document.assign(null);
+      const variant = { ...file.content.variant, title: this.#screen.words().t(`example.${example}`) };
+      session.load({ ...file.content, variant, file: { name: null } });
+      this.#resume(held);
+      this.#screen.log('read', 'ok');
+      return;
+    }
   }
 
   /** В корзину: это единственная копия работы. Корзины нет — спросить. */

@@ -1,0 +1,74 @@
+{
+ "pi-oscillatory": [
+  {"view": "roots.rootLocus", "id": "criticalA", "value": "4.5", "tol": 4.5e-12},
+  {"view": "roots.rootLocus", "id": "criticalFrequency", "value": "6.1237243569579452", "tol": 6.12e-12},
+  {"A": "1", "view": "freq.magnitude", "id": "resonancePeak", "value": "1.0", "tol": 1e-12},
+  {"A": "1", "view": "process", "id": "overshoot", "value": "0.0", "tol": 1e-05},
+  {"A": "1", "view": "process", "id": "settlingTime", "value": "3.6469172214626155", "tol": 1.69e-06},
+  {"A": "1", "view": "process", "id": "integral1", "value": "0.99757967431038751", "tol": 8.61e-07},
+  {"A": "1", "view": "process", "id": "integral2", "value": "0.40856938611337358", "tol": 1.72e-06},
+  {"A": "2", "view": "freq.nyquist", "id": "gainCrossover", "value": "5.2068696513498166", "tol": 5.21e-12},
+  {"A": "2", "view": "freq.nyquist", "id": "phaseMargin", "value": "44.769750258299693", "tol": 4.48e-11},
+  {"A": "2", "view": "freq.nyquist", "id": "phaseCrossover", "value": "10.0", "tol": 1e-11},
+  {"A": "2", "view": "freq.nyquist", "id": "gainMargin", "value": "15.563025007672873", "tol": 1.56e-11},
+  {"A": "2", "view": "freq.magnitude", "id": "resonancePeak", "value": "1.583296344958763", "tol": 1.58e-12},
+  {"A": "2", "view": "process", "id": "overshoot", "value": "4.731040531245865", "tol": 1.05e-05},
+  {"A": "2", "view": "process", "id": "settlingTime", "value": "2.4077851065856443", "tol": 2.87e-07},
+  {"A": "2", "view": "process", "id": "integral1", "value": "0.55795950773015201", "tol": 7.97e-07},
+  {"A": "2", "view": "process", "id": "integral2", "value": "0.27199969960330455", "tol": 1.59e-06},
+  {"A": "3", "view": "freq.nyquist", "id": "gainCrossover", "value": "5.6413406174113279", "tol": 5.64e-12},
+  {"A": "3", "view": "freq.nyquist", "id": "phaseMargin", "value": "21.273243126121143", "tol": 2.13e-11},
+  {"A": "3", "view": "freq.nyquist", "id": "phaseCrossover", "value": "7.0710678118654752", "tol": 7.07e-12},
+  {"A": "3", "view": "freq.nyquist", "id": "gainMargin", "value": "6.0205999132796239", "tol": 6.02e-12},
+  {"A": "3", "view": "freq.magnitude", "id": "resonancePeak", "value": "3.149182875744031", "tol": 3.15e-12},
+  {"A": "3", "view": "process", "id": "overshoot", "value": "20.158972411570888", "tol": 1.2e-05},
+  {"A": "3", "view": "process", "id": "settlingTime", "value": "4.8911856449669849", "tol": 1.11e-06},
+  {"A": "3", "view": "process", "id": "integral1", "value": "0.78531845153933929", "tol": 1.2e-06},
+  {"A": "3", "view": "process", "id": "integral2", "value": "0.28664977795789619", "tol": 2.41e-06},
+  {"best": {"A": "2"}, "view": "minimum", "id": "integral1", "value": "0.55874849425228225", "tol": 4.32e-06}
+ ],
+ "pid-delay": [
+  {"view": "freq.nyquist", "id": "gainCrossover", "value": "1.0187952994637437", "tol": 1.02e-12},
+  {"view": "freq.nyquist", "id": "phaseMargin", "value": "60.683257148395418", "tol": 6.07e-11},
+  {"view": "freq.nyquist", "id": "phaseCrossover", "value": "2.9787133917238167", "tol": 2.98e-12},
+  {"view": "freq.nyquist", "id": "gainMargin", "value": "8.9511525564781408", "tol": 8.95e-12},
+  {"view": "process", "id": "overshoot", "value": "5.3173997187860291", "tol": 1.05e-05},
+  {"view": "process", "id": "settlingTime", "value": "2.3522786991031258", "tol": 2.66e-06},
+  {"view": "process", "id": "integral1", "value": "1.0939503742656112", "tol": 1.05e-06},
+  {"view": "process", "id": "integral2", "value": "0.86014164823841374", "tol": 2.11e-06}
+ ],
+ "pid-two-parameters": [
+  {"view": "freq.nyquist", "id": "gainCrossover", "value": "1.0608566295424885", "tol": 1.06e-12},
+  {"view": "freq.nyquist", "id": "phaseMargin", "value": "32.981171909057961", "tol": 3.3e-11},
+  {"view": "freq.nyquist", "id": "phaseCrossover", "value": "2.1564711051122064", "tol": 2.16e-12},
+  {"view": "freq.nyquist", "id": "gainMargin", "value": "10.675058059734388", "tol": 1.07e-11},
+  {"view": "process", "id": "overshoot", "value": "41.508329455674267", "tol": 1.42e-05},
+  {"view": "process", "id": "settlingTime", "value": "8.364074642991879", "tol": 3.36e-06},
+  {"view": "process", "id": "integral1", "value": "1.9119849072523628", "tol": 1.42e-06},
+  {"view": "process", "id": "integral2", "value": "0.9063894348705831", "tol": 2.83e-06},
+  {"best": {"A": "2", "B": "0"}, "minimumB": ["0", "0", "1"], "view": "minimum", "id": "integral1", "value": "1.2515698827119543", "tol": 1e-05},
+  {"best": {"A": "2", "B": "1"}, "minimumB": ["0", "5", "1"], "view": "minimum", "id": "integral1", "value": "0.48441984514970335", "tol": 1e-05}
+ ],
+ "pi-saturation": [
+  {"view": "process", "id": "maximum", "value": "1.1790570790307364", "tol": 1.18e-07},
+  {"view": "process", "id": "integral1", "value": "1.2305055859374863", "tol": 1.18e-06},
+  {"view": "process", "id": "overshoot", "value": "1.7321986715757614", "tol": 1.02e-05, "pin": true},
+  {"view": "process", "id": "settlingTime", "value": "0.52706140772098696", "tol": 1.54e-07, "pin": true},
+  {"view": "process", "id": "integral1", "value": "0.26305274021391752", "tol": 1.02e-06, "pin": true},
+  {"view": "process", "id": "integral2", "value": "0.175", "tol": 2.04e-06, "pin": true}
+ ],
+ "relay-delay": [
+  {"view": "analysis.harmonic", "id": "cycleInput", "value": "3.8739640071484873", "tol": 3.87e-12},
+  {"view": "analysis.harmonic", "id": "cycleFrequency", "value": "2.8630119114116256", "tol": 2.86e-12},
+  {"view": "process", "id": "cycleAmplitude", "value": "4.1897003370680078", "tol": 4.42e-06},
+  {"view": "process", "id": "cycleMean", "value": "40.000032980142337", "tol": 4.42e-06},
+  {"view": "process", "id": "cycleFrequency", "value": "2.7725134881114439", "tol": 1.06e-06}
+ ],
+ "servo-load": [
+  {"view": "roots.rootLocus", "id": "criticalA", "value": "5.613035812383724", "tol": 5.61e-12},
+  {"view": "process", "id": "overshoot", "value": "23.281384498665397", "tol": 1.23e-05},
+  {"view": "process", "id": "settlingTime", "value": "8.2092886156582964", "tol": 1.88e-06},
+  {"view": "process", "id": "integral1", "value": "1.5460451890230333", "tol": 1.22e-06},
+  {"view": "process", "id": "integral2", "value": "0.5099634505418309", "tol": 2.44e-06}
+ ]
+}

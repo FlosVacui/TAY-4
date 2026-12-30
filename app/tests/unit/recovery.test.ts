@@ -9,11 +9,12 @@ import type { Problem } from '../../contract';
 import type { Key } from '../../i18n';
 import { Dictionary } from '../../i18n';
 import type { FileCommand, Session } from '../../session';
-import { AUTOSAVE, SessionHost } from '../../session';
+import { AUTOSAVE, EXAMPLE_IDS, SessionHost, parseCommand } from '../../session';
 import type { Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
 import { Documents } from '../../shell/documents';
 import { Drafts } from '../../shell/drafts';
+import { EXAMPLE_FILES } from '../../shell/examples';
 import { ANSWER_WAIT, START_WAIT, accept, begin, begun, filesFrom, handed, isPrivate, parseVisit, settle } from '../../shell/instance';
 import { Mark } from '../../shell/mark';
 import { RECENT_LIMIT, Recent } from '../../shell/recent';
@@ -43,7 +44,7 @@ const files = () => (existsSync(folder()) ? readdirSync(folder()).sort() : []);
 const real = () => new Promise<void>((done) => void setTimeout(done, 2));
 
 /** Один запуск программы. Брошенный без `quit` — это авария. */
-async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: string) => Promise<void>) {
+async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: string) => Promise<void>, lang: 'ru' | 'en' = 'ru') {
   const clock = new FakeClock();
   const host = new SessionHost(core);
   const [asked, notices]: [Problem[], Notice[]] = [[], []];
@@ -74,7 +75,7 @@ async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: 
       notify: (_, notice) => void notices.push(notice),
       open: (id) => void opened.push(id),
       activate: () => undefined,
-      words: () => new Dictionary('ru'),
+      words: () => new Dictionary(lang),
       caught: (error) => {
         throw error;
       },
@@ -807,6 +808,67 @@ describe('последние варианты (FR-FIL-011)', () => {
     expect(stored).toEqual([[at('новый.json'), at('старый.json')]]);
     recent.load('порча');
     expect(recent.list).toHaveLength(2);
+  });
+});
+
+describe('примеры моделей (FR-HLP-006)', () => {
+  it('открывается «без имени» со снимками; пока не правили, вопросов и черновика нет', async () => {
+    const p = await start();
+    for (const id of EXAMPLE_IDS) {
+      await p.run({ t: 'file.example', id });
+      const { file, variant, pins } = p.session.snapshot;
+      expect(file).toEqual({ name: null, dirty: false });
+      const own = JSON.parse(EXAMPLE_FILES[id]) as { title: string; snapshots?: unknown[] };
+      expect([variant.title, pins.length]).toEqual([own.title, own.snapshots?.length ?? 0]);
+    }
+    await p.live();
+    expect([await p.close(), p.asked, files(), p.recent.list, p.opened]).toEqual([true, [], [], [], []]);
+  });
+
+  it('правка — в черновике; «Сохранить как» пишет свой файл, пример прежний', async () => {
+    const p = await start();
+    await p.run({ t: 'file.example', id: 'pi-oscillatory' });
+    p.edit('3.5');
+    await p.live();
+    expect(files()).toHaveLength(1);
+    expect(readdirSync(join(root, 'файлы'))).toEqual([]);
+    // Авария: работа на месте, со снимками
+    const q = await start();
+    await restore(q);
+    expect([q.letter(), q.session.snapshot.pins.length]).toEqual(['3.5', 2]);
+    q.picks.push(at('мой.json'));
+    await q.run({ t: 'file.save' });
+    expect(q.suggested).toEqual([join(root, 'файлы', 'ПИ-регулятор и колебательный объект.json')]);
+    expect(JSON.parse(text('мой.json'))).toMatchObject({ letters: { A: '3.5' }, snapshots: [{ slot: 1 }, { slot: 2 }] });
+    expect([q.session.snapshot.file.name, files()]).toEqual(['мой.json', []]);
+    // Дальше автозапись идёт в этот файл, а пример открывается прежним
+    q.edit('4');
+    await q.live();
+    expect(text('мой.json')).toContain('"A": "4"');
+    await q.run({ t: 'file.example', id: 'pi-oscillatory' });
+    expect(q.letter()).toBe('2');
+    q.edit('5');
+    await q.live();
+    expect(text('мой.json')).toContain('"A": "4"');
+  });
+
+  it('несохранённый вариант пример не вытесняет: вопрос, «Отмена» — всё на месте', async () => {
+    const p = await start();
+    p.edit('7');
+    p.answers.push('dlg.cancel');
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect([p.asked.map(({ msg }) => msg), p.letter()]).toEqual([['MSG-062'], '7']);
+    p.answers.push('dlg.dontSave');
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect(p.letter()).toBe('1');
+  });
+
+  it('название — на языке окна; имя — только из списка', async () => {
+    const p = await start(undefined, undefined, 'en');
+    await p.run({ t: 'file.example', id: 'relay-delay' });
+    expect(p.session.snapshot.variant.title).toBe('On-off temperature controller');
+    expect(parseCommand({ t: 'file.example', id: 'relay-delay' })).not.toBeNull();
+    for (const id of ['', 'uc-05', '../secret', 'relay-delay.json', 'constructor', 1]) expect(parseCommand({ t: 'file.example', id })).toBeNull();
   });
 });
 
