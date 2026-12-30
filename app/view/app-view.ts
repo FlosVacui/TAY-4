@@ -14,7 +14,7 @@ import type {
 import { problem } from '../contract';
 import type { Key, MessageText } from '../i18n';
 import { Dictionary, entry } from '../i18n';
-import type { AnyCommand, CoreState, FileLists, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
+import type { AnyCommand, CoreState, ExampleId, FileLists, Pin, SessionClient, Settings, Snapshot, SystemMenu } from '../session';
 import { COLUMN, DEFAULT_SETTINGS, EXAMPLE_IDS, PIN_LIMIT, handHeld, pinParams, repeated } from '../session';
 import { commandSpecs } from './command-specs';
 import type { CommandId } from './command-ids';
@@ -676,6 +676,11 @@ export class AppView {
     this.#tell(this.#words.problem(reason), kind, actions, topic);
   }
 
+  /** Пример открыт: его название и на что смотреть. Уйдёт вместе с примером. */
+  showExample(id: ExampleId): void {
+    this.#tell({ title: this.t(`example.${id}`), text: this.t(`exampleNote.${id}`), todo: '' }, 'info', [], 'example');
+  }
+
   /** Сказанное об этом больше не верно. */
   hush(topic: string): void {
     this.#noticeLog.value.find((n) => n.topic === topic)?.close();
@@ -971,6 +976,8 @@ export class AppView {
     }
     this.#sync();
     this.#sideMoved(right);
+    // О чём говорило пояснение примера, того в окне больше нет
+    if (snapshot.opened !== before.opened) this.hush('example');
   }
 
   /**
@@ -1215,7 +1222,7 @@ export class AppView {
     const why = file.problem && this.#fileProblem(file.problem);
     return {
       file: {
-        name: file.name ?? this.t('status.unnamed'),
+        name: this.#words.dict.variantName(file.name, this.#snapshot.variant.title),
         ...(file.path !== undefined && { path: file.path }),
         dirty: file.dirty,
         ...(why && { problem: why }),

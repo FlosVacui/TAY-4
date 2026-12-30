@@ -169,13 +169,22 @@ export class Session {
     return () => this.#listeners.delete(run);
   }
 
-  /** Другой вариант в том же окне: история очищается, параметры остаются. */
-  load({ variant, pins, file, dirty = false }: Load): void {
+  /** Другой вариант в том же окне: история очищается, параметры остаются, если не `fresh`. */
+  load({ variant, pins, file, dirty = false, fresh = false }: Load): void {
     this.#history.clear();
     this.#gesture = null;
     const opened = this.#snapshot.opened + 1;
     const own = this.#renamed(pins);
-    this.#publish({ variant, file: { ...file, dirty }, opened, sliding: null, accepted: null, adopted: null, pins: own });
+    this.#publish({
+      variant,
+      ...(fresh && { params: DEFAULT_PARAMS }),
+      file: { ...file, dirty },
+      opened,
+      sliding: null,
+      accepted: null,
+      adopted: null,
+      pins: own,
+    });
   }
 
   /** Снимки файла под именами этого сеанса: прежние имена не повторяются. */

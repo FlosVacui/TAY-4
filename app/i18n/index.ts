@@ -62,6 +62,11 @@ export class Dictionary {
   /** Подпись по ключу. */
   t = (key: Key, args: Args = {}): string => this.#format(LABELS[this.lang][key], args);
 
+  /** Имя варианта для показа: файла нет — «без имени», а с названием — и оно. */
+  variantName(name: string | null, title: string): string {
+    return name ?? (title === '' ? this.t('status.unnamed') : this.t('status.unnamedOf', { title }));
+  }
+
   /** Текст сообщения: заголовок, причина, совет. */
   message(problem: Pick<Problem, 'msg' | 'reason' | 'args' | 'at'>): MessageText {
     const book = MESSAGES[this.lang];

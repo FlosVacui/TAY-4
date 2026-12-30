@@ -37,9 +37,11 @@ FORMULAS = {"1/(p*(0.8*p+1))": ([1], ["0.8", 1, 0])}
 
 # ------------------------------------------------------------------------------------------------ модель из файла
 
-def example(name: str, **letters) -> dict:
-    """Звенья примера числами: {позиция: (тип, параметры)}; `letters` — вместо букв файла."""
+def example(name: str, pin: int = 0, **letters) -> dict:
+    """Звенья примера числами: {позиция: (тип, параметры)}; `pin` — снимок по счёту, `letters` — вместо букв файла."""
     doc = json.loads((FILES / f"{name}.json").read_text(encoding="utf-8"))
+    if pin:
+        doc = doc["snapshots"][pin - 1]
     values = {**doc["letters"], **letters}
     return {e["position"]: (e["type"], [e["formula"]] if "formula" in e else [Fraction(values.get(p, p)) for p in e["params"]])
             for e in doc["elements"]}
@@ -262,14 +264,14 @@ def frequency(model: dict, **letters) -> list:
             exact("freq.nyquist", "gainMargin", turn["gain_margin_db"], **letters)]
 
 
-def quality(process: Process, **letters) -> list:
-    """σ, tр, I₁, I₂ при y∞ = f."""
+def quality(process: Process, settled: bool = True, **letters) -> list:
+    """σ, tр, I₁, I₂ при y∞ = f; `settled` — к концу окна процесс установился, и tр программа называет."""
     top = max(y for _, y in process.tops())
     error = 100 * (RTOL * max(top, process.f) + ATOL)
     last, slope = max(c for side in (mpf("0.95"), mpf("1.05")) for c in process.crossings(side * process.f))
     first, second = process.integrals()
     return [row("process", "overshoot", 100 * max(top - process.f, 0) / process.f, 100 * error / process.f, **letters),
-            row("process", "settlingTime", last, error / abs(slope), **letters),
+            *([row("process", "settlingTime", last, error / abs(slope), **letters)] if settled else []),
             row("process", "integral1", first, process.end * error, **letters),
             row("process", "integral2", second, 2 * process.end * process.f * error, **letters)]
 
@@ -302,7 +304,7 @@ def search(name: str, pairs: list, end: float) -> list:
 
 
 def best(name: str, pairs: list, end: str, **sweep) -> list:
-    """Лучший по I₁: пара — перебором, числа — оракулом на том же отрезке, что у программы."""
+    """Лучший по I₁: пара — перебором, числа — оракулом на том же отрезке, что у программы: 3/|Re p| самого медленного, до 50 с."""
     first, second = search(name, pairs, float(end))[:2]
     # Ошибка — f − y, как в программе; у команды `integral` оракула она f − Hy
     num, den, _ = cli._rat(cli._scheme({"scheme": scheme(example(name, A=first[1], B=first[2]))}).phi())
@@ -311,6 +313,12 @@ def best(name: str, pairs: list, end: str, **sweep) -> list:
     assert second[0] - first[0] > 1e-3, (first, second)
     error = mpf(end) * 100 * (RTOL * 2 + ATOL)
     return [row("minimum", "integral1", got["I1"], error, best={"A": first[1], **({"B": first[2]} if sweep else {})}, **sweep)]
+
+
+def stable(name: str, column: list, b: str) -> dict:
+    """Какие A столбца устойчивы при этом B: Раус в точных дробях."""
+    good = [a for a in column if ask("roots", example(name, A=a, B=b))["stable"]]
+    return {"view": "routh.routhGrid", "id": "stable", "B": b, "values": good}
 
 
 def cycle(process: Process, **letters) -> list:
@@ -336,18 +344,22 @@ def numbers() -> dict:
     limit = cli.run("critical_gain", {"dps": DPS, "scheme": {"W": plant, "R": {"num": ["1/2", "A"], "den": [1, 0]}}})
     out[name] = [exact("roots.rootLocus", "criticalA", limit["k_cr_mp"]),
                  exact("roots.rootLocus", "criticalFrequency", limit["omega_cr"][0])]
-    for a, end in (("1", "8.6"), ("2", "7.6"), ("3", "10")):
-        out[name] += [*(frequency(example(name, A=a), A=a) if a != "1" else []),
-                      exact("freq.magnitude", "resonancePeak", ask("peak", example(name, A=a))["M"], A=a),
-                      *quality(Process(example(name, A=a), end), A=a)]
+    # Вариант (A = 2) и оба снимка (A = 1 и A = 3): у A = 1 фаза до −180° не доходит
+    for pin, end in ((0, "7.6"), (1, "8.6"), (2, "10")):
+        model, held = example(name, pin), {"pin": pin} if pin else {}
+        out[name] += [*(frequency(model, **held) if pin != 1 else []),
+                      exact("freq.magnitude", "resonancePeak", ask("peak", model)["M"], **held),
+                      *quality(Process(model, end), **held)]
     out[name] += best(name, [(a, "0") for a in whole], "21.6")
 
     name = "pid-delay"
     out[name] = [*frequency(example(name)), *quality(Process(example(name), 10))]
 
     name = "pid-two-parameters"
-    out[name] = [*frequency(example(name)), *quality(Process(example(name), 10)),
-                 *best(name, [(a, "0") for a in whole], "50", minimumB=["0", "0", "1"]),
+    # Процесс при B = 0 затухает медленно: за 10 с не устанавливается
+    out[name] = [*frequency(example(name)), *quality(Process(example(name), 10), settled=False),
+                 *(stable(name, whole, str(b)) for b in range(6)),
+                 *best(name, [(a, "0") for a in whole], "20.5", minimumB=["0", "0", "1"]),
                  *best(name, [(a, str(b)) for a in whole for b in range(6)], "50", minimumB=["0", "5", "1"])]
 
     name = "pi-saturation"
@@ -356,8 +368,7 @@ def numbers() -> dict:
     error = 100 * (RTOL * top + ATOL)
     out[name] = [row("process", "maximum", top, error),
                  row("process", "integral1", limited.integrals()[0], limited.end * error)]
-    free = {**example(name), "N": (1, [])}
-    out[name] += [{**r, "pin": True} for r in quality(Process(free, 10))]
+    out[name] += quality(Process(example(name, 1), 10), pin=1)
 
     name = "relay-delay"
     model = example(name)
@@ -372,7 +383,9 @@ def numbers() -> dict:
     # K1 = 2, K3 = 1, T = 0,1: числитель R — [K1·T + K3, K1 + A·T, A]
     limit = cli.run("critical_gain", {"dps": DPS, "scheme": {"W": drive, "R": {"num": ["1.2", "2+A/10", "A"], "den": ["0.1", 1, 0]}}})
     out[name] = [exact("roots.rootLocus", "criticalA", limit["k_cr_mp"]),
-                 *quality(Process(example(name), "9.9"))]
+                 *quality(Process(example(name), "9.9")),
+                 # Без интегральной части нагрузка v оставляет ошибку −v/K1
+                 exact("process", "steadyState", 1 + Process.num(example(name)["v"][1][0]) / 2, A="0")]
     return out
 
 
@@ -391,7 +404,8 @@ def differences(ready: dict, wanted: dict) -> list:
     return [f"{name}: {new}" for name in {*ready, *wanted}
             for old, new in zip_longest(ready.get(name, []), wanted.get(name, []))
             if old is None or new is None or keys(old) != keys(new)
-            or abs(mpf(old["value"]) - mpf(new["value"])) > 1e-12 * abs(mpf(new["value"])) or abs(old["tol"] / new["tol"] - 1) > 0.02]
+            or "value" in new and (abs(mpf(old["value"]) - mpf(new["value"])) > 1e-12 * abs(mpf(new["value"]))
+                                   or abs(old["tol"] / new["tol"] - 1) > 0.02)]
 
 
 def main() -> int:

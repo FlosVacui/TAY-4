@@ -1,6 +1,6 @@
 // Мост окна: имена каналов и типы. Путей и обращений к Node в нём нет.
 import type { Problem } from '../contract';
-import type { CommandReply, CoreState, FileLists, Snapshot, AnyCommand } from '../session';
+import type { CommandReply, CoreState, ExampleId, FileLists, Snapshot, AnyCommand } from '../session';
 
 /** Адрес окна: одно имя узла. */
 export const SCHEME = 'app';
@@ -57,6 +57,11 @@ export interface Hush {
   hush: 'saving';
 }
 
+/** Открыт пример: сказать, на что в нём смотреть. */
+export interface Shown {
+  example: ExampleId;
+}
+
 /** Вопрос главного процесса. */
 export interface Question {
   id: number;
@@ -85,7 +90,7 @@ export interface Bridge {
   send(command: AnyCommand): Promise<CommandReply>;
   onSnapshot(run: (snapshot: Snapshot) => void): void;
   onCore(run: (news: CoreNews) => void): void;
-  onNotice(run: (notice: Notice | Hush) => void): void;
+  onNotice(run: (notice: Notice | Hush | Shown) => void): void;
   onLists(run: (lists: FileLists) => void): void;
   /** Файлы, брошенные в окно. */
   drop(files: File[]): void;

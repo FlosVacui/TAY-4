@@ -83,8 +83,28 @@ it('примеры: на экране и в меню одни и те же, на
   items[4]?.run();
   expect(p.sent).toEqual([{ t: 'file.example', id: 'pid-delay' }, { t: 'file.example', id: 'relay-delay' }]);
   p.session.run({ t: 'settings.set', patch: { lang: 'en' } });
-  expect(p.start()?.examples[1]?.title).toBe('PID controller with a delay');
+  expect(p.start()?.examples[1]?.title).toBe('PID controller with a time delay');
   expect(richText(p.submenu('Examples')[4]?.label ?? [])).toBe('On-off temperature controller');
+});
+
+it('пример открыт: название — рядом с «без имени», пояснение — уведомлением; другой вариант его убирает', () => {
+  const p = windowFor(EMPTY);
+  const name = () => read(p.view.status).file.name;
+  expect(name()).toBe('без имени');
+  const load = (title: string, file: string | null = null) => p.session.load({ variant: { ...p.session.snapshot.variant, title }, file: { name: file } });
+  load('Сервопривод под нагрузкой');
+  p.view.showExample('servo-load');
+  expect([p.start(), name()]).toEqual([null, 'Сервопривод под нагрузкой (без имени)']);
+  const { notice } = read(p.view.noticeLine);
+  expect(notice).toMatchObject({ kind: 'info', text: { title: 'Сервопривод под нагрузкой', text: expect.stringMatching(/на 4-й секунде/) } });
+  // Правка пояснения не убирает, следующий пример его заменяет
+  p.session.run({ t: 'letters.set', letter: 'A', text: '0' });
+  expect(read(p.view.noticeLog)).toHaveLength(1);
+  load('ПИД-регулятор и запаздывание');
+  expect(read(p.view.noticeLog)).toEqual([]);
+  p.view.showExample('pid-delay');
+  load('Название из файла', 'a.json');
+  expect([read(p.view.noticeLog), name()]).toEqual([[], 'a.json']);
 });
 
 it('последние: причина рядом, открыть и убрать — командами; файл не открылся — экран на месте', () => {

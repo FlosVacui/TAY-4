@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Problem } from '../../contract';
 import type { Key } from '../../i18n';
 import { Dictionary } from '../../i18n';
-import type { FileCommand, Session } from '../../session';
-import { AUTOSAVE, EXAMPLE_IDS, SessionHost, parseCommand } from '../../session';
+import type { ExampleId, FileCommand, Session } from '../../session';
+import { AUTOSAVE, DEFAULT_PARAMS, EXAMPLE_IDS, SessionHost, parseCommand } from '../../session';
 import type { Notice } from '../../shell/bridge';
 import type { Hooks } from '../../shell/disk';
 import { Documents } from '../../shell/documents';
@@ -52,6 +52,7 @@ async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: 
   const [answers, picks]: [(Key | null)[], (string | null)[]] = [[], []];
   const suggested: string[] = [];
   const opened: number[] = [];
+  const shown: [number, ExampleId][] = [];
   const drafts = new Drafts(folder(), clock, hooks);
   await drafts.find();
   let stored: string[] | null = null;
@@ -84,7 +85,7 @@ async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: 
     },
     join(root, 'файлы'),
     hooks,
-    { drafts, recent, ...(trash && { trash }) },
+    { drafts, recent, ...(trash && { trash }), shown: (id, example) => void shown.push([id, example]) },
   );
   const session = host.open() as Session;
   documents.attach(session.id);
@@ -119,7 +120,7 @@ async function start(hooks?: Hooks & { killed?: Promise<void> }, trash?: (path: 
     await idle();
     return left !== null;
   };
-  return { clock, host, documents, drafts, recent, session, id, asked, notices, answers, picks, suggested, opened, live, run, open, edit, letter, close, idle, stored: () => stored };
+  return { clock, host, documents, drafts, recent, session, id, asked, notices, answers, picks, suggested, opened, shown, live, run, open, edit, letter, close, idle, stored: () => stored };
 }
 type Program = Awaited<ReturnType<typeof start>>;
 /** Открыть первый оставшийся черновик. */
@@ -824,6 +825,7 @@ describe('примеры моделей (FR-HLP-006)', () => {
       expect([variant.title, pins.length]).toEqual([own.title, own.snapshots?.length ?? 0]);
     }
     await p.live();
+    expect(p.shown).toEqual(EXAMPLE_IDS.map((id) => [p.id, id]));
     expect([await p.close(), p.asked, files(), p.recent.list, p.opened]).toEqual([true, [], [], [], []]);
   });
 
@@ -859,10 +861,74 @@ describe('примеры моделей (FR-HLP-006)', () => {
     p.edit('7');
     p.answers.push('dlg.cancel');
     await p.run({ t: 'file.example', id: 'servo-load' });
-    expect([p.asked.map(({ msg }) => msg), p.letter()]).toEqual([['MSG-062'], '7']);
+    expect([p.asked.map(({ msg }) => msg), p.letter(), p.shown]).toEqual([['MSG-062'], '7', []]);
     p.answers.push('dlg.dontSave');
     await p.run({ t: 'file.example', id: 'servo-load' });
     expect(p.letter()).toBe('1');
+  });
+
+  it('незаписанная правка прежнего файла дописана в него, правки примера туда не идут, файл свободен', async () => {
+    writeFileSync(at('a.json'), example('uc-04.json'));
+    const p = await start();
+    await p.open('a.json');
+    p.edit('0.9');
+    await p.run({ t: 'file.example', id: 'pi-oscillatory' });
+    expect(p.asked).toEqual([]);
+    expect(text('a.json')).toContain('"A": "0.9"');
+    const bytes = text('a.json');
+    p.edit('5');
+    await p.live();
+    await p.live(30_000);
+    expect(text('a.json')).toBe(bytes);
+    expect([readdirSync(at('')), files().length]).toEqual([['a.json'], 1]);
+    // Файл берёт другое окно, а не показывает это
+    const other = p.host.open() as Session;
+    p.documents.attach(other.id);
+    p.picks.push(at('a.json'));
+    await p.run({ t: 'file.open', window: 'same' }, other.id);
+    expect([other.snapshot.file.name, other.snapshot.variant.letters.A]).toEqual(['a.json', '0.9']);
+  });
+
+  it('закрепили в примере — это правка: черновик и вопрос; следующий пример черновик прежнего убирает', async () => {
+    const p = await start();
+    await p.run({ t: 'file.example', id: 'pi-oscillatory' });
+    p.session.run({ t: 'pins.hold', resume: { from: '0', to: '10', shifts: 1, nodes: 1001 } });
+    await p.live();
+    expect([p.session.snapshot.file.dirty, files().length]).toEqual([true, 1]);
+    p.answers.push('dlg.cancel');
+    expect([await p.close(), p.asked[0]?.msg]).toEqual([false, 'MSG-062']);
+    expect(p.asked[0]?.args).toMatchObject({ name: 'ПИ-регулятор и колебательный объект (без имени)' });
+    p.answers.push('dlg.dontSave');
+    await p.run({ t: 'file.example', id: 'pi-saturation' });
+    await p.live();
+    expect([p.session.snapshot.pins.length, files(), p.session.snapshot.file.dirty]).toEqual([1, [], false]);
+  });
+
+  it('пока шёл вопрос, прежний вариант поправили — спросит снова', async () => {
+    const p = await start();
+    p.edit('7');
+    let asked = 0;
+    p.answers.shift = () => {
+      asked += 1;
+      if (asked === 1) p.edit('9');
+      return asked < 3 ? 'dlg.dontSave' : null;
+    };
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect([asked, p.letter()]).toEqual([2, '1']);
+  });
+
+  it('параметры исследования — исходные, настройки программы — прежние; обычный файл параметров не трогает', async () => {
+    const p = await start();
+    p.session.run({ t: 'params.set', patch: { timeTo: '2', mode: 'compat11', locked: true, minimumB: { from: '1', to: '2', step: '1' } } });
+    p.host.adopt({ ...p.host.settings, csvSign: 'dot' });
+    const { settings } = p.session.snapshot;
+    await p.run({ t: 'file.example', id: 'servo-load' });
+    expect(p.session.snapshot.params).toEqual(DEFAULT_PARAMS);
+    expect(p.session.snapshot.settings).toEqual(settings);
+    p.session.run({ t: 'params.set', patch: { timeTo: '3' } });
+    writeFileSync(at('a.json'), example('uc-04.json'));
+    await p.open('a.json');
+    expect(p.session.snapshot.params.timeTo).toBe('3');
   });
 
   it('название — на языке окна; имя — только из списка', async () => {

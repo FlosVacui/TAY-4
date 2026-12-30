@@ -306,9 +306,11 @@ test('последние варианты: меню и стартовый экр
 
 test('примеры: со стартового экрана и из меню; правка — в черновик, «Сохранить как» — свой файл', async () => {
   await launch();
-  await start().getByRole('button', { name: /^(ПИ-регулятор и ограничение привода|PI controller with a drive limit)$/ }).dispatchEvent('click');
+  await start().getByRole('button', { name: /^(ПИ-регулятор и ограничение привода|PI controller with actuator saturation)$/ }).dispatchEvent('click');
   await expect(start()).toHaveCount(0);
   await expect(status()).toContainText(/без имени|untitled|unnamed/i);
+  await expect(status()).toContainText(/ПИ-регулятор и ограничение привода|PI controller with actuator saturation/);
+  await expect(part(page, 'notices')).toContainText(/насыщение интегратора|integrator windup/);
   const { pins, variant } = (await hello()).snapshot;
   expect([pins.length, variant.letters.A]).toEqual([1, '4']);
   // Имя не из списка и путь главный процесс не принимает
@@ -328,6 +330,8 @@ test('примеры: со стартового экрана и из меню; �
   await expect(status()).toContainText(/без имени|untitled|unnamed/i);
   expect(await letterA()).toBe('1');
   await expect(start()).toHaveCount(0);
+  await expect(part(page, 'notices')).toContainText(/на 4-й секунде|at 4 s/);
+  await expect(part(page, 'notices')).not.toContainText(/насыщение интегратора|integrator windup/);
 });
 
 test('переносный режим: списка последних нет', async () => {

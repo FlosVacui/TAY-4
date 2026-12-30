@@ -101,6 +101,7 @@ export function createStand(core: SyncCore, clock: Clock, options: StandOptions)
     switch (command.t) {
       case 'file.example':
         open(EXAMPLES[command.id]);
+        view.showExample(command.id);
         break;
       case 'file.save':
         session.setFile({ dirty: false });

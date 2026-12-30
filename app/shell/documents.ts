@@ -49,6 +49,8 @@ export interface Desk {
   changed?(): void;
   /** Убрать файл в корзину системы. Корзины нет — отказ. */
   trash?(path: string): Promise<void>;
+  /** Пример открыт: окно скажет, на что в нём смотреть. */
+  shown?(id: number, example: ExampleId): void;
 }
 
 interface Held {
@@ -386,7 +388,8 @@ export class Documents {
   }
 
   #nameOf(id: number): string {
-    return this.#host.get(id)?.snapshot.file.name ?? this.#screen.words().t('status.unnamed');
+    const { file, variant } = this.#host.get(id)?.snapshot ?? {};
+    return this.#screen.words().variantName(file?.name ?? null, variant?.title ?? '');
   }
 
   /** Записать нынешний вариант и отметить итог в снимке, когда бы диск ни ответил. */
@@ -830,9 +833,10 @@ export class Documents {
       this.#host.release(id);
       held.document.assign(null);
       const variant = { ...file.content.variant, title: this.#screen.words().t(`example.${example}`) };
-      session.load({ ...file.content, variant, file: { name: null } });
+      session.load({ ...file.content, variant, file: { name: null }, fresh: true });
       this.#resume(held);
       this.#screen.log('read', 'ok');
+      this.#desk.shown?.(id, example);
       return;
     }
   }
